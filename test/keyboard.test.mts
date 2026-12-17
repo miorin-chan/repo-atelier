@@ -2973,6 +2973,32 @@ test('TopBar splits the repository button with a tile half that only the stacked
   })
 })
 
+test('TopBar renders an optional headerLeading node before the repository button in normal and tiled modes', async () => {
+  await withHarness(async harness => {
+    const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
+    const leading = harness.react.createElement('span', { className: 'host-scope-crumb' }, 'alpha')
+    const render = (props = {}) => harness.mount(harness.react.createElement(TopBar, {
+      repository: { path: '/project', name: 'project' }, refreshing: false, onRefresh: () => {},
+      onOverview: () => {}, onTile: () => {}, t, ...props,
+    }))
+    const header = () => harness.document.body.querySelector('.vcs-topbar')
+
+    render()
+    assert.equal(header().querySelector('.host-scope-crumb'), null)
+    assert.ok(header().children[0].classList.contains('vcs-picker-wrap'))
+
+    render({ headerLeading: leading, tiled: false })
+    assert.equal(header().children[0].props.className, 'host-scope-crumb')
+    assert.equal(textOf(header().children[0]), 'alpha')
+    assert.ok(header().children[1].classList.contains('vcs-picker-wrap'))
+
+    render({ headerLeading: leading, tiled: true })
+    assert.equal(header().attributes.get('data-tiled'), 'true')
+    assert.equal(header().children[0].props.className, 'host-scope-crumb')
+    assert.ok(header().children[1].classList.contains('vcs-picker-wrap'))
+  })
+})
+
 test('TopBar repository button shows a relative path and toggles the overview without a menu', async () => {
   await withHarness({ width: 300 }, async harness => {
     const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)

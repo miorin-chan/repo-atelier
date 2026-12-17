@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import type { Translate } from './translate.js'
 import { ApiError, createApi, failureOf } from './api.js'
 import type {
@@ -277,6 +277,8 @@ export interface RepoAtelierProps {
   focusRequest?: number
   presentation?: PanelPresentation
   turnGraph?: TurnGraphNavigation
+  /** Optional host-supplied control rendered at the leading edge of the top bar. */
+  headerLeading?: ReactNode
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -301,7 +303,7 @@ type PointerActionRequest = { pointer: PointerView } & (
 
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
-  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, onTitleChange,
+  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, onTitleChange,
 }: RepoAtelierProps) {
   const [state, setState] = useState<PanelState>(() => loadState(scopeId))
   const stateRef = useRef<PanelState>(state)
@@ -2389,6 +2391,7 @@ export function RepoAtelier({
       onKeyDown={onKeyDown}
     >
       <TopBar
+        headerLeading={headerLeading}
         repository={repoInfo}
         cwd={repositories.cwd}
         worktrees={worktrees}

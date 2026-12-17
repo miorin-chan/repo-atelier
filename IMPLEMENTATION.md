@@ -44,6 +44,8 @@
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
 - **词条。** `Translate` 是 `(key, params?) => string`；`DICTIONARIES` 是八语面板词条，宿主负责查找与回退。
+- **顶部栏前置插槽。** `RepoAtelierProps` 与 `TopBarProps` 接受可选的 `headerLeading?: ReactNode`，
+  在常规与平铺顶部栏的仓库按钮之前渲染；省略时不产生额外 DOM，供宿主按需放作用域面包屑控件。
 
 ### 分发
 

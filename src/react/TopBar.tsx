@@ -687,6 +687,8 @@ function WorktreePicker({
  * keeps showing the preference and its tooltip says when the width overrides it.
  */
 export interface TopBarProps {
+  /** Optional host-supplied control placed before the repository button (normal and tiled). */
+  headerLeading?: ReactNode
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -737,6 +739,7 @@ export interface TopBarProps {
 
 /** Render the panel header. */
 export function TopBar({
+  headerLeading = null,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   revalidating = false, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
@@ -858,6 +861,7 @@ export function TopBar({
   if (tiled) {
     return (
       <div className="vcs-topbar" data-tiled="true">
+        {headerLeading}
         {repositoryButton}
         {tileControls}
         {headerActions}
@@ -867,6 +871,7 @@ export function TopBar({
   }
   return (
     <div className="vcs-topbar">
+      {headerLeading}
       {repositoryButton}
       {!all && worktrees.length > 0 ? (
         <WorktreePicker
