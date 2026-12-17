@@ -381,11 +381,11 @@ test('formatTabTitle formats chip labels, userNamed flags, and tooltips in zh an
   const tZh = translatorFor('zh')
   const tEn = translatorFor('en')
 
-  assert.deepEqual(formatTabTitle(null, tZh, 'zh'), { label: '版本管理', tooltip: '版本管理', userNamed: false })
+  assert.deepEqual(formatTabTitle(null, tZh, 'zh'), { label: '版本工作台', tooltip: '版本工作台', userNamed: false })
   assert.deepEqual(formatTabTitle({ mode: 'empty' }, tEn, 'en'), { label: 'VCS', tooltip: 'VCS', userNamed: false })
 
   assert.deepEqual(formatTabTitle({ mode: 'tiled', repositoryCount: null }, tZh, 'zh'), {
-    label: '平铺仓库', tooltip: '版本管理 · 平铺仓库', userNamed: false,
+    label: '平铺仓库', tooltip: '版本工作台 · 平铺仓库', userNamed: false,
   })
   assert.deepEqual(formatTabTitle({ mode: 'tiled', repositoryCount: 3 }, tEn, 'en'), {
     label: 'Tiled', tooltip: 'VCS · Tiled · 3 repositories', userNamed: false,
@@ -395,7 +395,7 @@ test('formatTabTitle formats chip labels, userNamed flags, and tooltips in zh an
     label: 'All repositories', tooltip: 'VCS · All repositories · 1 repository', userNamed: false,
   })
   assert.deepEqual(formatTabTitle({ mode: 'all', repositoryCount: 12 }, tZh, 'zh'), {
-    label: '全部仓库', tooltip: '版本管理 · 全部仓库 · 12 个仓库', userNamed: false,
+    label: '全部仓库', tooltip: '版本工作台 · 全部仓库 · 12 个仓库', userNamed: false,
   })
 
   // Single-repo Git branch, detached, unborn, and multi-worktree.
@@ -573,8 +573,8 @@ test('formatTabTitle formats chip labels, userNamed flags, and tooltips in zh an
     ahead: 0,
     behind: 0,
   }, tZh, 'zh'), {
-    label: '版本管理',
-    tooltip: '版本管理',
+    label: '版本工作台',
+    tooltip: '版本工作台',
     userNamed: false,
   })
 })
