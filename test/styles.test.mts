@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** Load the generated bundle with a stub module loader and React. */
-test('the stylesheet hides the shipped changed-files card', () => {
-  const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
-  assert.match(css, /\[data-turn-tail\] \[data-changed-files\] \{\s*display: none !important;/u)
+test('the panel stylesheets carry no DSH entry-point rules', () => {
+  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const css = `${read('styles.css')}\n${read('diff/FileDiff.css')}\n${read('history/graph.css')}`
+  assert.doesNotMatch(css, /\[data-turn-tail\]|\[data-changed-files\]|\.vcs-turn-|\.vcs-tab-/u)
 })
 
 test('no function component receives the reserved ref prop (React 18 drops it)', () => {
