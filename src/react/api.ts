@@ -12,33 +12,33 @@
 import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
-import type { CommitFile } from '../node/commit.js'
-import type { ContentTarget, FileContent } from '../node/content.js'
+import type {
+  BranchListing as BranchesAnswer,
+  CommitFile,
+  ConfigBackendEntry as RepositoryConfigBackend,
+  ConfigPathEntry as RepositoryConfigPath,
+  ContentTarget,
+  FileContent,
+  CommitNode as HistoryCommit,
+  RemoteListing as RemotesAnswer,
+  RepositoryConfigDescription as RepositoryConfigAnswer,
+  RepositorySource,
+  StageSummary,
+  SyncAnswer,
+  UntrackedListing as UntrackedAnswer,
+  VcsRef,
+  WorkingCopySummary,
+} from '../core/protocol.js'
 import type {
   TreeEntry, TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison,
 } from '../core/tree.js'
 import type { DiffHunk } from '../core/diff.js'
 import type { FetchAnswer } from '../core/fetch-schedule.js'
-import type { CommitNode as HistoryCommit, VcsRef } from '../node/log.js'
 import type { OverviewRepository } from './overview/model.js'
-import type {
-  ConfigBackendEntry as RepositoryConfigBackend,
-  ConfigPathEntry as RepositoryConfigPath,
-  RepositoryConfigDescription as RepositoryConfigAnswer,
-  RepositorySource,
-} from '../node/repositories.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
-import type { StageSummary } from '../node/stage-history.js'
 import type { StashBlockInfo, StashCheck, StashDetailAnswer, StashEntry, StashMode, StashPaths, StashRequest, StashResult } from '../core/stash-types.js'
 import type { FileEntry, StatusBranch, StatusGroups as LibStatusGroups } from '../core/status.js'
 import type { VcsCapabilities, VcsRange } from '../core/capabilities.js'
-import type {
-  BranchListing as BranchesAnswer,
-  RemoteListing as RemotesAnswer,
-  SyncAnswer,
-  UntrackedListing as UntrackedAnswer,
-  WorkingCopySummary,
-} from '../node/vcs/index.js'
 import { stashFailureFields } from './stash.js'
 import { isRecord } from './state.js'
 

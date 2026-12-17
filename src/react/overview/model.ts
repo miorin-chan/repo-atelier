@@ -7,13 +7,13 @@
  * an order, or a filter lives here, free of React and DOM so it stays testable.
  */
 
-import type { OverviewCheckout, OverviewPointer, OverviewPointerKind, OverviewRepository } from '../../node/overview.js'
+import type { OverviewCheckout, OverviewPointer, OverviewPointerKind, OverviewRepository } from '../../core/protocol.js'
 import { BOOKMARK_CONFLICT_KEY, OPERATION_KEYS } from './labels.js'
 import { stashNode, stashSha } from '../stash.js'
 import type { StashTarget } from '../stash.js'
 import { worktreePath } from '../state.js'
 
-export type { OverviewCheckout, OverviewPointer, OverviewRepository } from '../../node/overview.js'
+export type { OverviewCheckout, OverviewPointer, OverviewRepository } from '../../core/protocol.js'
 
 /** One state, heaviest first by "can it be recovered if lost". */
 export type PointerState =

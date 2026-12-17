@@ -15,7 +15,8 @@ import { outputTooLarge, VcsError } from '../core/errors.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 
-export type GitOperation = 'rebase' | 'merge' | 'cherry-pick' | 'revert' | 'bisect'
+import type { GitOperation } from '../core/protocol.js'
+export type { GitOperation } from '../core/protocol.js'
 
 const OPERATION_FILES: ReadonlyArray<readonly [string, GitOperation]> = [
   ['rebase-merge', 'rebase'], ['rebase-apply', 'rebase'], ['MERGE_HEAD', 'merge'],

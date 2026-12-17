@@ -27,6 +27,7 @@ import {
 } from './model.js'
 import { FILTER_KEYS, STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
+import type { TurnRepository } from '../../core/protocol.js'
 import { repositoryRects } from './motion.js'
 
 /** Calls the panel makes into the column. */
@@ -49,7 +50,7 @@ export interface OverviewPaneProps {
   views: readonly RepositoryView[]
   cwd: string | null
   currentRepo: string | null
-  turnGraphs?: readonly import('../../node/turn-repositories.js').TurnRepository[]
+  turnGraphs?: readonly TurnRepository[]
   turnFilter?: boolean
   turnRevision?: number
   onTurnFilter?: (active: boolean) => void

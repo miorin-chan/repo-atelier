@@ -12,7 +12,7 @@
 
 import { createApi, failureOf, type Api } from './api.js'
 import { isRecord } from './state.js'
-import type { TurnRepository } from '../node/turn-repositories.js'
+import type { TurnRepository } from '../core/protocol.js'
 
 export interface TurnGraphTarget {
   scopeId: string

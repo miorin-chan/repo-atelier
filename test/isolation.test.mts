@@ -64,10 +64,11 @@ test('core and react load no Node module and no engine module at runtime', () =>
   assert.deepEqual([...bare].sort(), ['react', 'react/jsx-runtime'])
 })
 
-test('core and react declarations expose no Node ambient type', () => {
+test('core and react declarations stay independent of node and expose no Node ambient type', () => {
   for (const entry of ['dist/core/index.d.ts', 'dist/react/index.d.ts']) {
     const { files, bare } = graphOf(join(ROOT, entry))
     assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
+    assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
     for (const file of files) {
       const text = readFileSync(file, 'utf8')
       assert.doesNotMatch(text, /\bNodeJS\.|\bBuffer\b|<reference types="node"/u, file)

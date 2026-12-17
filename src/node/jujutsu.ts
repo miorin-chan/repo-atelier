@@ -12,20 +12,13 @@ import type { AtelierHost } from './host.js'
 import { CommandRunner } from './command.js'
 import { isBinaryDiff } from '../core/diff.js'
 import { isRecord } from '../core/errors.js'
-import type { CommitNode, VcsRef } from './log.js'
+import type { CommitNode, JjRef } from '../core/protocol.js'
+export type { JjRef } from '../core/protocol.js'
 import { isFullSha } from './paths.js'
 import type { FileEntry } from '../core/status.js'
 
 /** One decoded template record: its fields are the template's own names. */
 export type JjRecord = Record<string, unknown>
-
-/** One ref a commit record carries. */
-export interface JjRef extends VcsRef {
-  /** Which list the ref came from. */
-  kind: 'bookmark' | 'remote' | 'tag'
-  /** A conflicted bookmark, marked rather than hidden. */
-  conflict?: true
-}
 
 /** One parsed commit record, from the log or detail template. */
 export interface JjCommit extends CommitNode {

@@ -1,6 +1,6 @@
 /** The cross-repository history page shared by Host and Client. */
 
-import type { CommitNode } from '../node/log.js'
+import type { CommitNode } from './protocol.js'
 import type { StashEntry } from './stash-types.js'
 
 export const ACTIVITY_PAGE_SIZE = 200

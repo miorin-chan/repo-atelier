@@ -1,6 +1,6 @@
 /** The stash protocol shared by the Host and the panel. */
 
-import type { CommitFile } from '../node/commit.js'
+import type { CommitFile } from './protocol.js'
 
 export const STASH_MESSAGE_MAX = 1_000
 export const STASH_PATH_MAX = 50

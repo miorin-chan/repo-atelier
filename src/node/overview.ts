@@ -22,9 +22,22 @@ import { basename, dirname, join } from 'node:path'
 import type { AtelierHost } from './host.js'
 
 import { outputTooLarge, VcsError } from '../core/errors.js'
+import type {
+  OverviewCheckout,
+  OverviewOperation,
+  OverviewPointer,
+  OverviewRepository,
+} from '../core/protocol.js'
+export type {
+  OverviewBaseline,
+  OverviewCheckout,
+  OverviewOperation,
+  OverviewPointer,
+  OverviewPointerKind,
+  OverviewRepository,
+} from '../core/protocol.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory, readGitOperation, remoteNames } from './git-utils.js'
-import type { GitOperation } from './git-utils.js'
 import { jjCommonDirAt } from './jujutsu-worktrees.js'
 import { isFullSha, repositoryName, sameRepoPath } from './paths.js'
 import { listStashes } from './stash.js'
@@ -50,88 +63,6 @@ const DEFAULT_BRANCHES = ['refs/heads/main', 'refs/heads/master']
 
 /** One Git release as `[major, minor, patch]`. */
 export type GitVersion = readonly [number, number, number]
-
-/** An unfinished operation in one checkout. */
-export type OverviewOperation = GitOperation | 'conflict'
-
-/** What kind of pointer a row is. */
-export type OverviewPointerKind = 'branch' | 'remote' | 'detached' | 'stash'
-
-/** One checkout of the repository and what occupies it. */
-export interface OverviewCheckout {
-  path: string
-  branch: string | null
-  /** Position of the checkout; in Jujutsu this can be the parent of the working copy. */
-  head: string | null
-  /** Jujutsu: the recorded working-copy commit, even when its parent is the position. */
-  workingCopy?: string
-  primary: boolean
-  locked: boolean
-  /** Changed entries, untracked included; null when unreadable. */
-  dirty: number | null
-  operation: OverviewOperation | null
-}
-
-/** One pointer and its distance from its base. */
-export interface OverviewPointer {
-  kind: OverviewPointerKind
-  /** Ref name, stash selector, checkout path, or the short change id of an anonymous head. */
-  name: string
-  /** Full commit id the pointer names. */
-  sha: string
-  /** Committer time in seconds, when known. */
-  time: number | null
-  subject: string
-  /** Short name of the trunk this pointer is counted against. */
-  base: string | null
-  /** Whether the pointer is that trunk itself. */
-  isBase: boolean
-  ahead: number | null
-  behind: number | null
-  /** Commits that only this machine has. */
-  unique: number
-  /** Branch: the configured upstream's short name. */
-  upstream?: string | null
-  /** Branch with an upstream: its own distance, or `gone` when the upstream ref vanished. */
-  track?: { ahead: number, behind: number, gone?: true } | null
-  /** Branch or detached head: the checkout holding it. */
-  checkout?: string | null
-  /** Remote branch: the remote and the branch on it. */
-  remote?: string
-  branch?: string
-  /** Jujutsu: the bookmark has conflicting targets. */
-  bookmarkConflict?: true
-  /** Stash: the commit it was made on. */
-  onto?: string | null
-}
-
-/** One candidate trunk and its distance from the first. */
-export interface OverviewBaseline {
-  name: string
-  ahead: number
-  behind: number
-}
-
-/** One repository's overview. */
-export interface OverviewRepository {
-  path: string
-  name: string
-  vcs: string
-  /** Whether the session's discovery rules list the repository. */
-  registered: boolean
-  /** False for a backend whose pointers the overview does not read yet. */
-  supported: boolean
-  remotes: string[]
-  /** Latest recorded fetch in epoch seconds, or null when nothing was fetched. */
-  fetchedAt: number | null
-  baselines: OverviewBaseline[]
-  checkouts: OverviewCheckout[]
-  pointers: OverviewPointer[]
-  /** Tags are counted, not ranked. */
-  tags: number
-  /** Whether a list or count exceeded its cap. */
-  truncated: boolean
-}
 
 /** One for-each-ref record of a branch or remote branch. */
 export interface RefRecord {

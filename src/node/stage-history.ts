@@ -9,26 +9,14 @@ import type {
   IndexState,
   IndexTransactionRunner,
 } from './index-transaction.js'
+import type { StageSummary, StagingScope } from '../core/protocol.js'
+export type { StageSummary } from '../core/protocol.js'
 import { commonDirectory } from './staging.js'
-import type { StagedLineAddress, StagingScope } from './staging.js'
+import type { StagedLineAddress } from './staging.js'
 
 const MAX_PER_TREE = 32
 const MAX_HISTORY_BYTES = 1024 * 1024
 const RESTORABLE_MODES = new Set(['100644', '100755', '120000'])
-
-/** One staging write, as the undo and redo controls name it. */
-export interface StageSummary {
-  /** The history entry's identifier. */
-  id: string
-  /** The scope the write changed. */
-  scope: StagingScope
-  /** The file, or the common folder of several files. */
-  path: string
-  /** How many files the write changed, for a several-file write. */
-  fileCount?: number
-  /** How many lines the write changed, for a selected-line write. */
-  lineCount?: number
-}
 
 /** The undo and redo entries currently available for one repository. */
 export interface StageHistoryTips {

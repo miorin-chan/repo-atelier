@@ -3,7 +3,8 @@ import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
 import { configValue, listUsableRemotes, readBranchUpstream, redactDetail } from './git-utils.js'
 
-export type FetchMode = 'auto' | 'manual'
+import type { FetchMode } from '../core/protocol.js'
+export type { FetchMode } from '../core/protocol.js'
 
 /** Total deadline for an admitted background fetch, including config checks. */
 export const AUTO_FETCH_TIMEOUT_MS = 15_000

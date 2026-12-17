@@ -1,7 +1,7 @@
 /** Locale keys of the overview's states and filters, spelled out so every key stays a literal. */
 
 import type { FilterId, PointerState } from './model.js'
-import type { OverviewOperation } from '../../node/overview.js'
+import type { OverviewOperation } from '../../core/protocol.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
 
 export const BOOKMARK_CONFLICT_KEY = 'overview.operation.bookmarkConflict'

@@ -11,7 +11,7 @@
 import { forwardRef, useEffect, useRef } from 'react'
 import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, SVGProps } from 'react'
 import type { Translate } from './translate.js'
-import type { VcsRef } from '../node/log.js'
+import type { VcsRef } from '../core/protocol.js'
 
 import { formatCount } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'

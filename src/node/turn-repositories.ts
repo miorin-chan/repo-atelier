@@ -1,5 +1,7 @@
 /** Attribute recorded turn changes to the graphs that this session can open. */
 import { dirname, isAbsolute, resolve, sep } from 'node:path'
+import type { TurnRepository } from '../core/protocol.js'
+export type { TurnRepository } from '../core/protocol.js'
 import type { AtelierHost } from './host.js'
 import { isPathWithin } from './paths.js'
 import { markersAt } from './repositories.js'
@@ -8,13 +10,6 @@ interface GraphRepository {
   path: string
   name: string
   worktrees?: readonly { path: string }[]
-}
-
-/** Only repository identities already available in the panel leave the Host. */
-export interface TurnRepository {
-  path: string
-  name: string
-  files: number
 }
 
 /** Bound lookup work even when the recorder's configurable listing cap is raised. */

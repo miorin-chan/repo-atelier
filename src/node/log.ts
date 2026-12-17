@@ -5,6 +5,8 @@
  * any character git allows without the record becoming ambiguous.
  */
 
+import type { CommitNode, VcsRef } from '../core/protocol.js'
+export type { CommitNode, VcsRef } from '../core/protocol.js'
 import { isFullSha } from './paths.js'
 
 const NUL = String.fromCharCode(0)
@@ -17,35 +19,6 @@ export const LOG_SKIP_MAX = 10_000
 
 /** Fields: commit, parents, author, author epoch seconds, subject, full decoration. */
 export const LOG_FORMAT = '%H%x00%P%x00%an%x00%at%x00%s%x00%D'
-
-/** One ref a commit row or ref list shows, shared by the backends and client. */
-export interface VcsRef {
-  name: string
-  kind: 'head' | 'branch' | 'remote' | 'tag' | 'bookmark'
-  current?: boolean
-  /** Configured remote name, on a split remote-tracking ref. */
-  remote?: string
-  /** Branch part below the remote name, on a split remote-tracking ref. */
-  branch?: string
-  conflict?: boolean
-}
-
-/** The commit row both history reads return. Times on the node are in milliseconds. */
-export interface CommitNode {
-  sha: string
-  parents: string[]
-  refs: VcsRef[]
-  author: string
-  authorTime: number
-  subject: string
-  changeId?: string
-  committer?: string
-  committerTime?: number
-  message?: string
-  workingCopy?: boolean
-  empty?: boolean
-  conflict?: boolean
-}
 
 /** One Git ref decoration. */
 export interface Ref extends VcsRef {

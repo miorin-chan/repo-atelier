@@ -15,13 +15,29 @@
 import type { AtelierHost } from '../host.js'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
-import type { ContentTarget, FileContent } from '../content.js'
+import type {
+  BranchListing,
+  ContentTarget,
+  FetchMode,
+  FileContent,
+  OverviewRepository,
+  RemoteListing,
+  SyncAnswer,
+  UntrackedListing,
+  WorkingCopySummary,
+} from '../../core/protocol.js'
+export type {
+  BranchListing,
+  RemoteListing,
+  SyncAnswer,
+  UntrackedEntry,
+  UntrackedListing,
+  WorkingCopySummary,
+} from '../../core/protocol.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { DiffComparison } from '../../core/diff.js'
-import type { FetchMode } from '../fetch.js'
 import type { SyncMode } from '../sync.js'
-import type { Limiter, OverviewRepository, UnlistedRoots } from '../overview.js'
-import type { JjRef } from '../jujutsu.js'
+import type { Limiter, UnlistedRoots } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
 import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../staging.js'
 import type { StatusBranch, StatusGroups } from '../../core/status.js'
@@ -38,32 +54,6 @@ export type VcsHead =
   | { kind: 'detached' }
   | { kind: 'unborn' }
   | { kind: 'workingCopy', changeId: string | null }
-
-/** The working-copy facts a backend where the working copy is a commit reports. */
-export interface WorkingCopySummary {
-  /** Stable node token for the working-copy commit. */
-  node: string
-  /** Full commit id. */
-  commitId: string
-  /** Short change id, when the backend has one. */
-  changeId: string | undefined
-  /** Full parent commit ids. */
-  parents: string[]
-  /** Ref badges pointing at the commit. */
-  refs: JjRef[]
-  /** First description line. */
-  subject: string
-  /** Author name. */
-  author: string
-  /** Author time in epoch milliseconds, or NaN. */
-  authorTime: number
-  /** True when the commit changes nothing. */
-  empty: boolean
-  /** True when the commit has unresolved conflicts. */
-  conflict: boolean
-  /** Per-file totals for the change tree's header. */
-  summary: { changed: number, added: number, deleted: number }
-}
 
 /** One status answer, as the routes forward it. */
 export interface VcsStatus {
@@ -161,26 +151,6 @@ export interface CommitAnswer {
   truncated: boolean
 }
 
-/** One untracked-directory listing. */
-export interface UntrackedListing {
-  /** The listed directory, slash-suffixed. */
-  path: string
-  /** Direct children, sorted by name. */
-  entries: UntrackedEntry[]
-  /** True when the listing was capped. */
-  truncated: boolean
-}
-
-/** One direct child of an untracked directory. */
-export interface UntrackedEntry {
-  /** Basename. */
-  name: string
-  /** Repository-relative path. */
-  path: string
-  /** Whether the child is a directory. */
-  type: 'directory' | 'file'
-}
-
 /** One validated staging write: whole files, or one path with optional line addresses. */
 export type GitStageTarget =
   | (StagingTargetRequest & { fingerprint?: string, lines?: StagedLineAddress[], files?: undefined })
@@ -192,36 +162,6 @@ export interface ReplayOperation {
   action: 'undo' | 'redo'
   /** The history entry id. */
   id: string
-}
-
-/** What one upstream sync moved. */
-export interface SyncAnswer {
-  /** The upstream ref synced with. */
-  upstream: string
-  /** Commits pulled. */
-  pulled: number
-  /** Commits pushed. */
-  pushed: number
-  /** True when `pull-rebase` replayed local commits onto upstream. */
-  rebased?: boolean
-  /** True when `push` published an unpublished branch with `--set-upstream`. */
-  published?: boolean
-}
-
-/** One local-branch listing. */
-export interface BranchListing {
-  /** Local branches, newest commit first. */
-  branches: { name: string, current: boolean, occupied?: boolean }[]
-  /** True when the listing was capped. */
-  truncated: boolean
-}
-
-/** One remote listing. */
-export interface RemoteListing {
-  /** Safe remote names. */
-  remotes: string[]
-  /** True when the listing was capped. */
-  truncated: boolean
 }
 
 /**

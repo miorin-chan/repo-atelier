@@ -1,4 +1,4 @@
-import type { FetchMode } from '../node/fetch.js'
+import type { FetchMode } from './protocol.js'
 
 const SUCCESS_TTL_MS = 3 * 60_000
 const BACKOFF_MS = [5, 15, 30].map(minutes => minutes * 60_000)

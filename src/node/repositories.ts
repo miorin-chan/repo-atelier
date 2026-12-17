@@ -19,6 +19,18 @@ import type { BackendPreference, DiscoveryConfig, DiscoveryRules } from './repos
 import { loadDiscoveryConfig, readDiscoveryRules, writeDiscoveryConfig } from './repository-config.js'
 import { DIRECTORY_CHECK_MAX, REPOSITORY_LIMIT_DEFAULT } from '../core/repository-config-limits.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
+import type {
+  ConfigBackendEntry,
+  ConfigPathEntry,
+  RepositoryConfigDescription,
+  RepositorySource,
+} from '../core/protocol.js'
+export type {
+  ConfigBackendEntry,
+  ConfigPathEntry,
+  RepositoryConfigDescription,
+  RepositorySource,
+} from '../core/protocol.js'
 import { VCS_MARKERS } from './vcs/index.js'
 
 /** Directories that are never worth one lstat each during discovery. */
@@ -26,12 +38,6 @@ const REPOSITORY_SCAN_IGNORED = new Set(['.git', '.jj', 'node_modules'])
 
 /** How far the upward marker walk may go before giving up. */
 const ENCLOSING_MAX_DEPTH = 64
-
-/** Where one discovered repository was found. */
-export interface RepositorySource {
-  kind: 'default' | 'repository' | 'directory'
-  path?: string
-}
 
 /** One repository the session may open. */
 export interface DiscoveredRepository {
@@ -66,29 +72,6 @@ export interface RepositoryListing {
   truncation: DiscoveryTruncation | null
   cwd: string
   configError?: string
-}
-
-/** One configured path and whether it is currently available. */
-export interface ConfigPathEntry {
-  path: string
-  available: boolean
-}
-
-/** One configured backend preference and whether its marker is currently present. */
-export interface ConfigBackendEntry {
-  path: string
-  vcs: string
-  available: boolean
-}
-
-/** The discovery configuration as the panel shows and edits it. */
-export interface RepositoryConfigDescription {
-  scanDirectories: ConfigPathEntry[]
-  repositories: ConfigPathEntry[]
-  repositoryLimit: RepositoryLimit
-  backends: ConfigBackendEntry[]
-  revision: string
-  error?: string
 }
 
 /** One repository a preview would offer, named relative to the session directory. */

@@ -9,6 +9,8 @@
 import { outputTooLarge, VcsError } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 import { isFullSha } from './paths.js'
+import type { CommitFile, CommitFileChange } from '../core/protocol.js'
+export type { CommitFile, CommitFileChange } from '../core/protocol.js'
 import type { Numstat } from '../core/status.js'
 import { parseNumstat } from '../core/status.js'
 
@@ -38,26 +40,6 @@ export interface CommitMetadata {
   subject: string
   /** The full message, with trailing newlines trimmed. */
   message: string
-}
-
-/** One changed file as `--name-status -z` reports it. */
-export interface CommitFileChange {
-  /** The new path. */
-  path: string
-  /** One letter the view understands. */
-  status: string
-  /** The source path of a rename or copy. */
-  origPath?: string
-}
-
-/** One changed file with its line counts. */
-export interface CommitFile extends CommitFileChange {
-  /** Added lines; 0 for a binary file. */
-  added: number
-  /** Deleted lines; 0 for a binary file. */
-  deleted: number
-  /** Whether the file is binary, which has no line counts. */
-  binary: boolean
 }
 
 /** Parse `git show -s` output produced with {@link COMMIT_FORMAT}. */

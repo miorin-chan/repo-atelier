@@ -11,6 +11,8 @@
 import { createHash } from 'node:crypto'
 
 import { DIFF_MAX_BYTES } from '../core/diff.js'
+import type { ContentScope, FileContent } from '../core/protocol.js'
+export type { ContentScope, ContentTarget, FileContent } from '../core/protocol.js'
 
 /** Largest full text this route returns, in bytes; the same cap as one diff. */
 export const CONTENT_MAX_BYTES = DIFF_MAX_BYTES
@@ -18,30 +20,8 @@ export const CONTENT_MAX_BYTES = DIFF_MAX_BYTES
 /** Git checks this many leading bytes for NUL when it decides a file is binary. */
 const BINARY_PROBE = 8000
 
-/** Where a full text is read from. */
-export type ContentScope = 'worktree' | 'index' | 'commit' | 'stash' | 'stash-untracked'
-
 /** The scopes `vcs.file` accepts. */
 export const CONTENT_SCOPES: ReadonlySet<string> = new Set<ContentScope>(['worktree', 'index', 'commit', 'stash', 'stash-untracked'])
-
-/** One validated full-text request. */
-export interface ContentTarget {
-  /** Which version of the repository to read. */
-  scope: ContentScope
-  /** Repository-relative file path. */
-  path: string
-  /** Commit or stash id, for a revision scope. */
-  rev?: string | null
-}
-
-/** One full-text answer. A path absent from the version is an answer, not an error. */
-export type FileContent =
-  | { kind: 'text', path: string, text: string, lines: number, oid?: string, conflict?: true }
-  | { kind: 'binary', path: string, size?: number }
-  | { kind: 'oversized', path: string, size?: number }
-  | { kind: 'symlink', path: string, target?: string }
-  | { kind: 'submodule', path: string, commit: string | null }
-  | { kind: 'missing', path: string }
 
 /**
  * Count lines the way a unified diff numbers them: a final line without a
