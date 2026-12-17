@@ -11,13 +11,13 @@
 
 | 子路径 | 运行环境 | 内容 |
 | --- | --- | --- |
-| `./core` | 全环境，运行时零 Node、DOM 与 React | 引擎与面板都在运行时加载的纯模块：错误分类、能力声明、diff/状态/目录解析、贮藏与活动形状、抓取调度、单飞读取。 |
+| `./core` | 全环境，运行时零 Node、DOM 与 React | 引擎与面板共用的纯模块与线协议类型：错误分类、能力声明、共用线协议形状、diff/状态/目录解析、贮藏与活动形状、抓取调度、单飞读取。 |
 | `./node` | Node.js 22.18+ / 24+ | 宿主端口类型、`CommandRunner`、Git/Jujutsu 后端、仓库发现与配置、暂存与 index 事务、写入操作、刷新信号中心与路由表。 |
 | `./react` | 浏览器，React 18–19 | `<RepoAtelier>` 面板、请求客户端、样式表、主题 token、可插拔原语、词条，以及页签标题、面板命令与回合摘要的辅助模块。 |
 
-运行时依赖只能从 `react` 与 `node` 指向 `core`。 `core` 与 `react` 的声明文件可以以纯类型引用 `node` 里的线协议形状，
-但可达的声明中不得出现 Node 环境类型；[隔离测试](test/isolation.test.mts)检查这三条约束。
-线协议形状随后逐步移入 `core`，届时类型引用也收敛为单向。
+运行时与类型声明依赖都只能从 `react` 与 `node` 单向指向 `core`：共用的线协议形状集中在 `core/protocol.ts`，
+`core` 与 `react` 的运行时与声明文件均不引用 `node`，可达的声明中也不得出现 Node 环境类型；
+[隔离测试](test/isolation.test.mts)检查这几条约束。
 
 ### 宿主端口
 
@@ -40,7 +40,8 @@
   非浏览器宿主（如编辑器 webview）可用消息通道实现 `fetch` 与 `EventSource`。
 - **原语。** `provideAtelierPrimitives(primitives)` 在面板渲染前装入宿主的控件、搜索图标、
   `languageForPath` 与 `useCodeHighlighter`；缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现。
-- **主题。** 样式源码只写 `--atelier-*` token。 `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
+- **主题。** 样式源码只写 `--atelier-*` token，且仅包含面板本体样式（不包含特定宿主的入口样式）。
+  `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
 - **词条。** `Translate` 是 `(key, params?) => string`；`DICTIONARIES` 是八语面板词条，宿主负责查找与回退。
 
