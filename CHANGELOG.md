@@ -10,3 +10,5 @@
   `atelierStyles(prefix)`；样式源码改写为 `--atelier-*` token。
 - 包与产物不再依赖任何 `@deepseek-ai/*` 包；隔离测试检查 `core` 与 `react` 不加载 Node 模块，
   其声明不暴露 Node 环境类型。
+- 面板组件改名为 `RepoAtelier`（属性类型 `RepoAtelierProps`）；线协议里的作用域字段由 `sessionId` 改为 `scopeId`，
+  面板属性、请求客户端、页签标题、面板命令与回合摘要的作用域参数随之改名。

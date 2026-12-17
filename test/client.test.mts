@@ -536,9 +536,9 @@ test('createApi builds exact Host routes', async () => {
   await api.turn(3, 42)
   await api.turn(4, null)
   assert.equal(calls.length, 9)
-  assert.match(calls[0], /^\/api\/vcs\.repositories\?sessionId=session\+1$/)
-  assert.match(calls[1], /^\/api\/vcs\.status\?sessionId=session\+1&repo=%2Frepo$/)
-  assert.match(calls[2], /^\/api\/vcs\.branches\?sessionId=session\+1&repo=%2Frepo$/)
+  assert.match(calls[0], /^\/api\/vcs\.repositories\?scopeId=session\+1$/)
+  assert.match(calls[1], /^\/api\/vcs\.status\?scopeId=session\+1&repo=%2Frepo$/)
+  assert.match(calls[2], /^\/api\/vcs\.branches\?scopeId=session\+1&repo=%2Frepo$/)
   assert.match(calls[3], /path=dir%2F/)
   assert.match(calls[4], /scope=commit/)
   assert.match(calls[4], /oldPath=old%2Fa.js/)
@@ -546,8 +546,8 @@ test('createApi builds exact Host routes', async () => {
   assert.match(calls[5], /skip=300/)
   assert.match(calls[5], /limit=300/)
   assert.match(calls[6], /sha=abc1234/)
-  assert.equal(calls[7], '/api/vcs.turn?sessionId=session+1&turn=3&seq=42')
-  assert.equal(calls[8], '/api/vcs.turn?sessionId=session+1&turn=4')
+  assert.equal(calls[7], '/api/vcs.turn?scopeId=session+1&turn=3&seq=42')
+  assert.equal(calls[8], '/api/vcs.turn?scopeId=session+1&turn=4')
 })
 
 test('watch handles reconnect, ignores own writes, and closes its subscription', async () => {
@@ -578,7 +578,7 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
     domains => invalidations.push(domains), () => { reconnects += 1 })
   const target = new URL(source.url, 'http://127.0.0.1')
   assert.equal(target.pathname, '/api/vcs.watch')
-  assert.equal(target.searchParams.get('sessionId'), 'session 1')
+  assert.equal(target.searchParams.get('scopeId'), 'session 1')
   assert.equal(target.searchParams.get('repo'), '/repo')
   assert.equal(target.searchParams.get('client'), 'local-panel')
   assert.deepEqual(target.searchParams.getAll('worktree'), ['/tree 1', '/tree 2'])
@@ -609,7 +609,7 @@ test('worktree content reads carry the allowed repository and the selected check
     fetchImpl: async (url, init) => {
       const parsed = new URL(url, 'http://127.0.0.1')
       assert.equal(init.method, 'GET')
-      assert.equal(parsed.searchParams.get('sessionId'), 's')
+      assert.equal(parsed.searchParams.get('scopeId'), 's')
       assert.equal(parsed.searchParams.get('repo'), '/repo')
       assert.equal(parsed.searchParams.get('worktree'), '/cwd/other tree')
       calls.push(parsed.pathname)
@@ -655,14 +655,14 @@ test('createApi sends sync as an uncancellable same-origin JSON POST and maps it
   assert.equal(init.method, 'POST')
   assert.equal(init.credentials, 'same-origin')
   assert.equal(init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(init.body), { sessionId: 'session 1', repo: '/repo' })
+  assert.deepEqual(JSON.parse(init.body), { scopeId: 'session 1', repo: '/repo' })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a push short')
 
   await api.sync('/repo', 'sync')
-  assert.deepEqual(JSON.parse(calls[1].init.body), { sessionId: 'session 1', repo: '/repo' })
+  assert.deepEqual(JSON.parse(calls[1].init.body), { scopeId: 'session 1', repo: '/repo' })
   for (const mode of ['pull', 'pull-rebase', 'push']) {
     await api.sync('/repo', mode)
-    assert.deepEqual(JSON.parse(calls.at(-1).init.body), { sessionId: 'session 1', repo: '/repo', mode })
+    assert.deepEqual(JSON.parse(calls.at(-1).init.body), { scopeId: 'session 1', repo: '/repo', mode })
   }
 
   const diverged = createApi('s', {
@@ -698,7 +698,7 @@ test('createApi sends switch as a same-origin JSON POST and maps a refusal', asy
   assert.equal(init.method, 'POST')
   assert.equal(init.credentials, 'same-origin')
   assert.equal(init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(init.body), { sessionId: 'session 1', repo: '/repo', branch: 'topic' })
+  assert.deepEqual(JSON.parse(init.body), { scopeId: 'session 1', repo: '/repo', branch: 'topic' })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a switch short')
 
   const blocked = createApi('s', {
@@ -771,28 +771,28 @@ test('createApi sends branch actions as a same-origin JSON POST', async () => {
   assert.equal(init.credentials, 'same-origin')
   assert.equal(init.headers['content-type'], 'application/json')
   assert.deepEqual(JSON.parse(init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'rename', branch: 'old', name: 'new',
+    scopeId: 'session 1', repo: '/repo', action: 'rename', branch: 'old', name: 'new',
   })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a branch action short')
 
   assert.deepEqual(await api.branchOp('/repo', 'delete', { branch: 'old', force: true }), { from: 'old', branch: 'new' })
   assert.deepEqual(JSON.parse(calls[1].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'delete', branch: 'old', force: true,
+    scopeId: 'session 1', repo: '/repo', action: 'delete', branch: 'old', force: true,
   })
 
   await api.branchOp('/repo', 'push', { branch: 'old' })
   assert.deepEqual(JSON.parse(calls[2].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'push', branch: 'old',
+    scopeId: 'session 1', repo: '/repo', action: 'push', branch: 'old',
   })
 
   await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic' })
   assert.deepEqual(JSON.parse(calls[3].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic',
+    scopeId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic',
   })
 
   await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic', fastForward: true })
   assert.deepEqual(JSON.parse(calls[4].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic', fastForward: true,
+    scopeId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic', fastForward: true,
   })
 
   const unmerged = createApi('s', {
@@ -824,7 +824,7 @@ test('createApi loads remotes and sends tag actions as same-origin JSON POSTs', 
 
   const controller = new AbortController()
   assert.deepEqual(await api.remotes('/repo', controller.signal), { remotes: ['origin'], truncated: false })
-  assert.equal(calls[0].url, '/api/vcs.remotes?sessionId=session+1&repo=%2Frepo')
+  assert.equal(calls[0].url, '/api/vcs.remotes?scopeId=session+1&repo=%2Frepo')
   assert.equal(calls[0].init.method, 'GET')
   assert.equal(calls[0].init.signal, controller.signal)
 
@@ -837,13 +837,13 @@ test('createApi loads remotes and sends tag actions as same-origin JSON POSTs', 
   assert.equal(calls[1].init.credentials, 'same-origin')
   assert.equal(calls[1].init.headers['content-type'], 'application/json')
   assert.deepEqual(JSON.parse(calls[1].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'push', tag: 'v1', remote: 'origin',
+    scopeId: 'session 1', repo: '/repo', action: 'push', tag: 'v1', remote: 'origin',
   })
   assert.equal(calls[1].init.signal, undefined, 'leaving the panel does not cut a tag action short')
 
   await api.tagOp('/repo', 'delete', { tag: 'v1' })
   assert.deepEqual(JSON.parse(calls[2].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'delete', tag: 'v1',
+    scopeId: 'session 1', repo: '/repo', action: 'delete', tag: 'v1',
   })
 })
 
@@ -865,13 +865,13 @@ test('createApi sends commit actions as same-origin JSON POSTs', async () => {
   assert.equal(calls[0].init.credentials, 'same-origin')
   assert.equal(calls[0].init.headers['content-type'], 'application/json')
   assert.deepEqual(JSON.parse(calls[0].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'tag', sha: 'a'.repeat(40), name: 'v1', message: 'release',
+    scopeId: 'session 1', repo: '/repo', action: 'tag', sha: 'a'.repeat(40), name: 'v1', message: 'release',
   })
   assert.equal(calls[0].init.signal, undefined, 'leaving the panel does not cut a commit action short')
 
   await api.commitOp('/repo', 'reset', { sha: 'b'.repeat(40), mode: 'soft' })
   assert.deepEqual(JSON.parse(calls[1].init.body), {
-    sessionId: 'session 1', repo: '/repo', action: 'reset', sha: 'b'.repeat(40), mode: 'soft',
+    scopeId: 'session 1', repo: '/repo', action: 'reset', sha: 'b'.repeat(40), mode: 'soft',
   })
 })
 
@@ -1847,7 +1847,7 @@ test('stash API sends full ids and returns structured blocked failures', async (
   } })
   const abort = new AbortController()
   await api.stashCheck(repo, sha, 'apply', true, abort.signal)
-  assert.equal(calls[0][0], '/api/vcs.stash-check?sessionId=session&repo=%2Frepo&sha=' + sha + '&mode=apply&index=1')
+  assert.equal(calls[0][0], '/api/vcs.stash-check?scopeId=session&repo=%2Frepo&sha=' + sha + '&mode=apply&index=1')
   assert.equal(calls[0][1].signal, abort.signal)
   await assert.rejects(api.stashOp(repo, { action: 'apply', sha, index: true, drop: false }), error => {
     assert.equal(error.status, 409)
@@ -1856,7 +1856,7 @@ test('stash API sends full ids and returns structured blocked failures', async (
     return true
   })
   assert.equal(calls[1][0], '/api/vcs.stash')
-  assert.deepEqual(JSON.parse(calls[1][1].body), { sessionId: 'session', repo, action: 'apply', sha, index: true, drop: false })
+  assert.deepEqual(JSON.parse(calls[1][1].body), { scopeId: 'session', repo, action: 'apply', sha, index: true, drop: false })
   assert.equal(calls[1][1].signal, undefined)
   for (const scope of ['stash', 'stash-untracked']) {
     await api.diff(repo, { scope, path: 'draft/theme.js', rev: sha }, abort.signal)
@@ -1880,7 +1880,7 @@ test('api.activity sends only the session and optional time-page parameters', as
   assert.deepEqual(await api.activity({ limit: 200 }, signal), page)
   assert.deepEqual(await api.activity({ limit: 200, until: 0 }, signal), page)
   assert.deepEqual(queries.map(url => [url.pathname, ...url.searchParams.entries()]), [
-    ['/api/vcs.activity', ['sessionId', 'activity session'], ['limit', '200']],
-    ['/api/vcs.activity', ['sessionId', 'activity session'], ['until', '0'], ['limit', '200']],
+    ['/api/vcs.activity', ['scopeId', 'activity session'], ['limit', '200']],
+    ['/api/vcs.activity', ['scopeId', 'activity session'], ['until', '0'], ['limit', '200']],
   ])
 })

@@ -38,7 +38,7 @@ function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
     }),
   }
   const handlers = createHandlers(ctx)
-  const identify = { sessionId: 'session', repo: root, path }
+  const identify = { scopeId: 'session', repo: root, path }
   const diff = async (scope, target = {}) => {
     const query = new URLSearchParams({ ...identify, scope, ...target })
     const response = await handlers.diff(new Request(`http://localhost/api/vcs.diff?${query}`))
@@ -555,7 +555,7 @@ test('setup and write authorization, native lock contention, and operation state
   assert.equal((await f.history('undo', undo.id, {}, { expected: 403, query: '?worktree=other' })).error.code, 'forbidden')
   assert.equal((await f.history('undo', undo.id, {}, { headers: { 'sec-fetch-site': 'cross-site' }, expected: 403 })).error.code, 'forbidden')
   assert.equal((await f.history('undo', undo.id, { repo: dirname(f.root) }, { expected: 400 })).error.code, 'not-a-repo')
-  assert.equal((await f.history('undo', undo.id, { sessionId: 'missing' }, { expected: 409 })).error.code, 'no-session')
+  assert.equal((await f.history('undo', undo.id, { scopeId: 'missing' }, { expected: 409 })).error.code, 'no-session')
   assert.equal((await f.history('anything', undo.id, {}, { expected: 400 })).error.code, 'bad-request')
   assert.equal((await f.history('undo', 'invalid', {}, { expected: 400 })).error.code, 'bad-request')
   const lock = join(f.root, '.git', 'index.lock')
@@ -628,7 +628,7 @@ test('a linked worktree uses its own reciprocal metadata and history is hidden i
   f.git('worktree', 'add', '-qb', 'linked', linked)
   const originalSession = f.ctx.sessions.get
   f.ctx.sessions.get = id => id === 'linked' ? { header: { cwd: linked } } : originalSession(id)
-  const target = { repo: linked, sessionId: 'linked' }
+  const target = { repo: linked, scopeId: 'linked' }
   writeFileSync(join(linked, f.path), 'linked staged\n')
   const mainIndex = readFileSync(join(f.root, '.git', 'index'))
   await f.stage('unstaged', target)
@@ -732,7 +732,7 @@ test('a gitfile cannot redirect a staging write into another checkout', async t 
   writeFileSync(join(nested, f.path), 'foreign staged\n')
   const previousGet = f.ctx.sessions.get
   f.ctx.sessions.get = id => id === 'other-session' ? { header: { cwd: nested } } : previousGet(id)
-  assert.equal((await f.stage('unstaged', { sessionId: 'other-session', repo: nested }, { expected: 409 })).error.code, 'stage-history-unavailable')
+  assert.equal((await f.stage('unstaged', { scopeId: 'other-session', repo: nested }, { expected: 409 })).error.code, 'stage-history-unavailable')
   assert.equal(f.index(), f.original.join(''))
   assertIndexClean(f)
 })

@@ -127,9 +127,9 @@ test('the turn-summary store caches resolved turns, remembers missing ones, and 
   let failNetworkOnce = true
   const store = createTurnSummaryStore({
     maxIdle: 2,
-    createApiImpl: sessionId => ({
+    createApiImpl: scopeId => ({
       async turn(turn, seq) {
-        calls.push([sessionId, turn, seq])
+        calls.push([scopeId, turn, seq])
         if (turn === 1) {
           return {
             turn: 1,

@@ -51,7 +51,7 @@ export interface TabTitleView {
   readonly userNamed: boolean
 }
 
-/** Live `VcsView` facts reduced into a {@link TabTitleSnapshot}. */
+/** Live `RepoAtelier` facts reduced into a {@link TabTitleSnapshot}. */
 export interface TabTitleInput {
   readonly repositoriesStatus: string
   readonly repositoryCount: number
@@ -63,11 +63,11 @@ export interface TabTitleInput {
   readonly status: StatusData | null
 }
 
-/** Per-Session store connecting `VcsView` updates to `VcsTabTitle`. */
+/** Per-Session store connecting `RepoAtelier` updates to `VcsTabTitle`. */
 export interface TabTitleStore {
-  get(sessionId: string): TabTitleSnapshot | null
-  set(sessionId: string, snapshot: TabTitleSnapshot): void
-  subscribe(sessionId: string, listener: () => void): () => void
+  get(scopeId: string): TabTitleSnapshot | null
+  set(scopeId: string, snapshot: TabTitleSnapshot): void
+  subscribe(scopeId: string, listener: () => void): () => void
   dispose(): void
 }
 
@@ -126,11 +126,11 @@ export function repoBaseName(path: string): string | null {
 
 /** Recover a coarse tab title snapshot from `sessionStorage` before the panel mounts. */
 export function fallbackTabTitleSnapshot(
-  sessionId: string,
+  scopeId: string,
   storage: Storage | undefined = globalThis.sessionStorage,
 ): TabTitleSnapshot | null {
-  if (sessionId === '') return null
-  const state = loadState(sessionId, storage)
+  if (scopeId === '') return null
+  const state = loadState(scopeId, storage)
   if (state.tiled) return { mode: 'tiled', repositoryCount: null }
   if (state.timelineScope === 'all') return { mode: 'all', repositoryCount: null }
   if (state.repo !== null) {
@@ -153,7 +153,7 @@ export function fallbackTabTitleSnapshot(
 }
 
 /**
- * Derive a tab title snapshot from live `VcsView` state.
+ * Derive a tab title snapshot from live `RepoAtelier` state.
  *
  * Returns `null` during initial discovery before any repository is known so a
  * mounting panel keeps its `sessionStorage` fallback until discovery settles.
@@ -355,8 +355,8 @@ export function createTabTitleStore({ maxIdle = DEFAULT_MAX_IDLE }: { maxIdle?: 
   const listeners = new Map<string, Set<() => void>>()
   let disposed = false
 
-  function isIdle(sessionId: string): boolean {
-    const set = listeners.get(sessionId)
+  function isIdle(scopeId: string): boolean {
+    const set = listeners.get(scopeId)
     return set === undefined || set.size === 0
   }
 
@@ -374,44 +374,44 @@ export function createTabTitleStore({ maxIdle = DEFAULT_MAX_IDLE }: { maxIdle?: 
   }
 
   return {
-    get(sessionId) {
-      if (disposed || sessionId === '') return null
-      return snapshots.get(sessionId) ?? null
+    get(scopeId) {
+      if (disposed || scopeId === '') return null
+      return snapshots.get(scopeId) ?? null
     },
 
-    set(sessionId, snapshot) {
-      if (disposed || sessionId === '') return
-      const previous = snapshots.get(sessionId) ?? null
+    set(scopeId, snapshot) {
+      if (disposed || scopeId === '') return
+      const previous = snapshots.get(scopeId) ?? null
       if (previous !== null && sameTabTitleSnapshot(previous, snapshot)) {
-        snapshots.delete(sessionId)
-        snapshots.set(sessionId, previous)
+        snapshots.delete(scopeId)
+        snapshots.set(scopeId, previous)
         return
       }
-      snapshots.delete(sessionId)
-      snapshots.set(sessionId, snapshot)
+      snapshots.delete(scopeId)
+      snapshots.set(scopeId, snapshot)
       evictIdle()
-      const subs = listeners.get(sessionId)
+      const subs = listeners.get(scopeId)
       if (subs === undefined) return
       for (const listener of [...subs]) listener()
     },
 
-    subscribe(sessionId, listener) {
-      if (disposed || sessionId === '') return () => {}
-      let subs = listeners.get(sessionId)
+    subscribe(scopeId, listener) {
+      if (disposed || scopeId === '') return () => {}
+      let subs = listeners.get(scopeId)
       if (subs === undefined) {
         subs = new Set()
-        listeners.set(sessionId, subs)
+        listeners.set(scopeId, subs)
       }
       subs.add(listener)
       let active = true
       return () => {
         if (!active) return
         active = false
-        const current = listeners.get(sessionId)
+        const current = listeners.get(scopeId)
         if (current === undefined) return
         current.delete(listener)
         if (current.size === 0) {
-          listeners.delete(sessionId)
+          listeners.delete(scopeId)
           evictIdle()
         }
       }

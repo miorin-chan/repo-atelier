@@ -24,7 +24,7 @@ const encoder = new TextEncoder()
 /** One authenticated panel watching its session's repositories. */
 export interface WatchStream {
   /** The session that owns this stream, when the request named one. */
-  sessionId: string | null
+  scopeId: string | null
   /** Canonical session working directory. */
   cwd: string
   /** The selected repository, or null while the session has none. */
@@ -82,7 +82,7 @@ interface SessionState {
 /** One client opening the refresh stream. */
 export interface WatchOpenOptions {
   /** The session the request named. */
-  sessionId: string | null
+  scopeId: string | null
   /** Canonical session working directory. */
   cwd: string
   /** The selected repository, or null while the session has none. */
@@ -110,7 +110,7 @@ export interface WatchHub {
   /** Account for one write in flight and return its finisher. */
   beginWrite(repo: WatchedRepository, signal: AbortSignal, shared?: boolean): Promise<WriteFinish>
   /** Tell one session's streams that its discovery configuration changed. */
-  repositoryConfigChanged(sessionId: string | null, origin: string | undefined): void
+  repositoryConfigChanged(scopeId: string | null, origin: string | undefined): void
   /** The coalesced Git status reader routes read through. */
   gitStatus: ReadFlight<VcsStatus>
 }
@@ -188,9 +188,9 @@ export function createWatchHub(
     }
   }
 
-  function repositoryConfigChanged(sessionId: string | null, origin: string | undefined): void {
+  function repositoryConfigChanged(scopeId: string | null, origin: string | undefined): void {
     for (const stream of streams) {
-      if (stream.sessionId === sessionId) stream.invalidate([REPOSITORIES], origin)
+      if (stream.scopeId === scopeId) stream.invalidate([REPOSITORIES], origin)
     }
   }
 
@@ -236,7 +236,7 @@ export function createWatchHub(
   }
 
   async function flushTurns(state: SessionState): Promise<void> {
-    const currentStreams = [...streams].filter(stream => stream.sessionId === state.scope)
+    const currentStreams = [...streams].filter(stream => stream.scopeId === state.scope)
     for (const turn of state.turns.values()) {
       if (!turn.workspaceChanged && !turn.unknown && turn.paths.size === 0) continue
       loadSummary(state, turn)
@@ -279,7 +279,7 @@ export function createWatchHub(
   }
 
   function scheduleTurns(state: SessionState | undefined): void {
-    if (state === undefined || state.signal.aborted || ![...streams].some(stream => stream.sessionId === state.scope && stream.repo !== null)) return
+    if (state === undefined || state.signal.aborted || ![...streams].some(stream => stream.scopeId === state.scope && stream.repo !== null)) return
     if (state.running) {
       state.queued = true
       return
@@ -339,7 +339,7 @@ export function createWatchHub(
 
     if (event.kind !== 'turn-end') {
       for (const stream of streams) {
-        if (stream.sessionId !== scope) continue
+        if (stream.scopeId !== scope) continue
         const streamRepo = stream.repo
         if (streamRepo === null) stream.invalidate([REPOSITORIES])
         else if (event.kind === 'mutation-result' && streamRepo.vcs === 'git' && stream.roots.some(root => relevant(turn, stream, root))) {
@@ -358,7 +358,7 @@ export function createWatchHub(
       sessions.delete(scope)
     }
     for (const stream of streams) {
-      if (stream.sessionId === scope) stream.close()
+      if (stream.scopeId === scope) stream.close()
     }
   }
 
@@ -374,7 +374,7 @@ export function createWatchHub(
     }
   }
 
-  async function open({ sessionId, cwd, repo, roots, common, client, request }: WatchOpenOptions): Promise<Response> {
+  async function open({ scopeId, cwd, repo, roots, common, client, request }: WatchOpenOptions): Promise<Response> {
     if (streams.size >= STREAM_MAX) throw new VcsError('busy', 'Too many panels are watching repositories.')
     const closeSignal = new AbortController()
     request.signal.throwIfAborted()
@@ -413,7 +413,7 @@ export function createWatchHub(
     }
 
     const stream: WatchStream = {
-      sessionId, cwd, repo, roots, common, signal: active,
+      scopeId, cwd, repo, roots, common, signal: active,
       close: () => closeSignal.abort(),
       completeWrite(changes, writer) {
         const covered = [...domains].every(domain => changes.includes(domain))
@@ -466,7 +466,7 @@ export function createWatchHub(
         stream.close()
       },
     })
-    scheduleTurns(sessionId === null ? undefined : sessions.get(sessionId))
+    scheduleTurns(scopeId === null ? undefined : sessions.get(scopeId))
     return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
   }
 

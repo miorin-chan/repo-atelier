@@ -2,7 +2,7 @@
  * Unified repository write, context-menu, and confirmation-dialog controller.
  *
  * Replaces the parallel branch/tag/commit menu states, dialog states, and
- * cross-slice busy flags in `VcsView` with:
+ * cross-slice busy flags in `RepoAtelier` with:
  * - one per-repository single-flight lock (`inFlightRef` / `inFlight`) matching
  *   the Host's per-repo lock, so a write in one repository never blocks another
  * - one active `menu` (`RefActionsMenu`) and one active `dialog`
@@ -263,7 +263,7 @@ export interface UseRepoActionsParams {
   /** The Session-scoped API client. */
   api: Api
   /** The open Conversation Session. */
-  sessionId: string
+  scopeId: string
   /** The repository writes act on, or null while it is not writable. */
   repo: string | null
   /** The live panel state. */
@@ -363,7 +363,7 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
 
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
-  api, sessionId, repo, stateRef, sessionRef, statusData, capabilities,
+  api, scopeId, repo, stateRef, sessionRef, statusData, capabilities,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
@@ -371,7 +371,7 @@ export function useRepoActions({
   const inFlightRef = useRef<Map<string, RepoWrite>>(new Map())
   const batchRunning = useRef(false)
   const batchActionRef = useRef<BatchSyncAction | null>(null)
-  const [batch, setBatch] = useState<{ sessionId: string; action: BatchSyncAction; result: BatchSyncResult | null } | null>(null)
+  const [batch, setBatch] = useState<{ scopeId: string; action: BatchSyncAction; result: BatchSyncResult | null } | null>(null)
   const [menu, setMenu] = useState<RefMenuTarget | null>(null)
   const [dialog, setDialog] = useState<RepoDialogRequest | null>(null)
   const [dialogError, setDialogError] = useState<ReturnType<typeof failureOf> | null>(null)
@@ -521,18 +521,18 @@ export function useRepoActions({
     mode: SyncMode = 'sync',
     batch = false,
   ): Promise<RepoWriteResult<SyncAnswer>> => {
-    if (sessionRef.current !== sessionId || inFlightRef.current.has(repo)) return { started: false }
+    if (sessionRef.current !== scopeId || inFlightRef.current.has(repo)) return { started: false }
     setNotice(null, repo)
     return runRepoWrite(repo, 'sync', mode, () => api.sync(repo, mode), run => {
       const outcome: Notice = run.ok
         ? { tone: 'info', text: syncMessage(t, run.value, locale, mode), domain: 'sync' }
         : { tone: 'error', text: errorMessage(t, run.error), domain: 'sync' }
-      if (sessionRef.current === sessionId) {
+      if (sessionRef.current === scopeId) {
         if (!batch) refresh('sync', repo)
         setNotice(outcome, repo)
       }
     })
-  }, [api, locale, refresh, runRepoWrite, sessionId, sessionRef, setNotice, t])
+  }, [api, locale, refresh, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
   /** Run one sequential batch action under the overview's shared single-flight batch guard. */
   const runBatchAction = useCallback(async (
@@ -540,10 +540,10 @@ export function useRepoActions({
     repos: readonly string[],
     execute: (targets: string[]) => Promise<BatchSyncResult>,
   ): Promise<void> => {
-    if (sessionRef.current !== sessionId || batchRunning.current || repos.length === 0) return
+    if (sessionRef.current !== scopeId || batchRunning.current || repos.length === 0) return
     batchRunning.current = true
     batchActionRef.current = action
-    setBatch({ sessionId, action, result: null })
+    setBatch({ scopeId, action, result: null })
     let result: BatchSyncResult | null = null
     try {
       // A repository already writing when the user clicks stays skipped even if its turn comes later.
@@ -551,9 +551,9 @@ export function useRepoActions({
     } finally {
       batchRunning.current = false
       batchActionRef.current = null
-      setBatch(result === null ? null : { sessionId, action, result })
+      setBatch(result === null ? null : { scopeId, action, result })
     }
-  }, [sessionId, sessionRef])
+  }, [scopeId, sessionRef])
 
   /** Run the overview's batch independently of the overview's mount or selection. */
   const syncRepositories = useCallback(async (
@@ -563,9 +563,9 @@ export function useRepoActions({
   ): Promise<void> => runBatchAction(mode, repos, async targets => {
     const result = await runBatchSync(targets, total, repo => syncRepository(repo, mode, true))
     // One reread settles the whole batch, without clearing the per-repository outcomes.
-    if (sessionRef.current === sessionId && result.skipped < total) refresh('sync', stateRef.current.repo, true)
+    if (sessionRef.current === scopeId && result.skipped < total) refresh('sync', stateRef.current.repo, true)
     return result
-  }), [refresh, runBatchAction, sessionId, sessionRef, stateRef, syncRepository])
+  }), [refresh, runBatchAction, scopeId, sessionRef, stateRef, syncRepository])
 
   /** Sync the chosen repository's branch from the header. */
   const sync = useCallback(async (): Promise<void> => {
@@ -576,10 +576,10 @@ export function useRepoActions({
 
   /** Fetch all usable remotes for one Git repository without integrating commits. */
   const fetchRepository = useCallback(async (repo: string): Promise<RepoWriteResult<FetchAnswer>> => {
-    if (sessionRef.current !== sessionId || inFlightRef.current.has(repo)) return { started: false }
+    if (sessionRef.current !== scopeId || inFlightRef.current.has(repo)) return { started: false }
     setNotice(null, repo)
     return runRepoWrite(repo, 'fetch', 'fetch', () => api.fetch(repo, { mode: 'manual' }), run => {
-      if (sessionRef.current !== sessionId) return
+      if (sessionRef.current !== scopeId) return
       if (!run.ok) {
         setNotice({ tone: 'error', domain: 'fetch', text: errorMessage(t, run.error) }, repo)
         return
@@ -596,7 +596,7 @@ export function useRepoActions({
           : t('fetch.skipped'),
       }, repo)
     })
-  }, [api, onFetched, runRepoWrite, sessionId, sessionRef, setNotice, t])
+  }, [api, onFetched, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
   /** Fetch remotes sequentially across eligible overview repositories. */
   const fetchRepositories = useCallback(async (repos: readonly string[], total: number): Promise<void> => (
@@ -609,7 +609,7 @@ export function useRepoActions({
     point: MenuPoint,
     options?: { element?: HTMLElement | null; restore?: () => void },
   ): void => {
-    if (sessionRef.current !== sessionId) return
+    if (sessionRef.current !== scopeId) return
     const disabledActions: Record<string, string> = {}
     if (target.scope === 'repository') {
       const active = inFlightRef.current.get(target.repo)
@@ -675,7 +675,7 @@ export function useRepoActions({
       x: point.clientX,
       y: point.clientY,
     })
-  }, [sessionId, sessionRef, t])
+  }, [scopeId, sessionRef, t])
 
   /** Check out one local branch, resetting reading state on success. */
   const switchBranch = useCallback(async (branch: string): Promise<void> => {
@@ -684,7 +684,7 @@ export function useRepoActions({
     setNotice(null, repo)
     abortBranches()
     const run = await runRepoWrite(repo, 'switch', 'switch', () => api.switchBranch(repo, branch))
-    if (!run.started || sessionRef.current !== sessionId) return
+    if (!run.started || sessionRef.current !== scopeId) return
     if (!run.ok) {
       refresh('switch', repo)
       setNotice({ tone: 'error', text: errorMessage(t, run.error) }, repo)
@@ -694,7 +694,7 @@ export function useRepoActions({
     if (stateRef.current.repo === repo) clearBranches()
     refresh('switch', repo)
     setNotice({ tone: 'info', text: switchMessage(t, run.value, branch) }, repo)
-  }, [abortBranches, api, capabilities, clearBranches, refresh, resetReadingForNewHead, runRepoWrite, sessionId, sessionRef, setNotice, stateRef, t])
+  }, [abortBranches, api, capabilities, clearBranches, refresh, resetReadingForNewHead, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
 
   /** Open the local or remote branch actions menu. */
   const openBranchActions = useCallback((entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null): void => {
@@ -845,7 +845,7 @@ export function useRepoActions({
     setDialogError(null)
     setNotice(null, repo)
     const run = await runRepoWrite(repo, domain, action, () => execute(repo))
-    if (!run.started || sessionRef.current !== sessionId) return
+    if (!run.started || sessionRef.current !== scopeId) return
     const current = stateRef.current.repo === repo
     if (!run.ok) {
       if (onFailure !== undefined) onFailure(repo, run.error, current)
@@ -853,7 +853,7 @@ export function useRepoActions({
       return
     }
     onSuccess(repo, run.value, current)
-  }, [runRepoWrite, sessionId, sessionRef, setNotice, stateRef])
+  }, [runRepoWrite, scopeId, sessionRef, setNotice, stateRef])
 
   /** Execute one branch action (`rename`, `delete`, `merge`, `rebase`, `push`, or remote actions). */
   const runBranchAction = useCallback(async (action: BranchOpAction, branch: string, options: BranchActionOptions = {}): Promise<void> => (
@@ -939,14 +939,14 @@ export function useRepoActions({
     )
     setNotice(null, repo)
     const result = await runRepoWrite(repo, 'stage', action, () => execute(repo), run => {
-      if (sessionRef.current !== sessionId || writeRootRef.current !== repo) return
+      if (sessionRef.current !== scopeId || writeRootRef.current !== repo) return
       if (needsRefresh(run)) refresh('stage', repo)
       setNotice(run.ok
         ? { tone: 'info', text: t(successKey) }
         : { tone: 'error', text: errorMessage(t, run.error) }, repo)
     })
     return result.started && needsRefresh(result)
-  }, [capabilities, refresh, runRepoWrite, sessionId, sessionRef, setNotice, t])
+  }, [capabilities, refresh, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
   const stage = useCallback((target: StageRequest): Promise<boolean> => runStageWrite(target.scope, repo => api.stage(repo, target),
     target.scope === 'staged' ? 'stage.unstaged' : 'stage.staged'), [api, runStageWrite])
@@ -1104,7 +1104,7 @@ export function useRepoActions({
     setDialogError(null)
     setNotice(null, repo)
     void runRepoWrite(repo, 'stash', request.action, () => api.stashOp(repo, request), run => {
-      if (sessionRef.current !== sessionId) return
+      if (sessionRef.current !== scopeId) return
       const current = stateRef.current.repo === repo
       if (!run.ok) {
         const { error } = run
@@ -1142,7 +1142,7 @@ export function useRepoActions({
       if (current) restoreFocus()
     })
   }, [abortBranches, api, capabilities, clearBranches, commitIndex, dialog, refresh, resetReadingForNewHead, restoreFocus,
-    runRepoWrite, selectStashResult, sessionId, sessionRef, setNotice, stateRef, t])
+    runRepoWrite, selectStashResult, scopeId, sessionRef, setNotice, stateRef, t])
 
   const confirmWorktree = useCallback((create?: WorktreeCreateRequest): void => {
     if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo) return
@@ -1161,7 +1161,7 @@ export function useRepoActions({
     setDialogError(null)
     setNotice(null, repo)
     void runRepoWrite(repo, 'worktree', request.action, () => api.worktree(repo, request), run => {
-      if (sessionRef.current !== sessionId) return
+      if (sessionRef.current !== scopeId) return
       if (run.ok || ['worktree-partial', 'worktree-stale'].includes(run.error.code ?? '')) {
         onWorktreeChange(repo, run.ok && request.action === 'create' ? run.value.path : undefined)
       }
@@ -1180,7 +1180,7 @@ export function useRepoActions({
       setNotice({ tone: 'info', text: t(key, { path: run.value.path }), domain: 'worktree' }, repo)
       if (current) restoreFocus()
     })
-  }, [abortBranches, api, clearBranches, dialog, onWorktreeChange, restoreFocus, runRepoWrite, sessionId, sessionRef, setNotice, stateRef, t])
+  }, [abortBranches, api, clearBranches, dialog, onWorktreeChange, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
 
   /** Close the open confirmation dialog unless its own write is running. */
   const cancelDialog = useCallback((): void => {
@@ -1215,8 +1215,8 @@ export function useRepoActions({
     openSyncActions,
     syncRepository,
     batchSyncing: batch !== null && batch.result === null,
-    batchAction: batch?.sessionId === sessionId ? batch.action : null,
-    batchSyncResult: batch?.sessionId === sessionId ? batch.result : null,
+    batchAction: batch?.scopeId === scopeId ? batch.action : null,
+    batchSyncResult: batch?.scopeId === scopeId ? batch.result : null,
     syncRepositories,
     stage,
     stageHistory,

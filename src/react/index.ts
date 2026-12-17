@@ -3,8 +3,8 @@
  * tokens, host primitives, and dictionaries.
  */
 
-export { VcsView as RepoAtelier } from './VcsView.jsx'
-export type { PanelPresentation, VcsViewProps as RepoAtelierProps } from './VcsView.jsx'
+export { RepoAtelier } from './RepoAtelier.jsx'
+export type { PanelPresentation, RepoAtelierProps } from './RepoAtelier.jsx'
 export { ViewErrorBoundary } from './ViewErrorBoundary.jsx'
 export type { ViewErrorBoundaryProps } from './ViewErrorBoundary.jsx'
 export { createApi } from './api.js'

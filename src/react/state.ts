@@ -367,14 +367,14 @@ export function nodePatch(state: PanelState, node: string, chosen: boolean): Par
 }
 
 /** The storage key for one Session. */
-export function storageKey(sessionId: string): string {
-  return `${KEY_PREFIX}${sessionId}`
+export function storageKey(scopeId: string): string {
+  return `${KEY_PREFIX}${scopeId}`
 }
 
 /** Read one Session's panel state. */
-export function loadState(sessionId: string, storage: Storage | undefined = globalThis.sessionStorage): PanelState {
+export function loadState(scopeId: string, storage: Storage | undefined = globalThis.sessionStorage): PanelState {
   try {
-    const raw = storage?.getItem(storageKey(sessionId))
+    const raw = storage?.getItem(storageKey(scopeId))
     if (raw === null || raw === undefined) return defaultState()
     return sanitizeState(JSON.parse(raw))
   } catch {
@@ -383,9 +383,9 @@ export function loadState(sessionId: string, storage: Storage | undefined = glob
 }
 
 /** Persist one Session's panel state. */
-export function saveState(sessionId: string, state: PanelState, storage: Storage | undefined = globalThis.sessionStorage): void {
+export function saveState(scopeId: string, state: PanelState, storage: Storage | undefined = globalThis.sessionStorage): void {
   try {
-    storage?.setItem(storageKey(sessionId), JSON.stringify(state))
+    storage?.setItem(storageKey(scopeId), JSON.stringify(state))
   } catch {
     // A full or unavailable sessionStorage costs only restoration, never the panel.
   }

@@ -461,7 +461,7 @@ export async function previewRepositoryConfig(
 export async function saveRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
-  sessionId: string | null,
+  scopeId: string | null,
   { revision, scanDirectories, repositories, repositoryLimit, backends }: SaveRepositoryConfigBody,
   signal: AbortSignal,
 ): Promise<RepositoryConfigDescription> {
@@ -487,6 +487,6 @@ export async function saveRepositoryConfig(
   // An existing choice stays configured when its repository or marker is
   // temporarily unavailable; the panel falls back to marker precedence.
   if (draft.backends.some(entry => !entry.available && previous.get(entry.path) !== entry.vcs)) throw unavailablePath()
-  await writeDiscoveryConfig(fs, target, current, rules, sessionId, signal)
+  await writeDiscoveryConfig(fs, target, current, rules, scopeId, signal)
   return describeConfig(ctx, target, await loadDiscoveryConfig(fs, target, signal), signal)
 }

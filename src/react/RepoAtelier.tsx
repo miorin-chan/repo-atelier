@@ -175,7 +175,7 @@ type PerRepoSelection = Pick<PanelState, 'node' | 'nodeChosen' | 'worktrees' | '
 
 /** The open repository-management dialog and the focus it restores. */
 interface RepositoryManagement {
-  sessionId: string
+  scopeId: string
   restoreFocus: () => void
 }
 
@@ -269,8 +269,8 @@ type TurnGraphNavigation = import('./turn-summary.js').TurnGraphTarget & { revis
 type TurnGraphs = TurnGraphNavigation['graphs']
 
 /** Standard Sidebar tab props plus locale, visibility, and one-shot navigation requests. */
-export interface VcsViewProps {
-  sessionId: string
+export interface RepoAtelierProps {
+  scopeId: string
   t: Translate
   locale?: string
   visible?: boolean
@@ -300,10 +300,10 @@ type PointerActionRequest = { pointer: PointerView } & (
 )
 
 /** Render the version control panel for one Session. */
-export function VcsView({
-  sessionId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, onTitleChange,
-}: VcsViewProps) {
-  const [state, setState] = useState<PanelState>(() => loadState(sessionId))
+export function RepoAtelier({
+  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, onTitleChange,
+}: RepoAtelierProps) {
+  const [state, setState] = useState<PanelState>(() => loadState(scopeId))
   const stateRef = useRef<PanelState>(state)
   stateRef.current = state
   // Live reading positions: written on every scroll, persisted lazily.
@@ -318,14 +318,14 @@ export function VcsView({
 
   const [clientId] = useState(() => globalThis.crypto.randomUUID?.()
     ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''))
-  const api = useMemo(() => createApi(sessionId, { clientId }), [clientId, sessionId])
+  const api = useMemo(() => createApi(scopeId, { clientId }), [clientId, scopeId])
   const [repositories, setRepositories] = useState<RepositoryListingState>({ status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null })
   const [repositoryManagement, setRepositoryManagement] = useState<RepositoryManagement | null>(null)
   const [turnGraphs, setTurnGraphs] = useState<TurnGraphs>([])
   const [turnFilter, setTurnFilter] = useState(false)
   const [turnGraphUnavailable, setTurnGraphUnavailable] = useState(false)
   const consumedGraph = useRef<TurnGraphNavigation | null>(null)
-  const manageCurrentRepositories = repositoryManagement?.sessionId === sessionId
+  const manageCurrentRepositories = repositoryManagement?.scopeId === scopeId
   const [statuses, setStatuses] = useState<StatusMap>({})
   const [settledStatusKey, setSettledStatusKey] = useState<string | null>(null)
   const [log, setLog] = useState<HistoryLog>(idleLog)
@@ -366,7 +366,7 @@ export function VcsView({
 
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useElementWidth(rootRef)
-  const sessionRef = useRef(sessionId)
+  const sessionRef = useRef(scopeId)
   const logKeyRef = useRef('')
   const attemptedDirsRef = useRef(new Map<string, number>())
   const directoryRequestsRef = useRef(new Map<string, AbortController>())
@@ -410,7 +410,7 @@ export function VcsView({
   const showTimeline = !singleColumn || singleView === 'timeline'
   const showDetail = !singleColumn || singleView === 'detail'
   const repoInfo = repositories.list.find(entry => entry.path === state.repo) ?? null
-  const repositoryReady = repositories.status === 'ready' && repoInfo !== null && sessionRef.current === sessionId
+  const repositoryReady = repositories.status === 'ready' && repoInfo !== null && sessionRef.current === scopeId
   const worktrees = useMemo(() => repositoryWorktrees(repoInfo), [repoInfo])
   const checkedTrees = useMemo(() => checkedWorktrees(worktrees, state.worktrees), [worktrees, state.worktrees])
   const checkedPaths = checkedTrees.map(tree => tree.path)
@@ -421,11 +421,11 @@ export function VcsView({
   const tileAnchorActions = state.tiled && repoInfo?.capabilities.workingCopy === 'row'
   const statusReadPathsKey = tileAnchorActions && state.repo !== null && !statusPaths.includes(state.repo)
     ? JSON.stringify([state.repo, ...statusPaths]) : statusPathsKey
-  const statusScope = JSON.stringify([sessionId, state.repo, manual.working, statusReadPathsKey])
+  const statusScope = JSON.stringify([scopeId, state.repo, manual.working, statusReadPathsKey])
   const fetchRevision = state.repo === null ? 0 : fetchUpdates.get(state.repo) ?? 0
   const statusKey = JSON.stringify([statusScope, background.working, fetchRevision])
-  const graphRevision = turnGraph?.sessionId === sessionId ? turnGraph.revision : 0
-  const repositoriesScope = JSON.stringify([sessionId, manual.repositories, graphRevision])
+  const graphRevision = turnGraph?.scopeId === scopeId ? turnGraph.revision : 0
+  const repositoriesScope = JSON.stringify([scopeId, manual.repositories, graphRevision])
   const repositoriesKey = JSON.stringify([repositoriesScope, background.repositories])
   const statusPath = checkedPaths[0] ?? state.repo
   const status = statuses[statusPath] ?? IDLE_STATUS
@@ -440,14 +440,14 @@ export function VcsView({
   const capabilities = useMemo(() => showCurrentHead || baseCapabilities === null ? baseCapabilities : {
     ...baseCapabilities, sync: false, branchSwitch: false, branchOps: false, tagOps: false, commitOps: false, stageOps: false,
   }, [baseCapabilities, showCurrentHead])
-  const siblingApi = useMemo(() => createApi(sessionId, { worktreeOf: state.repo }), [sessionId, state.repo])
+  const siblingApi = useMemo(() => createApi(scopeId, { worktreeOf: state.repo }), [scopeId, state.repo])
   // In selected scope send the full checked set, except for the anchor alone.
   // Snapshotting backends also send it in all scope so the request doesn't
   // snapshot an unchecked anchor in order to read the repository-wide graph.
   const historyPathsKey = !showCurrentHead && (state.ref !== 'all' || snapshots) ? statusPathsKey : '[]'
   const historyWorktrees = useMemo<string[]>(() => parseJson<string[]>(historyPathsKey), [historyPathsKey])
   const historyScope = JSON.stringify([state.repo, state.ref, state.ref === 'all' ? [] : historyWorktrees])
-  const historyReadScope = JSON.stringify([sessionId, historyScope, manual.history, snapshots ? statusPathsKey : null])
+  const historyReadScope = JSON.stringify([scopeId, historyScope, manual.history, snapshots ? statusPathsKey : null])
   const historyKey = JSON.stringify([historyReadScope, background.history, fetchRevision])
   const revision = manual.working
   const historyKeyRef = useRef(historyKey)
@@ -542,9 +542,9 @@ export function VcsView({
     if (persistTimer.current !== null) return
     persistTimer.current = setTimeout(() => {
       persistTimer.current = null
-      saveState(sessionId, persisted())
+      saveState(scopeId, persisted())
     }, 300)
-  }, [persisted, sessionId])
+  }, [persisted, scopeId])
 
   // Claim focus into the panel when opened, revealed, or visibly mounted
   // without an external owner (wait two frames for the Sidebar host's pane focus).
@@ -593,12 +593,12 @@ export function VcsView({
 
   useEffect(() => () => {
     if (persistTimer.current !== null) clearTimeout(persistTimer.current)
-    saveState(sessionId, persisted())
-  }, [persisted, sessionId])
+    saveState(scopeId, persisted())
+  }, [persisted, scopeId])
 
   useEffect(() => {
-    if (sessionRef.current === sessionId) saveState(sessionId, persisted())
-  }, [persisted, sessionId, state])
+    if (sessionRef.current === scopeId) saveState(scopeId, persisted())
+  }, [persisted, scopeId, state])
 
   /** Update a slice of persisted state. */
   const update = useCallback((patch: Partial<PanelState>) => {
@@ -705,7 +705,7 @@ export function VcsView({
 
   const actions = useRepoActions({
     api,
-    sessionId,
+    scopeId,
     repo: showCurrentHead || tileAnchorActions ? state.repo : null,
     stateRef,
     sessionRef,
@@ -873,7 +873,7 @@ export function VcsView({
     () => (state.overview && !state.tiled ? 'open' : 'closed'),
   )
   const [pointerRequestTick, setPointerRequestTick] = useState(0)
-  const pendingPointerActionRef = useRef<{ sessionId: string; request: PointerActionRequest } | null>(null)
+  const pendingPointerActionRef = useRef<{ scopeId: string; request: PointerActionRequest } | null>(null)
   const pendingRevealRef = useRef<string | null>(null)
   const fullscreenRequestedRef = useRef(false)
   const motionRef = useRef<TileTransition | null>(null)
@@ -889,7 +889,7 @@ export function VcsView({
 
   const activity = useActivity(api, {
     active: allScope && !state.tiled && visible && repositories.status === 'ready' && repositories.list.length >= 2
-      && sessionRef.current === sessionId,
+      && sessionRef.current === scopeId,
     revalidateKey: JSON.stringify([background.history, background.repositories, background.activity]),
   })
   const activityBusy = activity.status === 'loading' || activity.loadingMore
@@ -926,7 +926,7 @@ export function VcsView({
 
   const overviewData = useOverview(api, {
     active: (overviewOpen || state.tiled) && !waitingForSnapshots,
-    reloadKey: JSON.stringify([sessionId, manual.repositories, background.repositories, manual.history, manual.working, overviewWriteRevision]),
+    reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, manual.working, overviewWriteRevision]),
     repo: state.repo,
     repoKey: JSON.stringify([state.repo, background.history, background.working]),
     fetchUpdates,
@@ -941,7 +941,7 @@ export function VcsView({
   const tilePathsKey = JSON.stringify(repositories.list.map(entry => entry.path))
   const tilePaths = useMemo(() => parseJson<string[]>(tilePathsKey), [tilePathsKey])
   const tileHistories = useTileHistories(
-    api, tilePaths, state.tiled, JSON.stringify([sessionId, manual.history, background.history, overviewWriteRevision,
+    api, tilePaths, state.tiled, JSON.stringify([scopeId, manual.history, background.history, overviewWriteRevision,
       allScope ? manual.repositories : null]),
     waitingForSnapshots, fetchUpdates,
   )
@@ -1122,10 +1122,10 @@ export function VcsView({
   }, [finishOverviewChoice, repositories.list, selectNode, switchRepo, update])
 
   const cancelTurnNavigation = useCallback(() => {
-    if (turnGraph?.sessionId === sessionId) consumedGraph.current = turnGraph
+    if (turnGraph?.scopeId === scopeId) consumedGraph.current = turnGraph
     setTurnFilter(false)
     setTurnGraphUnavailable(false)
-  }, [sessionId, turnGraph])
+  }, [scopeId, turnGraph])
 
   const revealPointer = useCallback((pointer: PointerView, keyboard: boolean) => {
     cancelTurnNavigation()
@@ -1167,9 +1167,9 @@ export function VcsView({
     // Opening actions is not navigation: keep the drawer and its opener visible.
     if (stateRef.current.repo !== pointer.repo) switchRepo(entry)
     if (!stateRef.current.tiled && stateRef.current.timelineScope === 'all') update({ timelineScope: 'repository' })
-    pendingPointerActionRef.current = { sessionId, request }
+    pendingPointerActionRef.current = { scopeId, request }
     setPointerRequestTick(value => value + 1)
-  }, [repositories.list, sessionId, switchRepo, update])
+  }, [repositories.list, scopeId, switchRepo, update])
 
   const openPointerActions = useCallback((pointer: PointerView, point: MenuPoint, element: HTMLElement | null) => {
     requestPointerAction({ kind: 'menu', pointer, point: { clientX: point.clientX, clientY: point.clientY }, element })
@@ -1208,10 +1208,10 @@ export function VcsView({
   }, [state.tiled, tileTraversal.focus, tileTraversal.index])
 
   // The application shortcuts for the overview and the tiled layout.
-  useEffect(() => onPanelCommand(sessionId, command => {
+  useEffect(() => onPanelCommand(scopeId, command => {
     if (command === 'overview') toggleOverview()
     else setTiled(!stateRef.current.tiled)
-  }), [sessionId, setTiled, toggleOverview])
+  }), [scopeId, setTiled, toggleOverview])
 
   // The persisted range belongs to one backend; a Jujutsu selection must not
   // start on `HEAD`, and a Git selection must not start on `@`.
@@ -1423,7 +1423,7 @@ export function VcsView({
   const currentGitRepo = repositoryReady && !allScope && repoInfo.vcs === 'git' ? state.repo : null
   const onWatchReconnect = useAutoFetch({
     api,
-    visible: visible && sessionRef.current === sessionId,
+    visible: visible && sessionRef.current === scopeId,
     current: currentGitRepo,
     currentBusy: actions.repoBusy || refreshing !== null,
     repositories: repositories.status === 'ready' ? repositories.list : null,
@@ -1439,7 +1439,7 @@ export function VcsView({
     repo: repositoryReady ? state.repo : null,
     vcs: repositoryReady ? repoInfo?.vcs ?? null : null,
     pathsKey: repositoryReady ? statusReadPathsKey : '[]',
-    visible: visible && settledRepositoriesKey !== null && sessionRef.current === sessionId,
+    visible: visible && settledRepositoriesKey !== null && sessionRef.current === scopeId,
     blocked: actions.repoBusy || hasOpenOverlay || refreshing !== null,
     repositories: settledRepositoriesKey !== repositoriesKey,
     working: repositoryReady && settledStatusKey !== statusKey,
@@ -1451,9 +1451,9 @@ export function VcsView({
 
   // A different Session may reuse this component instance; reload its state.
   useEffect(() => {
-    if (sessionRef.current === sessionId) return
-    sessionRef.current = sessionId
-    const restored = loadState(sessionId)
+    if (sessionRef.current === scopeId) return
+    sessionRef.current = scopeId
+    const restored = loadState(scopeId)
     anchorRef.current = restored.anchor
     browseAnchorRef.current = restored.browse.anchor
     timelineScrollRef.current = restored.timelineScroll
@@ -1486,7 +1486,7 @@ export function VcsView({
     repositoryScrollRef.current.clear()
     historyResumeRef.current = null
     repositoryVcsRef.current.clear()
-  }, [clearRepoReadState, sessionId])
+  }, [clearRepoReadState, scopeId])
 
   const availableTurnGraphs = useMemo(
     () => turnGraphs.filter(graph => repositories.list.some(entry => entry.path === graph.path)),
@@ -1502,8 +1502,8 @@ export function VcsView({
   // A new tab navigation waits for fresh discovery, then consumes that revision
   // once. A background refresh must not undo any later manual repository choice.
   useEffect(() => {
-    if (!visible || turnGraph === undefined || graphRevision === 0 || sessionRef.current !== sessionId
-      || (consumedGraph.current?.sessionId === sessionId && consumedGraph.current.revision === graphRevision)
+    if (!visible || turnGraph === undefined || graphRevision === 0 || sessionRef.current !== scopeId
+      || (consumedGraph.current?.scopeId === scopeId && consumedGraph.current.revision === graphRevision)
       || settledRepositoriesKey !== repositoriesKey || repositories.status !== 'ready') return
     consumedGraph.current = turnGraph
     const graphs = turnGraph.graphs.filter(graph => repositories.list.some(entry => entry.path === graph.path))
@@ -1523,7 +1523,7 @@ export function VcsView({
       finishOverviewChoice(false, true)
       pendingReadyFocusRef.current = true
     }
-  }, [finishOverviewChoice, graphRevision, overviewNeedsDrawer, repositories, repositoriesKey, sessionId,
+  }, [finishOverviewChoice, graphRevision, overviewNeedsDrawer, repositories, repositoriesKey, scopeId,
     settledRepositoriesKey, setTiled, switchRepo, turnGraph, update, visible])
 
   const selectedRow = rowOf(rowIndex, state.node)
@@ -2090,7 +2090,7 @@ export function VcsView({
     if (pending === null) return
     const { request } = pending
     const { pointer } = request
-    if (pending.sessionId !== sessionId || state.repo !== pointer.repo
+    if (pending.scopeId !== scopeId || state.repo !== pointer.repo
       || (request.kind === 'direct' && (!state.tiled || tileTraversal.focus !== pointer.id))) {
       pendingPointerActionRef.current = null
       return
@@ -2133,7 +2133,7 @@ export function VcsView({
     } else if (pointer.kind === 'remote' && typeof pointer.remote === 'string' && typeof pointer.branch === 'string') {
       actions.openBranchActions({ kind: 'remote', name: pointer.name, remote: pointer.remote, branch: pointer.branch }, point, element)
     }
-  }, [actions, actionStatus, baseCapabilities, pointerRequestTick, repoInfo, sessionId, setNotice, state.repo, state.tiled,
+  }, [actions, actionStatus, baseCapabilities, pointerRequestTick, repoInfo, scopeId, setNotice, state.repo, state.tiled,
     statusPath, t, tileAnchorActions, tileTraversal.focus, update, viewByPath, worktrees])
 
   /** Keep focus on the active navigation stop across primary clicks on discrete buttons. */
@@ -2307,7 +2307,7 @@ export function VcsView({
 
   const activeTimeline = allScope ? (
     <ActivityTimeline
-      key={sessionId} model={activityModel} entries={activityEntries} repositories={activityRepos} selectedRow={activityIndex}
+      key={scopeId} model={activityModel} entries={activityEntries} repositories={activityRepos} selectedRow={activityIndex}
       onSelect={selectActivity} onOpen={openDetail} onReveal={revealActivity} onToggle={toggleActivity} singleColumn={singleColumn}
       control={timelineControl} t={t} locale={locale}
       loading={activity.status === 'idle' || activity.status === 'loading'} loadingMore={activity.loadingMore}
@@ -2472,7 +2472,7 @@ export function VcsView({
             onSelectRepository={selectOverviewRepository}
             onSelectPointer={revealPointer}
             onPointerActions={openPointerActions}
-            onManageRepositories={restoreFocus => { setRepositoryManagement({ sessionId, restoreFocus }) }}
+            onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
             writes={actions.inFlight}
             notices={notices}
             fetchUpdates={fetchUpdates}
@@ -2548,7 +2548,7 @@ export function VcsView({
               onPointerActions={openPointerActions}
               onDirectAction={(pointer, action, restore) => { requestPointerAction({ kind: 'direct', pointer, action, restore }) }}
               unlisted={repositories.truncation}
-              onManageRepositories={restoreFocus => { setRepositoryManagement({ sessionId, restoreFocus }) }}
+              onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
               control={tiledControl}
               t={t}
               locale={locale}

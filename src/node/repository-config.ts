@@ -166,7 +166,7 @@ export async function writeDiscoveryConfig(
   cwd: AtelierFsTarget,
   current: DiscoveryConfig,
   rules: DiscoveryRules,
-  sessionId: string | null,
+  scopeId: string | null,
   signal?: AbortSignal,
 ): Promise<void> {
   const text = `${JSON.stringify({
@@ -184,7 +184,7 @@ export async function writeDiscoveryConfig(
     : { kind: 'replaceIfVersion', version: current.version }
   try {
     await fs.writeText(target, text, expected, signal, {
-      mode: 'workspace-write', workspaceRoot: fs.processPath(cwd), scope: sessionId === null ? undefined : sessionId,
+      mode: 'workspace-write', workspaceRoot: fs.processPath(cwd), scope: scopeId === null ? undefined : scopeId,
     })
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) throw error

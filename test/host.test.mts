@@ -258,7 +258,7 @@ const handlers = createHandlers(createHost())
 test('repositories lists the enclosing repository and one-level children only', async () => {
   const { status, body } = await call(
     handlers.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-main' }),
+    route('/api/vcs.repositories', { scopeId: 's-main' }),
   )
   assert.equal(status, 200)
   assert.equal(body.cwd, mainPath)
@@ -282,7 +282,7 @@ test('repositories lists the enclosing repository and one-level children only', 
 test('repositories is empty rather than an error when the cwd is not in a repository', async () => {
   const { status, body } = await call(
     handlers.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-plain' }),
+    route('/api/vcs.repositories', { scopeId: 's-plain' }),
   )
   assert.equal(status, 200)
   assert.deepEqual(body.repositories, [])
@@ -372,13 +372,13 @@ function watchFixture(t, vcs = 'git', overrides) {
   } else if (vcs === 'jj') {
     jj(root, ['git', 'init'])
   }
-  const sessionId = 'watch-session'
-  const host = watchingHost({ id: sessionId, header: { cwd: root } }, overrides)
+  const scopeId = 'watch-session'
+  const host = watchingHost({ id: scopeId, header: { cwd: root } }, overrides)
   t.after(() => {
     host.dispose()
     rmSync(scratch, { recursive: true, force: true })
   })
-  return { ...host, scratch, root, params: { sessionId, repo: root }, handler: host.routes.get(WATCH_ROUTE) }
+  return { ...host, scratch, root, params: { scopeId, repo: root }, handler: host.routes.get(WATCH_ROUTE) }
 }
 
 test('watch validates targets and streams selected Git worktree and shared metadata changes', { timeout: 16_000 }, async t => {
@@ -389,11 +389,11 @@ test('watch validates targets and streams selected Git worktree and shared metad
   git(root, ['config', 'branch.alternate.remote', 'upstream'])
   git(root, ['config', 'branch.alternate.merge', 'refs/heads/alternate'])
   for (const [input, code] of [
-    [{ ...params, sessionId: 'other' }, 'no-session'],
+    [{ ...params, scopeId: 'other' }, 'no-session'],
     [{ ...params, repo: scratch }, 'not-a-repo'],
     [{ ...params, worktree: [linked, linked] }, 'bad-request'],
     [{ ...params, worktree: scratch }, 'not-a-repo'],
-    [{ sessionId: params.sessionId, worktree: [linked] }, 'bad-request'],
+    [{ scopeId: params.scopeId, worktree: [linked] }, 'bad-request'],
   ]) assert.equal((await call(handler, route(WATCH_ROUTE, input))).body.error.code, code)
 
   const stream = await watchStream(t, handler, { ...params, worktree: [linked] })
@@ -573,7 +573,7 @@ test('a working invalidation queues a fresh Git status behind the older read', {
 
 test('watch with no repository streams repository discovery and handles reader cancellation', async t => {
   const { handler, params, root } = watchFixture(t, 'plain')
-  const stream = await watchStream(t, handler, { sessionId: params.sessionId })
+  const stream = await watchStream(t, handler, { scopeId: params.scopeId })
   initRepo(root)
   assert.deepEqual(await stream.domain('repositories'), { domains: ['repositories'] })
   await stream.cancel()
@@ -674,7 +674,7 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
   async function request(method, path, params = {}, headers = {}) {
     const registered = routes.get(path)
     assert.ok(registered?.methods.includes(method), `Host registered ${method} ${path}`)
-    const input = { sessionId: 'root', ...params }
+    const input = { scopeId: 'root', ...params }
     const url = method === 'GET' ? route(path, input) : path
     const response = await registered.fetch(new Request(`http://127.0.0.1${url}`, {
       method,
@@ -714,8 +714,8 @@ test('registered repository scan respects discovery rules and does not write con
   assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories')), [f.workspace, f.gitRepo].sort())
 
   const listings = f.directoriesListed.length
-  for (const [sessionId, status, code] of [['', 400, 'bad-request'], ['missing', 409, 'no-session']]) {
-    const result = await f.get(path, { sessionId })
+  for (const [scopeId, status, code] of [['', 400, 'bad-request'], ['missing', 409, 'no-session']]) {
+    const result = await f.get(path, { scopeId })
     assert.equal(result.status, status)
     assert.equal(result.body.error.code, code)
   }
@@ -870,16 +870,16 @@ test('a session uses its own discovery file and never inherits a parent config',
   initRepo(childRepo)
   f.writeConfig({ scanDirectories: ['other/services'] })
   assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories')), [f.workspace, childRepo].sort())
-  assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories', { sessionId: 'child' })), [f.workspace])
+  assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories', { scopeId: 'child' })), [f.workspace])
 
-  const childConfig = await f.get(REPOSITORY_CONFIG_ROUTE, { sessionId: 'child' })
+  const childConfig = await f.get(REPOSITORY_CONFIG_ROUTE, { scopeId: 'child' })
   assert.equal(childConfig.status, 200)
   assert.deepEqual(childConfig.body.scanDirectories, [])
   const saved = await f.post(REPOSITORY_CONFIG_ROUTE, {
-    sessionId: 'child', revision: childConfig.body.revision, scanDirectories: ['services'], repositories: [],
+    scopeId: 'child', revision: childConfig.body.revision, scanDirectories: ['services'], repositories: [],
   })
   assert.equal(saved.status, 200)
-  assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories', { sessionId: 'child' })), [f.workspace, childRepo].sort())
+  assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories', { scopeId: 'child' })), [f.workspace, childRepo].sort())
   assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), { scanDirectories: ['other/services'] })
 })
 
@@ -1194,14 +1194,14 @@ test('configuration save rejects cross-site and stale writes without overwriting
 test('repositories distinguishes unknown sessions from sessions without a cwd', async () => {
   const missing = await call(
     handlers.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-missing' }),
+    route('/api/vcs.repositories', { scopeId: 's-missing' }),
   )
   assert.equal(missing.status, 409)
   assert.equal(missing.body.error.code, 'no-session')
 
   const noCwd = await call(
     handlers.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-nocwd' }),
+    route('/api/vcs.repositories', { scopeId: 's-nocwd' }),
   )
   assert.equal(noCwd.status, 409)
   assert.equal(noCwd.body.error.code, 'no-cwd')
@@ -1226,7 +1226,7 @@ function linkedWorktreeFixture(t) {
     ['linked', { header: { cwd: linked } }],
   ])
   const host = createHost({ sessions: { get: id => worktreeSessions.get(id), list: () => [...worktreeSessions.values()] } })
-  return { root, source, linked, repo: { sessionId: 'source', repo: source }, handlers: createHandlers(host) }
+  return { root, source, linked, repo: { scopeId: 'source', repo: source }, handlers: createHandlers(host) }
 }
 
 function lifecycleRequest(handlers, scope, body, headers = {}) {
@@ -1263,7 +1263,7 @@ test('Git lifecycle uses explicit bases and only checks out free local branches'
   git(source, ['commit', '-qm', 'second'])
   const tip = git(source, ['rev-parse', 'HEAD'])
   const handlers = createHandlers(ctx)
-  const scope = { sessionId: 'source', repo: source }
+  const scope = { scopeId: 'source', repo: source }
   const run = (body, headers) => lifecycleRequest(handlers, scope, body, headers)
   const left = join(scratch, 'with space')
   assert.deepEqual(await run({ action: 'create', path: '../with space', name: 'topic/one', revision: base }), { status: 200, path: left })
@@ -1322,12 +1322,12 @@ test('Git lifecycle serializes writes through different checkouts of the same st
     return originalCreate(...args)
   }
   const handlers = createHandlers(ctx, { backends })
-  const created = lifecycleRequest(handlers, { sessionId: 'source', repo: source }, { action: 'create', path: '../first' })
+  const created = lifecycleRequest(handlers, { scopeId: 'source', repo: source }, { action: 'create', path: '../first' })
   try {
     await Promise.race([started, created.then(answer => assert.fail(JSON.stringify(answer)))])
-    const busy = await lifecycleRequest(handlers, { sessionId: 'sibling', repo: sibling }, { action: 'create', path: '../second' })
+    const busy = await lifecycleRequest(handlers, { scopeId: 'sibling', repo: sibling }, { action: 'create', path: '../second' })
     assert.equal(busy.error?.code, 'busy')
-    const other = { sessionId: 'independent', repo: independent }
+    const other = { scopeId: 'independent', repo: independent }
     const reserved = await lifecycleRequest(handlers, other, { action: 'create', path: '../first' })
     assert.equal(reserved.error?.code, 'busy')
     const unrelated = await lifecycleRequest(handlers, other, { action: 'create', path: '../third' })
@@ -1345,7 +1345,7 @@ test('Git lifecycle reports a retained checkout after a post-checkout hook fails
   writeFileSync(join(source, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   const path = join(scratch, 'partial')
   const handlers = createHandlers(ctx)
-  const scope = { sessionId: 'source', repo: source }
+  const scope = { scopeId: 'source', repo: source }
   const failed = await lifecycleRequest(handlers, scope, { action: 'create', path, name: 'partial' })
   assert.equal(failed.error?.code, 'worktree-partial')
   const catalog = await call(handlers.repositories, route('/api/vcs.repositories', scope))
@@ -1361,7 +1361,7 @@ test('Git lifecycle protects the primary tree, sessions, and work that would be 
   const checkout = join(scratch, 'target')
   git(source, ['worktree', 'add', '-qb', 'target', checkout])
   const handlers = createHandlers(ctx)
-  const scope = { sessionId: 'source', repo: source }
+  const scope = { scopeId: 'source', repo: source }
   const remove = (worktree = checkout, extra = {}) => lifecycleRequest(handlers, scope, { action: 'remove', worktree, ...extra })
   assert.equal((await remove(source)).error?.code, 'worktree-protected')
   assert.equal((await remove(checkout, { expectedBranch: 'previous' })).error?.code, 'worktree-stale')
@@ -1412,7 +1412,7 @@ for (const kind of ['jujutsu', 'colocated']) {
     jj(source, ['commit', '-m', 'base'])
     const head = jj(source, ['--ignore-working-copy', 'log', '--no-graph', '-r', '@-', '-T', 'commit_id'])
     const handlers = createHandlers(ctx)
-    const scope = { sessionId: 'source', repo: source }
+    const scope = { scopeId: 'source', repo: source }
     const run = body => lifecycleRequest(handlers, scope, body)
     const forgotten = join(source, 'forgotten')
     const defaultWorkspace = join(scratch, 'default-parent')
@@ -1501,7 +1501,7 @@ test('registered Git worktrees outside the session show their own read-only stat
     git(cwd, ['rev-parse', 'HEAD']),
   ]
   const before = [snapshot(source), snapshot(linked)]
-  const listing = await call(handlers.repositories, route('/api/vcs.repositories', { sessionId: 'source' }))
+  const listing = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: 'source' }))
   assert.equal(listing.status, 200)
   assert.equal(listing.body.cwd, source)
   assert.deepEqual(listing.body.repositories.map(entry => entry.path), [source], 'one option for checkouts sharing a common directory')
@@ -1513,7 +1513,7 @@ test('registered Git worktrees outside the session show their own read-only stat
     head: linkedHead, primary: false, locked: false, inUse: true, canRemove: false, canForget: false })
   assert.equal(offered.find(entry => entry.path === detached)?.branch, null)
 
-  const reverse = await call(handlers.repositories, route('/api/vcs.repositories', { sessionId: 'linked' }))
+  const reverse = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: 'linked' }))
   const reverseWorktrees = reverse.body.repositories[0].worktrees
   assert.equal(reverseWorktrees[0].path, linked, 'a session may start on a linked checkout')
   assert.equal(reverseWorktrees.find(entry => entry.path === source)?.branch, 'main')
@@ -1571,7 +1571,7 @@ test('worktree selection refuses stale and foreign roots, escapes, and every wri
   writeFileSync(join(unrelated, 'outside.txt'), 'outside\n')
   symlinkSync(join(unrelated, 'outside.txt'), join(linked, 'escape.txt'))
 
-  const listed = await call(handlers.repositories, route('/api/vcs.repositories', { sessionId: 'source' }))
+  const listed = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: 'source' }))
   assert.deepEqual(listed.body.repositories[0].worktrees.map(entry => entry.path), [source, linked])
   for (const query of [
     { ...repo, worktree: unrelated }, { ...repo, worktree: missing }, { ...repo, worktree: replaced },
@@ -1660,7 +1660,7 @@ test('selected history walks divergent HEADs once and all history includes unsel
 test('status reports branch facts and all three groups with counts', async () => {
   const { status, body } = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-main', repo: mainPath }),
+    route('/api/vcs.status', { scopeId: 's-main', repo: mainPath }),
   )
   assert.equal(status, 200)
   assert.deepEqual(body.repo, { path: mainPath, name: 'main' })
@@ -1734,7 +1734,7 @@ test('status reports an unavailable untracked line count without losing file ent
     ...fakeFs,
     readBytes: async () => { throw Object.assign(new Error('Unreadable file'), { code: 'FS_PERMISSION_DENIED' }) },
   } }))
-  const { status, body } = await call(denied.status, route('/api/vcs.status', { sessionId: 's-unborn', repo: unbornPath }))
+  const { status, body } = await call(denied.status, route('/api/vcs.status', { scopeId: 's-unborn', repo: unbornPath }))
   assert.equal(status, 200)
   assert.equal(body.untrackedAdded, null)
   assert.equal(body.untrackedTotal, 1)
@@ -1744,7 +1744,7 @@ test('status reports an unavailable untracked line count without losing file ent
 test('status reports an unborn branch and stays an empty history', async () => {
   const { status, body } = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-unborn', repo: unbornPath }),
+    route('/api/vcs.status', { scopeId: 's-unborn', repo: unbornPath }),
   )
   assert.equal(status, 200)
   assert.deepEqual(body.branch, {
@@ -1767,7 +1767,7 @@ test('status reports an unborn branch and stays an empty history', async () => {
 test('status accepts a trailing-slash repository path echoed by the client', async () => {
   const { status } = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-main', repo: `${mainPath}/` }),
+    route('/api/vcs.status', { scopeId: 's-main', repo: `${mainPath}/` }),
   )
   assert.equal(status, 200)
 })
@@ -1775,21 +1775,21 @@ test('status accepts a trailing-slash repository path echoed by the client', asy
 test('status refuses a repo query discovery did not offer', async () => {
   const fromPlain = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-plain', repo: mainPath }),
+    route('/api/vcs.status', { scopeId: 's-plain', repo: mainPath }),
   )
   assert.equal(fromPlain.status, 400)
   assert.equal(fromPlain.body.error.code, 'not-a-repo')
 
   const arbitrary = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-main', repo: '/etc' }),
+    route('/api/vcs.status', { scopeId: 's-main', repo: '/etc' }),
   )
   assert.equal(arbitrary.status, 400)
   assert.equal(arbitrary.body.error.code, 'not-a-repo')
 
   const missing = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-main' }),
+    route('/api/vcs.status', { scopeId: 's-main' }),
   )
   assert.equal(missing.status, 400)
   assert.equal(missing.body.error.code, 'bad-request')
@@ -1798,7 +1798,7 @@ test('status refuses a repo query discovery did not offer', async () => {
 test('status refuses an unknown session', async () => {
   const { status, body } = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-missing', repo: mainPath }),
+    route('/api/vcs.status', { scopeId: 's-missing', repo: mainPath }),
   )
   assert.equal(status, 409)
   assert.equal(body.error.code, 'no-session')
@@ -1807,7 +1807,7 @@ test('status refuses an unknown session', async () => {
 test('untracked lists direct children, filters ignored paths, and sorts', async () => {
   const { status, body } = await call(
     handlers.untracked,
-    route('/api/vcs.untracked', { sessionId: 's-main', repo: mainPath, path: 'scratch/' }),
+    route('/api/vcs.untracked', { scopeId: 's-main', repo: mainPath, path: 'scratch/' }),
   )
   assert.equal(status, 200)
   assert.equal(body.path, 'scratch/')
@@ -1833,7 +1833,7 @@ test('untracked refuses paths that are not contained directories', async () => {
   for (const params of cases) {
     const { status, body } = await call(
       handlers.untracked,
-      route('/api/vcs.untracked', { sessionId: 's-main', repo: mainPath, ...params }),
+      route('/api/vcs.untracked', { scopeId: 's-main', repo: mainPath, ...params }),
     )
     assert.ok(status === 400 || status === 404, `expected refusal for ${params.path}, got ${status}`)
     assert.equal(typeof body.error.code, 'string')
@@ -1842,7 +1842,7 @@ test('untracked refuses paths that are not contained directories', async () => {
   const missing = await call(
     handlers.untracked,
     route('/api/vcs.untracked', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       path: 'nope/',
     }),
@@ -1855,7 +1855,7 @@ test('diff reports an unstaged text change', async () => {
   const { status, body } = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'unstaged',
       path: 'tracked.txt',
@@ -1885,7 +1885,7 @@ test('diff reports an unstaged text change', async () => {
 
 test('diff with oldPath keeps a staged rename instead of reading it as a new file', async () => {
   const renamed = await call(handlers.diff, route('/api/vcs.diff', {
-    sessionId: 's-main',
+    scopeId: 's-main',
     repo: mainPath,
     scope: 'staged',
     path: 'renamed.txt',
@@ -1899,7 +1899,7 @@ test('diff with oldPath keeps a staged rename instead of reading it as a new fil
   assert.equal(renamed.body.hunks.length, 0)
 
   const escaped = await call(handlers.diff, route('/api/vcs.diff', {
-    sessionId: 's-main',
+    scopeId: 's-main',
     repo: mainPath,
     scope: 'staged',
     path: 'renamed.txt',
@@ -1912,7 +1912,7 @@ test('diff reports a staged new file', async () => {
   const { status, body } = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'staged',
       path: 'staged.txt',
@@ -1945,7 +1945,7 @@ test('diff shows both sides of the same file without mixing them', async () => {
   const staged = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'staged',
       path: 'both.txt',
@@ -1965,7 +1965,7 @@ test('diff shows both sides of the same file without mixing them', async () => {
   const unstaged = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'unstaged',
       path: 'both.txt',
@@ -1997,7 +1997,7 @@ test('staged diff preserves a deletion when the worktree replaces the file with 
 })
 
 test('file reads the working tree, the index, and commits as the exact text a diff compared', async () => {
-  const base = { sessionId: 's-main', repo: mainPath }
+  const base = { scopeId: 's-main', repo: mainPath }
   const read = params => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
   const diff = params => call(handlers.diff, route('/api/vcs.diff', { ...base, ...params }))
   const indexBefore = await stat(join(mainPath, '.git', 'index'), { bigint: true })
@@ -2044,7 +2044,7 @@ test('file reads the working tree, the index, and commits as the exact text a di
 })
 
 test('file refuses paths, scopes, and revisions it cannot read as one file', async () => {
-  const base = { sessionId: 's-main', repo: mainPath }
+  const base = { scopeId: 's-main', repo: mainPath }
   const read = params => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
   const rejected = [
     [{ scope: 'worktree', path: '../secret/secret.txt' }, 400],
@@ -2085,9 +2085,9 @@ test('file tells directories, links, submodules, and non-UTF-8 text apart in his
   git(repo, ['update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},vendor`])
   git(repo, ['commit', '-qm', 'shapes'])
   const sha = git(repo, ['rev-parse', 'HEAD'])
-  const sessionId = 'file-shapes'
-  const routes = createHandlers(createHost({ sessions: { get: id => id === sessionId ? { header: { cwd: repo } } : undefined } }))
-  const read = params => call(routes.file, route('/api/vcs.file', { sessionId, repo, ...params }))
+  const scopeId = 'file-shapes'
+  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined } }))
+  const read = params => call(routes.file, route('/api/vcs.file', { scopeId, repo, ...params }))
 
   for (const scope of ['index', 'commit']) {
     const at = scope === 'commit' ? { scope, rev: sha } : { scope }
@@ -2138,10 +2138,10 @@ function treeFixture(t) {
   git(repo, ['update-index', '--add', '--cacheinfo', `160000,${'1'.repeat(40)},vendor`])
   git(repo, ['commit', '-qm', 'tree'])
   const sha = git(repo, ['rev-parse', 'HEAD'])
-  const sessionId = 'tree-shapes'
-  const routes = createHandlers(createHost({ sessions: { get: id => id === sessionId ? { header: { cwd: repo } } : undefined } }))
-  const tree = params => call(routes.tree, route('/api/vcs.tree', { sessionId, repo, ...params }))
-  const search = params => call(routes.treeSearch, route('/api/vcs.tree-search', { sessionId, repo, ...params }))
+  const scopeId = 'tree-shapes'
+  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined } }))
+  const tree = params => call(routes.tree, route('/api/vcs.tree', { scopeId, repo, ...params }))
+  const search = params => call(routes.treeSearch, route('/api/vcs.tree-search', { scopeId, repo, ...params }))
   return { repo, outside, sha, tree, search }
 }
 
@@ -2295,9 +2295,9 @@ test('compare carries one file across commits, a stash, and the working tree wit
   put('a.txt', text([...changed, 'tail']))
   put('u.txt', 'one\nTWO\n')
 
-  const sessionId = 'compare-versions'
-  const routes = createHandlers(createHost({ sessions: { get: id => id === sessionId ? { header: { cwd: repo } } : undefined } }))
-  const compare = params => call(routes.compare, route('/api/vcs.compare', { sessionId, repo, ...params }))
+  const scopeId = 'compare-versions'
+  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined } }))
+  const compare = params => call(routes.compare, route('/api/vcs.compare', { scopeId, repo, ...params }))
   const state = () => [
     git(repo, ['ls-files', '-s']), git(repo, ['for-each-ref']), git(repo, ['count-objects']), git(repo, ['status', '--porcelain']),
   ]
@@ -2390,7 +2390,7 @@ test('diff reports an untracked text file as one all-additions hunk', async () =
   const { status, body } = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'untracked',
       path: 'scratch/notes.md',
@@ -2419,7 +2419,7 @@ test('diff reports binaries and oversized files instead of text', async () => {
   const binary = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'untracked',
       path: 'scratch/blob.bin',
@@ -2431,7 +2431,7 @@ test('diff reports binaries and oversized files instead of text', async () => {
   const unstagedBinary = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'unstaged',
       path: 'image.bin',
@@ -2442,7 +2442,7 @@ test('diff reports binaries and oversized files instead of text', async () => {
   const lineCapped = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'untracked',
       path: 'scratch/large.txt',
@@ -2453,7 +2453,7 @@ test('diff reports binaries and oversized files instead of text', async () => {
   const byteCapped = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'untracked',
       path: 'scratch/huge.txt',
@@ -2466,7 +2466,7 @@ test('diff compares a commit with its first parent and a root commit with the em
   const normal = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'commit',
       path: 'tracked.txt',
@@ -2481,7 +2481,7 @@ test('diff compares a commit with its first parent and a root commit with the em
   const root = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'commit',
       path: 'tracked.txt',
@@ -2495,7 +2495,7 @@ test('diff compares a commit with its first parent and a root commit with the em
   const deleted = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'commit',
       path: 'to-delete.txt',
@@ -2509,7 +2509,7 @@ test('diff compares a commit with its first parent and a root commit with the em
   const binary = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'commit',
       path: 'image.bin',
@@ -2520,7 +2520,7 @@ test('diff compares a commit with its first parent and a root commit with the em
 })
 
 test('diff rejects escapes, invalid scopes, bad revisions, and missing files', async () => {
-  const base = { sessionId: 's-main', repo: mainPath }
+  const base = { scopeId: 's-main', repo: mainPath }
   const cases = [
     [{ ...base, scope: 'worktree', path: 'tracked.txt' }, 400],
     [{ ...base, scope: 'unstaged', path: '../secret/secret.txt' }, 400],
@@ -2553,7 +2553,7 @@ test('diff rejects escapes, invalid scopes, bad revisions, and missing files', a
 test('log pages HEAD and all history with parsed refs and times', async () => {
   const head = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-main', repo: mainPath, ref: 'HEAD', limit: 1 }),
+    route('/api/vcs.log', { scopeId: 's-main', repo: mainPath, ref: 'HEAD', limit: 1 }),
   )
   assert.equal(head.status, 200)
   assert.equal(head.body.commits.length, 1)
@@ -2570,21 +2570,21 @@ test('log pages HEAD and all history with parsed refs and times', async () => {
 
   const all = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-main', repo: mainPath, ref: 'all', limit: 10 }),
+    route('/api/vcs.log', { scopeId: 's-main', repo: mainPath, ref: 'all', limit: 10 }),
   )
   assert.equal(all.body.commits.length, 2)
   assert.equal(all.body.nextSkip, 2)
 
   const secondPage = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-main', repo: mainPath, skip: 1, limit: 10 }),
+    route('/api/vcs.log', { scopeId: 's-main', repo: mainPath, skip: 1, limit: 10 }),
   )
   assert.equal(secondPage.body.commits.length, 1)
   assert.equal(secondPage.body.commits[0].sha, fixture.rootSha)
 
   const clamped = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-main', repo: mainPath, limit: 0 }),
+    route('/api/vcs.log', { scopeId: 's-main', repo: mainPath, limit: 0 }),
   )
   assert.equal(clamped.body.commits.length, 1)
 })
@@ -2593,27 +2593,27 @@ test('log answers an unborn branch with an empty page', async () => {
   const empty = { commits: [], truncated: false, nextSkip: null, stashes: [], stashesTruncated: false }
   const { status, body } = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-unborn', repo: unbornPath }),
+    route('/api/vcs.log', { scopeId: 's-unborn', repo: unbornPath }),
   )
   assert.equal(status, 200)
   assert.deepEqual(body, empty)
 
   const head = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-unborn', repo: unbornPath, ref: 'HEAD' }),
+    route('/api/vcs.log', { scopeId: 's-unborn', repo: unbornPath, ref: 'HEAD' }),
   )
   assert.equal(head.status, 200)
   assert.deepEqual(head.body, empty)
 
   const all = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-unborn', repo: unbornPath, ref: 'all' }),
+    route('/api/vcs.log', { scopeId: 's-unborn', repo: unbornPath, ref: 'all' }),
   )
   assert.deepEqual(all.body, empty)
 })
 
 test('log rejects unknown refs and malformed paging values', async () => {
-  const base = { sessionId: 's-main', repo: mainPath }
+  const base = { scopeId: 's-main', repo: mainPath }
   for (const params of [
     { ...base, ref: 'main' },
     { ...base, limit: 'seven' },
@@ -2628,7 +2628,7 @@ test('log rejects unknown refs and malformed paging values', async () => {
 test('commit returns metadata, refs, and a stat-ed file list', async () => {
   const { status, body } = await call(
     handlers.commit,
-    route('/api/vcs.commit', { sessionId: 's-main', repo: mainPath, sha: fixture.headSha }),
+    route('/api/vcs.commit', { scopeId: 's-main', repo: mainPath, sha: fixture.headSha }),
   )
   assert.equal(status, 200)
   assert.equal(body.truncated, false)
@@ -2672,7 +2672,7 @@ test('commit returns metadata, refs, and a stat-ed file list', async () => {
   const shortSha = await call(
     handlers.commit,
     route('/api/vcs.commit', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       sha: fixture.headSha.slice(0, 7),
     }),
@@ -2683,7 +2683,7 @@ test('commit returns metadata, refs, and a stat-ed file list', async () => {
 test('commit reads a root commit and its binary file', async () => {
   const { body } = await call(
     handlers.commit,
-    route('/api/vcs.commit', { sessionId: 's-main', repo: mainPath, sha: fixture.rootSha }),
+    route('/api/vcs.commit', { scopeId: 's-main', repo: mainPath, sha: fixture.rootSha }),
   )
   assert.deepEqual(body.commit.parents, [])
   const files = new Map(body.commit.files.map(file => [file.path, file]))
@@ -2700,7 +2700,7 @@ test('commit reads a root commit and its binary file', async () => {
 test('commit compares a merge commit against its first parent', async () => {
   const { status, body } = await call(
     handlers.commit,
-    route('/api/vcs.commit', { sessionId: 's-merge', repo: mergePath, sha: fixture.mergeSha }),
+    route('/api/vcs.commit', { scopeId: 's-merge', repo: mergePath, sha: fixture.mergeSha }),
   )
   assert.equal(status, 200)
   assert.deepEqual(body.commit.parents, [fixture.mergeFirstParent, fixture.mergeSecondParent])
@@ -2716,7 +2716,7 @@ test('commit compares a merge commit against its first parent', async () => {
   const single = await call(
     handlers.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-merge',
+      scopeId: 's-merge',
       repo: mergePath,
       scope: 'commit',
       path: 'side.txt',
@@ -2743,7 +2743,7 @@ test('diff and commit detail run git comparisons with --no-ext-diff', async () =
 
   await call(
     recording.commit,
-    route('/api/vcs.commit', { sessionId: 's-main', repo: mainPath, sha: fixture.headSha }),
+    route('/api/vcs.commit', { scopeId: 's-main', repo: mainPath, sha: fixture.headSha }),
   )
   const diffTree = argvSeen.filter(argv => argv.includes('diff-tree'))
   assert.equal(diffTree.length, 2)
@@ -2755,7 +2755,7 @@ test('diff and commit detail run git comparisons with --no-ext-diff', async () =
   await call(
     recording.diff,
     route('/api/vcs.diff', {
-      sessionId: 's-main',
+      scopeId: 's-main',
       repo: mainPath,
       scope: 'unstaged',
       path: 'tracked.txt',
@@ -2767,7 +2767,7 @@ test('diff and commit detail run git comparisons with --no-ext-diff', async () =
 })
 
 test('commit rejects malformed and unknown ids', async () => {
-  const base = { sessionId: 's-main', repo: mainPath }
+  const base = { scopeId: 's-main', repo: mainPath }
   const malformed = await call(
     handlers.commit,
     route('/api/vcs.commit', { ...base, sha: 'not-a-sha' }),
@@ -2793,21 +2793,21 @@ test('a host without git still lists the repository and answers vcs-missing', as
   }))
   const repositories = await call(
     missing.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-main' }),
+    route('/api/vcs.repositories', { scopeId: 's-main' }),
   )
   assert.equal(repositories.status, 200)
   assert.equal(repositories.body.repositories[0].vcs, 'git')
 
   const status = await call(
     missing.status,
-    route('/api/vcs.status', { sessionId: 's-main', repo: mainPath }),
+    route('/api/vcs.status', { scopeId: 's-main', repo: mainPath }),
   )
   assert.equal(status.status, 503)
   assert.equal(status.body.error.code, 'vcs-missing')
 
   const log = await call(
     missing.log,
-    route('/api/vcs.log', { sessionId: 's-main', repo: mainPath }),
+    route('/api/vcs.log', { scopeId: 's-main', repo: mainPath }),
   )
   assert.equal(log.status, 503)
   assert.equal(log.body.error.code, 'vcs-missing')
@@ -2837,7 +2837,7 @@ test('a capped git stdout becomes output-too-large', async () => {
   }))
   const { status, body } = await call(
     capped.status,
-    route('/api/vcs.status', { sessionId: 's-main', repo: mainPath }),
+    route('/api/vcs.status', { scopeId: 's-main', repo: mainPath }),
   )
   assert.equal(status, 413)
   assert.equal(body.error.code, 'output-too-large')
@@ -2847,7 +2847,7 @@ test('a capped git stdout becomes output-too-large', async () => {
 test('repositories identifies a Jujutsu workspace and exposes its capabilities', { skip: !HAS_JJ }, async () => {
   const { status, body } = await call(
     handlers.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-jj' }),
+    route('/api/vcs.repositories', { scopeId: 's-jj' }),
   )
   assert.equal(status, 200)
   const repo = body.repositories.find(candidate => candidate.path === jjPath)
@@ -2865,7 +2865,7 @@ test('repositories identifies a Jujutsu workspace and exposes its capabilities',
 test('Jujutsu status reports the working-copy commit and its summary', { skip: !HAS_JJ }, async () => {
   const { status, body } = await call(
     handlers.status,
-    route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath }),
+    route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath }),
   )
   assert.equal(status, 200)
   assert.equal(body.vcs, 'jujutsu')
@@ -2887,7 +2887,7 @@ test('Jujutsu status reports the working-copy commit and its summary', { skip: !
 test('Jujutsu log pages the working copy and all visible history', { skip: !HAS_JJ }, async () => {
   const first = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-jj', repo: jjPath }),
+    route('/api/vcs.log', { scopeId: 's-jj', repo: jjPath }),
   )
   assert.equal(first.status, 200)
   assert.equal(first.body.commits.length, 2)
@@ -2904,20 +2904,20 @@ test('Jujutsu log pages the working copy and all visible history', { skip: !HAS_
 
   const secondPage = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-jj', repo: jjPath, skip: 1, limit: 1 }),
+    route('/api/vcs.log', { scopeId: 's-jj', repo: jjPath, skip: 1, limit: 1 }),
   )
   assert.equal(secondPage.body.commits.length, 1)
   assert.equal(secondPage.body.commits[0].sha, fixture.jjParentSha)
 
   const all = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-jj', repo: jjPath, ref: 'all' }),
+    route('/api/vcs.log', { scopeId: 's-jj', repo: jjPath, ref: 'all' }),
   )
   assert.equal(all.body.commits.length, 2)
 
   const wrongRange = await call(
     handlers.log,
-    route('/api/vcs.log', { sessionId: 's-jj', repo: jjPath, ref: 'HEAD' }),
+    route('/api/vcs.log', { scopeId: 's-jj', repo: jjPath, ref: 'HEAD' }),
   )
   assert.equal(wrongRange.status, 400)
   assert.equal(wrongRange.body.error.code, 'bad-request')
@@ -2940,7 +2940,7 @@ function jjWorkspaceFixture(t) {
     ['linked', { header: { cwd: linked } }],
   ])
   const host = createHost({ sessions: { get: id => worktreeSessions.get(id), list: () => [...worktreeSessions.values()] } })
-  return { root, source, linked, add, repo: { sessionId: 'source', repo: source }, handlers: createHandlers(host) }
+  return { root, source, linked, add, repo: { scopeId: 'source', repo: source }, handlers: createHandlers(host) }
 }
 
 const recordedJjHead = cwd => jj(cwd, ['--ignore-working-copy', 'log', '-r', '@', '--no-graph', '-T', 'commit_id'])
@@ -2955,7 +2955,7 @@ test('registered Jujutsu workspaces share one history and keep their own snapsho
   writeFileSync(join(source, 'tracked.txt'), 'base\nsource only\n')
   writeFileSync(join(linked, 'tracked.txt'), 'base\npreview only\n')
 
-  const list = sessionId => call(handlers.repositories, route('/api/vcs.repositories', { sessionId }))
+  const list = scopeId => call(handlers.repositories, route('/api/vcs.repositories', { scopeId }))
   const listing = await list('source')
   assert.equal(listing.status, 200)
   assert.deepEqual(listing.body.repositories.map(entry => entry.path), [source], 'same store collapses the directly discovered workspace')
@@ -3033,7 +3033,7 @@ test('Jujutsu previews refuse missing and unrelated workspace roots, and stay re
   // The replacement even shares the store, but it names a different workspace.
   renameSync(moved, wrongWorkspace)
 
-  const listing = await call(handlers.repositories, route('/api/vcs.repositories', { sessionId: repo.sessionId }))
+  const listing = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: repo.scopeId }))
   assert.deepEqual(listing.body.repositories[0].worktrees.map(tree => tree.path), [source, linked])
   for (const path of [missing, replaced, wrongWorkspace, moved, source, 'relative']) {
     const denied = await call(handlers.status, route('/api/vcs.status', { ...repo, worktree: path }))
@@ -3058,7 +3058,7 @@ test('without the Jujutsu workspace template, the session still sees independent
   const direct = join(source, 'nested')
   add(direct, 'nested')
   const older = createHandlers(createHost({
-    sessions: { get: id => id === repo.sessionId ? { header: { cwd: source } } : undefined },
+    sessions: { get: id => id === repo.scopeId ? { header: { cwd: source } } : undefined },
     subprocess: {
       ...fakeSubprocess,
       spawn(spec) {
@@ -3069,7 +3069,7 @@ test('without the Jujutsu workspace template, the session still sees independent
       },
     },
   }))
-  const listing = await call(older.repositories, route('/api/vcs.repositories', { sessionId: repo.sessionId }))
+  const listing = await call(older.repositories, route('/api/vcs.repositories', { scopeId: repo.scopeId }))
   assert.equal(listing.status, 200)
   assert.deepEqual(listing.body.repositories.map(entry => [entry.path, entry.worktrees.map(tree => tree.path)]), [
     [source, [source]], [direct, [direct]],
@@ -3086,7 +3086,7 @@ test('without the Jujutsu workspace template, the session still sees independent
 test('Jujutsu commit detail carries change id, refs, and file stats', { skip: !HAS_JJ }, async () => {
   const workingCopy = await call(
     handlers.commit,
-    route('/api/vcs.commit', { sessionId: 's-jj', repo: jjPath, sha: '@' }),
+    route('/api/vcs.commit', { scopeId: 's-jj', repo: jjPath, sha: '@' }),
   )
   assert.equal(workingCopy.status, 200)
   assert.equal(workingCopy.body.commit.sha, fixture.jjHeadSha)
@@ -3113,7 +3113,7 @@ test('Jujutsu commit detail carries change id, refs, and file stats', { skip: !H
 
   const parent = await call(
     handlers.commit,
-    route('/api/vcs.commit', { sessionId: 's-jj', repo: jjPath, sha: fixture.jjParentSha }),
+    route('/api/vcs.commit', { scopeId: 's-jj', repo: jjPath, sha: fixture.jjParentSha }),
   )
   assert.equal(parent.body.commit.workingCopy, false)
   assert.equal(parent.body.commit.subject, 'initial commit')
@@ -3122,7 +3122,7 @@ test('Jujutsu commit detail carries change id, refs, and file stats', { skip: !H
 })
 
 test('Jujutsu file reads the text of one commit by full id or @', { skip: !HAS_JJ }, async () => {
-  const base = { sessionId: 's-jj', repo: jjPath, scope: 'commit' }
+  const base = { scopeId: 's-jj', repo: jjPath, scope: 'commit' }
   const read = params => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
   const text = await read({ rev: '@', path: 'tracked.txt' })
   assert.equal(text.status, 200)
@@ -3143,7 +3143,7 @@ test('Jujutsu file reads the text of one commit by full id or @', { skip: !HAS_J
 })
 
 test('Jujutsu tree lists and searches one commit by id or @', { skip: !HAS_JJ }, async () => {
-  const base = { sessionId: 's-jj', repo: jjPath, scope: 'commit' }
+  const base = { scopeId: 's-jj', repo: jjPath, scope: 'commit' }
   const tree = params => call(handlers.tree, route('/api/vcs.tree', { ...base, ...params }))
   const search = params => call(handlers.treeSearch, route('/api/vcs.tree-search', { ...base, ...params }))
   const names = answer => answer.body.entries.map(entry => entry.path)
@@ -3161,7 +3161,7 @@ test('Jujutsu tree lists and searches one commit by id or @', { skip: !HAS_JJ },
   assert.equal((await tree({ rev: '@', path: 'tracked.txt' })).status, 400)
   assert.equal((await search({ rev: '@', query: '' })).status, 400)
 
-  const compare = params => call(handlers.compare, route('/api/vcs.compare', { sessionId: 's-jj', repo: jjPath, path: 'tracked.txt', ...params }))
+  const compare = params => call(handlers.compare, route('/api/vcs.compare', { scopeId: 's-jj', repo: jjPath, path: 'tracked.txt', ...params }))
   const across = { baseScope: 'commit', baseRev: fixture.jjParentSha, scope: 'commit', rev: '@' }
   assert.deepEqual((await compare(across)).body, {
     kind: 'text',
@@ -3179,7 +3179,7 @@ test('Jujutsu tree lists and searches one commit by id or @', { skip: !HAS_JJ },
 })
 
 test('Jujutsu diff reads text, renames, binaries, and missing files', { skip: !HAS_JJ }, async () => {
-  const base = { sessionId: 's-jj', repo: jjPath, scope: 'commit', rev: '@' }
+  const base = { scopeId: 's-jj', repo: jjPath, scope: 'commit', rev: '@' }
   const text = await call(
     handlers.diff,
     route('/api/vcs.diff', { ...base, path: 'tracked.txt' }),
@@ -3232,7 +3232,7 @@ test('Jujutsu diff reads text, renames, binaries, and missing files', { skip: !H
 
   const untracked = await call(
     handlers.untracked,
-    route('/api/vcs.untracked', { sessionId: 's-jj', repo: jjPath, path: 'dir/' }),
+    route('/api/vcs.untracked', { scopeId: 's-jj', repo: jjPath, path: 'dir/' }),
   )
   assert.equal(untracked.status, 400)
   assert.equal(untracked.body.error.code, 'bad-request')
@@ -3249,14 +3249,14 @@ test('a host without jj answers vcs-missing only when reading', { skip: !HAS_JJ 
   }))
   const repositories = await call(
     missing.repositories,
-    route('/api/vcs.repositories', { sessionId: 's-jj' }),
+    route('/api/vcs.repositories', { scopeId: 's-jj' }),
   )
   assert.equal(repositories.status, 200)
   assert.ok(repositories.body.repositories.some(repository => repository.vcs === 'jujutsu'))
 
   const status = await call(
     missing.status,
-    route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath }),
+    route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath }),
   )
   assert.equal(status.status, 503)
   assert.equal(status.body.error.code, 'vcs-missing')
@@ -3266,7 +3266,7 @@ test('Jujutsu reads keep the working-copy commit unchanged', { skip: !HAS_JJ }, 
   jj(jjPath, ['status'])
   const before = jj(jjPath, ['log', '-r', '@', '--no-graph', '-T', 'commit_id'])
   const beforeFile = (await readFile(join(jjPath, 'tracked.txt'), 'utf8'))
-  const repository = { sessionId: 's-jj', repo: jjPath }
+  const repository = { scopeId: 's-jj', repo: jjPath }
   await call(handlers.status, route('/api/vcs.status', repository))
   await call(handlers.log, route('/api/vcs.log', repository))
   await call(handlers.commit, route('/api/vcs.commit', { ...repository, sha: '@' }))
@@ -3285,7 +3285,7 @@ test('Jujutsu status snapshots on manual refresh and leaves operation heads unto
   try {
     const readonly = await call(
       handlers.status,
-      route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath, readOnly: 1 }),
+      route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath, readOnly: 1 }),
     )
     assert.equal(readonly.status, 200)
     assert.equal(readonly.body.workingCopy.commitId, before)
@@ -3293,14 +3293,14 @@ test('Jujutsu status snapshots on manual refresh and leaves operation heads unto
 
     const { status, body } = await call(
       handlers.status,
-      route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath }),
+      route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath }),
     )
     assert.equal(status, 200)
     assert.equal(body.workingCopy.summary.changed, 6)
     const first = body.workingCopy.commitId
     const again = await call(
       handlers.status,
-      route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath }),
+      route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath }),
     )
     assert.equal(again.body.workingCopy.summary.changed, 6)
     assert.equal(again.body.workingCopy.commitId, first)
@@ -3332,17 +3332,17 @@ test('Jujutsu shared snapshot survives one caller aborting and cancels when all 
     },
   }))
 
-  // Caller 1 (e.g. TurnTail status) starts snapshotting; Caller 2 (VcsView log)
+  // Caller 1 (e.g. TurnTail status) starts snapshotting; Caller 2 (RepoAtelier log)
   // joins while the snapshot is still running; Caller 1 aborts on view switch.
   const firstAbort = new AbortController()
   const secondAbort = new AbortController()
   const firstPromise = delayedHandlers.status(new Request(
-    `http://127.0.0.1${route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath })}`,
+    `http://127.0.0.1${route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath })}`,
     { signal: firstAbort.signal },
   ))
   while (releaseSnapshot === null) await new Promise(resolve => { setTimeout(resolve, 5) })
   const secondPromise = delayedHandlers.log(new Request(
-    `http://127.0.0.1${route('/api/vcs.log', { sessionId: 's-jj', repo: jjPath })}`,
+    `http://127.0.0.1${route('/api/vcs.log', { scopeId: 's-jj', repo: jjPath })}`,
     { signal: secondAbort.signal },
   ))
   await new Promise(resolve => { setTimeout(resolve, 15) })
@@ -3362,7 +3362,7 @@ test('Jujutsu shared snapshot survives one caller aborting and cancels when all 
   releaseSnapshot = null
   const loneAbort = new AbortController()
   const lonePromise = delayedHandlers.status(new Request(
-    `http://127.0.0.1${route('/api/vcs.status', { sessionId: 's-jj', repo: jjPath })}`,
+    `http://127.0.0.1${route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath })}`,
     { signal: loneAbort.signal },
   ))
   while (releaseSnapshot === null) await new Promise(resolve => { setTimeout(resolve, 5) })
@@ -3397,7 +3397,7 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
     get: key => key === 'workspaceChanges' ? { summary: id => id === 'right' ? summary : undefined } : undefined,
   }
   const handlers = createHandlers(host, { turnTracker: { read: async () => ({ root: cwd, head: { kind: 'branch', name: 'main' } }) } })
-  const request = (sessionId, turn = 2) => call(handlers.turn, route('/api/vcs.turn', { sessionId, turn, seq: 7 }))
+  const request = (scopeId, turn = 2) => call(handlers.turn, route('/api/vcs.turn', { scopeId, turn, seq: 7 }))
   const answer = await request('right')
   assert.equal(answer.status, 200)
   assert.deepEqual(answer.body.graphs, [
@@ -3417,9 +3417,9 @@ test('every route is read-only: repository state is identical after all requests
   const headBefore = git(fixture.main, ['rev-parse', 'HEAD'])
   const indexBefore = git(fixture.main, ['ls-files', '-s'])
 
-  const repo = { sessionId: 's-main', repo: mainPath }
+  const repo = { scopeId: 's-main', repo: mainPath }
   for (const [handler, url] of [
-    [handlers.repositories, route('/api/vcs.repositories', { sessionId: 's-main' })],
+    [handlers.repositories, route('/api/vcs.repositories', { scopeId: 's-main' })],
     [handlers.status, route('/api/vcs.status', repo)],
     [handlers.branches, route('/api/vcs.branches', repo)],
     [handlers.remotes, route('/api/vcs.remotes', repo)],
@@ -3489,17 +3489,17 @@ function buildSwitchFixture(name) {
   git(repo, ['add', '-A'])
   git(repo, ['commit', '-qm', 'main change'])
 
-  const sessionId = `s-switch-${name}`
-  const switchSessions = new Map([[sessionId, { header: { cwd: repo } }]])
+  const scopeId = `s-switch-${name}`
+  const switchSessions = new Map([[scopeId, { header: { cwd: repo } }]])
   const switchHandlers = createHandlers(createHost({ sessions: { get: id => switchSessions.get(id) } }))
-  return { repo, sessionId, handlers: switchHandlers, topicSha }
+  return { repo, scopeId, handlers: switchHandlers, topicSha }
 }
 
 const postSwitch = (handler, body, headers, method) => postJson(handler, '/api/vcs.switch', body, headers, method)
 
 test('branches lists local branches with the checked-out one marked', async () => {
   const fixtureSwitch = buildSwitchFixture('branches')
-  const body = { sessionId: fixtureSwitch.sessionId, repo: realpathSync(fixtureSwitch.repo) }
+  const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
 
   const listed = await call(fixtureSwitch.handlers.branches, route('/api/vcs.branches', body))
   assert.equal(listed.status, 200)
@@ -3520,7 +3520,7 @@ test('branches lists local branches with the checked-out one marked', async () =
 
 test('switch checks out a local branch and leaves a clean tree in place', async () => {
   const fixtureSwitch = buildSwitchFixture('switch-flow')
-  const body = { sessionId: fixtureSwitch.sessionId, repo: realpathSync(fixtureSwitch.repo) }
+  const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
 
   const switched = await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic' })
   assert.equal(switched.status, 200)
@@ -3546,7 +3546,7 @@ test('switch checks out a local branch and leaves a clean tree in place', async 
 
 test('switch refuses a dirty tree and an untracked collision without changing anything', async () => {
   const fixtureSwitch = buildSwitchFixture('switch-dirty')
-  const body = { sessionId: fixtureSwitch.sessionId, repo: realpathSync(fixtureSwitch.repo) }
+  const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
 
   // A tracked edit that the target branch would overwrite.
   writeFileSync(join(fixtureSwitch.repo, 'shared.txt'), 'mine\n')
@@ -3574,7 +3574,7 @@ test('switch refuses a dirty tree and an untracked collision without changing an
 
 test('switch accepts only an existing local branch and nothing that reads as an option', async () => {
   const fixtureSwitch = buildSwitchFixture('switch-target')
-  const body = { sessionId: fixtureSwitch.sessionId, repo: realpathSync(fixtureSwitch.repo) }
+  const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
   const head = git(fixtureSwitch.repo, ['rev-parse', 'HEAD'])
 
   for (const branch of [undefined, null, '', 42, 'topic\n', 'two words', '-f', '--force', '@{upstream}', 'origin/topic', 'nope']) {
@@ -3589,7 +3589,7 @@ test('switch accepts only an existing local branch and nothing that reads as an 
 
 test('switch accepts only same-origin JSON POSTs for a switchable repository', async () => {
   const fixtureSwitch = buildSwitchFixture('switch-request')
-  const body = { sessionId: fixtureSwitch.sessionId, repo: realpathSync(fixtureSwitch.repo) }
+  const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
   const head = git(fixtureSwitch.repo, ['rev-parse', 'HEAD'])
 
   const cases = [
@@ -3600,8 +3600,8 @@ test('switch accepts only same-origin JSON POSTs for a switchable repository', a
     [await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic' }, { 'content-type': 'application/json', 'sec-fetch-site': 'same-site' }), 403, 'forbidden'],
     [await postSwitch(fixtureSwitch.handlers.switchBranch, '{not json'), 400, 'bad-request'],
     [await postSwitch(fixtureSwitch.handlers.switchBranch, [body]), 400, 'bad-request'],
-    [await postSwitch(fixtureSwitch.handlers.switchBranch, { sessionId: fixtureSwitch.sessionId, branch: 'topic' }), 400, 'bad-request'],
-    [await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic', sessionId: 's-missing' }), 409, 'no-session'],
+    [await postSwitch(fixtureSwitch.handlers.switchBranch, { scopeId: fixtureSwitch.scopeId, branch: 'topic' }), 400, 'bad-request'],
+    [await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic', scopeId: 's-missing' }), 409, 'no-session'],
     [await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic', repo: plainPath }), 400, 'not-a-repo'],
   ]
   for (const [answer, status, code] of cases) {
@@ -3614,22 +3614,22 @@ test('switch accepts only same-origin JSON POSTs for a switchable repository', a
 
 test('switch is refused for Jujutsu, which has no branch to check out', { skip: !HAS_JJ }, async () => {
   const before = jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1'])
-  const branches = await call(handlers.branches, route('/api/vcs.branches', { sessionId: 's-jj', repo: jjPath }))
+  const branches = await call(handlers.branches, route('/api/vcs.branches', { scopeId: 's-jj', repo: jjPath }))
   assert.equal(branches.status, 400)
   assert.equal(branches.body.error.code, 'bad-request')
-  const answer = await postSwitch(handlers.switchBranch, { sessionId: 's-jj', repo: jjPath, branch: 'main' })
+  const answer = await postSwitch(handlers.switchBranch, { scopeId: 's-jj', repo: jjPath, branch: 'main' })
   assert.equal(answer.status, 400)
   assert.equal(answer.body.error.code, 'bad-request')
-  const op = await postBranchOp(handlers.branchOp, { sessionId: 's-jj', repo: jjPath, action: 'push', branch: 'main' })
+  const op = await postBranchOp(handlers.branchOp, { scopeId: 's-jj', repo: jjPath, action: 'push', branch: 'main' })
   assert.equal(op.status, 400)
   assert.equal(op.body.error.code, 'bad-request')
-  const remotes = await call(handlers.remotes, route('/api/vcs.remotes', { sessionId: 's-jj', repo: jjPath }))
+  const remotes = await call(handlers.remotes, route('/api/vcs.remotes', { scopeId: 's-jj', repo: jjPath }))
   assert.equal(remotes.status, 400)
   assert.equal(remotes.body.error.code, 'bad-request')
-  const tag = await postTagOp(handlers.tagOp, { sessionId: 's-jj', repo: jjPath, action: 'delete', tag: 'v1' })
+  const tag = await postTagOp(handlers.tagOp, { scopeId: 's-jj', repo: jjPath, action: 'delete', tag: 'v1' })
   assert.equal(tag.status, 400)
   assert.equal(tag.body.error.code, 'bad-request')
-  const commit = await postCommitOp(handlers.commitOp, { sessionId: 's-jj', repo: jjPath, action: 'tag', sha: fixture.jjHeadSha, name: 'v1' })
+  const commit = await postCommitOp(handlers.commitOp, { scopeId: 's-jj', repo: jjPath, action: 'tag', sha: fixture.jjHeadSha, name: 'v1' })
   assert.equal(commit.status, 400)
   assert.equal(commit.body.error.code, 'bad-request')
   assert.equal(jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1']), before)
@@ -3640,7 +3640,7 @@ test('a write in flight blocks both a second switch and a sync', async () => {
   const fixtureSwitch = buildSwitchFixture('switch-lock')
   const host = createHost({
     sessions: {
-      get: id => (id === fixtureSwitch.sessionId ? { header: { cwd: fixtureSwitch.repo } } : undefined),
+      get: id => (id === fixtureSwitch.scopeId ? { header: { cwd: fixtureSwitch.repo } } : undefined),
     },
   })
   const real = createBackends(host)
@@ -3656,7 +3656,7 @@ test('a write in flight blocks both a second switch and a sync', async () => {
   const gatedHandlers = createHandlers(host, {
     backends: { get: id => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
   })
-  const body = { sessionId: fixtureSwitch.sessionId, repo: realpathSync(fixtureSwitch.repo) }
+  const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
 
   const first = postSwitch(gatedHandlers.switchBranch, { ...body, branch: 'topic' })
   const deadline = Date.now() + 5_000
@@ -3757,8 +3757,8 @@ function buildActionFixture(name) {
   git(repo, ['tag', 'v1', baseSha])
   git(repo, ['tag', '-a', 'v2', '-m', 'release 2', mainSha])
 
-  const sessionId = `s-branch-${name}`
-  const branchSessions = new Map([[sessionId, { header: { cwd: repo } }]])
+  const scopeId = `s-branch-${name}`
+  const branchSessions = new Map([[scopeId, { header: { cwd: repo } }]])
   return {
     repo,
     bare,
@@ -3767,7 +3767,7 @@ function buildActionFixture(name) {
     topicSha,
     mainSha,
     trackingSha,
-    sessionId,
+    scopeId,
     handlers: createHandlers(createHost({ sessions: { get: id => branchSessions.get(id) } })),
   }
 }
@@ -3778,7 +3778,7 @@ const postCommitOp = (handler, body, headers, method) => postJson(handler, '/api
 
 test('branch actions rename a branch and refuse invalid or existing names', async () => {
   const action = buildActionFixture('branch-rename')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const renamed = await postBranchOp(action.handlers.branchOp, { ...body, action: 'rename', branch: 'topic', name: 'renamed' })
   assert.equal(renamed.status, 200)
@@ -3820,7 +3820,7 @@ test('branch actions rename a branch and refuse invalid or existing names', asyn
 
 test('branch actions delete merged branches, force unmerged ones, and protect the checked-out branch', async () => {
   const action = buildActionFixture('branch-delete')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const merged = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'merged' })
   assert.equal(merged.status, 200)
@@ -3844,7 +3844,7 @@ test('branch actions delete merged branches, force unmerged ones, and protect th
 
 test('branch actions merge into the current branch and abort a conflict', async () => {
   const action = buildActionFixture('branch-merge')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   git(action.repo, ['checkout', '-qb', 'ff', 'main'])
   writeFileSync(join(action.repo, 'ff.txt'), 'ff\n')
@@ -3899,7 +3899,7 @@ test('branch actions merge into the current branch and abort a conflict', async 
 
 test('branch actions rebase onto another branch and abort a conflict', async () => {
   const action = buildActionFixture('branch-rebase')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const topicBefore = git(action.repo, ['rev-parse', 'refs/heads/topic'])
 
   const rebased = await postBranchOp(action.handlers.branchOp, { ...body, action: 'rebase', branch: 'topic' })
@@ -3910,7 +3910,7 @@ test('branch actions rebase onto another branch and abort a conflict', async () 
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/topic']), topicBefore)
 
   const conflicted = buildActionFixture('branch-rebase-conflict')
-  const conflictBody = { sessionId: conflicted.sessionId, repo: realpathSync(conflicted.repo) }
+  const conflictBody = { scopeId: conflicted.scopeId, repo: realpathSync(conflicted.repo) }
   const mainBefore = git(conflicted.repo, ['rev-parse', 'HEAD'])
   const conflict = await postBranchOp(conflicted.handlers.branchOp, { ...conflictBody, action: 'rebase', branch: 'conflict' })
   assert.equal(conflict.status, 409)
@@ -3922,7 +3922,7 @@ test('branch actions rebase onto another branch and abort a conflict', async () 
 
 test('branch actions push to the configured upstream and report a refusal', async () => {
   const action = buildActionFixture('branch-push')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const pushed = await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: 'tracking' })
   assert.equal(pushed.status, 200)
@@ -3953,7 +3953,7 @@ test('branch actions push to the configured upstream and report a refusal', asyn
 
 test('branch actions accept only valid actions and trusted same-origin JSON POSTs', async () => {
   const action = buildActionFixture('branch-request')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const headsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])
   const remotesBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes'])
 
@@ -3969,8 +3969,8 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'rename', branch: 'topic', name: '-bad' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'merged', force: 'yes' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: null }), 400, 'bad-request'],
-    [await postBranchOp(action.handlers.branchOp, { sessionId: action.sessionId, action: 'push', branch: 'tracking' }), 400, 'bad-request'],
-    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: 'tracking', sessionId: 's-missing' }), 409, 'no-session'],
+    [await postBranchOp(action.handlers.branchOp, { scopeId: action.scopeId, action: 'push', branch: 'tracking' }), 400, 'bad-request'],
+    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: 'tracking', scopeId: 's-missing' }), 409, 'no-session'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: 'tracking', repo: plainPath }), 400, 'not-a-repo'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: '-bad' }), 400, 'bad-request'],
@@ -3989,7 +3989,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
 
 test('branch actions leave an in-progress merge or rebase untouched', async () => {
   const action = buildActionFixture('branch-in-progress')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   // A user's conflicted merge is already in progress. Our merge must refuse
   // without aborting it.
@@ -4074,8 +4074,8 @@ function buildCommitFixture(name) {
   const conflictSha = git(repo, ['rev-parse', 'HEAD'])
   git(repo, ['checkout', '-q', 'main'])
 
-  const sessionId = `s-commit-${name}`
-  const commitSessions = new Map([[sessionId, { header: { cwd: repo } }]])
+  const scopeId = `s-commit-${name}`
+  const commitSessions = new Map([[scopeId, { header: { cwd: repo } }]])
   return {
     repo,
     baseSha,
@@ -4084,7 +4084,7 @@ function buildCommitFixture(name) {
     chainASha,
     chainBSha,
     conflictSha,
-    sessionId,
+    scopeId,
     handlers: createHandlers(createHost({ sessions: { get: id => commitSessions.get(id) } })),
   }
 }
@@ -4093,7 +4093,7 @@ function buildCommitFixture(name) {
 
 test('remote branch checkout creates a tracking branch and refuses bad targets', async () => {
   const action = buildActionFixture('remote-checkout')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const checked = await postBranchOp(action.handlers.branchOp, {
     ...body,
@@ -4147,7 +4147,7 @@ test('remote branch checkout creates a tracking branch and refuses bad targets',
 
 test('remote branch checkout fast-forwards an existing local branch and refuses non-FF, dirty, or occupied targets', async () => {
   const action = buildActionFixture('remote-checkout-ff')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   // A sibling or child-prefixed branch must not confuse exact local branch inspection.
   git(action.repo, ['branch', 'plain-extra', action.unmergedSha])
@@ -4358,7 +4358,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
 
 test('the log attaches remote and branch names to remote-tracking refs', async () => {
   const action = buildActionFixture('remote-log')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const page = await call(action.handlers.log, route('/api/vcs.log', { ...body, ref: 'all' }))
   assert.equal(page.status, 200)
@@ -4390,7 +4390,7 @@ test('the log attaches remote and branch names to remote-tracking refs', async (
 
 test('remote branch merge fast-forwards or stops without touching the branch', async () => {
   const action = buildActionFixture('remote-merge')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const fastForward = await postBranchOp(action.handlers.branchOp, {
     ...body,
@@ -4426,7 +4426,7 @@ test('remote branch merge fast-forwards or stops without touching the branch', a
 
 test('remote branch pull fetches the tracking ref and merges it', async () => {
   const action = buildActionFixture('remote-pull')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   // Make the tracking ref stale relative to the remote, then pull.
   git(action.repo, ['update-ref', 'refs/remotes/origin/remote-tracking', action.mainSha])
@@ -4458,7 +4458,7 @@ test('remote branch pull fetches the tracking ref and merges it', async () => {
 
 test('remote branch delete removes the remote branch and its tracking ref', async () => {
   const action = buildActionFixture('remote-delete')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const deleted = await postBranchOp(action.handlers.branchOp, {
     ...body,
@@ -4501,7 +4501,7 @@ test('remotes lists the destinations tag push can use', async () => {
   const action = buildActionFixture('tag-remotes')
   const listed = await call(
     action.handlers.remotes,
-    route('/api/vcs.remotes', { sessionId: action.sessionId, repo: realpathSync(action.repo) }),
+    route('/api/vcs.remotes', { scopeId: action.scopeId, repo: realpathSync(action.repo) }),
   )
   assert.equal(listed.status, 200)
   assert.deepEqual(listed.body, { remotes: ['origin'], truncated: false })
@@ -4509,7 +4509,7 @@ test('remotes lists the destinations tag push can use', async () => {
   // A repository with no remote still answers; the push dialog reports it.
   const empty = await call(
     handlers.remotes,
-    route('/api/vcs.remotes', { sessionId: 's-main', repo: mainPath }),
+    route('/api/vcs.remotes', { scopeId: 's-main', repo: mainPath }),
   )
   assert.equal(empty.status, 200)
   assert.deepEqual(empty.body, { remotes: [], truncated: false })
@@ -4517,7 +4517,7 @@ test('remotes lists the destinations tag push can use', async () => {
 
 test('tag actions delete a local tag without touching the branch of the same name', async () => {
   const action = buildActionFixture('tag-delete')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   // A tag may share a branch's short name; the delete must remove only the tag.
   git(action.repo, ['tag', 'merged', action.baseSha])
 
@@ -4544,7 +4544,7 @@ test('tag actions delete a local tag without touching the branch of the same nam
 
 test('tag actions push one tag without force and report a refusal', async () => {
   const action = buildActionFixture('tag-push')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const tagObject = git(action.repo, ['rev-parse', 'refs/tags/v2'])
 
   const pushed = await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v2', remote: 'origin' })
@@ -4577,7 +4577,7 @@ test('tag actions push one tag without force and report a refusal', async () => 
 
 test('tag actions accept only valid actions and trusted same-origin JSON POSTs', async () => {
   const action = buildActionFixture('tag-request')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const tagsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags'])
 
   const cases = [
@@ -4593,7 +4593,7 @@ test('tag actions accept only valid actions and trusted same-origin JSON POSTs',
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'bad..name' }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v1' }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v1', remote: '-bad' }), 400, 'bad-request'],
-    [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v1', sessionId: 's-missing' }), 409, 'no-session'],
+    [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v1', scopeId: 's-missing' }), 409, 'no-session'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v1', repo: plainPath }), 400, 'not-a-repo'],
   ]
   for (const [answer, status, code] of cases) {
@@ -4608,7 +4608,7 @@ test('a tag write blocks other writes and releases the lock with its answer', as
   const action = buildActionFixture('tag-lock')
   const host = createHost({
     sessions: {
-      get: id => (id === action.sessionId ? { header: { cwd: action.repo } } : undefined),
+      get: id => (id === action.scopeId ? { header: { cwd: action.repo } } : undefined),
     },
   })
   const real = createBackends(host)
@@ -4624,7 +4624,7 @@ test('a tag write blocks other writes and releases the lock with its answer', as
   const gatedHandlers = createHandlers(host, {
     backends: { get: id => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
   })
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const first = postTagOp(gatedHandlers.tagOp, { ...body, action: 'delete', tag: 'v1' })
   const deadline = Date.now() + 5_000
@@ -4652,7 +4652,7 @@ test('a tag write blocks other writes and releases the lock with its answer', as
 
 test('commit actions add lightweight and annotated tags and create branches without checking them out', async () => {
   const action = buildCommitFixture('commit-refs')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const annotated = await postCommitOp(action.handlers.commitOp, {
     ...body, action: 'tag', sha: action.mainSha, name: 'v9', message: 'release',
@@ -4739,7 +4739,7 @@ test('commit actions add lightweight and annotated tags and create branches with
 
 test('commit checkout detaches HEAD and refuses a dirty-tree collision', async () => {
   const action = buildCommitFixture('commit-checkout')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const checked = await postCommitOp(action.handlers.commitOp, {
     ...body, action: 'checkout', sha: action.sideSha,
@@ -4768,7 +4768,7 @@ test('commit checkout detaches HEAD and refuses a dirty-tree collision', async (
 
 test('commit actions cherry-pick a commit and abort a conflicting pick', async () => {
   const action = buildCommitFixture('commit-cherry-pick')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const picked = await postCommitOp(action.handlers.commitOp, {
     ...body, action: 'cherry-pick', sha: action.sideSha,
@@ -4796,7 +4796,7 @@ test('commit actions cherry-pick a commit and abort a conflicting pick', async (
 
 test('commit actions revert one commit and drop one from a chain', async () => {
   const action = buildCommitFixture('commit-revert-drop')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const reverted = await postCommitOp(action.handlers.commitOp, {
     ...body, action: 'revert', sha: action.mainSha,
@@ -4815,7 +4815,7 @@ test('commit actions revert one commit and drop one from a chain', async () => {
 
 test('commit drop rewrites descendants onto the parent and aborts a conflict', async () => {
   const action = buildCommitFixture('commit-drop')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   git(action.repo, ['checkout', '-q', 'chain'])
 
   const dropped = await postCommitOp(action.handlers.commitOp, {
@@ -4861,7 +4861,7 @@ test('commit drop rewrites descendants onto the parent and aborts a conflict', a
 
 test('commit actions merge and rebase onto one commit', async () => {
   const merged = buildCommitFixture('commit-merge')
-  const mergedBody = { sessionId: merged.sessionId, repo: realpathSync(merged.repo) }
+  const mergedBody = { scopeId: merged.scopeId, repo: realpathSync(merged.repo) }
   const merge = await postCommitOp(merged.handlers.commitOp, {
     ...mergedBody, action: 'merge', sha: merged.sideSha,
   })
@@ -4870,7 +4870,7 @@ test('commit actions merge and rebase onto one commit', async () => {
   assert.equal(git(merged.repo, ['rev-list', '--parents', '-n', '1', 'HEAD']).split(' ').length, 3)
 
   const rebased = buildCommitFixture('commit-rebase')
-  const rebasedBody = { sessionId: rebased.sessionId, repo: realpathSync(rebased.repo) }
+  const rebasedBody = { scopeId: rebased.scopeId, repo: realpathSync(rebased.repo) }
   const rebase = await postCommitOp(rebased.handlers.commitOp, {
     ...rebasedBody, action: 'rebase', sha: rebased.sideSha,
   })
@@ -4882,7 +4882,7 @@ test('commit actions merge and rebase onto one commit', async () => {
 
 test('commit actions merge and rebase abort a conflict', async () => {
   const action = buildCommitFixture('commit-merge-conflict')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const before = git(action.repo, ['rev-parse', 'HEAD'])
 
   const merge = await postCommitOp(action.handlers.commitOp, {
@@ -4904,7 +4904,7 @@ test('commit actions merge and rebase abort a conflict', async () => {
 
 test('commit reset moves the branch and resets the index and tree by mode', async () => {
   const action = buildCommitFixture('commit-reset')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const soft = await postCommitOp(action.handlers.commitOp, {
     ...body, action: 'reset', sha: action.baseSha, mode: 'soft',
@@ -4934,7 +4934,7 @@ test('commit reset moves the branch and resets the index and tree by mode', asyn
 
 test('commit actions accept only valid actions, commits, names, and modes', async () => {
   const action = buildCommitFixture('commit-request')
-  const body = { sessionId: action.sessionId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const refsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)'])
 
   const cases = [
@@ -4953,7 +4953,7 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'branch', sha: action.mainSha }), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'reset', sha: action.mainSha }), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'reset', sha: action.mainSha, mode: 'keep' }), 400, 'bad-request'],
-    [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x', sessionId: 's-missing' }), 409, 'no-session'],
+    [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x', scopeId: 's-missing' }), 409, 'no-session'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x', repo: plainPath }), 400, 'not-a-repo'],
   ]
   for (const [answer, status, code] of cases) {
@@ -4969,7 +4969,7 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
  * Build one bare remote with two clones of `main`: `local` is the repository
  * the panel syncs, `peer` stands for everyone else pushing to the remote.
  * @param {string} name - scratch subdirectory.
- * @returns {{ remote: string, local: string, peer: string, sessionId: string, handlers: object }} the fixture.
+ * @returns {{ remote: string, local: string, peer: string, scopeId: string, handlers: object }} the fixture.
  */
 function buildSyncFixture(name, overrides = {}) {
   const base = join(fixture.scratch, name)
@@ -4992,10 +4992,10 @@ function buildSyncFixture(name, overrides = {}) {
   }
   const local = clone(join(base, 'local'))
   const peer = clone(join(base, 'peer'))
-  const sessionId = `s-sync-${name}`
-  const syncSessions = new Map([[sessionId, { header: { cwd: local } }]])
+  const scopeId = `s-sync-${name}`
+  const syncSessions = new Map([[scopeId, { header: { cwd: local } }]])
   const syncHandlers = createHandlers(createHost({ sessions: { get: id => syncSessions.get(id) }, ...overrides }))
-  return { remote, local, peer, sessionId, syncSessions, handlers: syncHandlers }
+  return { remote, local, peer, scopeId, syncSessions, handlers: syncHandlers }
 }
 
 /** Commit one line to `file` in a clone. */
@@ -5010,8 +5010,8 @@ const postFetch = (handler, body, headers) => postJson(handler, '/api/vcs.fetch'
 
 test('manual fetch updates only tracking refs, never prunes, and does not throttle explicit sync', async () => {
   const fixture = buildSyncFixture('fetch-only')
-  const { local, peer, remote, handlers, sessionId } = fixture
-  const body = { sessionId, repo: realpathSync(local) }
+  const { local, peer, remote, handlers, scopeId } = fixture
+  const body = { scopeId, repo: realpathSync(local) }
   const before = git(local, ['rev-parse', 'HEAD'])
   git(local, ['update-ref', 'refs/remotes/origin/stale', before])
   git(local, ['tag', 'local-tag'])
@@ -5069,8 +5069,8 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
       return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {} }
     },
   } })
-  const { local, remote, handlers, sessionId, syncSessions } = fixture
-  const body = { sessionId, repo: realpathSync(local), mode: 'auto' }
+  const { local, remote, handlers, scopeId, syncSessions } = fixture
+  const body = { scopeId, repo: realpathSync(local), mode: 'auto' }
   git(local, ['remote', 'set-url', 'origin', 'https://example.test/repository'])
   git(local, ['remote', 'add', '-t', 'never-fetched', 'other', 'git@example.test:other'])
   git(local, ['branch', '--unset-upstream'])
@@ -5091,7 +5091,7 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
   assert.deepEqual(called[0].argv.slice(-4), ['--', 'other', '+refs/heads/never-fetched:refs/remotes/other/never-fetched', '^refs/heads/HEAD'])
   assert.match(called[0].env.GIT_SSH_COMMAND, /BatchMode=yes/u)
   assert.equal(called[0].env.GIT_ALLOW_PROTOCOL, 'https:ssh')
-  assert.deepEqual(await postFetch(handlers.fetch, { ...body, repo: realpathSync(sibling), sessionId: 's-fetch-sibling' }),
+  assert.deepEqual(await postFetch(handlers.fetch, { ...body, repo: realpathSync(sibling), scopeId: 's-fetch-sibling' }),
     { status: 200, body: { ...first.body, outcome: 'skipped' } })
 
   mkdirSync(join(local, '.jj'))
@@ -5103,12 +5103,12 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
 
 test('manual fetch prefers upstream remote, fetches all remotes when no upstream, and fails on zero remotes', async () => {
   const sync = buildSyncFixture('fetch-multi-remote')
-  const { local, peer, remote, handlers, sessionId } = sync
+  const { local, peer, remote, handlers, scopeId } = sync
   const otherRemote = join(dirname(local), 'other-remote.git')
   git(dirname(local), ['clone', '-q', '--bare', remote, otherRemote])
   git(local, ['remote', 'add', 'other', otherRemote])
   git(peer, ['remote', 'add', 'other', otherRemote])
-  const body = { sessionId, repo: realpathSync(local) }
+  const body = { scopeId, repo: realpathSync(local) }
 
   commitLine(peer, 'file.txt', 'base\nstep1\n')
   git(peer, ['push', '-q', 'origin', 'main'])
@@ -5150,8 +5150,8 @@ test('manual fetch prefers upstream remote, fetches all remotes when no upstream
 
 test('fetch rejects untrusted request shape, skips unsafe background transports, and reports manual failure', async () => {
   const fixture = buildSyncFixture('fetch-rejections')
-  const { local, remote, handlers, sessionId } = fixture
-  const body = { sessionId, repo: realpathSync(local) }
+  const { local, remote, handlers, scopeId } = fixture
+  const body = { scopeId, repo: realpathSync(local) }
   for (const [input, status, code] of [
     [{ ...body, mode: 'unknown' }, 400, 'bad-request'],
     [{ ...body, mode: 'manual', remote: '--all' }, 400, 'bad-request'],
@@ -5240,7 +5240,7 @@ test('fetch schedule backs off failures 5, 15, then 30 minutes and resets after 
 test('sync pushes commits the upstream lacks, then fast-forwards commits it gained, then reports level', async () => {
   const sync = buildSyncFixture('sync-flow')
   const repoPath = realpathSync(sync.local)
-  const body = { sessionId: sync.sessionId, repo: repoPath }
+  const body = { scopeId: sync.scopeId, repo: repoPath }
 
   commitLine(sync.local, 'file.txt', 'base\nlocal\n')
   const localHead = git(sync.local, ['rev-parse', 'HEAD'])
@@ -5270,7 +5270,7 @@ test('sync pushes commits the upstream lacks, then fast-forwards commits it gain
 
 test('sync leaves a diverged branch and a blocked fast-forward exactly as they were', async () => {
   const sync = buildSyncFixture('sync-refuse')
-  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local) }
+  const body = { scopeId: sync.scopeId, repo: realpathSync(sync.local) }
 
   commitLine(sync.peer, 'file.txt', 'base\npeer\n')
   git(sync.peer, ['push', '-q', 'origin', 'main'])
@@ -5302,14 +5302,14 @@ test('sync reports a push or fetch the remote refused without moving either side
   writeFileSync(join(declined.remote, 'hooks', 'pre-receive'), '#!/bin/sh\necho "protected" >&2\nexit 1\n', { mode: 0o755 })
   commitLine(declined.local, 'local.txt', 'local\n')
   const before = git(declined.remote, ['rev-parse', 'main'])
-  const refused = await postSync(declined.handlers.sync, { sessionId: declined.sessionId, repo: realpathSync(declined.local) })
+  const refused = await postSync(declined.handlers.sync, { scopeId: declined.scopeId, repo: realpathSync(declined.local) })
   assert.equal(refused.status, 502)
   assert.equal(refused.body.error.code, 'remote-failed')
   assert.equal(git(declined.remote, ['rev-parse', 'main']), before)
 
   // A remote that cannot be reached fails the fetch the same way.
   git(declined.local, ['remote', 'set-url', 'origin', join(fixture.scratch, 'missing-remote.git')])
-  const unreachable = await postSync(declined.handlers.sync, { sessionId: declined.sessionId, repo: realpathSync(declined.local) })
+  const unreachable = await postSync(declined.handlers.sync, { scopeId: declined.scopeId, repo: realpathSync(declined.local) })
   assert.equal(unreachable.status, 502)
   assert.equal(unreachable.body.error.code, 'remote-failed')
   assert.equal(JSON.stringify(unreachable.body).includes(fixture.scratch), false)
@@ -5317,7 +5317,7 @@ test('sync reports a push or fetch the remote refused without moving either side
 
 test('sync needs a checked-out branch with an upstream', async () => {
   const sync = buildSyncFixture('sync-upstream')
-  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local) }
+  const body = { scopeId: sync.scopeId, repo: realpathSync(sync.local) }
 
   git(sync.local, ['checkout', '-qb', 'topic'])
   commitLine(sync.local, 'topic.txt', 'topic\n')
@@ -5334,7 +5334,7 @@ test('sync needs a checked-out branch with an upstream', async () => {
 
 test('sync accepts only same-origin JSON POSTs for a discovered repository it can sync', async () => {
   const sync = buildSyncFixture('sync-request')
-  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local) }
+  const body = { scopeId: sync.scopeId, repo: realpathSync(sync.local) }
   commitLine(sync.local, 'local.txt', 'local\n')
   const remoteHead = git(sync.remote, ['rev-parse', 'main'])
 
@@ -5346,8 +5346,8 @@ test('sync accepts only same-origin JSON POSTs for a discovered repository it ca
     [await postSync(sync.handlers.sync, body, { 'content-type': 'application/json', 'sec-fetch-site': 'same-site' }), 403, 'forbidden'],
     [await postSync(sync.handlers.sync, '{not json'), 400, 'bad-request'],
     [await postSync(sync.handlers.sync, [body]), 400, 'bad-request'],
-    [await postSync(sync.handlers.sync, { sessionId: sync.sessionId }), 400, 'bad-request'],
-    [await postSync(sync.handlers.sync, { ...body, sessionId: 's-missing' }), 409, 'no-session'],
+    [await postSync(sync.handlers.sync, { scopeId: sync.scopeId }), 400, 'bad-request'],
+    [await postSync(sync.handlers.sync, { ...body, scopeId: 's-missing' }), 409, 'no-session'],
     [await postSync(sync.handlers.sync, { ...body, repo: plainPath }), 400, 'not-a-repo'],
   ]
   for (const [answer, status, code] of cases) {
@@ -5372,7 +5372,7 @@ test('sync accepts only same-origin JSON POSTs for a discovered repository it ca
 
 test('sync pull fast-forwards only, never pushes ahead commits, and refuses divergence', async () => {
   const sync = buildSyncFixture('sync-pull-mode')
-  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local), mode: 'pull' }
+  const body = { scopeId: sync.scopeId, repo: realpathSync(sync.local), mode: 'pull' }
 
   commitLine(sync.peer, 'peer.txt', 'peer1\n')
   commitLine(sync.peer, 'peer.txt', 'peer2\n')
@@ -5404,7 +5404,7 @@ test('sync pull fast-forwards only, never pushes ahead commits, and refuses dive
 
 test('sync pull-rebase fast-forwards, rebases clean divergence, and aborts cleanly on conflict', async () => {
   const sync = buildSyncFixture('sync-pull-rebase-mode')
-  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local), mode: 'pull-rebase' }
+  const body = { scopeId: sync.scopeId, repo: realpathSync(sync.local), mode: 'pull-rebase' }
 
   // Behind only: fast-forwards without reporting rebase.
   commitLine(sync.peer, 'peer.txt', 'peer1\n')
@@ -5447,7 +5447,7 @@ test('sync pull-rebase fast-forwards, rebases clean divergence, and aborts clean
 
 test('sync push pushes without fetching and publishes unpublished branches when remote is unambiguous', async () => {
   const sync = buildSyncFixture('sync-push-mode')
-  const body = { sessionId: sync.sessionId, repo: realpathSync(sync.local), mode: 'push' }
+  const body = { scopeId: sync.scopeId, repo: realpathSync(sync.local), mode: 'push' }
 
   // Level returns 0 pushed; ahead pushes without fetching.
   assert.deepEqual(await postSync(sync.handlers.sync, body), {
@@ -5519,7 +5519,7 @@ test('sync push pushes without fetching and publishes unpublished branches when 
 
 test('sync is refused for a backend without the capability', { skip: !HAS_JJ }, async () => {
   const before = jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1'])
-  const answer = await postSync(handlers.sync, { sessionId: 's-jj', repo: jjPath })
+  const answer = await postSync(handlers.sync, { scopeId: 's-jj', repo: jjPath })
   assert.equal(answer.status, 400)
   assert.equal(answer.body.error.code, 'bad-request')
   assert.equal(jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1']), before)
@@ -5541,7 +5541,7 @@ test('a second sync of the same repository is refused while the first runs', asy
   const gatedHandlers = createHandlers(host, {
     backends: { get: id => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
   })
-  const body = { sessionId: 's-main', repo: mainPath }
+  const body = { scopeId: 's-main', repo: mainPath }
 
   const first = postSync(gatedHandlers.sync, body)
   while (started === 0) await new Promise(resolve => { setTimeout(resolve, 5) })
@@ -5568,7 +5568,7 @@ test('sync diagnostics keep the last stderr lines and drop URL credentials', asy
 
 /** Decode the overview route's streamed answer, or its single-repository preflight error. */
 async function jjOverview(ctx, params) {
-  const response = await createHandlers(ctx).overview(new Request(`http://127.0.0.1${route('/api/vcs.overview', { sessionId: 'source', ...params })}`))
+  const response = await createHandlers(ctx).overview(new Request(`http://127.0.0.1${route('/api/vcs.overview', { scopeId: 'source', ...params })}`))
   if (response.status !== 200) return { status: response.status, error: (await response.json()).error }
   return { status: response.status, lines: (await response.text()).trimEnd().split('\n').map(line => JSON.parse(line)) }
 }
@@ -5810,7 +5810,7 @@ test('manual scan finds a nested colocated Jujutsu root without Git or summaries
   assert.ok(seen.length > 0 && seen.every(argv => argv.includes('--ignore-working-copy')))
 
   seen.length = 0
-  const scan = await call(createHandlers(onlyJj).repositoryScan, route('/api/vcs.repository-scan', { sessionId: 'source' }))
+  const scan = await call(createHandlers(onlyJj).repositoryScan, route('/api/vcs.repository-scan', { scopeId: 'source' }))
   assert.equal(scan.status, 200)
   assert.deepEqual(scan.body, { roots: [{ path: 'nest/deep', vcs: 'jujutsu' }], truncated: false })
   assert.ok(!seen.some(argv => ['bookmark', 'tag', 'status'].some(cmd => argv.includes(cmd))))
@@ -5914,9 +5914,9 @@ function stashFixture(t, subprocess = fakeSubprocess) {
   git(repo, ['commit', '-qm', 'initial'])
   git(repo, ['commit', '-qm', 'stash base', '--allow-empty'])
   const base = git(repo, ['rev-parse', 'HEAD'])
-  const sessionId = 'stash-fixture'
-  const target = { sessionId, repo }
-  const routes = createHandlers(createHost({ sessions: { get: id => id === sessionId ? { header: { cwd: repo } } : undefined }, subprocess }))
+  const scopeId = 'stash-fixture'
+  const target = { scopeId, repo }
+  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined }, subprocess }))
   const write = async (body, headers = {}) => {
     const result = await routes.stashOp(new Request('http://127.0.0.1/api/vcs.stash', {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...target, ...body }),
@@ -6216,7 +6216,7 @@ test('a non-top stash drop refreshes history even when refs/stash does not move'
 })
 
 test('Jujutsu has no stash routes or history entries', { skip: !HAS_JJ }, async () => {
-  const target = { sessionId: 's-jj', repo: realpathSync(fixture.jj) }
+  const target = { scopeId: 's-jj', repo: realpathSync(fixture.jj) }
   assert.equal((await call(handlers.status, route('/api/vcs.status', { ...target, readOnly: 1 }))).body.capabilities.stashOps, false)
   assert.ok(!Object.hasOwn((await call(handlers.log, route('/api/vcs.log', target))).body, 'stashes'))
   const sha = 'a'.repeat(40)
@@ -6319,7 +6319,7 @@ function activityFixture(t: TestContext, options: Record<string, unknown> = {}) 
     ...options,
   })
   const routes = createHandlers(ctx)
-  const read = (params = {}) => call(routes.activity, route('/api/vcs.activity', { sessionId: 'activity', ...params }))
+  const read = (params = {}) => call(routes.activity, route('/api/vcs.activity', { scopeId: 'activity', ...params }))
   return { scratch, cwd, ctx, routes, read }
 }
 
@@ -6367,7 +6367,7 @@ test('activity merges local histories in discovery order at ties and never split
   for (const [index, path] of repo.entries()) activityCommit(path, epoch + index, `first ${index}`)
   for (const [index, path] of repo.entries()) activityCommit(path, epoch + 5, `tie ${index}`)
   const newest = activityCommit(repo[1], epoch + 7, 'newest')
-  const catalog = (await call(routes.repositories, route('/api/vcs.repositories', { sessionId: 'activity' }))).body.repositories
+  const catalog = (await call(routes.repositories, route('/api/vcs.repositories', { scopeId: 'activity' }))).body.repositories
   const full = await read({ limit: 300 })
   assert.equal(full.status, 200)
   assert.equal(full.body.entries[0].commit.sha, newest)
@@ -6432,7 +6432,7 @@ test('Git activity reads local branches, detached registered heads and bounded s
   const head = activityCommit(detached, 10, 'detached but local')
   const unborn = join(cwd, 'unborn')
   initRepo(unborn)
-  const catalog = (await call(routes.repositories, route('/api/vcs.repositories', { sessionId: 'activity' }))).body.repositories
+  const catalog = (await call(routes.repositories, route('/api/vcs.repositories', { scopeId: 'activity' }))).body.repositories
   assert.deepEqual(catalog.map(repo => repo.path), [cwd, unborn], 'linked checkouts are grouped')
   assert.ok(catalog[0].worktrees.some(tree => tree.path === detached && tree.head === head))
 
@@ -6496,7 +6496,7 @@ test('activity limits concurrent repositories and cancels queued reads', { timeo
   }
   const routeHandler = createHandlers(ctx, { backends: { get: () => backend, list: () => [backend] } }).activity
   const controller = new AbortController()
-  const pending = routeHandler(new Request('http://127.0.0.1/api/vcs.activity?sessionId=activity', { signal: controller.signal }))
+  const pending = routeHandler(new Request('http://127.0.0.1/api/vcs.activity?scopeId=activity', { signal: controller.signal }))
   await fourth.promise
   assert.equal(started.length, 4)
   controller.abort()

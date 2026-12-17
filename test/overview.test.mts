@@ -148,7 +148,7 @@ const repositoryLines = (lines: Line[]) => lines.filter(line => line.type === 'r
 const pointer = (repository: Line, kind: string, name: string) => repository.pointers.find((entry: Line) => entry.kind === kind && entry.name === name)
 
 test('overview streams every discovered repository with bases, distances, uniques, and occupancy', async () => {
-  const { status, streamed, lines } = await overview({ sessionId: 's-overview' })
+  const { status, streamed, lines } = await overview({ scopeId: 's-overview' })
   assert.equal(status, 200)
   assert.equal(streamed, true)
   assert.equal(lines[0].type, 'scope')
@@ -216,7 +216,7 @@ test('overview does not walk nested directories or stream unlisted roots', async
     listings.push(resolved.targetKey)
     return fakeFs.listDir(resolved)
   } } }) as never)
-  const { lines } = await overview({ sessionId: 's-overview' }, traced.overview)
+  const { lines } = await overview({ scopeId: 's-overview' }, traced.overview)
   const repositories = repositoryLines(lines)
   assert.deepEqual(repositories.map(entry => entry.path).sort(), [fixture.fork, fixture.local].sort())
   assert.ok(repositories.every(entry => entry.registered === true))
@@ -225,8 +225,8 @@ test('overview does not walk nested directories or stream unlisted roots', async
   assert.ok(!listings.some(path => path === join(fixture.session, 'deep') || path.startsWith(`${join(fixture.session, 'deep')}${sep}`)))
 })
 
-function scanRequest(sessionId: string, signal?: AbortSignal): Request {
-  return new Request(`http://127.0.0.1/api/vcs.repository-scan?${new URLSearchParams({ sessionId })}`, { signal })
+function scanRequest(scopeId: string, signal?: AbortSignal): Request {
+  return new Request(`http://127.0.0.1/api/vcs.repository-scan?${new URLSearchParams({ scopeId })}`, { signal })
 }
 
 test('manual scan returns rule-ready Git roots without summaries, linked duplicates or symlink escapes', async t => {
@@ -274,21 +274,21 @@ test('manual scan stops when the request aborts during the directory walk', asyn
 })
 
 test('overview reads one discovered repository and rejects other targets', async () => {
-  const one = await overview({ sessionId: 's-overview', repo: fixture.local })
+  const one = await overview({ scopeId: 's-overview', repo: fixture.local })
   assert.equal(one.status, 200)
   assert.deepEqual(repositoryLines(one.lines).map(entry => entry.path), [fixture.local])
 
   const rejections: Array<[Record<string, string | string[]>, number, string]> = [
     [{}, 400, 'bad-request'],
-    [{ sessionId: 'missing' }, 409, 'no-session'],
-    [{ sessionId: 's-nocwd' }, 409, 'no-cwd'],
-    [{ sessionId: 's-overview', repo: [fixture.local, fixture.fork] }, 400, 'bad-request'],
+    [{ scopeId: 'missing' }, 409, 'no-session'],
+    [{ scopeId: 's-nocwd' }, 409, 'no-cwd'],
+    [{ scopeId: 's-overview', repo: [fixture.local, fixture.fork] }, 400, 'bad-request'],
     // Found by the walk, but discovery does not list it.
-    [{ sessionId: 's-overview', repo: fixture.deep }, 400, 'not-a-repo'],
+    [{ scopeId: 's-overview', repo: fixture.deep }, 400, 'not-a-repo'],
     // Escapes through `..` and through the symlink.
-    [{ sessionId: 's-overview', repo: join(fixture.session, '..', 'outside', 'escape') }, 400, 'not-a-repo'],
-    [{ sessionId: 's-overview', repo: join(fixture.session, 'link', 'escape') }, 400, 'not-a-repo'],
-    [{ sessionId: 's-overview', repo: 'fork' }, 400, 'not-a-repo'],
+    [{ scopeId: 's-overview', repo: join(fixture.session, '..', 'outside', 'escape') }, 400, 'not-a-repo'],
+    [{ scopeId: 's-overview', repo: join(fixture.session, 'link', 'escape') }, 400, 'not-a-repo'],
+    [{ scopeId: 's-overview', repo: 'fork' }, 400, 'not-a-repo'],
   ]
   for (const [params, status, code] of rejections) {
     const answer = await overview(params)
@@ -302,11 +302,11 @@ test('overview without git answers vcs-missing for one repository and per line f
   const missing = createHandlers(host({
     subprocess: { resolveExecutable: async () => { throw new Error('git is not installed') } },
   }) as never)
-  const one = await overview({ sessionId: 's-overview', repo: fixture.local }, missing.overview)
+  const one = await overview({ scopeId: 's-overview', repo: fixture.local }, missing.overview)
   assert.equal(one.status, 503)
   assert.equal(one.body.error.code, 'vcs-missing')
 
-  const all = await overview({ sessionId: 's-overview' }, missing.overview)
+  const all = await overview({ scopeId: 's-overview' }, missing.overview)
   assert.equal(all.status, 200)
   const errors = all.lines.filter(line => line.type === 'error')
   assert.ok(errors.length >= 2)
@@ -316,7 +316,7 @@ test('overview without git answers vcs-missing for one repository and per line f
 })
 
 test('overview falls back to rev-list on Git without ahead-behind and is-base', async () => {
-  const modern = repositoryLines((await overview({ sessionId: 's-overview' })).lines)
+  const modern = repositoryLines((await overview({ scopeId: 's-overview' })).lines)
   for (const version of ['2.46.2', '2.40.1']) {
     const seen: string[][] = []
     const old = createHandlers(host({
@@ -325,7 +325,7 @@ test('overview falls back to rev-list on Git without ahead-behind and is-base', 
         return argv.at(-1) === 'version' ? ['/bin/echo', `git version ${version}`] : argv
       }),
     }) as never)
-    const fallback = repositoryLines((await overview({ sessionId: 's-overview' }, old.overview)).lines)
+    const fallback = repositoryLines((await overview({ scopeId: 's-overview' }, old.overview)).lines)
     const formats = seen.flat().filter(arg => arg.startsWith('--format='))
     assert.equal(formats.some(arg => arg.includes('%(is-base:')), false, `${version} avoids is-base`)
     assert.equal(formats.some(arg => arg.includes('%(ahead-behind:')), version === '2.46.2', `${version} ahead-behind use`)

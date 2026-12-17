@@ -424,8 +424,8 @@ test('f switches the detail between changes and files, keeping the file under th
 
   await withHarness({ width: 1000 }, async harness => {
     globalThis.fetch = fetchImpl
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-browse', t, locale: 'en-US', focusRequest: 1 }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-browse', t, locale: 'en-US', focusRequest: 1 }))
     await harness.settle()
     await harness.settle()
 

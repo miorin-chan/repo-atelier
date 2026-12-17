@@ -544,7 +544,7 @@ function toAbortError(error: unknown): unknown {
 }
 
 /** Create the Session-scoped API. */
-export function createApi(sessionId: string, options: ApiOptions = {}): Api {
+export function createApi(scopeId: string, options: ApiOptions = {}): Api {
   const {
     fetchImpl = globalThis.fetch, base = '', worktreeOf = null, clientId = null,
     EventSourceImpl = globalThis.EventSource,
@@ -582,7 +582,7 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
   /** Send one GET request with standard credentials, caching, and abort normalization. */
   async function rawGet(path: string, params: QueryParams, signal?: AbortSignal): Promise<Response> {
     try {
-      return await fetchImpl(`${base}${path}${queryString({ sessionId, ...params })}`, {
+      return await fetchImpl(`${base}${path}${queryString({ scopeId, ...params })}`, {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
@@ -614,7 +614,7 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
           'content-type': 'application/json',
           ...(clientId === null ? {} : { 'X-VCS-Client': clientId }),
         },
-        body: JSON.stringify({ sessionId, ...values }),
+        body: JSON.stringify({ scopeId, ...values }),
       })
     } catch {
       throw new ApiError('network', 'The version control panel could not reach the Host.', 0)
@@ -671,7 +671,7 @@ export function createApi(sessionId: string, options: ApiOptions = {}): Api {
         onReady()
         return () => {}
       }
-      const query = queryString({ sessionId, repo, worktree, client: clientId })
+      const query = queryString({ scopeId, repo, worktree, client: clientId })
       const source = new EventSourceImpl(`${base}/api/vcs.watch${query}`)
       let interrupted = false
       source.addEventListener('ready', () => {

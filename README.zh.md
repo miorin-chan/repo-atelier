@@ -19,11 +19,11 @@
 
 宿主提供三样东西。 服务端实现 `AtelierHost`（文件系统、子进程与作用域查询，以及可选的代理活动、回合记录与日志），
 并提供 `createAtelierRoutes(host, { signal })` 返回的路由。 浏览器端注入 `atelierStyles(prefix)`，
-按需装入自己的原语与主题 token 前缀，再渲染 `<RepoAtelier sessionId={scope} t={translate} />`。
+按需装入自己的原语与主题 token 前缀，再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
 请求只携带作用域身份，由宿主解析成面板可读的目录。
 
-DeepSeek Harness 适配层 `dsh-vcs-panel` 是参考宿主。 宿主契约、不变量与路由表见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，
-产品设计见 [DESIGN.md](DESIGN.md)。
+DeepSeek Harness 适配层 `dsh-repo-atelier` 是参考宿主。 宿主契约、
+不变量与路由表见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，产品设计见 [DESIGN.md](DESIGN.md)。
 
 ## 开发
 

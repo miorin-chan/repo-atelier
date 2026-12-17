@@ -2,7 +2,7 @@
  * End-to-end component tests for keyboard navigation while files and commits
  * are still loading or are cancelled mid-response.
  *
- * Compiles `VcsView` and `ChangeTree` with esbuild in memory (matching
+ * Compiles `RepoAtelier` and `ChangeTree` with esbuild in memory (matching
  * `scripts/build.mts`) and drives them through a minimal stateful React + DOM
  * harness so hook lifecycles, refs, observers, focus transitions, and keyboard
  * handlers run together without a browser.
@@ -1338,10 +1338,10 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
   })
 })
 
-test('VcsView lands keyboard focus on the timeline and completes deferred detail entry when commit files finish loading', async () => {
+test('RepoAtelier lands keyboard focus on the timeline and completes deferred detail entry when commit files finish loading', async () => {
   for (const width of [1000, 620]) {
     await withHarness({ width }, async harness => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       const sha1 = 'a'.repeat(40)
       const sha2 = 'b'.repeat(40)
       let resolveCommit2 = null
@@ -1434,8 +1434,8 @@ test('VcsView lands keyboard focus on the timeline and completes deferred detail
       const savedFetch = globalThis.fetch
       globalThis.fetch = fetchImpl
       try {
-        harness.mount(harness.react.createElement(VcsView, {
-          sessionId: `session-kbd-${width}`,
+        harness.mount(harness.react.createElement(RepoAtelier, {
+          scopeId: `session-kbd-${width}`,
           t,
           locale: 'en-US',
           focusRequest: 1,
@@ -1483,7 +1483,7 @@ test('VcsView lands keyboard focus on the timeline and completes deferred detail
 
 test('rapid keyboard commit switching while commit and diff bodies abort never triggers ViewErrorBoundary', async () => {
   await withHarness(async harness => {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const sha1 = '1'.repeat(40)
     const sha2 = '2'.repeat(40)
     const sha3 = '3'.repeat(40)
@@ -1596,8 +1596,8 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
     try {
-      harness.mount(harness.react.createElement(VcsView, {
-        sessionId: 'session-rapid',
+      harness.mount(harness.react.createElement(RepoAtelier, {
+        scopeId: 'session-rapid',
         t,
         locale: 'en-US',
         focusRequest: 1,
@@ -1638,7 +1638,7 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
   })
 })
 
-test('VcsView keeps one icon turning from a sync click until its refresh returns, with both buttons focusable', async () => {
+test('RepoAtelier keeps one icon turning from a sync click until its refresh returns, with both buttons focusable', async () => {
   await withHarness(async harness => {
   // Record the rotations `Turning` plays; the fake DOM has no compositor.
   const played = []
@@ -1649,7 +1649,7 @@ test('VcsView keeps one icon turning from a sync click until its refresh returns
   }
   const playedOn = element => played.filter(animation => animation.element === element)
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const sha = 'c'.repeat(40)
     let statusCalls = 0
     let releaseStatus = null
@@ -1703,7 +1703,7 @@ test('VcsView keeps one icon turning from a sync click until its refresh returns
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
     try {
-      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-sync', t, locale: 'en-US' }))
+      harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-sync', t, locale: 'en-US' }))
       await harness.settle()
 
       const body = harness.document.body
@@ -1777,7 +1777,7 @@ test('useElementWidth measures on mount even without ResizeObserver', async () =
   })
 })
 
-test('VcsView layout toggle shows the timeline beside the changes or one column at a time', async () => {
+test('RepoAtelier layout toggle shows the timeline beside the changes or one column at a time', async () => {
   const sha = 'd'.repeat(40)
   const json = body => ({ ok: true, status: 200, async json() { return body } })
   const fetchImpl = async url => {
@@ -1838,8 +1838,8 @@ test('VcsView layout toggle shows the timeline beside the changes or one column 
   try {
     // A wide panel: two columns by default; the toggle puts the timeline away.
     await withHarness({ width: 1000 }, async harness => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns', t, locale: 'en-US' }))
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+      harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns', t, locale: 'en-US' }))
       await harness.settle()
       const body = harness.document.body
 
@@ -1905,8 +1905,8 @@ test('VcsView layout toggle shows the timeline beside the changes or one column 
       await harness.settle()
     })
     await withHarness({ width: 1000 }, async harness => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns', t, locale: 'en-US' }))
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+      harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns', t, locale: 'en-US' }))
       await harness.settle()
       const view = columns(harness.document.body)
       assert.equal(view.toggle.attributes.get('aria-pressed'), 'false', 'the restored panel keeps one column')
@@ -1915,8 +1915,8 @@ test('VcsView layout toggle shows the timeline beside the changes or one column 
     })
     // A narrow panel is one column whatever the preference; the toggle says so.
     await withHarness({ width: 620 }, async harness => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-columns-narrow', t, locale: 'en-US' }))
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+      harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns-narrow', t, locale: 'en-US' }))
       await harness.settle()
       const body = harness.document.body
       let view = columns(body)
@@ -1997,8 +1997,8 @@ async function withGitPanel(repositories, {
   write = () => assert.fail('unexpected write'),
 }, run) {
   return withHarness({ width }, async harness => {
-  const sessionId = 'tiled-git'
-  const store = new Map([[storageKey(sessionId), JSON.stringify({
+  const scopeId = 'tiled-git'
+  const store = new Map([[storageKey(scopeId), JSON.stringify({
     repo: repositories[0].path, tiled: true, tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
   })]])
   Object.defineProperty(globalThis, 'sessionStorage', {
@@ -2066,8 +2066,8 @@ async function withGitPanel(repositories, {
         return json(await read(query))
     }
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    const mountPanel = (props = {}) => harness.mount(harness.react.createElement(VcsView, { sessionId, t, locale: 'en-US', ...props }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    const mountPanel = (props = {}) => harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', ...props }))
     mountPanel()
     await harness.settle()
     const body = harness.document.body
@@ -2084,9 +2084,9 @@ async function withGitPanel(repositories, {
       assert.equal(dialog(), null)
     }
     await run({
-      harness, body, columns, chip, bar, action, dialog, submit, escape, reads, writes, waits, discovery, mountPanel, sessionId,
+      harness, body, columns, chip, bar, action, dialog, submit, escape, reads, writes, waits, discovery, mountPanel, scopeId,
       current: () => body.querySelector('.vcs-tile-column[data-current]')?.dataset.repository,
-      persisted: () => JSON.parse(store.get(storageKey(sessionId))),
+      persisted: () => JSON.parse(store.get(storageKey(scopeId))),
     })
   })
 }
@@ -2168,7 +2168,7 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
     write: async (route, request, json) => {
       assert.equal(route, '/api/vcs.branch')
       assert.deepEqual(request, {
-        sessionId: 'tiled-git',
+        scopeId: 'tiled-git',
         repo: tileBeta,
         action: 'checkout-remote',
         branch: 'origin/next',
@@ -2236,7 +2236,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     harness.mouseClick(chip(tileBeta, 'publish'))
     harness.mouseClick(action('push'))
     await harness.settle()
-    assert.deepEqual(writes, [['/api/vcs.branch', { sessionId: 'tiled-git', repo: tileBeta, action: 'push', branch: 'publish' }]])
+    assert.deepEqual(writes, [['/api/vcs.branch', { scopeId: 'tiled-git', repo: tileBeta, action: 'push', branch: 'publish' }]])
     assert.equal(dialog(), null)
     assert.equal(action('merge').attributes.get('title'), 'branch.pushing')
     assert.equal(action('push').attributes.get('aria-disabled'), 'true')
@@ -2248,7 +2248,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     harness.mouseClick(action('sync'))
     await harness.settle()
     assert.equal(writes.length, 2)
-    assert.deepEqual(writes[1], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileAlpha }])
+    assert.deepEqual(writes[1], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha }])
     assert.equal(dialog(), null)
     assert.equal(current(), tileAlpha)
     assert.deepEqual(persisted().worktrees, [alphaSibling])
@@ -2270,7 +2270,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
 
     harness.mouseClick(action('checkout'))
     await harness.settle()
-    assert.deepEqual(writes[2], ['/api/vcs.switch', { sessionId: 'tiled-git', repo: tileBeta, branch: 'publish' }])
+    assert.deepEqual(writes[2], ['/api/vcs.switch', { scopeId: 'tiled-git', repo: tileBeta, branch: 'publish' }])
     assert.equal(dialog(), null)
     assert.equal(body.querySelector('.vcs-ref-ops'), null)
     assert.match(textOf(bar().querySelector('.vcs-notice')), /^switch\.done:/u)
@@ -2312,7 +2312,7 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     dialog().querySelector('[id="vcs-new-branch-name"]').props.onChange({ currentTarget: { value: 'keep' } })
     submit()
     await harness.settle()
-    assert.deepEqual(writes[0], ['/api/vcs.commit-op', { sessionId: 'tiled-git', repo: tileAlpha, action: 'branch', sha: uniqueHead, name: 'keep' }])
+    assert.deepEqual(writes[0], ['/api/vcs.commit-op', { scopeId: 'tiled-git', repo: tileAlpha, action: 'branch', sha: uniqueHead, name: 'keep' }])
     assert.equal(harness.document.activeElement, create, 'the still-present opener gets focus after a successful dialog')
 
     harness.mouseClick(chip(tileAlpha, 'retired'))
@@ -2343,7 +2343,7 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     submit()
     await harness.settle()
     assert.deepEqual(writes[3], ['/api/vcs.worktree', {
-      sessionId: 'tiled-git', repo: tileAlpha, action: 'remove', worktree: loosePath, expectedBranch: null, expectedHead: tileLoose,
+      scopeId: 'tiled-git', repo: tileAlpha, action: 'remove', worktree: loosePath, expectedBranch: null, expectedHead: tileLoose,
     }])
     assert.equal(dialog(), null)
     assert.equal(harness.document.activeElement, remove, 'closing before the overview settles still restores the pressed button')
@@ -2360,11 +2360,11 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [])
   await withGitPanel([alpha, beta], { panelState: { timelineScope: 'all' } }, async ({
-    harness, body, persisted, reads, waits, mountPanel, sessionId, discovery,
+    harness, body, persisted, reads, waits, mountPanel, scopeId, discovery,
   }) => {
     const graph = { path: beta.path, name: beta.name, files: 2 }
-    const navigate = (revision, session = sessionId) => mountPanel({
-      focusRequest: revision, turnGraph: { sessionId: session, revision, graphs: [graph] },
+    const navigate = (revision, session = scopeId) => mountPanel({
+      focusRequest: revision, turnGraph: { scopeId: session, revision, graphs: [graph] },
     })
     navigate(1, 'another-session')
     await harness.settle()
@@ -2408,9 +2408,9 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [])
   const other = tileRepo('/fixture/other', [])
-  await withGitPanel([alpha, beta, other], { width: 620 }, async ({ harness, body, persisted, mountPanel, sessionId }) => {
+  await withGitPanel([alpha, beta, other], { width: 620 }, async ({ harness, body, persisted, mountPanel, scopeId }) => {
     const graphs = [{ path: beta.path, name: beta.name, files: 3 }, { path: alpha.path, name: alpha.name, files: 1 }]
-    mountPanel({ focusRequest: 1, turnGraph: { sessionId, revision: 1, graphs } })
+    mountPanel({ focusRequest: 1, turnGraph: { scopeId, revision: 1, graphs } })
     await harness.settle()
     const chip = () => body.querySelectorAll('.vcs-state-chip').find(el => textOf(el).startsWith('turn.graphFilter'))
     const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
@@ -2424,7 +2424,7 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
     const search = body.querySelector('[aria-label="turn.graphSearch"]')
     search.props.onChange({ target: { value: 'no match' } })
     assert.equal(row(beta.path), null)
-    mountPanel({ focusRequest: 2, turnGraph: { sessionId, revision: 2, graphs } })
+    mountPanel({ focusRequest: 2, turnGraph: { scopeId, revision: 2, graphs } })
     await harness.settle()
     const choice = row(beta.path)
     assert.equal(harness.document.activeElement, choice, 'a new revision resets the search and focuses the top suggestion')
@@ -2610,8 +2610,8 @@ test('the overview switches to pending and failed repositories and follows the f
     }
   }
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'overview-stream', t }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'overview-stream', t }))
     await harness.settle()
     const q = selector => harness.document.body.querySelector(selector)
     const row = path => q(`[data-overview-key="repo:${path}"]`)
@@ -2804,8 +2804,8 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-menu', t, locale: 'en-US' }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-menu', t, locale: 'en-US' }))
     await harness.settle()
     const body = harness.document.body
     const branchBtn = body.querySelector('.vcs-branch-button')
@@ -2893,8 +2893,8 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-refs', t, locale: 'en-US' }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-refs', t, locale: 'en-US' }))
     await harness.settle()
 
     const body = harness.document.body
@@ -3069,7 +3069,7 @@ test('the worktree menu keeps its icon action in the header and explains only lo
   })
 })
 
-test('VcsView scopes in-flight writes per repository without locking another repository', async () => {
+test('RepoAtelier scopes in-flight writes per repository without locking another repository', async () => {
   const ahead = { ahead: 1, behind: 0 }
   const alpha = tileRepo(tileAlpha, [], undefined, ahead)
   const beta = tileRepo(tileBeta, [], undefined, ahead)
@@ -3213,7 +3213,7 @@ test('overview rows open a context menu on Sync without changing panel selection
       assert.equal(path, '/api/vcs.sync')
       return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
     },
-  }, async ({ harness, body, dialog, reads, writes, sessionId }) => {
+  }, async ({ harness, body, dialog, reads, writes, scopeId }) => {
     const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
     const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
     const selected = () => textOf(body.querySelector('.vcs-repo-button'))
@@ -3235,7 +3235,7 @@ test('overview rows open a context menu on Sync without changing panel selection
     assert.deepEqual(items.map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
     harness.mouseClick(items[0])
     await harness.settle()
-    assert.deepEqual(writes, [['/api/vcs.fetch', { sessionId, repo: tileBeta, mode: 'manual' }]])
+    assert.deepEqual(writes, [['/api/vcs.fetch', { scopeId, repo: tileBeta, mode: 'manual' }]])
     assert.equal(dialog(), null)
     assert.equal(selected(), 'alpha')
     assert.ok(harness.document.activeElement === rowSync(tileBeta), 'focus returns to row sync button')
@@ -3309,7 +3309,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       // Push publishes the unpublished branch and restores focus to the header Sync button.
       harness.mouseClick(noUpstreamItems[3])
       await harness.settle()
-      assert.deepEqual(writes[0], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
+      assert.deepEqual(writes[0], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
       assert.ok(harness.document.activeElement === headerSync(), 'focus returns to header Sync button')
       assert.match(textOf(body.querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
 
@@ -3326,7 +3326,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
         'repo A write must not lock repo B sync menu')
       harness.mouseClick(menuItems()[2])
       await harness.settle()
-      assert.deepEqual(writes.at(-1), ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileBeta, mode: 'pull-rebase' }])
+      assert.deepEqual(writes.at(-1), ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileBeta, mode: 'pull-rebase' }])
 
       holdAlpha.resolve()
       await harness.settle()
@@ -3410,7 +3410,7 @@ test('tiled column headers and action bar sync button expose sync and context me
     // Left-click tiled column Sync syncs that repository directly and shows column notice.
     harness.mouseClick(colSync(tileBeta))
     await harness.settle()
-    assert.deepEqual(writes[0], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileBeta }])
+    assert.deepEqual(writes[0], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileBeta }])
     assert.match(textOf(colNote(tileBeta)), /^sync\.pulled\.other:/u)
 
     // Right-click tiled column Sync runs Fetch in place and restores focus to column Sync button.
@@ -3420,7 +3420,7 @@ test('tiled column headers and action bar sync button expose sync and context me
     assert.deepEqual(menuItems().map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
     harness.mouseClick(menuItems()[0])
     await harness.settle()
-    assert.deepEqual(writes[1], ['/api/vcs.fetch', { sessionId: 'tiled-git', repo: tileBeta, mode: 'manual' }])
+    assert.deepEqual(writes[1], ['/api/vcs.fetch', { scopeId: 'tiled-git', repo: tileBeta, mode: 'manual' }])
     assert.ok(harness.document.activeElement === colSync(tileBeta), 'focus returns to tiled column Sync button')
     assert.equal(textOf(colNote(tileBeta)), 'fetch.fetched:{"remote":"origin"}')
 
@@ -3440,7 +3440,7 @@ test('tiled column headers and action bar sync button expose sync and context me
     assert.equal(items[3].attributes.get('aria-disabled'), undefined)
     harness.mouseClick(items[3])
     await harness.settle()
-    assert.deepEqual(writes[2], ['/api/vcs.sync', { sessionId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
+    assert.deepEqual(writes[2], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
     assert.match(textOf(bar().querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
   })
 })
@@ -3589,7 +3589,7 @@ test('an overview row sync is unavailable while another write holds its reposito
   }
 })
 
-test('VcsView stages a line directly, displays mixed file state, and replays the index action', async () => {
+test('RepoAtelier stages a line directly, displays mixed file state, and replays the index action', async () => {
   await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const repo = '/repo'
   const path = 'example.txt'
@@ -3642,8 +3642,8 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
       default: throw new Error(`unexpected route: ${parsed.pathname}`)
     }
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'stage-session', t }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'stage-session', t }))
     await harness.settle()
     const body = harness.document.body
     const layout = body.querySelector('.vcs-stage-layout')
@@ -3682,7 +3682,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.equal(lines.every(line => line.props.tabIndex === -1), true, 'diff line buttons do not add Tab stops')
     harness.mouseClick(lines[1])
     await harness.settle()
-    assert.deepEqual(writes, [{ sessionId: 'stage-session', repo, path, scope: 'unstaged', fingerprint, lines: [{ hunk: 0, line: 2 }] }])
+    assert.deepEqual(writes, [{ scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint, lines: [{ hunk: 0, line: 2 }] }])
     const remaining = unstaged().querySelectorAll('[data-stage-line]')
     assert.equal(remaining.length, 1)
     assert.equal(stagingBox().attributes.get('data-partial'), '')
@@ -3698,12 +3698,12 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     blockUndo = false
     harness.keyClick(undo())
     await harness.settle()
-    assert.deepEqual(writes[2], { sessionId: 'stage-session', repo, action: 'undo', id: action.id })
+    assert.deepEqual(writes[2], { scopeId: 'stage-session', repo, action: 'undo', id: action.id })
     assert.equal(undo().attributes.get('aria-disabled'), 'true')
     assert.equal(body.querySelector('[data-file-key="staged|example.txt"]'), null)
     harness.keyClick(redo())
     await harness.settle()
-    assert.deepEqual(writes[3], { sessionId: 'stage-session', repo, action: 'redo', id: action.id })
+    assert.deepEqual(writes[3], { scopeId: 'stage-session', repo, action: 'redo', id: action.id })
     assert.equal(redo().attributes.get('aria-disabled'), 'true')
     const stagedFile = body.querySelector('[data-file-key="staged|example.txt"]')
     const stagedBox = stagedFile.querySelector('.vcs-stage-file')
@@ -3716,7 +3716,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.equal(stagedFile.querySelector('[data-stage-line]').attributes.get('data-stage-direction'), 'unstage')
     harness.mouseClick(stagedBox)
     await harness.settle()
-    assert.deepEqual(writes[4], { sessionId: 'stage-session', repo, path, scope: 'staged' })
+    assert.deepEqual(writes[4], { scopeId: 'stage-session', repo, path, scope: 'staged' })
     assert.equal(body.querySelector('[data-file-key="staged|example.txt"]'), null)
 
     assert.equal(layout.attributes.get('aria-pressed'), 'false')
@@ -3730,7 +3730,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.equal(merged().querySelector('[data-stage-state="unstaged"]') !== null, true, 'merged unstaged lines carry dashed-bar state')
     harness.mouseClick(stageLine())
     await harness.settle()
-    assert.deepEqual(writes[5], { sessionId: 'stage-session', repo, path, scope: 'unstaged', fingerprint, lines: [{ hunk: 0, line: 2 }] })
+    assert.deepEqual(writes[5], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint, lines: [{ hunk: 0, line: 2 }] })
     assert.equal(merged().querySelector('.vcs-stage-file').attributes.get('aria-checked'), 'mixed')
     assert.equal(merged().querySelectorAll('[data-review-view]').length, 1)
     assert.equal(stageLine().attributes.get('data-stage-direction'), 'unstage')
@@ -3738,7 +3738,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.equal(merged().querySelector('[data-stage-state="unstaged"]') !== null, true, 'remaining merged unstaged lines stay dashed')
     harness.mouseClick(stageLine())
     await harness.settle()
-    assert.deepEqual(writes[6], { sessionId: 'stage-session', repo, path, scope: 'staged', fingerprint: 'c'.repeat(64), lines: [{ hunk: 0, line: 2 }] })
+    assert.deepEqual(writes[6], { scopeId: 'stage-session', repo, path, scope: 'staged', fingerprint: 'c'.repeat(64), lines: [{ hunk: 0, line: 2 }] })
     harness.mouseClick(stageLine())
     await harness.settle()
     const menuTrigger = merged().querySelector('[aria-haspopup="menu"]')
@@ -3750,7 +3750,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.ok(harness.document.activeElement === unstageFile, `expected menu item focus, got ${harness.document.activeElement?.props.className}`)
     harness.keyClick(unstageFile)
     await harness.settle()
-    assert.deepEqual(writes[8], { sessionId: 'stage-session', repo, path, scope: 'staged' })
+    assert.deepEqual(writes[8], { scopeId: 'stage-session', repo, path, scope: 'staged' })
     assert.equal(merged().querySelector('.vcs-stage-file').attributes.get('aria-checked'), 'false')
     harness.keyClick(layout)
     await harness.settle()
@@ -3774,7 +3774,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.equal(harness.document.activeElement, hunkHeader())
     harness.keyDown(hunkHeader(), 's')
     await harness.settle()
-    assert.deepEqual(writes[9], { sessionId: 'stage-session', repo, path, scope: 'unstaged', fingerprint,
+    assert.deepEqual(writes[9], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint,
       lines: [{ hunk: 0, line: 1 }, { hunk: 0, line: 2 }] })
     assert.equal(merged().querySelector('.vcs-tree-file-head').attributes.get('aria-expanded'), 'true')
     // Partial staging in merged view shows both Stage remaining and Unstage hunk buttons and accepts both s and u.
@@ -3784,7 +3784,7 @@ test('VcsView stages a line directly, displays mixed file state, and replays the
     assert.equal(harness.document.activeElement, hunkHeader(), 'focus stays on the hunk header after refresh')
     harness.mouseClick(hunkStageBtn())
     await harness.settle()
-    assert.deepEqual(writes[10], { sessionId: 'stage-session', repo, path, scope: 'unstaged', fingerprint: 'c'.repeat(64),
+    assert.deepEqual(writes[10], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint: 'c'.repeat(64),
       lines: [{ hunk: 0, line: 1 }] })
   })
 })
@@ -4356,7 +4356,7 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
       }
       return json({ path: sibling })
     }
-    assert.equal(searchParams.get('sessionId'), 'lifecycle-session')
+    assert.equal(searchParams.get('scopeId'), 'lifecycle-session')
     if (pathname === '/api/vcs.repositories') {
       const worktrees = [{ path: repo, name: 'repo', branch: 'main', head, primary: true }]
       if (created) worktrees.push({ path: sibling, name: 'topic', branch: 'topic', head, canRemove: true })
@@ -4373,8 +4373,8 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     if (pathname === '/api/vcs.log') return json({ commits: [] })
     throw new Error(`unexpected route: ${pathname}`)
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'lifecycle-session', t }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'lifecycle-session', t }))
     await harness.settle()
     const body = harness.document.body
     const q = selector => body.querySelector(selector)
@@ -4426,7 +4426,7 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     await harness.settle()
     submit()
     await harness.settle()
-    assert.deepEqual(writes, [{ sessionId: 'lifecycle-session', repo, action: 'create', path: '../topic', mode: 'existing', name: 'topic' }])
+    assert.deepEqual(writes, [{ scopeId: 'lifecycle-session', repo, action: 'create', path: '../topic', mode: 'existing', name: 'topic' }])
     assert.equal(q('.vcs-dialog'), null)
     assert.ok(harness.document.activeElement === trigger, 'successful creation restores the worktree trigger')
     assert.match(textOf(body), /worktree\.created/u)
@@ -4450,7 +4450,7 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     submit()
     await harness.settle()
     assert.deepEqual(writes.slice(1), Array(2).fill({
-      sessionId: 'lifecycle-session', repo, action: 'remove', worktree: sibling, expectedBranch: 'topic',
+      scopeId: 'lifecycle-session', repo, action: 'remove', worktree: sibling, expectedBranch: 'topic',
     }))
     await open()
     assert.equal(rows().length, 1)
@@ -4530,7 +4530,7 @@ test('worktree dialog sends only the chosen backend fields and distinguishes Juj
   })
 })
 
-test('VcsView combines Git worktree and range choices and isolates diffs by worktree', async () => {
+test('RepoAtelier combines Git worktree and range choices and isolates diffs by worktree', async () => {
   await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const source = '/repo'
   const sibling = '/elsewhere/other tree'
@@ -4547,7 +4547,7 @@ test('VcsView combines Git worktree and range choices and isolates diffs by work
   globalThis.fetch = async (url, init) => {
     const parsed = new URL(url, 'http://127.0.0.1')
     if (init.method !== 'GET') writes.push(url)
-    assert.equal(parsed.searchParams.get('sessionId'), 'worktree-session')
+    assert.equal(parsed.searchParams.get('scopeId'), 'worktree-session')
     const target = parsed.searchParams.get('worktree')
     if (parsed.pathname === '/api/vcs.repositories') {
       const worktrees = [{ path: source, name: 'repo', branch: 'main', head: main.sha }]
@@ -4595,8 +4595,8 @@ test('VcsView combines Git worktree and range choices and isolates diffs by work
     throw new Error(`unexpected route: ${parsed.pathname}`)
   }
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'worktree-session', t }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'worktree-session', t }))
     await harness.settle()
     const body = harness.document.body
     const chooseRepo = body.querySelector('.vcs-repo-button')
@@ -4721,7 +4721,7 @@ test('VcsView combines Git worktree and range choices and isolates diffs by work
     body.querySelector('.vcs-tree-file-head').props.onClick()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
-    assert.deepEqual(requestedDiff, { sessionId: 'worktree-session', repo: source, worktree: sibling, scope: 'untracked', path: 'drafts/preview.txt' })
+    assert.deepEqual(requestedDiff, { scopeId: 'worktree-session', repo: source, worktree: sibling, scope: 'untracked', path: 'drafts/preview.txt' })
 
     harness.mouseClick(button)
     await harness.settle()
@@ -4766,7 +4766,7 @@ test('VcsView combines Git worktree and range choices and isolates diffs by work
   })
 })
 
-test('VcsView reads checked Jujutsu workspaces as commits and follows a rewritten workspace', async () => {
+test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewritten workspace', async () => {
   await withHarness({ width: 1000 }, async harness => {
   const repo = '/jj-repo'
   const sibling = '/another checkout'
@@ -4836,8 +4836,8 @@ test('VcsView reads checked Jujutsu workspaces as commits and follows a rewritte
     throw new Error(`unexpected route: ${pathname}`)
   }
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'jj-range-menu', t }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-range-menu', t }))
     await harness.settle()
     const body = harness.document.body
     const trigger = body.querySelector('.vcs-worktree-button')
@@ -4900,7 +4900,7 @@ test('VcsView reads checked Jujutsu workspaces as commits and follows a rewritte
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     assert.deepEqual(requestedDiff, {
-      sessionId: 'jj-range-menu', repo, scope: 'commit', path: 'same.txt', rev: preview.sha,
+      scopeId: 'jj-range-menu', repo, scope: 'commit', path: 'same.txt', rev: preview.sha,
     })
 
     harness.mouseClick(trigger)
@@ -5172,7 +5172,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
 })
 
 
-test('VcsView resets reads when a repository switches to another backend', async () => {
+test('RepoAtelier resets reads when a repository switches to another backend', async () => {
   const sha = 'd'.repeat(40)
   const repo = '/repo'
   let backend = 'jujutsu'
@@ -5232,8 +5232,8 @@ test('VcsView resets reads when a repository switches to another backend', async
     }
     throw new Error(`unexpected route: ${pathname}`)
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'backend-switch', t, locale: 'en-US' }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'backend-switch', t, locale: 'en-US' }))
     await harness.settle()
     const body = harness.document.body
     assert.ok(reads.includes('status:jujutsu'))
@@ -5259,7 +5259,7 @@ test('VcsView resets reads when a repository switches to another backend', async
   })
 })
 
-test('VcsView keeps keyboard navigation flowing across button clicks and Tab activation', async () => {
+test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab activation', async () => {
   const commits = Array.from({ length: 300 }, (_, i) => {
     const sha = i.toString(16).padStart(40, '0')
     const parent = i + 1 < 300 ? [(i + 1).toString(16).padStart(40, '0')] : []
@@ -5347,8 +5347,8 @@ test('VcsView keeps keyboard navigation flowing across button clicks and Tab act
     configurable: true,
   })
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-buttons', t, locale: 'en-US', focusRequest: 1 }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-buttons', t, locale: 'en-US', focusRequest: 1 }))
     await harness.settle()
     const body = harness.document.body
     const triggerAllDiffs = () => {
@@ -5566,7 +5566,7 @@ test('VcsView keeps keyboard navigation flowing across button clicks and Tab act
   })
 })
 
-test('VcsView returns focus cleanly after branch switch, push, and Escape on branch menu', async () => {
+test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on branch menu', async () => {
   const sha1 = 'e'.repeat(40)
   const sha2 = 'f'.repeat(40)
   let currentBranch = 'main'
@@ -5632,8 +5632,8 @@ test('VcsView returns focus cleanly after branch switch, push, and Escape on bra
 
   await withHarness({ width: 1000 }, async harness => {
     globalThis.fetch = fetchImpl
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-branch', t, locale: 'en-US', focusRequest: 1 }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-branch', t, locale: 'en-US', focusRequest: 1 }))
     await harness.settle()
     const body = harness.document.body
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
@@ -5682,7 +5682,7 @@ test('VcsView returns focus cleanly after branch switch, push, and Escape on bra
   })
 })
 
-test('VcsView claims keyboard readiness on window focus and visibility without stealing active inputs or modals', async () => {
+test('RepoAtelier claims keyboard readiness on window focus and visibility without stealing active inputs or modals', async () => {
   const sha = 'b'.repeat(40)
   const json = body => ({ ok: true, status: 200, async json() { return body } })
   const fetchImpl = async url => {
@@ -5744,8 +5744,8 @@ test('VcsView claims keyboard readiness on window focus and visibility without s
   try {
     // Hidden tab never claims focus, even with focusRequest > 0 or window focus.
     await withHarness({ width: 1000 }, async harness => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-      harness.mount(harness.react.createElement(VcsView, { sessionId: 'session-hidden', t, locale: 'en-US', visible: false, focusRequest: 1 }))
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+      harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-hidden', t, locale: 'en-US', visible: false, focusRequest: 1 }))
       await harness.settle()
       assert.equal(harness.document.activeElement, harness.document.body)
       harness.dispatchWindow('focus')
@@ -5754,11 +5754,11 @@ test('VcsView claims keyboard readiness on window focus and visibility without s
 
     // Visible tab claims idle focus at focusRequest 0, and respects external textarea / modal + tree scrollTop.
     await withHarness({ width: 1000 }, async harness => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       const ModalShell = ({ showModal, visible = true }) => {
         const children = [
           harness.react.createElement('textarea', { key: 'composer', className: 'external-composer' }),
-          harness.react.createElement(VcsView, { key: 'vcs', sessionId: 'session-ready', t, locale: 'en-US', visible, focusRequest: 0 }),
+          harness.react.createElement(RepoAtelier, { key: 'vcs', scopeId: 'session-ready', t, locale: 'en-US', visible, focusRequest: 0 }),
         ]
         if (showModal) {
           children.push(harness.react.createElement('div', { key: 'modal', 'aria-modal': 'true' }))
@@ -5814,7 +5814,7 @@ test('the overview gear opens repository management with an empty drawer and ref
   await withHarness({ width: 700 }, async harness => {
   const requests = []
   const posts = []
-  const sessionId = 'session-repository-config'
+  const scopeId = 'session-repository-config'
   const child = '/workspace/deep/path/repo'
   let config = {
     scanDirectories: [],
@@ -5850,7 +5850,7 @@ test('the overview gear opens repository management with an empty drawer and ref
         sources: [{ kind: 'repository', path: 'deep/path/repo' }, { kind: 'directory', path: 'deep/path' }] }]
       return response(config)
     }
-    assert.equal(parsed.searchParams.get('sessionId'), sessionId)
+    assert.equal(parsed.searchParams.get('scopeId'), scopeId)
     switch (parsed.pathname) {
       case '/api/vcs.repositories': return response({ repositories: listed, cwd: '/workspace' })
       case '/api/vcs.overview': return overviewResponse(listed.map(repo => tileRepo(repo.path, [])), '/workspace')
@@ -5882,7 +5882,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     }
   }
 
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
     const body = document.body
     const q = selector => body.querySelector(selector)
@@ -5904,7 +5904,7 @@ test('the overview gear opens repository management with an empty drawer and ref
       assert.equal(document.activeElement, q('[id="vcs-repository-config-title"]'))
       assert.ok(q('.vcs-overview'), 'opening management does not dismiss the drawer')
     }
-    harness.mount(react.createElement(VcsView, { sessionId, t }))
+    harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
     await harness.settle()
     const trigger = q('.vcs-repo-button')
     assert.equal(trigger.attributes.get('aria-label'), 'top.noRepository')
@@ -5992,7 +5992,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     pendingSave.resolve()
     await harness.settle()
     assert.deepEqual(posts, [{
-      sessionId, revision: 'one', scanDirectories: ['deep/path'], repositories: [], repositoryLimit: 50,
+      scopeId, revision: 'one', scanDirectories: ['deep/path'], repositories: [], repositoryLimit: 50,
       backends: [{ path: '.', vcs: 'jujutsu' }],
     }])
     assert.match(textOf(dialog()), /error.repositoryConfigConflict/u)
@@ -6029,7 +6029,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     submit()
     await harness.settle()
     assert.deepEqual(posts[1], {
-      sessionId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
+      scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
     })
     assert.equal(dialog(), null)
     assert.equal(textOf(trigger), 'repo')
@@ -6056,7 +6056,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     submit()
     await harness.settle()
     assert.deepEqual(posts[2], {
-      sessionId, revision: 'three', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50,
+      scopeId, revision: 'three', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50,
       backends: [{ path: 'deep/path/repo', vcs: 'git' }],
     })
   })
@@ -6064,7 +6064,7 @@ test('the overview gear opens repository management with an empty drawer and ref
 
 test('repository management offers the load limit, keeps a hand-written count, and says where discovery stopped', async () => {
   await withHarness({ width: 700 }, async harness => {
-  const sessionId = 'session-repository-limit'
+  const scopeId = 'session-repository-limit'
   const repo = { path: '/workspace/plugins/one', name: 'one', vcs: 'git', capabilities: GIT_CAPABILITIES, sources: [{ kind: 'directory', path: 'plugins' }] }
   const posts = []
   let truncation = 'repository-limit'
@@ -6089,12 +6089,12 @@ test('repository management offers the load limit, keeps a hand-written count, a
       default: assert.fail(`Unexpected route ${parsed.pathname}`)
     }
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
     const q = selector => document.body.querySelector(selector)
     const dialog = () => q('[role="dialog"]')
     const limit = () => q('[id="vcs-repository-config-limit"]')
-    harness.mount(react.createElement(VcsView, { sessionId, t }))
+    harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
     await harness.settle()
     harness.keyClick(q('.vcs-repo-button'))
     await harness.settle()
@@ -6127,7 +6127,7 @@ test('repository management offers the load limit, keeps a hand-written count, a
     dialog().props.onSubmit({ preventDefault() {} })
     await harness.settle()
     assert.deepEqual(posts, [{
-      sessionId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited', backends: [],
+      scopeId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited', backends: [],
     }])
     assert.equal(dialog(), null)
     assert.match(textOf(q('.vcs-overview-unlisted')), /overview\.unlistedDirectoryLimit/u,
@@ -6135,7 +6135,7 @@ test('repository management offers the load limit, keeps a hand-written count, a
   })
 })
 
-test('VcsView leaves repository configuration read-only when the Host reports invalid JSON', async () => {
+test('RepoAtelier leaves repository configuration read-only when the Host reports invalid JSON', async () => {
   await withHarness(async harness => {
   const code = 'repository-config-invalid'
   globalThis.fetch = async (url, options) => {
@@ -6148,10 +6148,10 @@ test('VcsView leaves repository configuration read-only when the Host reports in
       : { scanDirectories: [], repositories: [], revision: 'invalid', error: code }
     return { ok: true, status: 200, async json() { return data } }
   }
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
     const body = document.body
-    harness.mount(react.createElement(VcsView, { sessionId: 'invalid-config', t }))
+    harness.mount(react.createElement(RepoAtelier, { scopeId: 'invalid-config', t }))
     await harness.settle()
     assert.equal(textOf(body.querySelector('[role="alert"]')), 'error.repositoryConfigInvalid')
     harness.keyClick(body.querySelector('.vcs-repo-button'))
@@ -6165,7 +6165,7 @@ test('VcsView leaves repository configuration read-only when the Host reports in
   })
 })
 
-test('VcsView merges visible invalidations, keeps domains separate, and catches up after hiding', async () => {
+test('RepoAtelier merges visible invalidations, keeps domains separate, and catches up after hiding', async () => {
   await withHarness(async harness => {
   const sources = []
   globalThis.EventSource = class extends EventTarget {
@@ -6213,12 +6213,12 @@ test('VcsView merges visible invalidations, keeps domains separate, and catches 
   }
 
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
     const mount = (visible, focusRequest) => harness.mount(react.createElement('div', null,
       react.createElement('textarea', { className: 'composer' }),
       react.createElement('section', { 'data-dockkit-pane': 'right' },
-        react.createElement(VcsView, { sessionId: 'session-refresh', t, visible, focusRequest })),
+        react.createElement(RepoAtelier, { scopeId: 'session-refresh', t, visible, focusRequest })),
     ))
     const settleWatch = async () => {
       await harness.settle()
@@ -6586,8 +6586,8 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
     await withHarness({ width: 620 }, async harnessNarrow => {
-      const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harnessNarrow)
-      harnessNarrow.mount(harnessNarrow.react.createElement(VcsView, { sessionId: 'session-narrow-empty', t, locale: 'en-US', focusRequest: 1 }))
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harnessNarrow)
+      harnessNarrow.mount(harnessNarrow.react.createElement(RepoAtelier, { scopeId: 'session-narrow-empty', t, locale: 'en-US', focusRequest: 1 }))
       await harnessNarrow.settle()
       const body = harnessNarrow.document.body
       harnessNarrow.mouseClick(body.querySelector('[data-timeline-index="2"]'))
@@ -6603,8 +6603,8 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     commitCalls.clear()
     try {
       await withHarness({ width: 1000 }, async harnessWide => {
-        const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harnessWide)
-        harnessWide.mount(harnessWide.react.createElement(VcsView, { sessionId: 'session-cache', t, locale: 'en-US', focusRequest: 1 }))
+        const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harnessWide)
+        harnessWide.mount(harnessWide.react.createElement(RepoAtelier, { scopeId: 'session-cache', t, locale: 'en-US', focusRequest: 1 }))
         await harnessWide.settle()
         assert.equal(commitCalls.get(c1), 1)
         harnessWide.keyDown(harnessWide.document.activeElement, 'j')
@@ -6629,7 +6629,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 
 test('overview opens the stash itself; row menu and Apply/Branch dialogs keep their keyboard and check state', async () => {
   await withHarness({ width: 1600 }, async harness => {
-  const sessionId = 'stash-panel'
+  const scopeId = 'stash-panel'
   let stored = JSON.stringify({ repo: tileAlpha, overview: true })
   Object.defineProperty(globalThis, 'sessionStorage', {
     value: { getItem: () => stored, setItem: (_key, value) => { stored = value } }, configurable: true,
@@ -6674,8 +6674,8 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
     }
   }
   try {
-    const { VcsView } = await loadClientModule('src/react/VcsView.tsx', harness)
-    harness.mount(harness.react.createElement(VcsView, { sessionId, t, locale: 'en-US' }))
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US' }))
     await harness.settle()
     const body = harness.document.body
     const pointer = () => body.querySelector('.vcs-overview-pointer[data-kind="stash"]')

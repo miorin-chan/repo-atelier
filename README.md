@@ -22,11 +22,11 @@ in the DeepSeek Harness sidebar today and can back a cross-project panel or an e
 A host supplies three things.
 On the server, it implements `AtelierHost` (filesystem, subprocess, and scope lookup, plus optional agent activity,
 turn records, and logging) and serves the routes from `createAtelierRoutes(host, { signal })`.
-In the browser, it renders `<RepoAtelier sessionId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
+In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
 and, optionally, its own primitives and theme token prefix.
 The scope identity is all a request carries; the host resolves it to the directory the panel may read.
 
-The DeepSeek Harness adapter, `dsh-vcs-panel`, is the reference host.
+The DeepSeek Harness adapter, `dsh-repo-atelier`, is the reference host.
 The host contract, invariants, and route table are in [IMPLEMENTATION.md](IMPLEMENTATION.md);
 the product design is in [DESIGN.md](DESIGN.md).
 

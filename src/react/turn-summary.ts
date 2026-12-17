@@ -15,7 +15,7 @@ import { isRecord } from './state.js'
 import type { TurnRepository } from '../node/turn-repositories.js'
 
 export interface TurnGraphTarget {
-  sessionId: string
+  scopeId: string
   graphs: readonly TurnRepository[]
 }
 
@@ -96,13 +96,13 @@ export function normalizeTurnSummary(value: unknown): TurnSummary | null {
   return null
 }
 
-/** Build the cache key for one `(sessionId, turn, seq)` tuple, or null when invalid. */
-function recordKey(sessionId: unknown, turn: unknown, seq: unknown): string | null {
-  if (typeof sessionId !== 'string' || sessionId === '') return null
+/** Build the cache key for one `(scopeId, turn, seq)` tuple, or null when invalid. */
+function recordKey(scopeId: unknown, turn: unknown, seq: unknown): string | null {
+  if (typeof scopeId !== 'string' || scopeId === '') return null
   if (typeof turn !== 'number' || !Number.isSafeInteger(turn) || turn < 1) return null
   const validSeq = seq === null || seq === undefined || (typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0)
   if (!validSeq) return null
-  return `${encodeURIComponent(sessionId)}:${turn}:${seq ?? 'none'}`
+  return `${encodeURIComponent(scopeId)}:${turn}:${seq ?? 'none'}`
 }
 
 /** Whether a failed request indicates that the Host does not hold this turn's summary. */
@@ -122,7 +122,7 @@ type SummaryPhase = 'idle' | 'awaitingSummary' | 'ready' | 'missing' | 'failed'
 
 /** One cached turn summary and its subscribers. */
 interface SummaryRecord {
-  sessionId: string
+  scopeId: string
   turn: number
   seq: number | null
   phase: SummaryPhase
@@ -142,11 +142,11 @@ export interface TurnSummaryStoreOptions {
 /** The per-turn summary cache. */
 export interface TurnSummaryStore {
   /** Resolved summary for one turn, or null while pending or unavailable. */
-  get(sessionId: string, turn: number, seq?: number | null): TurnSummary | null
+  get(scopeId: string, turn: number, seq?: number | null): TurnSummary | null
   /** Subscribe to summary resolution for one turn; returns the unsubscribe function. */
-  subscribe(sessionId: string, turn: number, seq: number | null | undefined, listener: () => void): () => void
+  subscribe(scopeId: string, turn: number, seq: number | null | undefined, listener: () => void): () => void
   /** Trigger a summary read when not already resolved, missing, or in flight. */
-  observe(sessionId: string, turn: number, seq?: number | null): void
+  observe(scopeId: string, turn: number, seq?: number | null): void
   /** Clear transient or missing entries on Host connection replacement; settled turns stay valid. */
   reset(): void
   /** Cancel all in-flight reads and drop cached state. */
@@ -163,17 +163,17 @@ export function createTurnSummaryStore({
   let disposed = false
 
   /** Reuse one API client per Session. */
-  function apiFor(sessionId: string): Api {
-    let api = apis.get(sessionId)
+  function apiFor(scopeId: string): Api {
+    let api = apis.get(scopeId)
     if (api === undefined) {
-      api = createApiImpl(sessionId)
-      apis.set(sessionId, api)
+      api = createApiImpl(scopeId)
+      apis.set(scopeId, api)
     }
     return api
   }
 
   /** Touch or create the record for validated coordinates. */
-  function ensure(key: string, sessionId: string, turn: number, seq: number | null | undefined): SummaryRecord {
+  function ensure(key: string, scopeId: string, turn: number, seq: number | null | undefined): SummaryRecord {
     let record = records.get(key)
     if (record !== undefined) {
       records.delete(key)
@@ -181,7 +181,7 @@ export function createTurnSummaryStore({
       return record
     }
     record = {
-      sessionId,
+      scopeId,
       turn,
       seq: seq ?? null,
       phase: 'idle',
@@ -222,7 +222,7 @@ export function createTurnSummaryStore({
     record.phase = 'awaitingSummary'
     record.awaitingSummary = controller
     try {
-      const answer = await apiFor(record.sessionId).turn(
+      const answer = await apiFor(record.scopeId).turn(
         record.turn,
         record.seq ?? undefined,
         controller.signal,
@@ -250,17 +250,17 @@ export function createTurnSummaryStore({
   }
 
   return {
-    get(sessionId, turn, seq = null) {
-      const key = recordKey(sessionId, turn, seq)
+    get(scopeId, turn, seq = null) {
+      const key = recordKey(scopeId, turn, seq)
       if (key === null) return null
       const record = records.get(key)
       return record?.phase === 'ready' ? record.summary : null
     },
 
-    subscribe(sessionId, turn, seq, listener) {
-      const key = recordKey(sessionId, turn, seq)
+    subscribe(scopeId, turn, seq, listener) {
+      const key = recordKey(scopeId, turn, seq)
       if (disposed || key === null) return () => {}
-      const record = ensure(key, sessionId, turn, seq)
+      const record = ensure(key, scopeId, turn, seq)
       record.listeners.add(listener)
       return () => {
         record.listeners.delete(listener)
@@ -276,10 +276,10 @@ export function createTurnSummaryStore({
       }
     },
 
-    observe(sessionId, turn, seq = null) {
-      const key = recordKey(sessionId, turn, seq)
+    observe(scopeId, turn, seq = null) {
+      const key = recordKey(scopeId, turn, seq)
       if (disposed || key === null) return
-      const record = ensure(key, sessionId, turn, seq)
+      const record = ensure(key, scopeId, turn, seq)
       void loadRecord(key, record)
     },
 

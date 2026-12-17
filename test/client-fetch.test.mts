@@ -27,10 +27,10 @@ test('fetch posts the standard envelope and preserves skipped, fetched, and erro
   assert.deepEqual(await api.fetch('/multi', { mode: 'manual' }), { outcome: 'fetched', remote: 'origin', remotes: ['origin', 'other'] })
   await assert.rejects(api.fetch('/repo', { mode: 'manual' }), error => error instanceof ApiError && error.code === 'remote-failed' && error.status === 502)
   assert.deepEqual(calls, [
-    { sessionId: 'fetch session', repo: '/repo', mode: 'auto' },
-    { sessionId: 'fetch session', repo: '/repo', mode: 'manual', remote: 'upstream' },
-    { sessionId: 'fetch session', repo: '/multi', mode: 'manual' },
-    { sessionId: 'fetch session', repo: '/repo', mode: 'manual' },
+    { scopeId: 'fetch session', repo: '/repo', mode: 'auto' },
+    { scopeId: 'fetch session', repo: '/repo', mode: 'manual', remote: 'upstream' },
+    { scopeId: 'fetch session', repo: '/multi', mode: 'manual' },
+    { scopeId: 'fetch session', repo: '/repo', mode: 'manual' },
   ])
 })
 

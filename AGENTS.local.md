@@ -7,7 +7,7 @@
 
 Repo Atelier 是与宿主无关的版本管理面板：`./core` 是引擎与面板共用的纯模块，
 `./node` 是跑在宿主端口上的 Git/Jujutsu 引擎与路由，`./react` 是面板界面。 宿主集成（DSH 的服务、插槽、
-右侧栏、快捷键与回合）留在各自的适配层里，例如工作区 `plugins/dsh-vcs-panel`。
+右侧栏、快捷键与回合）留在各自的适配层里，例如工作区 `plugins/dsh-repo-atelier`。
 
 - [DESIGN.md](DESIGN.md) 是产品设计入口：用户问题、目标体验、边界与可观察的成功标准。 修改面板行为前先读它。
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) 记录分层与宿主端口、路由、数据形状、构建、算法、上限与复用来源。

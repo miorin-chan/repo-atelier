@@ -369,7 +369,7 @@ test('the overview stream decodes lines as they arrive, across chunk boundaries'
   const seen: string[] = []
   await api.overview(line => { seen.push(line.type) }, { repo: '/w/repo' })
   assert.deepEqual(seen, ['scope', 'repository', 'done'])
-  assert.match(urls[0], /\/api\/vcs\.overview\?sessionId=s1&repo=%2Fw%2Frepo$/u)
+  assert.match(urls[0], /\/api\/vcs\.overview\?scopeId=s1&repo=%2Fw%2Frepo$/u)
 
   const failing = createApi('s1', {
     fetchImpl: (async () => new Response(JSON.stringify({ error: { code: 'not-a-repo', message: 'no' } }), { status: 400 })) as never,

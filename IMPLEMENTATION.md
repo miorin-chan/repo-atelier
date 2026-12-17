@@ -63,46 +63,46 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 ### 注册与路由
 
 `createAtelierRoutes(host, { signal })` 返回下表的全部路由，每条带路径、方法与处理函数；
-宿主把它们注册在自己的认证栅栏内（DSH 插件经 `ctx.connection.fetch`，见 `plugins/dsh-vcs-panel/IMPLEMENTATION.md`）。
+宿主把它们注册在自己的认证栅栏内（DSH 插件经 `ctx.connection.fetch`，见 `plugins/dsh-repo-atelier/IMPLEMENTATION.md`）。
 读取的请求 `signal` 与引擎生命周期 `signal` 组合，取消的请求保留 `AbortError`，不转为错误 JSON。
 写路由只接引擎生命周期的 `signal`，客户端离开时已开始的写操作继续执行。
 `watch` 与 `fetch` 两条路由持有原始请求：前者用它维持订阅，后者在预检阶段随客户端离开取消。
-请求里的 `sessionId` 是作用域身份，引擎经 `host.scopes.get` 解析成工作目录。
+请求里的 `scopeId` 是作用域身份，引擎经 `host.scopes.get` 解析成工作目录。
 
 | 路由 | 查询参数 | 应答字段 |
 | --- | --- | --- |
-| `GET /api/vcs.repositories` | `sessionId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`configError?` |
-| `GET /api/vcs.repository-config` | `sessionId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`error?` |
-| `GET /api/vcs.repository-preview` | `sessionId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
-| `POST /api/vcs.repository-config` | JSON `{ sessionId, revision, scanDirectories, repositories, repositoryLimit?, backends? }`（两个路径数组、仓库上限，以及 `{ path, vcs }` 偏好数组；省略的上限按默认 50 保存） | 同配置 GET |
-| `GET /api/vcs.repository-scan` | `sessionId` | `{ roots: [{path, vcs}], truncated }`，路径相对会话目录；仅由设置中的扫描按钮触发 |
-| `GET /api/vcs.overview` | `sessionId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
-| `GET /api/vcs.activity` | `sessionId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
-| `GET /api/vcs.status` | `sessionId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过 Jujutsu 快照） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
-| `GET /api/vcs.watch` | `sessionId`、`repo?`、`worktree?`（可重复）、`client?` | SSE `ready` 与 `invalidate`（`domains[]`、`origin?`） |
-| `GET /api/vcs.branches` | `sessionId`、`repo` | `branches[]`（`name`、`current`、`occupied`）、`truncated`（仅 `capabilities.branchSwitch` 为真时可用） |
-| `GET /api/vcs.remotes` | `sessionId`、`repo` | `remotes[]`、`truncated`（`capabilities.tagOps` 或 `capabilities.branchOps` 为真时可用） |
-| `GET /api/vcs.untracked` | `sessionId`、`repo`、`worktree?`、`path`（`/` 结尾） | `path`、`entries[]`（`name`、`path`、`type`）、`truncated`（仅 `capabilities.untracked` 为真时可用） |
-| `GET /api/vcs.diff` | `sessionId`、`repo`、`worktree?`、`scope`、`path`、`oldPath?`、`rev?` | `VcsFileDiff` |
-| `GET /api/vcs.file` | `sessionId`、`repo`、`worktree?`、`scope`（`worktree`、`index`、`commit`、`stash`、`stash-untracked`）、`path`、`rev?` | `FileContent`，见[全文读取](#全文读取)（仅 `capabilities.contentRead` 为真时可用） |
-| `GET /api/vcs.tree` | `sessionId`、`repo`、`worktree?`、`scope`（`worktree`、`commit`、`stash`）、`path`（空串为根，其余以 `/` 结尾）、`rev?` | `TreeListing`，见[目录读取与搜索](#目录读取与搜索)（仅 `capabilities.browse` 为真时可用） |
-| `GET /api/vcs.tree-search` | `sessionId`、`repo`、`worktree?`、`scope`、`rev?`、`query`（1–200 个字符，不能只有空白） | `TreeSearchAnswer`（同上） |
-| `GET /api/vcs.compare` | `sessionId`、`repo`、`worktree?`、`path`、`baseScope`、`baseRev?`、`scope`、`rev?`（两侧不能都是 `worktree`） | `VersionComparison`，见[两个版本之间的比较](#两个版本之间的比较)（同上） |
-| `GET /api/vcs.log` | `sessionId`、`repo`、`worktree?`（可重复）、`ref`、`limit`、`skip` | `commits[]`、`truncated`、`nextSkip`；传入工作树时另有 `worktreeHeads[]`（`path`、`head`）；Git 首页另有 `stashes[]` 与 `stashesTruncated` |
-| `GET /api/vcs.commit` | `sessionId`、`repo`、`worktree?`、`sha` | `commit`（`CommitDetail`，不含 patch；`refs` 含 `current`、分离 `head` 及 `remote`/`branch` 标注）、`truncated` |
-| `GET /api/vcs.stash` | `sessionId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
-| `GET /api/vcs.stash-check` | `sessionId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
-| `GET /api/vcs.turn` | `sessionId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`） |
-| `POST /api/vcs.fetch` | JSON `{ sessionId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
-| `POST /api/vcs.sync` | JSON 请求体 `{ sessionId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push' }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
-| `POST /api/vcs.switch` | JSON 请求体 `{ sessionId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
-| `POST /api/vcs.worktree` | JSON `{ sessionId, repo, action: 'create', path, mode?, name?, revision? }` 或 `{ sessionId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
-| `POST /api/vcs.branch` | JSON 请求体 `{ sessionId, repo, action, branch, name?, local?, force?, fastForward? }` | 本地：`rename` → `{ from, branch }`；`delete` → `{ branch }`；`merge` → `{ branch, current, result }`；`rebase` → `{ branch, current }`；`push` → `{ branch, upstream, pushed }`。远程：`checkout-remote` → `{ branch, local, result?, switched? }`；`delete-remote` → `{ branch }`；`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
-| `POST /api/vcs.tag` | JSON 请求体 `{ sessionId, repo, action, tag, remote? }` | `delete` → `{ tag }`；`push` → `{ tag, remote, pushed }`（仅 `capabilities.tagOps` 为真时可用） |
-| `POST /api/vcs.commit-op` | JSON 请求体 `{ sessionId, repo, action, sha, name?, message?, mode?, checkout? }` | `tag` → `{ tag, sha }`；`branch` → `{ branch, sha, checkedOut?: true }`；`checkout` → `{ sha }`；`cherry-pick` / `revert` / `drop` / `rebase` → `{ sha, current }`；`merge` → `{ sha, current, result }`；`reset` → `{ sha, current, mode }`（仅 `capabilities.commitOps` 为真时可用） |
-| `POST /api/vcs.stash` | JSON 请求体含 `sessionId`、`repo`、`action`；`push` 带 `message?`、`untracked`，`apply` 带 `sha`、`index`、`drop`，`branch` 带 `sha`、`name`，`drop` 带 `sha` | 均返回 `{ sha, selector }`；`apply` 另带 `dropped`，`branch` 另带 `branch`（仅 `capabilities.stashOps` 为真时可用） |
-| `POST /api/vcs.stage` | JSON 请求体 `{ sessionId, repo, scope, path, oldPath?, fingerprint?, lines? }`，或目录与分组的 `{ sessionId, repo, scope, files }` | `{ scope, path, fileCount? }`（仅 `capabilities.stageOps` 为真时可用） |
-| `POST /api/vcs.stage-history` | JSON 请求体 `{ sessionId, repo, action: 'undo' \| 'redo', id }` | `{ action, stageHistory }`（仅 `capabilities.stageOps` 为真时可用） |
+| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`configError?` |
+| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`error?` |
+| `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
+| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends? }`（两个路径数组、仓库上限，以及 `{ path, vcs }` 偏好数组；省略的上限按默认 50 保存） | 同配置 GET |
+| `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], truncated }`，路径相对会话目录；仅由设置中的扫描按钮触发 |
+| `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
+| `GET /api/vcs.activity` | `scopeId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
+| `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过 Jujutsu 快照） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
+| `GET /api/vcs.watch` | `scopeId`、`repo?`、`worktree?`（可重复）、`client?` | SSE `ready` 与 `invalidate`（`domains[]`、`origin?`） |
+| `GET /api/vcs.branches` | `scopeId`、`repo` | `branches[]`（`name`、`current`、`occupied`）、`truncated`（仅 `capabilities.branchSwitch` 为真时可用） |
+| `GET /api/vcs.remotes` | `scopeId`、`repo` | `remotes[]`、`truncated`（`capabilities.tagOps` 或 `capabilities.branchOps` 为真时可用） |
+| `GET /api/vcs.untracked` | `scopeId`、`repo`、`worktree?`、`path`（`/` 结尾） | `path`、`entries[]`（`name`、`path`、`type`）、`truncated`（仅 `capabilities.untracked` 为真时可用） |
+| `GET /api/vcs.diff` | `scopeId`、`repo`、`worktree?`、`scope`、`path`、`oldPath?`、`rev?` | `VcsFileDiff` |
+| `GET /api/vcs.file` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`index`、`commit`、`stash`、`stash-untracked`）、`path`、`rev?` | `FileContent`，见[全文读取](#全文读取)（仅 `capabilities.contentRead` 为真时可用） |
+| `GET /api/vcs.tree` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`commit`、`stash`）、`path`（空串为根，其余以 `/` 结尾）、`rev?` | `TreeListing`，见[目录读取与搜索](#目录读取与搜索)（仅 `capabilities.browse` 为真时可用） |
+| `GET /api/vcs.tree-search` | `scopeId`、`repo`、`worktree?`、`scope`、`rev?`、`query`（1–200 个字符，不能只有空白） | `TreeSearchAnswer`（同上） |
+| `GET /api/vcs.compare` | `scopeId`、`repo`、`worktree?`、`path`、`baseScope`、`baseRev?`、`scope`、`rev?`（两侧不能都是 `worktree`） | `VersionComparison`，见[两个版本之间的比较](#两个版本之间的比较)（同上） |
+| `GET /api/vcs.log` | `scopeId`、`repo`、`worktree?`（可重复）、`ref`、`limit`、`skip` | `commits[]`、`truncated`、`nextSkip`；传入工作树时另有 `worktreeHeads[]`（`path`、`head`）；Git 首页另有 `stashes[]` 与 `stashesTruncated` |
+| `GET /api/vcs.commit` | `scopeId`、`repo`、`worktree?`、`sha` | `commit`（`CommitDetail`，不含 patch；`refs` 含 `current`、分离 `head` 及 `remote`/`branch` 标注）、`truncated` |
+| `GET /api/vcs.stash` | `scopeId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
+| `GET /api/vcs.stash-check` | `scopeId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
+| `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`） |
+| `POST /api/vcs.fetch` | JSON `{ scopeId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
+| `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push' }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
+| `POST /api/vcs.switch` | JSON 请求体 `{ scopeId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
+| `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
+| `POST /api/vcs.branch` | JSON 请求体 `{ scopeId, repo, action, branch, name?, local?, force?, fastForward? }` | 本地：`rename` → `{ from, branch }`；`delete` → `{ branch }`；`merge` → `{ branch, current, result }`；`rebase` → `{ branch, current }`；`push` → `{ branch, upstream, pushed }`。远程：`checkout-remote` → `{ branch, local, result?, switched? }`；`delete-remote` → `{ branch }`；`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
+| `POST /api/vcs.tag` | JSON 请求体 `{ scopeId, repo, action, tag, remote? }` | `delete` → `{ tag }`；`push` → `{ tag, remote, pushed }`（仅 `capabilities.tagOps` 为真时可用） |
+| `POST /api/vcs.commit-op` | JSON 请求体 `{ scopeId, repo, action, sha, name?, message?, mode?, checkout? }` | `tag` → `{ tag, sha }`；`branch` → `{ branch, sha, checkedOut?: true }`；`checkout` → `{ sha }`；`cherry-pick` / `revert` / `drop` / `rebase` → `{ sha, current }`；`merge` → `{ sha, current, result }`；`reset` → `{ sha, current, mode }`（仅 `capabilities.commitOps` 为真时可用） |
+| `POST /api/vcs.stash` | JSON 请求体含 `scopeId`、`repo`、`action`；`push` 带 `message?`、`untracked`，`apply` 带 `sha`、`index`、`drop`，`branch` 带 `sha`、`name`，`drop` 带 `sha` | 均返回 `{ sha, selector }`；`apply` 另带 `dropped`，`branch` 另带 `branch`（仅 `capabilities.stashOps` 为真时可用） |
+| `POST /api/vcs.stage` | JSON 请求体 `{ scopeId, repo, scope, path, oldPath?, fingerprint?, lines? }`，或目录与分组的 `{ scopeId, repo, scope, files }` | `{ scope, path, fileCount? }`（仅 `capabilities.stageOps` 为真时可用） |
+| `POST /api/vcs.stage-history` | JSON 请求体 `{ scopeId, repo, action: 'undo' \| 'redo', id }` | `{ action, stageHistory }`（仅 `capabilities.stageOps` 为真时可用） |
 
 ### 自动刷新订阅
 
@@ -152,7 +152,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 客户端只传会话标识与候选路径，不能凭请求参数让服务端读取任意目录或注入命令选项：
 
-- **会话与仓库范围**：`sessionId` 必须命中带有效 `header.cwd` 的活跃会话。
+- **会话与仓库范围**：`scopeId` 必须命中带有效 `header.cwd` 的活跃会话。
   列表由 `discoverRepositories` 枚举，仓库路由由 `resolveSessionRepository` 直接校验目标，无需枚举目录。
   两者按[工作区配置](DESIGN.md#仓库发现与工作区配置)与默认规则确定范围。
   默认向上最多查 64 层，直属扫描跳过 `.git`、`.jj` 和 `node_modules`。
@@ -196,7 +196,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `vcs.commit-op`、`vcs.stash`、`vcs.stage` 与 `vcs.stage-history` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
-  请求体中的 `sessionId` 与 `repo` 再走与读取相同的会话与仓库白名单。
+  请求体中的 `scopeId` 与 `repo` 再走与读取相同的会话与仓库白名单。
   切换的 `branch` 与分支操作的 `branch`、`name`、`local` 必须是字符串：拒绝空串、
   超过 255 字符、空白或控制字符、`-` 前缀。
   `vcs.branch` 的 `action` 必须是 `rename`、`delete`、`merge`、`rebase`、`push`、`checkout-remote`、
@@ -804,9 +804,9 @@ type TurnSummary = {
 | 全景：每仓库检出 / 指针 | 51 / 2,000 | Host `overview.js` |
 | 手动扫描：未登记仓库的列举深度 / 列举次数 / 仓库数 | 6 层 / 20,000 / 50 | Host `overview.js` |
 | 贮藏列表（全景、历史首页与全部仓库）/ 检查及冲突路径 / 存放说明 | 200 条 / 50 条 / 1,000 字符 | Host `stash.js` / `stash-ops.js` / `handlers.js` |
-| 全景栏宽度 / 抽屉阈值；平铺每列历史 / 并发读取 | 320–600px（默认 400）/ 余宽 360px；300 个提交 / 4 | Client `state.ts`、`VcsView`、`useTileHistories` |
+| 全景栏宽度 / 抽屉阈值；平铺每列历史 / 并发读取 | 320–600px（默认 400）/ 余宽 360px；300 个提交 / 4 | Client `state.ts`、`RepoAtelier`、`useTileHistories` |
 | 仓库发现标记检查 / 配置文件 / 每组配置路径与后端偏好 | 1,000 项 / 64 KiB / 50 项 | Host `repositories.js` / `repository-config.js` |
-| 工作树状态读取并发 / 一次历史请求的工作树数 | Git 4、Jujutsu 1 / 51 | Client `VcsView` / Host `log` |
+| 工作树状态读取并发 / 一次历史请求的工作树数 | Git 4、Jujutsu 1 / 51 | Client `RepoAtelier` / Host `log` |
 | Jujutsu `.jj/repo` 路径链接 | 16 KiB | Host `jjCommonDirAt` |
 | 每组状态文件数（Git）/ 单提交或贮藏详情文件数 / 未跟踪目录展开条目数 / 本地分支列表 / 远程列表 | 各 500 | Host `status` / `commit` / `stash` / `untracked` / `branches` / `remotes` |
 | 单文件 diff 输出 / 渲染行数 | 2 MB / 5,000 行 | Host `diff`、Client `FileDiff` |
@@ -859,7 +859,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 `<RepoAtelier>` 按作用域渲染一个面板，宿主经属性与几个模块级辅助对象与它交互：
 
-- **属性。** `sessionId`（作用域身份，也是状态存储键的一部分）、`t`、`locale`、`visible`、`focusRequest`、
+- **属性。** `scopeId`（作用域身份，也是状态存储键的一部分）、`t`、`locale`、`visible`、`focusRequest`、
   `presentation`（窗格是否全屏或浮动，以及请求全屏的回调）、`turnGraph`（从一轮改动导航到候选仓库）与 `onTitleChange`。
 - **页签标题。** `tab-title.ts` 的 `buildTabTitleSnapshot` 产出当前视角、仓库、头指针、改动与领先/落后计数，
   面板挂载期间经 `onTitleChange` 发布；`createTabTitleStore` 是按作用域隔离的内存快照表，
@@ -875,7 +875,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 ### 状态持久化与锚点恢复
 
-会话状态保存在 `sessionStorage` 的 `vcs:<sessionId>`，包含 `repo`、`worktrees`、`node`、
+会话状态保存在 `sessionStorage` 的 `vcs:<scopeId>`，包含 `repo`、`worktrees`、`node`、
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
 `wholeFiles`（行键到文件自己的整文件选择）、`anchor`（`{ key, offset }`）、`detailView`（`changes` 或 `files`，
 默认 `changes`）、`browse`（文件视图的 `dirs`、`files`、`cursor` 与 `anchor`）、`split`、
@@ -918,7 +918,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 统一处理外部指针按下、窗口尺寸变化、失焦退出与键盘移动。 菜单内部滚动不触发关闭；工作树菜单也忽略外部滚动，
 以免调整视图引起的时间线重排打断连续操作。 `RefActionsMenu` 在 `useLayoutEffect` 实测宽高后做视口边界夹紧并设最大宽度。
 
-工作树、分支、远程分支、标签、提交与贮藏操作状态均收敛在 `useRepoActions.js`（由 `VcsView` 持有），维护单一 `menu`、
+工作树、分支、远程分支、标签、提交与贮藏操作状态均收敛在 `useRepoActions.js`（由 `RepoAtelier` 持有），维护单一 `menu`、
 单一 `dialog`、共享的 `disabledActions` 禁用文案与按仓库区分的 `inFlight` 单飞映射（切换仓库时不丢失原仓库写入态）：
 弹窗自身写入中进行时传入 `busy` 锁定关闭，
 同仓库存在其他写入时传入 `blocked` 只禁用确认并显示 `error.busy` 而不阻断取消；
@@ -1054,7 +1054,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 - **提交菜单的新工作树**：`commitActions` 在 `worktree` 为真（Git、`worktreeCreate`）时追加 `checkout-worktree`，
   它的 `dialogKind` 为 `null`：`useRepoActions` 打开工作树新建表单并传入 `detach: <sha>`，
   `WorktreeDialog` 以分离 `HEAD` 与该提交为初值，确认与写入走原有的 `vcs.worktree` 路径。
-- **右侧栏布局**：`VcsView` 按自身宽度与 `twoColumns` 偏好决定栏数：
+- **右侧栏布局**：`RepoAtelier` 按自身宽度与 `twoColumns` 偏好决定栏数：
   `singleColumn = narrow || !twoColumns`，`narrow` 为根节点宽度 `< 760px`（`NARROW_WIDTH`）；
   不为对话输入框预留底部空间。 单栏时 `singleView`（`'timeline'` / `'detail'`）决定显示哪一栏，
   选中时间线节点或进入它时切到详情，返回按钮与 `Esc` 回到时间线。

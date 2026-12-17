@@ -131,8 +131,8 @@ export interface CreateHandlersOptions {
 }
 
 /** The session one request addresses. */
-interface RequestSession {
-  sessionId: string
+interface RequestScope {
+  scopeId: string
   cwd: string
 }
 
@@ -279,10 +279,10 @@ export function createHandlers(ctx: AtelierHost, {
    * The client sends a session identity rather than a path, so the browser
    * cannot aim this plugin at an arbitrary directory.
    */
-  async function requireSession(query: URLSearchParams): Promise<RequestSession> {
-    const sessionId = query.get('sessionId')
-    if (sessionId === null || sessionId === '') throw badRequest('sessionId is required.')
-    const scope = ctx.scopes.get(sessionId)
+  async function requireScope(query: URLSearchParams): Promise<RequestScope> {
+    const scopeId = query.get('scopeId')
+    if (scopeId === null || scopeId === '') throw badRequest('scopeId is required.')
+    const scope = ctx.scopes.get(scopeId)
     if (scope === undefined) {
       throw new VcsError('no-session', 'This session is no longer available.')
     }
@@ -290,7 +290,7 @@ export function createHandlers(ctx: AtelierHost, {
     if (typeof cwd !== 'string' || cwd === '') {
       throw new VcsError('no-cwd', 'This session has no working directory.')
     }
-    return { sessionId, cwd }
+    return { scopeId, cwd }
   }
 
   /**
@@ -298,7 +298,7 @@ export function createHandlers(ctx: AtelierHost, {
    * never against the string alone.
    */
   async function requireRepository(query: URLSearchParams, signal: AbortSignal): Promise<RepositoryTarget> {
-    const { cwd } = await requireSession(query)
+    const { cwd } = await requireScope(query)
     const repoQuery = query.get('repo')
     if (repoQuery === null || repoQuery === '') throw badRequest('repo is required.')
     const match = await requireRepositoryMatch(cwd, repoQuery, signal)
@@ -414,7 +414,7 @@ export function createHandlers(ctx: AtelierHost, {
 
   /** Handle `GET /api/vcs.repositories`. */
   async function repositories(request: Request): Promise<Response> {
-    const { cwd } = await requireSession(new URL(request.url).searchParams)
+    const { cwd } = await requireScope(new URL(request.url).searchParams)
     return json(await findRepositories(cwd, request.signal))
   }
 
@@ -431,7 +431,7 @@ export function createHandlers(ctx: AtelierHost, {
       throw badRequest(`limit must be an integer from 1 to ${ACTIVITY_PAGE_MAX}.`)
     }
     const { signal } = request
-    const { cwd } = await requireSession(query)
+    const { cwd } = await requireScope(query)
     signal.throwIfAborted()
     const { repositories } = await findRepositories(cwd, signal)
     const results = await mapLimited(repositories, 4, async (item): Promise<{ repo: string; page: ActivityRepositoryAnswer } | ActivityFailure> => {
@@ -457,13 +457,13 @@ export function createHandlers(ctx: AtelierHost, {
 
   async function repositoryConfig(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
-    const { cwd } = await requireSession(query)
+    const { cwd } = await requireScope(query)
     return json(await readRepositoryConfig(ctx, cwd, request.signal))
   }
 
   async function repositoryPreview(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
-    const { cwd } = await requireSession(query)
+    const { cwd } = await requireScope(query)
     return json(await previewRepositoryConfig(ctx, cwd, query.get('kind'), query.get('path'), request.signal))
   }
 
@@ -472,9 +472,9 @@ export function createHandlers(ctx: AtelierHost, {
     const query = new URL(request.url).searchParams
     const { signal } = request
     signal.throwIfAborted()
-    if (query.getAll('sessionId').length > 1) throw badRequest('Request one session.')
-    const { cwd: sessionCwd } = await requireSession(query)
-    const cwd = await canonicalDirectory(ctx, sessionCwd, signal)
+    if (query.getAll('scopeId').length > 1) throw badRequest('Request one session.')
+    const { cwd: scopeCwd } = await requireScope(query)
+    const cwd = await canonicalDirectory(ctx, scopeCwd, signal)
     if (cwd === null) throw new VcsError('no-cwd', 'The session working directory is not available.')
     const git = backends.get('git')
     if (typeof git?.unlisted !== 'function') return json({ roots: [], truncated: false })
@@ -507,15 +507,15 @@ export function createHandlers(ctx: AtelierHost, {
 
   async function saveRepositoryConfig(request: Request): Promise<Response> {
     const { body, query, origin } = await readWrite(request, 'Repository configuration')
-    const { sessionId, cwd } = await requireSession(query)
-    const result = await persistRepositoryConfig(ctx, cwd, sessionId, {
+    const { scopeId, cwd } = await requireScope(query)
+    const result = await persistRepositoryConfig(ctx, cwd, scopeId, {
       revision: body.revision,
       scanDirectories: body.scanDirectories,
       repositories: body.repositories,
       repositoryLimit: body.repositoryLimit,
       backends: body.backends,
     }, request.signal)
-    watchHub.repositoryConfigChanged(sessionId, origin)
+    watchHub.repositoryConfigChanged(scopeId, origin)
     return json(result)
   }
 
@@ -527,10 +527,10 @@ export function createHandlers(ctx: AtelierHost, {
    */
   async function overview(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
-    const { cwd: sessionCwd } = await requireSession(query)
+    const { cwd: scopeCwd } = await requireScope(query)
     const requested = query.getAll('repo')
     if (requested.length > 1) throw badRequest('Request one repository or every repository.')
-    const cwd = await canonicalDirectory(ctx, sessionCwd, request.signal)
+    const cwd = await canonicalDirectory(ctx, scopeCwd, request.signal)
     if (cwd === null) throw new VcsError('no-cwd', 'The session working directory is not available.')
     let targets: Array<{ path: string, vcs: string }>
     if (requested.length === 1) {
@@ -538,7 +538,7 @@ export function createHandlers(ctx: AtelierHost, {
       await repo.backend.require(request.signal)
       targets = [{ path: repo.root, vcs: repo.vcs }]
     } else {
-      const { repositories: grouped } = await findRepositories(sessionCwd, request.signal)
+      const { repositories: grouped } = await findRepositories(scopeCwd, request.signal)
       targets = grouped.flatMap(entry => entry.vcs === undefined ? [] : [{ path: entry.path, vcs: entry.vcs }])
     }
     const reading = new AbortController()
@@ -591,8 +591,8 @@ export function createHandlers(ctx: AtelierHost, {
   async function watch(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     const signal = AbortSignal.any([request.signal, watchHub.signal])
-    const { sessionId, cwd: sessionCwd } = await requireSession(query)
-    const cwd = await canonicalDirectory(ctx, sessionCwd, signal)
+    const { scopeId, cwd: scopeCwd } = await requireScope(query)
+    const cwd = await canonicalDirectory(ctx, scopeCwd, signal)
     if (cwd === null) throw new VcsError('no-cwd', 'The session working directory is not available.')
     const repo = query.has('repo') ? await requireRepository(query, signal) : null
     const paths = query.getAll('worktree')
@@ -610,7 +610,7 @@ export function createHandlers(ctx: AtelierHost, {
       if (path != null) common = await canonicalDirectory(ctx, path, signal)
     }
     return watchHub.open({
-      sessionId, cwd, repo, roots, common,
+      scopeId, cwd, repo, roots, common,
       client: watchClientId(query.get('client')), request,
     })
   }
@@ -928,7 +928,7 @@ export function createHandlers(ctx: AtelierHost, {
       throw new VcsError('forbidden', 'Worktree previews are read-only.')
     }
     const query = new URLSearchParams()
-    for (const key of ['sessionId', 'repo']) {
+    for (const key of ['scopeId', 'repo']) {
       const value = body[key]
       if (typeof value === 'string') query.set(key, value)
     }
@@ -1256,7 +1256,7 @@ export function createHandlers(ctx: AtelierHost, {
     const { action, path, worktree, mode, name, revision, expectedName, expectedBranch, expectedHead } = body
     if (action !== 'create' && action !== 'remove' && action !== 'forget') throw badRequest('Choose a worktree lifecycle action.')
     const signal = request.signal
-    const { cwd } = await requireSession(query)
+    const { cwd } = await requireScope(query)
     const repo = await requireRepository(query, signal)
     const backend = repo.backend
     await backend.require(signal)
@@ -1414,7 +1414,7 @@ export function createHandlers(ctx: AtelierHost, {
   /** Handle `GET /api/vcs.turn`. */
   async function turn(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
-    const { sessionId, cwd } = await requireSession(query)
+    const { scopeId, cwd } = await requireScope(query)
     const turnNumber = readNonNegativeInteger(query.get('turn'))
     if (turnNumber === undefined || turnNumber < 1) {
       throw badRequest('turn must be a positive integer.')
@@ -1425,8 +1425,8 @@ export function createHandlers(ctx: AtelierHost, {
       throw badRequest('seq must be a non-negative integer.')
     }
 
-    const recordedHead = await ctx.turns?.head?.(sessionId, turnNumber, request.signal)
-    const recordedChanges = seq === undefined ? undefined : ctx.turns?.summary?.(sessionId, seq)
+    const recordedHead = await ctx.turns?.head?.(scopeId, turnNumber, request.signal)
+    const recordedChanges = seq === undefined ? undefined : ctx.turns?.summary?.(scopeId, seq)
     if (recordedChanges !== undefined && recordedChanges !== null) {
       if (typeof recordedChanges !== 'object') {
         throw new VcsError('internal', 'The turn summary could not be read.')

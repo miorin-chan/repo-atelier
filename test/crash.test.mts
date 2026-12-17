@@ -23,12 +23,12 @@ test('recordCrash writes the record under the session diagnostic key', () => {
   const storage = fakeStorage()
   const error = new RangeError('bad range')
   error.stack = 'RangeError: bad range\n    at panel'
-  const record = recordCrash(storage, error, { componentStack: '\n    at VcsView' }, 1234)
+  const record = recordCrash(storage, error, { componentStack: '\n    at RepoAtelier' }, 1234)
   assert.deepEqual(record, {
     time: 1234,
     message: 'RangeError: bad range',
     stack: 'RangeError: bad range\n    at panel',
-    componentStack: '\n    at VcsView',
+    componentStack: '\n    at RepoAtelier',
   })
   assert.equal(CRASH_STORAGE_KEY, 'vcs:last-error')
   assert.deepEqual(JSON.parse(storage.values.get(CRASH_STORAGE_KEY)), record)
