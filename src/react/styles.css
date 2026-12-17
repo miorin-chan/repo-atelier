@@ -1,0 +1,4425 @@
+/* Version control panel shell: header, timeline, detail toolbar, and the
+   change tree. Colors and fonts come from DSH theme tokens; only artwork may
+   use literals.
+
+   Type follows DSH's scale: 13px body (xs-13), 12px secondary text (xxs-12),
+   11px meta and counts (xxxs-11). Emphasis is weight 500, as in the host
+   (its "strong" tokens); 600 is kept for the one heading. Identifiers and
+   code use the host code font, which follows the user's font settings. */
+
+.vcs-root {
+  --vcs-current-fill: var(--atelier-alias-interactive-bg-active, var(--atelier-alias-interactive-bg-hover));
+  --vcs-cursor-fill: color-mix(in srgb, var(--atelier-alias-state-business-primary) 14%, transparent);
+  --vcs-cursor-ring-width: 1px;
+  --vcs-skeleton-delay: 180ms;
+  --vcs-skeleton-fill: color-mix(in srgb, var(--atelier-alias-label-secondary) 16%, transparent);
+  --vcs-state-op: var(--atelier-alias-state-error-primary);
+  --vcs-state-unsaved: color-mix(in srgb, var(--atelier-alias-state-error-primary) 55%, var(--atelier-alias-state-warn-primary));
+  --vcs-state-unique: var(--atelier-alias-state-warn-primary);
+  --vcs-state-diverged: var(--atelier-alias-state-warn-primary);
+  --vcs-state-stash: var(--atelier-alias-state-warn-primary);
+  --vcs-state-behind: var(--atelier-alias-state-business-primary);
+  --vcs-state-merged: var(--atelier-alias-label-tertiary);
+  --vcs-state-foreign: var(--atelier-alias-label-tertiary);
+  --vcs-state-synced: var(--atelier-alias-label-secondary);
+  --vcs-state-shadow: var(--atelier-alias-label-tertiary);
+  --vcs-layout-ease: cubic-bezier(.2, .7, .2, 1);
+  --vcs-layout-duration: 280ms;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-bg-base);
+  font-family: var(--atelier-font-family);
+  font-size: 13px;
+  line-height: 20px;
+  font-kerning: normal;
+  transition: padding-left var(--vcs-layout-duration) var(--vcs-layout-ease);
+}
+
+.vcs-root:focus {
+  outline: none;
+}
+
+/* Focus --------------------------------------------------------------------
+   Two shapes, both in the host's focus color. The host clears that color for
+   pointer input, so rings appear only while the keyboard is in use.
+
+   A discrete control (button, select, input, toggle) carries the host ring just
+   outside its own edge, so the ring never covers the icon or label.
+
+   Rows are stops of the panel's one cursor: timeline rows, change-tree rows,
+   hunk headers, and menu items. Each draws its state on a rounded
+   pill inset from the edges and painted under its content, so a sticky row
+   keeps its opaque band and the lane graph stays on top. The pill reads, in
+   rising order: hover; current (the selected node or the row being read),
+   in the host's selection fill; and cursor (the focused stop), tinted with
+   the focus color, plus a thin ring while the keyboard is in use. A current
+   row whose pane has lost focus keeps the neutral fill, so the tint always
+   names the one stop the keys will move. */
+
+.vcs-root :where(button, select, input, [tabindex]):focus-visible {
+  outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.vcs-timeline-row,
+.vcs-tree-row,
+.vcs-tree .vcs-diff-hunk-header {
+  isolation: isolate;
+}
+
+.vcs-timeline-row::before,
+.vcs-tree-row::before,
+.vcs-tree .vcs-diff-hunk-header::before {
+  position: absolute;
+  inset: 1px 4px;
+  z-index: -1;
+  border-radius: var(--atelier-radius-sm, 8px);
+  content: '';
+  pointer-events: none;
+}
+
+.vcs-timeline-row::before {
+  inset: 2px 4px;
+}
+
+@media (hover: hover) {
+  .vcs-timeline-row:hover::before,
+  .vcs-tree-row:hover::before {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-timeline-row[aria-current='true']::before,
+.vcs-tree-row[aria-current]::before {
+  background: var(--vcs-current-fill);
+}
+
+.vcs-timeline-row:focus::before,
+.vcs-tree-row:focus::before,
+.vcs-tree .vcs-diff-hunk-header:focus::before,
+.vcs-menu-item:focus {
+  background: var(--vcs-cursor-fill);
+}
+
+.vcs-timeline-row:focus-visible,
+.vcs-tree-row:focus-visible,
+.vcs-tree .vcs-diff-hunk-header:focus-visible,
+.vcs-menu-item:focus-visible {
+  outline: none;
+}
+
+.vcs-timeline-row:focus-visible::before,
+.vcs-tree-row:focus-visible::before,
+.vcs-tree .vcs-diff-hunk-header:focus-visible::before,
+.vcs-menu-item:focus-visible {
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+/* Header ------------------------------------------------------------------ */
+
+.vcs-topbar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 10px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
+  overflow: hidden;
+}
+
+.vcs-branch,
+.vcs-picker-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.vcs-branch-name,
+.vcs-picker-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-branch-name,
+.vcs-repo-button .vcs-picker-label {
+  max-width: 160px;
+}
+
+.vcs-picker-wrap {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+  max-width: min(240px, 100%);
+}
+
+.vcs-picker-button {
+  height: 28px;
+  padding: 0 7px;
+  border: 0.5px solid transparent;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vcs-picker-button[aria-expanded='true'],
+.vcs-picker-button[aria-pressed='true'] {
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .vcs-picker-button:hover:enabled {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-overview-toggle .vcs-icon {
+  flex: none;
+}
+
+.vcs-overview-toggle[aria-pressed='true'] .vcs-icon {
+  color: var(--atelier-alias-label-primary);
+}
+
+/* The repository button and the tile button read as one control split in two:
+   hovering either half, or an open overview, outlines both halves, and the tile
+   half's leading edge is the divider. */
+.vcs-repo-split .vcs-repo-button {
+  border-inline-end-width: 0;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.vcs-repo-split .vcs-tile-button {
+  border: 0.5px solid transparent;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+@media (hover: hover) {
+  .vcs-repo-split .vcs-tile-button:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+
+  .vcs-repo-split:hover > button {
+    border-color: var(--atelier-alias-border-l3);
+  }
+}
+
+.vcs-repo-split:has(> [aria-pressed='true']) > button {
+  border-color: var(--atelier-alias-border-l3);
+}
+
+/* Fixed so menus can hang below the clipped header or open over the panel. */
+.vcs-picker-menu,
+.vcs-ref-ops {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+  color: var(--atelier-alias-label-primary);
+  font-size: 12px;
+}
+
+.vcs-picker-menu {
+  z-index: 1000;
+  width: 260px;
+  max-height: min(360px, calc(100vh - 96px));
+}
+
+.vcs-picker-menu:focus,
+.vcs-ref-ops:focus {
+  outline: none;
+}
+
+.vcs-picker-menu-note {
+  margin: 2px 6px 6px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-menu-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-menu-item:hover:not(:focus) {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-menu-item[aria-checked='true'] {
+  color: var(--atelier-alias-brand-primary);
+  font-weight: 500;
+}
+
+.vcs-menu-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-menu-item .vcs-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.vcs-picker-button[data-filtered] .vcs-filter-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--atelier-alias-brand-primary);
+}
+
+/* Every picker menu opens with one header row: its name, a compact segmented
+   switch beside it, and icon actions at the end. Long lists scroll under it,
+   so the switch and actions stay in reach; a narrow locale wraps the row
+   rather than clipping it. */
+.vcs-picker-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 24px;
+  margin-bottom: 4px;
+  padding: 0 0 6px 6px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1, var(--atelier-alias-border-l2));
+}
+
+.vcs-picker-header-title {
+  flex: none;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vcs-picker-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.vcs-menu-item.vcs-picker-action {
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 5px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-menu-item.vcs-picker-action:hover:not(:focus) {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-picker-action[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.vcs-picker-action-text {
+  font-size: 11px;
+}
+
+.vcs-picker-range {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-range-option {
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-range-option:hover:not([aria-checked='true']) {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-range-option[aria-checked='true'] {
+  background: var(--atelier-alias-bg-layer-3, var(--atelier-alias-bg-base));
+  color: var(--atelier-alias-label-primary);
+  font-weight: 500;
+  box-shadow: var(--atelier-elevation-soft);
+}
+
+.vcs-range-option:focus {
+  outline: none;
+}
+
+.vcs-range-option:focus-visible {
+  background: var(--vcs-cursor-fill);
+  color: var(--atelier-alias-label-primary);
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-picker-choices {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.vcs-picker-menu > .vcs-picker-menu-note {
+  margin: 4px 6px 2px;
+  font-size: 11px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-picker-menu [role='menuitemcheckbox'][aria-disabled='true'] {
+  cursor: default;
+}
+
+.vcs-picker-item-detail,
+.vcs-picker-item-badge {
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-picker-item-detail {
+  flex: 0 2 auto;
+  max-width: 50%;
+}
+
+/* A tag, so it reads apart from the branch beside it. */
+.vcs-picker-item-badge {
+  flex: none;
+  box-sizing: border-box;
+  max-width: 40%;
+  padding: 0 5px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 4px;
+  line-height: 15px;
+}
+
+.vcs-worktree-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.vcs-worktree-choice > [role='menuitemcheckbox'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcs-worktree-choice[data-duplicate] > [role='menuitemcheckbox'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px 4px;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+}
+
+.vcs-worktree-choice[data-duplicate] .vcs-picker-item-detail {
+  grid-area: 2 / 1 / 3 / -1;
+  max-width: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-menu-item.vcs-worktree-icon-action {
+  flex: none;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-menu-item.vcs-worktree-icon-action:hover:not(:focus) {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-ref[data-ref-actions] {
+  cursor: context-menu;
+}
+
+/* Ref actions menu -------------------------------------------------------- */
+
+.vcs-ref-ops {
+  z-index: 1001;
+  width: 252px;
+  max-height: min(420px, calc(100vh - 16px));
+}
+
+.vcs-ref-ops-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 6px 6px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vcs-ref-ops-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-ref-ops-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-ref-ops-current,
+.vcs-ref-ops-remote {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--atelier-alias-interactive-bg-hover);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.vcs-ref-ops-sep {
+  margin: 4px 6px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-ref-ops-item {
+  height: 28px;
+}
+
+.vcs-ref-ops-item[aria-disabled='true'] {
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  cursor: default;
+  opacity: 0.65;
+}
+
+.vcs-ref-ops[data-ref-kind='worktree'] .vcs-ref-ops-item {
+  display: grid;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  gap: 0;
+}
+
+.vcs-ref-ops[data-ref-kind='worktree'] .vcs-menu-item-name,
+.vcs-worktree-action-reason {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-worktree-action-reason {
+  font-size: 11px;
+}
+
+.vcs-ref-ops-item[aria-disabled='true']:hover {
+  background: transparent;
+}
+
+.vcs-ref-ops-danger {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-ref-ops-danger:hover:not(:focus) {
+  background: color-mix(in srgb, var(--atelier-alias-state-error-primary) 10%, transparent);
+}
+
+/* Ref action dialogs ------------------------------------------------------ */
+
+.vcs-dialog-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--atelier-alias-bg-mask-1, color-mix(in srgb, var(--atelier-alias-bg-base) 62%, transparent));
+  backdrop-filter: blur(var(--atelier-mask-blur, 12px));
+}
+
+.vcs-dialog {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  max-height: 100%;
+  padding: 20px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--atelier-radius-lg, 16px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+}
+
+.vcs-dialog-title {
+  margin: 0 0 10px;
+  color: var(--atelier-alias-label-primary);
+  font: var(--atelier-font-title-xs, 600 15px/22px var(--atelier-font-family));
+}
+
+.vcs-dialog-text {
+  margin: 0 0 12px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-worktree-path {
+  overflow-wrap: anywhere;
+}
+
+.vcs-dialog-commit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-dialog-commit code {
+  flex: none;
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-dialog-commit span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0 0 12px;
+  color: var(--atelier-alias-label-primary);
+  font: var(--atelier-font-body-m, 13px/20px var(--atelier-font-family));
+  cursor: pointer;
+  user-select: none;
+}
+
+.vcs-dialog-check input {
+  margin: 0;
+  accent-color: var(--atelier-alias-brand-primary);
+  cursor: inherit;
+}
+
+.vcs-dialog-label {
+  margin: 0 0 6px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* The wrap carries the host input's padding and border, so its width includes them. */
+.vcs-dialog-input-wrap {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 10px;
+}
+
+.vcs-dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  margin: 0 0 10px;
+  padding: 0 10px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.vcs-dialog-select {
+  position: relative;
+  display: block;
+  margin: 0 0 10px;
+}
+
+.vcs-dialog-select > select.vcs-dialog-input {
+  margin: 0;
+}
+
+.vcs-dialog-select-caret {
+  position: absolute;
+  inset-block: 1px;
+  right: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 30px;
+  padding-right: 7px;
+  border-radius: 0 calc(var(--atelier-radius-md, 12px) - 1px) calc(var(--atelier-radius-md, 12px) - 1px) 0;
+  background: linear-gradient(90deg, transparent, var(--atelier-alias-bg-layer-1) 10px);
+  color: var(--atelier-alias-label-secondary);
+  pointer-events: none;
+}
+
+select.vcs-dialog-input {
+  appearance: none;
+  padding-left: 10px;
+  padding-right: 26px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-dialog-input:disabled {
+  opacity: 0.55;
+}
+
+.vcs-dialog-error,
+.vcs-dialog-warning {
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-state-error-primary);
+  background: color-mix(in srgb, var(--atelier-alias-state-error-primary) 10%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-dialog-busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.vcs-stash-dialog .vcs-dialog-commit > .vcs-ref,
+.vcs-ref-ops-title > .vcs-ref[data-kind='stash'] {
+  flex: none;
+}
+
+.vcs-stash-check {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-stash-check[data-state='checking'] {
+  animation: vcs-appear 160ms ease-out var(--vcs-skeleton-delay) both;
+}
+
+.vcs-stash-check[data-state='blocked'] {
+  border-color: var(--vcs-state-stash);
+  background: color-mix(in srgb, var(--vcs-state-stash) 8%, transparent);
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-stash-check-message {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.vcs-stash-check-message > .vcs-icon {
+  align-self: center;
+  flex: none;
+}
+
+.vcs-stash-check-diamond {
+  position: relative;
+  top: -1px;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: var(--vcs-state-stash);
+}
+
+.vcs-stash-paths {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  list-style: none;
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+}
+
+.vcs-stash-paths > li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-stash-more-paths {
+  color: var(--atelier-alias-label-secondary);
+  font-family: inherit;
+}
+
+/* Repository management --------------------------------------------------- */
+
+.vcs-dialog.vcs-repository-dialog {
+  width: min(480px, 100%);
+}
+
+.vcs-repository-scope {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.vcs-repository-scope > span:first-child {
+  flex: none;
+}
+
+/* Right-to-left overflow puts the ellipsis before the path, so its last folders stay visible. */
+.vcs-repository-scope-path {
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl;
+  text-align: left;
+  text-overflow: ellipsis;
+}
+
+.vcs-repository-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  margin-inline: -2px;
+}
+
+.vcs-repository-editor {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 0;
+  margin-bottom: 14px;
+  border-block: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-repository-limit {
+  display: flex;
+  flex-direction: column;
+}
+
+.vcs-repository-limit .vcs-repository-hint {
+  margin: 6px 0 0;
+}
+
+.vcs-repository-discovered .vcs-repository-truncated {
+  margin: 2px 8px 0;
+}
+
+.vcs-repository-kind-switch {
+  margin: 0 0 10px;
+}
+
+.vcs-repository-hint,
+.vcs-repository-empty,
+.vcs-repository-feedback {
+  margin: 0 0 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-repository-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.vcs-repository-feedback:empty {
+  display: none;
+  margin: 0;
+}
+
+.vcs-repository-preview ul {
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
+.vcs-repository-dialog .vcs-dialog-actions button {
+  min-height: 28px;
+  height: auto;
+  max-width: 100%;
+  padding-block: 4px;
+  white-space: normal;
+}
+
+.vcs-dialog-actions.vcs-repository-add-actions {
+  margin: 0;
+}
+
+.vcs-repository-section.vcs-repository-scan-results {
+  max-height: min(12rem, 25vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 8px 0 0;
+  padding: 8px 2px 2px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-repository-section.vcs-repository-scan-results[data-idle] {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+}
+
+.vcs-repository-scan-actions.vcs-dialog-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.vcs-repository-editor > :is(.vcs-dialog-text, .vcs-dialog-error, .vcs-dialog-busy, .vcs-repository-preview) {
+  margin: 8px 0 0;
+}
+
+.vcs-repository-section {
+  margin: 0 0 12px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-repository-section h4 {
+  margin: 0 0 6px;
+  color: var(--atelier-alias-label-primary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.vcs-repository-section p,
+.vcs-repository-section ul {
+  margin: 0;
+}
+
+.vcs-repository-section ul {
+  padding: 0;
+  list-style: none;
+}
+
+.vcs-repository-section li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 6px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+  overflow-wrap: anywhere;
+}
+
+.vcs-repository-section li > div {
+  min-width: 0;
+}
+
+.vcs-repository-section li code {
+  color: var(--atelier-alias-label-primary);
+  font-family: var(--ds-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+}
+
+.vcs-repository-section li:last-child {
+  border-bottom: 0;
+}
+
+.vcs-repository-section li small {
+  display: block;
+  font-size: 11px;
+}
+
+.vcs-repository-section li .vcs-repository-unavailable {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-repository-section li .vcs-button-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-button.vcs-repository-disclosure {
+  justify-content: space-between;
+  width: 100%;
+  height: auto;
+  min-height: 30px;
+  padding-inline: 4px;
+  padding-block: 4px;
+  text-align: start;
+  white-space: normal;
+}
+
+.vcs-repository-count {
+  color: var(--atelier-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One backend choice beside a discovered repository that has both markers. */
+.vcs-repository-section li .vcs-repository-backend {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-width: 45%;
+}
+
+.vcs-repository-backend .vcs-dialog-select {
+  margin: 0;
+}
+
+.vcs-repository-backend select.vcs-repository-backend-select {
+  height: 28px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  font-size: 12px;
+}
+
+.vcs-repository-backend .vcs-dialog-select-caret {
+  border-radius: 0 calc(var(--atelier-radius-sm, 8px) - 1px) calc(var(--atelier-radius-sm, 8px) - 1px) 0;
+}
+
+.vcs-repository-discovered ul {
+  padding-inline: 4px;
+}
+
+.vcs-dialog-actions.vcs-repository-footer {
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-button.vcs-repository-scan {
+  margin-inline-end: auto;
+}
+
+.vcs-button.vcs-button-danger {
+  color: var(--atelier-alias-state-error-primary);
+  --dsh-button-outline-color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 30%, transparent);
+  --atelier-alias-interactive-bg-hover: color-mix(in srgb, var(--atelier-alias-state-error-primary) 8%, transparent);
+}
+
+.vcs-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* An icon-only `Button`: square, named by its `aria-label` and the matching tooltip. */
+.vcs-button.vcs-button-icon {
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  min-width: 0;
+  padding-inline: 0;
+}
+
+.vcs-arrow {
+  width: 9px;
+  height: 9px;
+  flex: none;
+}
+
+.vcs-arrow[data-up] {
+  transform: rotate(180deg);
+}
+
+.vcs-ahead,
+.vcs-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-ahead {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-behind {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+/* The trailing buttons wrap as a group and stay aligned to the end. */
+.vcs-topbar-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  column-gap: inherit;
+  margin-inline-start: auto;
+}
+
+/* The counts and the action that settles them, as one control. */
+.vcs-sync {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .vcs-sync:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-sync[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.vcs-sync[aria-disabled='true']:not([aria-busy='true']):hover {
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+}
+
+/* Running is not unavailable: keep full contrast and the hover look while the icon turns. */
+.vcs-sync[aria-busy='true'] {
+  opacity: 1;
+}
+
+/* Main two-column body ---------------------------------------------------- */
+
+.vcs-main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.vcs-sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  background: var(--atelier-specific-sidebar-fill, var(--atelier-alias-bg-layer-1));
+}
+
+.vcs-resizer {
+  flex: none;
+  width: 5px;
+  touch-action: none;
+  cursor: col-resize;
+  border-left: 0.5px solid var(--atelier-alias-border-l3);
+  border-right: 0.5px solid var(--atelier-alias-border-l3);
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .vcs-resizer:hover {
+    background: var(--atelier-alias-border-l2);
+  }
+}
+
+/* The handle is itself the ring: a 5px strip has no room for one around it. */
+.vcs-resizer:focus-visible {
+  outline: none;
+  background: var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Timeline ---------------------------------------------------------------- */
+
+.vcs-timeline {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.vcs-timeline-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcs-timeline-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.vcs-timeline-rows {
+  position: relative;
+  min-width: 100%;
+}
+
+.vcs-timeline[data-scope='all'] .vcs-timeline-scroll {
+  overflow-anchor: none;
+}
+
+.vcs-activity-day {
+  position: absolute;
+  inset-inline: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  box-sizing: border-box;
+  padding-right: 10px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.vcs-activity-day-title,
+.vcs-activity-day-sticky {
+  color: var(--atelier-alias-label-primary);
+  font-weight: 600;
+}
+
+.vcs-activity-day-meta {
+  color: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-activity-day-sticky {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  box-sizing: border-box;
+  height: 24px;
+  padding-right: 10px;
+  border-bottom: 1px solid var(--atelier-alias-border-l1);
+  background: var(--atelier-alias-bg-base);
+  font-size: 11px;
+  line-height: 23px;
+  pointer-events: none;
+}
+
+.vcs-activity-day > span,
+.vcs-activity-day-sticky,
+.vcs-activity-names,
+.vcs-activity-repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-activity-repo {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 45%;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-activity-repo-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vcs-activity-color);
+}
+
+.vcs-activity-row[data-kind='member'] .vcs-activity-repo {
+  color: var(--atelier-alias-label-primary);
+  font-weight: 600;
+}
+
+.vcs-activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 3px 0 1px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-activity-toggle:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-timeline .vcs-activity-failures {
+  flex: none;
+}
+
+.vcs-activity-read-only {
+  display: inline-flex;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-timeline-row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  box-sizing: border-box;
+  padding-right: 10px;
+  border: none;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vcs-timeline-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-timeline-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vcs-timeline-meta > * {
+  flex: none;
+}
+
+/* The repository name identifies an activity row: it keeps its width up to its
+   45% cap, and the author and then the SHA (still in the detail) yield first. */
+.vcs-timeline-meta > .vcs-activity-repo {
+  flex: none;
+}
+
+/* Let non-HEAD ref pills yield before pushing the +N counter and SHA off the row;
+   the checked-out HEAD pill keeps its width (capped) so current branch stays readable. */
+.vcs-timeline-meta > .vcs-ref:not(.vcs-ref-more, .vcs-ref-head) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.vcs-timeline-meta > .vcs-ref.vcs-ref-head {
+  flex: none;
+  max-width: 110px;
+}
+
+.vcs-timeline-meta > :is(.vcs-worktree-ref, .vcs-worktree-change-count, :last-child:not(.vcs-untracked-stat, .vcs-add, .vcs-del)) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-timeline-meta > :is(.vcs-timeline-author, .vcs-timeline-time) {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-activity-row .vcs-timeline-meta > .vcs-timeline-time {
+  flex: none;
+}
+
+.vcs-activity-row .vcs-timeline-meta > .vcs-timeline-sha {
+  flex: 0 10 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-timeline-sha {
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+
+.vcs-worktree-row .vcs-timeline-title {
+  font-weight: 500;
+}
+
+.vcs-worktree-row[data-clean] .vcs-timeline-title {
+  color: var(--atelier-alias-label-secondary);
+  font-weight: 400;
+}
+
+.vcs-timeline-error {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-timeline-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-timeline-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-timeline-count {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vcs-load-more {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: var(--atelier-alias-interactive-bg-hover);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-load-more:hover {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-load-more:disabled,
+.vcs-load-more[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Ref badges -------------------------------------------------------------- */
+
+.vcs-ref {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 140px;
+  padding: 0 6px;
+  border: 0.5px solid transparent;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: 11px;
+  line-height: 15px;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-ref-head {
+  color: var(--atelier-alias-bg-base);
+  background: var(--atelier-alias-brand-primary);
+  border-color: var(--atelier-alias-brand-primary);
+}
+
+.vcs-ref-branch {
+  color: var(--atelier-alias-brand-primary);
+  border-color: color-mix(in srgb, var(--atelier-alias-brand-primary) 55%, transparent);
+}
+
+.vcs-ref-remote {
+  color: var(--atelier-alias-label-secondary);
+  border-color: var(--atelier-alias-border-l2);
+}
+
+.vcs-ref-tag {
+  color: var(--atelier-alias-state-warn-primary);
+  border-color: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 55%, transparent);
+}
+
+.vcs-ref-button {
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+.vcs-ref-button:hover {
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-ref[data-kind='stash'] {
+  color: var(--vcs-state-stash);
+  border-color: color-mix(in srgb, var(--vcs-state-stash) 55%, transparent);
+  background: color-mix(in srgb, var(--vcs-state-stash) 9%, transparent);
+}
+
+.vcs-ref-button[data-kind='stash']:hover {
+  background: color-mix(in srgb, var(--vcs-state-stash) 18%, transparent);
+}
+
+.vcs-ref-head.vcs-ref-button {
+  background: var(--atelier-alias-brand-primary);
+}
+
+.vcs-ref-head.vcs-ref-button:hover {
+  opacity: 0.9;
+}
+
+.vcs-ref-more {
+  color: var(--atelier-alias-label-secondary);
+  border-color: var(--atelier-alias-border-l1);
+  cursor: default;
+}
+
+/* Detail ------------------------------------------------------------------ */
+
+.vcs-detail {
+  container: vcs-detail / inline-size;
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-detail-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 38px;
+  padding: 0 10px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.vcs-detail-toolbar .vcs-activity-open {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 45%;
+  font-size: 11px;
+}
+
+.vcs-activity-open .vcs-activity-repo {
+  max-width: none;
+}
+
+.vcs-activity-open .vcs-icon,
+.vcs-activity-read-only .vcs-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.vcs-detail-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-detail-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+}
+
+.vcs-detail-branch-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-detail-stat {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-family: var(--ds-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-detail-refs {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 3px 2px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.vcs-detail-refs::-webkit-scrollbar {
+  display: none;
+}
+
+.vcs-detail-refs > .vcs-ref {
+  flex: none;
+}
+
+.vcs-detail-base {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.vcs-detail-spacer {
+  flex: 1;
+}
+
+.vcs-diff-tools {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+}
+
+.vcs-diff-tool .vcs-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.vcs-diff-split .vcs-icon[data-unified] {
+  transform: rotate(90deg);
+}
+
+/* The narrow toolbar's display options open below their button; the toolbar
+   lets the menu out while it is open. */
+.vcs-display-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.vcs-detail-toolbar:has(.vcs-display-popup) {
+  overflow: visible;
+}
+
+.vcs-display-popup {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 180px;
+  max-width: min(300px, calc(100cqi - 20px));
+  padding: 4px;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  font: var(--atelier-font-xs-13);
+}
+
+.vcs-display-popup .vcs-menu-item {
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+}
+
+.vcs-display-popup .vcs-menu-item-name {
+  white-space: normal;
+}
+
+/* Node header (inside the stream, scrolls away) --------------------------- */
+
+.vcs-node-header {
+  max-width: 820px;
+  padding: 14px 16px 6px;
+}
+
+.vcs-node-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.vcs-node-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-node-empty {
+  max-width: none;
+  padding: 36px 16px;
+  text-align: center;
+}
+
+.vcs-commit-meta {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 2px 12px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 20px;
+}
+
+.vcs-commit-meta dt {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-commit-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-parent {
+  margin-right: 8px;
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.vcs-parent-link {
+  padding: 0 4px;
+  border: none;
+  border-radius: 4px;
+  color: var(--atelier-alias-brand-primary);
+  background: transparent;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.vcs-parent-link:hover {
+  background: var(--atelier-alias-interactive-bg-hover);
+  text-decoration: underline;
+}
+
+.vcs-commit-message {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--atelier-alias-border-l1);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.vcs-stash-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  margin: 4px 0;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-stash-meta > :not(:first-child)::before {
+  content: '·';
+  margin-inline-end: 8px;
+}
+
+.vcs-sha-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, monospace);
+  font-size: 12px;
+}
+
+.vcs-sha-button .vcs-icon {
+  width: 12px;
+  height: 12px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* Change tree ------------------------------------------------------------- */
+
+/* Every row has one height, so the two sticky layers and the scroll
+   alignment agree on where a row starts.
+
+   Every row also shares one horizontal geometry, read from the left edge: the
+   staging gutter (when the tree has one), the row's indent, the cursor pill,
+   and a little further in, the content. Rows declare only their level; an open
+   file card is drawn on its row's pill rectangle, so opening a file keeps the
+   pill and the content where they were and only grows the card around them. */
+.vcs-tree {
+  --vcs-row-height: 28px;
+  --vcs-gutter: 0px;
+  --vcs-indent-step: 14px;
+  --vcs-pill-start: 4px;
+  --vcs-pill-end: 4px;
+  --vcs-content-start: 8px;
+  container-type: inline-size;
+  container-name: vcs-change-tree;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overflow-anchor: auto;
+  padding-bottom: 24px;
+}
+
+/* Beside a gutter the pill meets the gutter column at the root level. */
+.vcs-tree[data-gutter] {
+  --vcs-gutter: 22px;
+  --vcs-pill-start: 0px;
+  --vcs-content-start: 6px;
+}
+
+/* `--vcs-level` comes from the row; group rows sit at the root level. */
+.vcs-tree,
+.vcs-tree-dir,
+.vcs-tree-file,
+.vcs-tree-loading {
+  --vcs-indent: calc(var(--vcs-level, 0) * var(--vcs-indent-step));
+  --vcs-pill-left: calc(var(--vcs-indent) + var(--vcs-pill-start));
+}
+
+/* Group, directory, and file rows share one control; its pill is drawn under
+   Focus at the top of this sheet and starts at the row's indent. The whole
+   width still takes the click. */
+.vcs-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--vcs-row-height);
+  padding-right: 8px;
+  padding-left: calc(var(--vcs-indent) + var(--vcs-content-start));
+  border: none;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vcs-tree-row::before {
+  inset-inline: var(--vcs-pill-left) var(--vcs-pill-end);
+}
+
+/* A row and its staging gutter share one head; the group head sticks above
+   the files of its group. */
+.vcs-tree-head {
+  display: flex;
+  align-items: center;
+}
+
+.vcs-tree-head > .vcs-tree-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vcs-tree-group-head-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-tree-group-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.vcs-tree-dir-head {
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* A file head sticks under its group head and only until the comparison
+   below it ends, so at most two rows hold the top of the tree. Only an open
+   head takes the file-head band and draws a rule, under itself and without
+   layout, so a folded list reads as one list and every row keeps the shared
+   height. */
+.vcs-tree-file-head-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--atelier-alias-bg-base);
+}
+
+/* A file takes the chevron's slot with its status letter, so file and folder
+   names at one depth line up; the open head's band shows the expansion. */
+.vcs-tree-file-head > .vcs-status {
+  width: 11px;
+}
+
+/* The staging gutter is one column outside the indentation. The groups name
+   the state, so a command appears on the row being pointed at or focused, and
+   a partly staged file keeps a half-filled mark until then. */
+.vcs-stage-gutter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--vcs-gutter);
+  height: var(--vcs-row-height);
+}
+
+/* The whole gutter cell takes the click; the hover square stays small. */
+.vcs-stage-action {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  cursor: pointer;
+}
+
+.vcs-stage-action::before {
+  position: absolute;
+  inset: calc(50% - 9px) calc(50% - 9px);
+  border-radius: 4px;
+  content: '';
+}
+
+.vcs-stage-action > * {
+  position: relative;
+  grid-area: 1 / 1;
+}
+
+.vcs-stage-icon {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+}
+
+.vcs-stage-partial {
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  corner-shape: round;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+.vcs-tree-head:hover .vcs-stage-icon,
+.vcs-tree-head:focus-within .vcs-stage-icon {
+  opacity: 1;
+}
+
+.vcs-tree-head:hover .vcs-stage-partial,
+.vcs-tree-head:focus-within .vcs-stage-partial {
+  opacity: 0;
+}
+
+.vcs-stage-action:hover:not([aria-disabled='true']) {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-stage-action:hover:not([aria-disabled='true'])::before {
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-stage-action[aria-disabled='true'] {
+  cursor: default;
+}
+
+.vcs-tree-head .vcs-stage-action[aria-disabled='true'] .vcs-stage-icon {
+  opacity: 0.35;
+}
+
+/* Without hover, the commands stay visible. */
+@media (hover: none) {
+  .vcs-stage-icon {
+    opacity: 1;
+  }
+
+  .vcs-stage-partial {
+    opacity: 0;
+  }
+}
+
+/* File and diff rows share the same checkbox mark and state styling. */
+.vcs-stage-checkbox {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-stage-checkbox:hover:not([aria-disabled='true']) {
+    background: var(--atelier-alias-interactive-bg-hover);
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-stage-checkbox:focus-visible {
+  outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+  outline-offset: -1px;
+}
+
+.vcs-stage-checkbox[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.vcs-stage-mark {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+
+/* A checked mark is a tint with a drawn mark, so a column of staged lines
+   stays quieter than the code beside it. */
+.vcs-stage-checkbox[aria-checked='true'] .vcs-stage-mark,
+.vcs-stage-checkbox[aria-checked='mixed'] .vcs-stage-mark {
+  border-color: var(--atelier-alias-brand-primary);
+  background: color-mix(in srgb, var(--atelier-alias-brand-primary) 14%, transparent);
+  color: var(--atelier-alias-brand-primary);
+}
+
+.vcs-stage-checkbox[aria-checked='true'] .vcs-stage-mark::after {
+  box-sizing: border-box;
+  width: 4px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  content: '';
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.vcs-stage-checkbox[aria-checked='mixed'] .vcs-stage-mark::after {
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  content: '';
+}
+
+.vcs-stage-gutter > .vcs-stage-checkbox {
+  height: 24px;
+}
+
+.vcs-file-stage-menu {
+  position: relative;
+  flex: none;
+  margin-inline-end: calc(var(--vcs-pill-end) + 4px);
+}
+
+/* A card's own whole-file choice sits at the end of its head, before the staging menu. */
+.vcs-card-tool {
+  position: relative;
+  flex: none;
+  margin-inline-end: calc(var(--vcs-pill-end) + 4px);
+}
+
+.vcs-card-tool:has(+ .vcs-file-stage-menu) {
+  margin-inline-end: 2px;
+}
+
+.vcs-card-tool .vcs-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.vcs-tree-file-head-wrap:has(.vcs-file-stage-popup) {
+  z-index: 4;
+}
+
+.vcs-file-stage-popup {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 220px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+  font: var(--atelier-font-xs-13);
+}
+
+.vcs-file-stage-popup .vcs-menu-item {
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+}
+
+.vcs-file-stage-popup .vcs-menu-item[aria-disabled='true'] {
+  opacity: 0.55;
+}
+
+.vcs-diff-source-label {
+  padding: 4px 16px;
+  color: var(--atelier-alias-label-secondary);
+  font: var(--atelier-font-xs-13);
+}
+
+/* Expanded files become bordered cards drawn on the row's pill rectangle
+   (`--vcs-pill-left` to `--vcs-pill-end`), so the pill, the status letter, and
+   the name stay put and the card reads as the opened row. The frame paints
+   under the row without layout, so the row inside keeps its folded geometry.
+   The sticky wrapper keeps its opaque base backdrop so scrolled diff lines
+   never bleed behind the gutter, the indent, the right margin, or the rounded
+   corners; the non-sticky body clips bottom corners. The card opens in place,
+   so only its end keeps a gap from the next row. */
+.vcs-tree-file[data-open] {
+  margin-block-end: 6px;
+}
+
+.vcs-card-head {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--vcs-row-height);
+}
+
+.vcs-card-head > .vcs-tree-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vcs-tree-file-head-wrap[data-open] > .vcs-card-head::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: var(--vcs-pill-left) var(--vcs-pill-end);
+  box-sizing: border-box;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px) var(--atelier-radius-sm, 8px) 0 0;
+  background: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
+  content: '';
+}
+
+.vcs-tree[data-grouped] .vcs-tree-file-head-wrap {
+  top: var(--vcs-row-height);
+}
+
+/* File view ------------------------------------------------------------------
+   The detail switch reads one node two ways; its panels add no box of their own. */
+.vcs-detail-view {
+  display: inline-flex;
+  flex: none;
+}
+
+.vcs-detail-view-panel {
+  display: contents;
+}
+
+/* The file view has no group rows: the first sticky slot holds the search box. */
+.vcs-browse {
+  --vcs-browse-search-height: 40px;
+}
+
+.vcs-browse-search {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  height: var(--vcs-browse-search-height);
+  padding: 4px 8px;
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-browse .vcs-tree-file-head-wrap {
+  top: var(--vcs-browse-search-height);
+}
+
+.vcs-browse-results {
+  position: absolute;
+  z-index: 4;
+  inset-inline: 8px;
+  top: calc(100% - 2px);
+  box-sizing: border-box;
+  max-height: min(360px, 60cqh);
+  padding: 4px;
+  overflow-y: auto;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+}
+
+.vcs-browse-match {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 28px;
+  padding: 4px 8px;
+  overflow: hidden;
+  border-radius: var(--atelier-radius-sm, 8px);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vcs-browse-match > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-browse-match[data-active],
+.vcs-browse-match:hover {
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+/* A path the version lacks keeps its place, dimmed, until a version has it again. */
+[data-browse-missing] > .vcs-tree-head {
+  opacity: 0.5;
+}
+
+.vcs-browse-count {
+  color: var(--atelier-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-browse-note {
+  gap: 8px;
+  font-size: 12px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-browse-conflict {
+  color: var(--atelier-alias-state-danger-primary, var(--atelier-alias-file-diff-deleted-marker));
+}
+
+.vcs-file-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px;
+  font-size: 12px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* One full-text line: its number, a slot for the change mark, and the code. */
+.vcs-file-line {
+  display: grid;
+  grid-template-columns: 5.5ch 1.5ch minmax(0, 1fr);
+  box-sizing: border-box;
+  min-height: var(--vcs-diff-line-height);
+  line-height: var(--vcs-diff-line-height);
+  white-space: pre;
+}
+
+.vcs-diff-body[data-review-wrap] .vcs-file-line {
+  white-space: pre-wrap;
+}
+
+.vcs-file-line[data-file-line-end] {
+  min-height: 0;
+  height: 0;
+}
+
+.vcs-file-mark {
+  position: relative;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+}
+
+button.vcs-file-mark {
+  cursor: pointer;
+}
+
+/* Added or rewritten lines carry the diff's 3px bar; a deletion is a wedge on
+   the boundary above the line that follows it. */
+.vcs-file-line[data-file-changed] > .vcs-file-mark::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 3px;
+  background: var(--atelier-alias-file-diff-added-marker);
+  content: '';
+}
+
+.vcs-file-line[data-file-deleted] > .vcs-file-mark::after {
+  position: absolute;
+  top: -4px;
+  inset-inline-start: 0;
+  border-block: 4px solid transparent;
+  border-inline-start: 6px solid var(--atelier-alias-file-diff-deleted-marker);
+  content: '';
+}
+
+button.vcs-file-mark:hover::before,
+button.vcs-file-mark:hover::after {
+  filter: brightness(1.2);
+}
+
+.vcs-file-more {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 16px 0;
+  font-family: var(--atelier-font-family, inherit);
+  font-size: 12px;
+}
+
+/* The name gives way last: the parent path and a rename's old name shrink
+   first, then the name itself ends in an ellipsis. */
+.vcs-tree-file-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vcs-tree-file-name > * {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-tree-file-name strong {
+  flex-shrink: 1;
+  font-weight: 500;
+}
+
+/* An expanded file head adds its parent path, because the directory row that
+   named it may have scrolled away. */
+.vcs-tree-parent {
+  font-size: 12px;
+}
+
+.vcs-tree-dir-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-tree-spacer {
+  flex: 1;
+}
+
+/* Chevron: expands a row toward the right when open. */
+.vcs-chevron {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--atelier-alias-label-secondary);
+  transition: transform 0.12s ease;
+}
+
+.vcs-chevron[data-open] {
+  transform: rotate(90deg);
+}
+
+/* Header pickers open downward, like DSH's own dropdown triggers. */
+.vcs-picker-button .vcs-chevron {
+  transform: rotate(90deg);
+}
+
+.vcs-picker-button .vcs-chevron[data-open] {
+  transform: rotate(-90deg);
+}
+
+/* Status letters shared by group, directory, and file rows. */
+.vcs-status {
+  flex: none;
+  width: 12px;
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+
+.vcs-status-M {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+.vcs-status-A {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-status-D,
+.vcs-status-U {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-status-R,
+.vcs-status-C {
+  color: var(--atelier-alias-brand-primary);
+}
+
+.vcs-status-untracked {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-add {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-del {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-tree-stat {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--ds-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-untracked-stat {
+  font-family: var(--ds-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  font-variant-numeric: tabular-nums;
+}
+
+/* A loading row has no gutter cell, so it steps over the gutter itself. */
+.vcs-tree-loading {
+  padding-left: calc(var(--vcs-gutter) + var(--vcs-indent) + var(--vcs-content-start));
+  color: var(--atelier-alias-label-secondary);
+  cursor: default;
+}
+
+.vcs-tree-loading::before {
+  content: none;
+}
+
+.vcs-tree-file-body {
+  min-width: 0;
+}
+
+.vcs-card-body {
+  margin-right: var(--vcs-pill-end);
+  margin-left: calc(var(--vcs-gutter) + var(--vcs-pill-left));
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-top: none;
+  border-radius: 0 0 var(--atelier-radius-sm, 8px) var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-base);
+  overflow: hidden;
+}
+
+.vcs-tree-folded {
+  margin: 0;
+  padding: 6px 16px 10px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-tree-placeholder {
+  display: flex;
+  box-sizing: border-box;
+}
+
+/* Inside the tree a comparison takes its natural height; only long lines
+   scroll sideways. */
+.vcs-tree .vcs-diff-root,
+.vcs-tree .vcs-diff-surface,
+.vcs-tree .vcs-diff-columns {
+  flex: none;
+}
+
+.vcs-tree .vcs-diff-body {
+  flex: none;
+  padding: 4px 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.vcs-tree .vcs-diff-body[data-review-wrap] {
+  overflow-x: hidden;
+}
+
+.vcs-tree .vcs-diff-column {
+  overflow-y: hidden;
+}
+
+/* A hunk header is a cursor stop too: its pill is drawn under Focus, and its
+   text steps up from tertiary while the cursor is on it. */
+.vcs-tree .vcs-diff-hunk-header {
+  position: relative;
+}
+
+.vcs-tree .vcs-diff-hunk-header:focus {
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* A diff or full-text line is a cursor stop that spans the card, so its
+   cursor is a layer of the focus tint over the line's own add or delete fill,
+   with the thin ring while the keyboard is in use. A side-by-side row shows
+   it on both halves. */
+.vcs-tree [data-diff-stop='line']:focus,
+.vcs-tree [data-diff-peer-cursor],
+.vcs-tree .vcs-file-line:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 999px var(--vcs-cursor-fill);
+}
+
+.vcs-tree [data-diff-stop='line']:focus-visible,
+.vcs-tree .vcs-file-line:focus-visible {
+  box-shadow:
+    inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary)),
+    inset 0 0 0 999px var(--vcs-cursor-fill);
+}
+
+/* Controls ---------------------------------------------------------------- */
+
+/* Focusable aria-disabled buttons dim like disabled buttons while keeping focus and context menus. */
+.vcs-button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+  --atelier-alias-interactive-bg-hover: transparent;
+  --atelier-alias-button-primary-bg-hover: var(--atelier-alias-button-primary-bg);
+}
+
+/* Fallback styles apply only when DSH runtime primitives are unavailable. */
+.vcs-button[data-vcs-fallback] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--dsh-button-outline-color, var(--atelier-alias-border-l3));
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vcs-button[data-vcs-fallback][data-button-variant='ghost'] {
+  border-color: transparent;
+}
+
+.vcs-button[data-vcs-fallback][data-button-variant='primary'] {
+  border-color: transparent;
+  color: var(--atelier-alias-button-primary-text, var(--atelier-alias-bg-base));
+  background: var(--atelier-alias-button-primary-bg, var(--atelier-alias-brand-primary));
+}
+
+@media (hover: hover) {
+  .vcs-button[data-vcs-fallback]:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+
+  .vcs-button[data-vcs-fallback][data-button-variant='primary']:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--atelier-alias-button-primary-bg-hover, var(--atelier-alias-brand-primary));
+  }
+}
+
+.vcs-button[data-vcs-fallback]:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.vcs-input-fallback[data-vcs-fallback] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+}
+
+.vcs-input-fallback[data-vcs-fallback]:focus-within {
+  border-color: var(--atelier-alias-state-business-primary);
+}
+
+.vcs-input-fallback[data-vcs-fallback] > input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--atelier-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] > .vcs-segmented-indicator {
+  display: none;
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] > button[role='tab'] {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] > button[role='tab'][data-selected='true'] {
+  background: var(--atelier-alias-bg-layer-3, var(--atelier-alias-bg-base));
+  color: var(--atelier-alias-label-primary);
+  box-shadow: var(--atelier-elevation-soft);
+}
+
+.vcs-state-dot-fallback[data-vcs-fallback] {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  border-top-color: var(--atelier-alias-label-primary);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: vcs-spin 0.9s linear infinite;
+}
+
+@keyframes vcs-spin {
+  to { transform: rotate(360deg); }
+}
+
+.vcs-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.vcs-icon-button[aria-pressed='true'] {
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .vcs-icon-button:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-icon-button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.vcs-detail-toolbar[data-stage-tools] {
+  overflow: visible;
+}
+
+.vcs-detail-stat-narrow {
+  display: none;
+}
+
+@container vcs-detail (max-width: 460px) {
+  .vcs-detail-toolbar[data-stage-tools] .vcs-detail-stat {
+    display: none;
+  }
+
+  .vcs-detail-stat-narrow {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 4px 10px;
+    border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+  }
+}
+
+.vcs-stage-history-control {
+  display: inline-flex;
+}
+
+.vcs-stage-history-preview {
+  display: none;
+  position: absolute;
+  box-sizing: border-box;
+  z-index: 5;
+  inset-block-start: 38px;
+  inset-inline-end: 8px;
+  max-width: calc(100% - 16px);
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vcs-stage-history-button:focus-visible + .vcs-stage-history-preview {
+  display: block;
+}
+
+.vcs-stage-history-button[aria-disabled='true'] {
+  color: var(--atelier-alias-label-tertiary);
+  background: transparent;
+  cursor: default;
+}
+
+/* Busy: clicks wait for the work, the look stays as it was when clicked. */
+.vcs-icon-button[aria-busy='true'] {
+  cursor: default;
+}
+
+/* States ------------------------------------------------------------------ */
+
+.vcs-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.vcs-note {
+  margin: 6px 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+}
+
+/* The top bar's message: one line that yields width first; the title carries the full text. */
+.vcs-notice {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-state-error-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vcs-notice-info {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.vcs-dim {
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* Visible to assistive technology only. */
+.vcs-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Loading ------------------------------------------------------------------
+   Waiting draws the outline of what is coming, where it will land; work on
+   content already on screen is one thin bar under the header plus the
+   clicked icon turning. Every loading shape waits out the delay before it
+   fades in, so a quick answer never flashes. */
+
+.vcs-skeleton {
+  animation: vcs-appear 160ms ease-out var(--vcs-skeleton-delay) both;
+}
+
+.vcs-skeleton-shape {
+  background: var(--vcs-skeleton-fill);
+  animation: vcs-pulse 1.6s ease-in-out infinite;
+}
+
+.vcs-skeleton-bar {
+  display: block;
+  flex: none;
+  height: 8px;
+  border-radius: 4px;
+}
+
+@keyframes vcs-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes vcs-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Timeline rows: one lane with dots, a subject line, a shorter meta line. */
+.vcs-timeline-skeleton {
+  position: relative;
+}
+
+.vcs-timeline-skeleton-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  padding-right: 16px;
+}
+
+.vcs-skeleton-title {
+  height: 9px;
+}
+
+.vcs-skeleton-meta {
+  height: 7px;
+}
+
+.vcs-skeleton-dot {
+  position: absolute;
+  top: 50%;
+  left: var(--vcs-skeleton-lane);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  transform: translate(-50%, -50%);
+}
+
+.vcs-skeleton-lane {
+  position: absolute;
+  top: calc(var(--vcs-skeleton-row) / 2);
+  bottom: calc(var(--vcs-skeleton-row) / 2);
+  left: var(--vcs-skeleton-lane);
+  width: 1.5px;
+  transform: translateX(-50%);
+}
+
+.vcs-timeline-meta-skeleton {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+}
+
+.vcs-timeline-meta-skeleton .vcs-skeleton-bar {
+  height: 7px;
+}
+
+/* Change-tree rows at the tree's own row height. */
+.vcs-tree-skeleton {
+  padding: 4px 0;
+}
+
+.vcs-tree-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: var(--vcs-row-height, 28px);
+  padding-right: 12px;
+}
+
+.vcs-skeleton-glyph {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.vcs-skeleton-stat {
+  width: 36px;
+}
+
+/* Commit facts: label/value lines, then the message. */
+.vcs-meta-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 6px 0 8px;
+}
+
+.vcs-meta-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.vcs-skeleton-label {
+  width: 56px;
+}
+
+.vcs-meta-skeleton-message {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* A comparison: a hunk header, then numbered code lines at the diff's line height. */
+.vcs-diff-skeleton {
+  padding: 4px 0;
+}
+
+.vcs-diff-skeleton-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--vcs-diff-line-height, 20px);
+  padding: 0 12px;
+}
+
+.vcs-diff-skeleton-line .vcs-skeleton-bar {
+  height: 7px;
+}
+
+.vcs-diff-skeleton-number {
+  width: 3ch;
+}
+
+.vcs-diff-skeleton-header {
+  width: 32%;
+}
+
+/* The first page before any repository is known: the sidebar keeps its edge. */
+.vcs-sidebar-loading {
+  border-right: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+/* Work on content already shown: a thin sweep along the header's bottom edge.
+   It stays mounted and fades with transitions, which start from the current
+   opacity: work that ends during the fade-in delay never shows, and work that
+   ends mid-sweep fades out with the sweep still moving. The fade-out time is
+   `PROGRESS_FADE` in `TopBar.jsx`. */
+.vcs-progress {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease-in;
+}
+
+.vcs-progress[data-busy='true'] {
+  opacity: 1;
+  transition: opacity 160ms ease-out var(--vcs-skeleton-delay);
+}
+
+.vcs-progress[data-sweeping='true']::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  border-radius: 1px;
+  background: var(--atelier-alias-brand-primary);
+  content: '';
+  animation: vcs-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes vcs-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+/* The icon that was clicked turns while its work runs; `Turning` in `ui.jsx`
+   drives the rotation, including reduced motion. */
+.vcs-turning {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Narrow panel and single-column layout ----------------------------------- */
+
+/* A narrow Sidebar keeps every header control reachable by wrapping instead of
+   clipping the right end of the bar. */
+.vcs-root[data-narrow] .vcs-topbar {
+  height: auto;
+  min-height: 42px;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  row-gap: 4px;
+  padding-block: 6px;
+}
+
+.vcs-root[data-narrow] .vcs-notice {
+  flex: 1 1 120px;
+}
+
+.vcs-root[data-narrow] .vcs-repo-button {
+  max-width: 150px;
+}
+
+/* One column at a time, because the panel is narrow or the user put the
+   timeline away: the timeline takes the full width while it is the column
+   on show. */
+.vcs-root[data-single-column] .vcs-sidebar {
+  flex: 1;
+  width: auto;
+}
+
+/* Working-copy state and bookmarks --------------------------------------- */
+
+/* A local bookmark is a named pointer, like a branch but not a branch. */
+.vcs-ref-bookmark {
+  color: var(--atelier-alias-brand-primary);
+  background: color-mix(in srgb, var(--atelier-alias-brand-primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--atelier-alias-brand-primary) 45%, transparent);
+}
+
+/* The `@` marker names the working-copy commit in Jujutsu. */
+.vcs-working-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 16px;
+  max-width: 120px;
+  height: 16px;
+  padding: 0 4px;
+  border: 0.5px solid color-mix(in srgb, var(--atelier-alias-brand-primary) 65%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--atelier-alias-brand-primary);
+  background: color-mix(in srgb, var(--atelier-alias-brand-primary) 12%, transparent);
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+}
+
+.vcs-working-badge-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-working-copy {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  max-width: 360px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+}
+
+.vcs-working-change {
+  color: var(--atelier-alias-label-primary);
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+
+.vcs-conflict-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 0.5px solid color-mix(in srgb, var(--atelier-alias-state-warn-primary) 55%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--atelier-alias-state-warn-primary);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.vcs-working-copy-row .vcs-timeline-title {
+  font-weight: 500;
+}
+
+.vcs-node-heading {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.vcs-node-heading .vcs-node-title {
+  min-width: 0;
+}
+
+.vcs-detail-change {
+  flex: none;
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+
+/* Turn-tail entry ---------------------------------------------------------- */
+
+/* DSH's changed-files card and this entry replace the same surface, but the
+   card shares its turn-tail registration with the `present` delivery cards and
+   the recorder's summary must keep at least one file. Hide only the card, by
+   its shipped marker, and leave the recorder and delivery cards untouched.
+   Exit condition: remove this rule once DSH offers a supported hide or compact
+   mode for that card; if the marker changes, the card simply returns. */
+[data-turn-tail] [data-changed-files] {
+  display: none !important;
+}
+
+.vcs-turn-tail {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-top: 4px;
+}
+
+.vcs-turn-coverage {
+  padding: 3px 14px 0;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-turn-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: calc(38px + var(--dsh-content-font-delta, 0px));
+  margin: 0;
+  padding: 8px 14px;
+  border: 0.5px solid var(--atelier-alias-border-l1);
+  border-radius: var(--atelier-radius-md, 12px);
+  color: var(--atelier-alias-label-secondary);
+  background: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+@media (hover: hover) {
+  .vcs-turn-banner:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-card-fill-hover, var(--atelier-alias-interactive-bg-hover));
+  }
+
+  .vcs-turn-banner:hover .vcs-turn-popout {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-turn-banner:focus-visible {
+  outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+.vcs-turn-left {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: calc(13px + var(--dsh-content-font-delta, 0px));
+  line-height: calc(20px + var(--dsh-content-font-delta, 0px));
+}
+
+.vcs-turn-glyph {
+  flex: none;
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+}
+
+.vcs-turn-head {
+  flex: 0 1000 auto;
+  min-width: 36px;
+  max-width: 240px;
+  overflow: hidden;
+  color: var(--atelier-alias-label-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-turn-working {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+}
+
+.vcs-turn-change {
+  color: var(--atelier-alias-label-primary);
+  font-family: var(--ds-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace));
+  font-size: calc(12px + var(--dsh-content-font-delta, 0px));
+  font-weight: 500;
+}
+
+.vcs-turn-sep {
+  flex: none;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-turn-files {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-turn-right {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.vcs-turn-stat {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--ds-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace));
+  font-size: calc(12px + var(--dsh-content-font-delta, 0px));
+  line-height: calc(18px + var(--dsh-content-font-delta, 0px));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vcs-turn-popout {
+  flex: none;
+  width: calc(14px + var(--dsh-content-font-delta, 0px));
+  height: calc(14px + var(--dsh-content-font-delta, 0px));
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  transition: color 120ms ease;
+}
+
+@media (pointer: coarse) {
+  .vcs-turn-banner {
+    min-height: 44px;
+  }
+}
+
+/* Overview column and tiled layout -------------------------------------------
+   The overview is navigation pushed in from the left: the panel takes padding
+   as wide as the column and the column slides in on the same curve. Below
+   OVERVIEW_DRAWER_REST beside it, the column covers the panel as a drawer.
+   States carry one color each; the kind of pointer is its glyph's shape. */
+
+.vcs-root[data-overview='open']:not([data-overview-drawer]) {
+  padding-left: var(--vcs-overview-width);
+}
+
+.vcs-root[data-tile-transition] {
+  transition: none;
+}
+
+.vcs-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-overview {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: 88%;
+  border-right: 0.5px solid var(--atelier-alias-border-l3);
+  background: var(--atelier-alias-bg-layer-1, var(--atelier-alias-bg-base));
+  transform: translateX(-102%);
+  transition: transform var(--vcs-layout-duration) var(--vcs-layout-ease);
+}
+
+.vcs-root[data-overview='open'] .vcs-overview {
+  transform: none;
+}
+
+/* Anchor the drawer below the (possibly wrapped) toolbar, so it never covers its toggle. */
+.vcs-root[data-overview-drawer] .vcs-body {
+  position: relative;
+}
+
+.vcs-root[data-overview-drawer] .vcs-overview {
+  box-shadow: var(--atelier-elevation-prominent);
+  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+}
+
+.vcs-overview-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-overview-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vcs-overview-title h2 {
+  flex: none;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.vcs-overview-scope {
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-icon-button.vcs-overview-manage {
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+}
+
+.vcs-overview-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 8px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+  transition: border-color 140ms ease;
+}
+
+.vcs-overview-search:focus-within {
+  border-color: var(--atelier-alias-state-business-primary);
+}
+
+.vcs-overview-search-icon {
+  flex: none;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-overview-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .vcs-overview-search input {
+    font-size: 16px;
+  }
+}
+
+.vcs-overview-search kbd,
+.vcs-state-chip kbd,
+.vcs-button kbd {
+  color: var(--atelier-alias-label-tertiary);
+  font-family: var(--ds-font-family-code, monospace);
+  font-size: 10px;
+}
+
+.vcs-overview-chips,
+.vcs-state-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vcs-state-buttons {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.vcs-state-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 11px;
+  corner-shape: round;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vcs-state-chip b {
+  font-weight: 500;
+}
+
+.vcs-state-chip[aria-pressed='true'] {
+  border-color: var(--vcs-chip-color);
+  background: color-mix(in srgb, var(--vcs-chip-color) 14%, transparent);
+}
+
+.vcs-state-chip[data-zero] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vcs-state-position {
+  color: var(--atelier-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vcs-chip-color);
+}
+
+.vcs-root [data-state='turn'] { --vcs-chip-color: var(--atelier-alias-state-business-primary); }
+.vcs-root [data-state='op'] { --vcs-chip-color: var(--vcs-state-op); }
+.vcs-root [data-state='unsaved'] { --vcs-chip-color: var(--vcs-state-unsaved); }
+.vcs-root [data-state='unique'] { --vcs-chip-color: var(--vcs-state-unique); }
+.vcs-root [data-state='diverged'] { --vcs-chip-color: var(--vcs-state-diverged); }
+.vcs-root [data-state='stash'] { --vcs-chip-color: var(--vcs-state-stash); }
+.vcs-root [data-state='behind'] { --vcs-chip-color: var(--vcs-state-behind); }
+.vcs-root [data-state='merged'] { --vcs-chip-color: var(--vcs-state-merged); }
+.vcs-root [data-state='foreign'] { --vcs-chip-color: var(--vcs-state-foreign); }
+.vcs-root [data-state='synced'] { --vcs-chip-color: var(--vcs-state-synced); }
+.vcs-root [data-state='shadow'] { --vcs-chip-color: var(--vcs-state-shadow); }
+
+.vcs-overview-list {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 16px;
+  overflow-y: auto;
+}
+
+.vcs-overview-section {
+  padding: 10px 12px 4px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+}
+
+/* The in-sync heading folds its group; it keeps the plain heading's look. */
+.vcs-overview-section.vcs-overview-quiet-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vcs-overview-quiet-heading .vcs-chevron {
+  width: 9px;
+  height: 9px;
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .vcs-overview-quiet-heading:hover {
+    color: var(--atelier-alias-label-secondary);
+  }
+}
+
+.vcs-overview-repo,
+.vcs-overview-pointer,
+.vcs-overview-quiet-row {
+  position: relative;
+  display: grid;
+  isolation: isolate;
+  margin: 0 4px;
+  padding: 3px 8px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  cursor: pointer;
+}
+
+.vcs-overview-repo {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 4px;
+  margin-top: 4px;
+}
+
+.vcs-overview-repo[data-turn-choice] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.vcs-overview-repo[data-turn-choice] .vcs-overview-repo-name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-overview-repo[data-turn-choice] .vcs-overview-repo-meta {
+  flex-wrap: wrap;
+  justify-content: end;
+  max-width: 140px;
+  white-space: normal;
+}
+
+.vcs-overview-repo.vcs-overview-all {
+  margin-bottom: 8px;
+}
+
+.vcs-overview-all::after {
+  position: absolute;
+  inset: auto 8px -5px;
+  height: 1px;
+  background: var(--atelier-alias-border-l1);
+  content: '';
+  pointer-events: none;
+}
+
+.vcs-overview-list .vcs-overview-all .vcs-overview-repo-name {
+  font-weight: 600;
+}
+
+.vcs-overview-all > .vcs-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-overview-repo:hover,
+.vcs-overview-pointer:hover,
+.vcs-overview-quiet-row:hover {
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+:is(.vcs-overview-repo, .vcs-overview-quiet-row)[aria-current='true'] .vcs-overview-repo-name {
+  font-weight: 500;
+}
+
+.vcs-overview-pointer[aria-current='true'] {
+  background: var(--vcs-current-fill);
+}
+
+.vcs-overview-repo:focus-visible,
+.vcs-overview-pointer:focus-visible,
+.vcs-overview-quiet-row:focus-visible {
+  outline: none;
+  background: var(--vcs-cursor-fill);
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-overview-twist {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  color: var(--atelier-alias-label-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.vcs-overview-twist:disabled {
+  cursor: default;
+}
+
+.vcs-overview-repo-name,
+.vcs-overview-pointer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-overview-dir {
+  color: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-overview-repo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.vcs-overview-repo-meta [data-stale] {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+.vcs-overview-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 8px;
+}
+
+.vcs-overview-tag[data-current] {
+  color: var(--atelier-alias-label-primary);
+  font-size: 11px;
+}
+
+.vcs-overview-tag[data-off] {
+  border-style: dashed;
+}
+
+.vcs-overview-drift {
+  display: flex;
+  grid-column: 2 / -1;
+  flex-direction: column;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+}
+
+.vcs-overview-pointer {
+  grid-template-columns: 16px minmax(0, 1fr) 60px auto;
+  align-items: center;
+  column-gap: 6px;
+  padding-left: 22px;
+  line-height: 18px;
+}
+
+.vcs-overview-pointer[data-faded] {
+  opacity: 0.4;
+}
+
+.vcs-overview-pending {
+  --vcs-chip-color: var(--vcs-skeleton-fill);
+  pointer-events: none;
+}
+
+.vcs-overview-pending .vcs-overview-pointer {
+  min-height: 18px;
+}
+
+.vcs-overview-placeholder-fact {
+  grid-column: 4;
+}
+
+.vcs-overview-repo[data-failed] .vcs-overview-repo-meta {
+  max-width: min(45vw, 15em);
+}
+
+.vcs-overview-error {
+  overflow: hidden;
+  color: var(--atelier-alias-state-warn-primary);
+  text-overflow: ellipsis;
+}
+
+.vcs-overview-metric {
+  color: var(--vcs-chip-color);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.vcs-overview-metric[data-quiet] {
+  color: var(--atelier-alias-label-tertiary);
+  font-weight: 400;
+}
+
+.vcs-overview-facts {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-overview-quiet-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+  padding-left: 22px;
+}
+
+/* The header's sync control, sized to a one-line row. */
+.vcs-overview-sync {
+  height: 18px;
+  padding: 0 4px;
+}
+
+.vcs-overview-sync-note {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-overview-batch-note:empty {
+  position: absolute;
+}
+
+.vcs-overview-batch-note {
+  white-space: normal;
+}
+
+.vcs-overview-sync-note[data-tone='error'] {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-overview-quiet-row .vcs-overview-sync-note {
+  grid-column: 1 / -1;
+}
+
+.vcs-overview-quiet-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vcs-overview-quiet-row .vcs-overview-facts {
+  grid-column: auto;
+}
+
+/* Both list-end summaries: quiet repositories folded into one row, and the repositories discovery left out. */
+.vcs-overview-quiet,
+.vcs-overview-unlisted {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: calc(100% - 16px);
+  margin: 6px 8px;
+  padding: 8px 10px;
+  border: 0.5px dashed var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.vcs-overview-quiet, .vcs-overview-unlisted) b {
+  color: var(--atelier-alias-label-primary);
+  font-weight: 500;
+}
+
+:is(.vcs-overview-quiet, .vcs-overview-unlisted) span {
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The hint is the way out, so it wraps instead of losing its end. */
+.vcs-overview-unlisted span {
+  white-space: normal;
+}
+
+.vcs-overview-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+}
+
+/* Kind glyphs: local branch filled, detached head hollow, stash a diamond,
+   a remote branch without a local counterpart a thin ring. */
+.vcs-pointer-glyph {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  margin: 0 auto;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vcs-chip-color);
+}
+
+.vcs-pointer-glyph[data-kind='detached'] {
+  border: 2px solid var(--vcs-chip-color);
+  background: transparent;
+}
+
+.vcs-pointer-glyph[data-kind='stash'] {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  corner-shape: superellipse(1.5);
+  transform: rotate(45deg);
+}
+
+.vcs-pointer-glyph[data-kind='remote'] {
+  border: 1px solid var(--vcs-chip-color);
+  background: transparent;
+}
+
+/* The gauge around a pointer's base: behind to the left, ahead to the right,
+   the part only this machine has in the unique color. */
+.vcs-gauge {
+  position: relative;
+  width: 60px;
+  height: 6px;
+}
+
+.vcs-gauge::before {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 1px;
+  background: var(--atelier-alias-border-l2);
+  content: '';
+}
+
+.vcs-gauge > span {
+  position: absolute;
+  top: 1px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.vcs-gauge-behind {
+  right: 50%;
+  background: var(--vcs-state-behind);
+  opacity: 0.7;
+}
+
+.vcs-gauge-behind[data-merged] {
+  background: var(--vcs-state-merged);
+}
+
+.vcs-gauge-published {
+  left: 50%;
+  background: var(--atelier-alias-label-tertiary);
+  opacity: 0.6;
+}
+
+.vcs-gauge-unique {
+  background: var(--vcs-state-unique);
+}
+
+/* Tiled layout: the columns scroll sideways; the bar and the rail stay under them. */
+.vcs-main-tiled {
+  flex-direction: column;
+}
+
+.vcs-tiled {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-tile-columns {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.vcs-tiled[data-narrow] .vcs-tile-columns {
+  scroll-snap-type: x mandatory;
+}
+
+.vcs-tile-column {
+  display: flex;
+  flex: 0 0 340px;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  border: 0.5px solid var(--atelier-alias-border-l1);
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-base);
+  scroll-snap-align: start;
+  transition: opacity 0.2s;
+}
+
+.vcs-tiled[data-narrow] .vcs-tile-column:not(.vcs-tile-spine) {
+  flex-basis: min(340px, calc(100% - 40px));
+}
+
+.vcs-tile-column[data-current] {
+  border-color: var(--atelier-alias-border-l2);
+}
+
+.vcs-tile-column[data-no-hit] {
+  opacity: 0.45;
+}
+
+.vcs-tile-spine {
+  flex: 0 0 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-style: dashed;
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vcs-tile-spine:hover {
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-tile-spine-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-tile-spine[data-remote] .vcs-tile-spine-mark {
+  background: var(--vcs-state-synced);
+}
+
+.vcs-tile-spine-name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
+.vcs-tile-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 8px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-tile-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vcs-tile-title h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-tile-meta,
+.vcs-tile-counts,
+.vcs-tile-drift {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.vcs-tile-branch {
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--ds-font-family-code, monospace);
+}
+
+.vcs-tile-counts span {
+  color: var(--vcs-chip-color);
+}
+
+.vcs-tile-sync-note {
+  grid-column: auto;
+  min-width: 0;
+}
+
+.vcs-tile-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 10px 16px 6px;
+  overflow-y: auto;
+}
+
+.vcs-tile-loading {
+  padding: 12px;
+}
+
+.vcs-tile-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 26px;
+}
+
+.vcs-tile-lane {
+  position: relative;
+  flex: none;
+}
+
+.vcs-tile-lane svg {
+  display: block;
+}
+
+.vcs-tile-lane i {
+  position: absolute;
+  top: 26px;
+  bottom: 0;
+  width: 1.6px;
+}
+
+.vcs-tile-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 3px 4px;
+  min-width: 0;
+  padding: 2px 0 6px 4px;
+}
+
+.vcs-pointer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 11px;
+  corner-shape: round;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vcs-pointer-chip[data-loud] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--vcs-chip-color) 16%, transparent);
+}
+
+.vcs-pointer-chip[data-state='merged'] {
+  border-style: dashed;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-pointer-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-pointer-chip em,
+.vcs-pointer-chip-shadow {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.vcs-pointer-chip[data-loud] em {
+  color: var(--vcs-chip-color);
+  font-weight: 500;
+}
+
+.vcs-pointer-chip[data-focused] {
+  box-shadow: 0 0 0 1.5px var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-tiled[data-filtering] .vcs-pointer-chip:not([data-hit]) {
+  opacity: 0.35;
+}
+
+.vcs-tile-info,
+.vcs-tile-gap,
+.vcs-tile-tags {
+  flex-basis: 100%;
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-tile-tags {
+  flex-basis: auto;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-tile-unplaced {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px 4px 0;
+  border-top: 0.5px dashed var(--atelier-alias-border-l2);
+}
+
+.vcs-tile-actionbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-tile-actionbar-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vcs-tile-actionbar-who > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vcs-tile-actionbar-name {
+  font-weight: 500;
+}
+
+.vcs-tile-actionbar-facts {
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-tile-actionbar-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vcs-tile-direct-action {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vcs-tile-direct-action > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-tile-actionbar > .vcs-notice {
+  flex-basis: 100%;
+}
+
+.vcs-tile-rail {
+  position: relative;
+  flex: none;
+  height: 14px;
+  margin: 0 14px 8px;
+  cursor: pointer;
+}
+
+.vcs-tile-rail-segments {
+  display: flex;
+  gap: 2px;
+  height: 100%;
+}
+
+.vcs-tile-rail-segment {
+  flex-basis: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 2px;
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-tile-rail-segment[data-hit] {
+  background: color-mix(in srgb, var(--atelier-alias-state-business-primary) 22%, transparent);
+}
+
+.vcs-tile-rail-view {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  border: 1px solid var(--atelier-alias-label-secondary);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+/* Keep SegmentedControl root padding untouched so its sliding indicator width matches the tabs. */
+.vcs-tile-order {
+  flex: none;
+}
+
+.vcs-tile-order > button[role='tab'] {
+  height: 20px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.vcs-motion-ghost {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vcs-root,
+  .vcs-overview,
+  .vcs-tile-column,
+  .vcs-chevron,
+  .vcs-turn-banner,
+  .vcs-turn-popout {
+    transition: none;
+  }
+
+  .vcs-skeleton-shape,
+  .vcs-overview .vcs-skeleton {
+    animation: none;
+  }
+
+  .vcs-progress[data-sweeping='true']::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
+/* Tab chip title (rendered inside DSH dockkit's ._tabTitle flex row) ---- */
+
+.vcs-tab-title {
+  display: inline-flex;
+  flex: 1 0 auto;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.vcs-tab-icon {
+  flex: none;
+}
+
+.vcs-tab-label {
+  white-space: nowrap;
+}
+
+.vcs-tab-title [data-script='alphabetic']:lang(zh) {
+  font-size-adjust: ex-height 0.56;
+  font-weight: 500;
+}

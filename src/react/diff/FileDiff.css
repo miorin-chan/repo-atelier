@@ -1,0 +1,484 @@
+/**
+ * Adapted from DSH FileDiff, Copyright (c) 2026 DeepSeek, MIT.
+ *
+ * Vendored from DeepSeek Harness
+ * `@deepseek-ai/dsh-client-ui-deliverables/src/client/FileDiff.module.css`.
+ * CSS modules were replaced with the `vcs-diff-` prefix so the stylesheet can
+ * be imported as text by the client entry. Typography and row height follow
+ * DSH's code-block font (11px on 22px rows, shifting with `--dsh-code-font-delta`),
+ * while keeping the stageable line-number gutter wide enough for four-digit
+ * numbers and hover `+`/`−` stage buttons.
+ */
+
+.vcs-diff-root {
+  --vcs-diff-empty-fill: color-mix(in srgb, var(--atelier-alias-interactive-bg-hover) 50%, transparent);
+  /* `detail.js` estimates unloaded comparisons with the 22px default. */
+  --vcs-diff-line-height: calc(22px + var(--dsh-code-font-delta, 0px));
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
+  color: var(--atelier-alias-label-primary);
+}
+
+/* Holds the scrolling diff body and the non-scrolling floating selection bar. */
+.vcs-diff-surface {
+  container-type: inline-size;
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-diff-status {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 0;
+  padding: 16px;
+  font-size: 13px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-diff-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 8px 0 16px;
+  overflow: auto;
+  font: var(--atelier-font-markdown-code-block, 11px/22px var(--ds-font-family-code, ui-monospace, monospace));
+  font-variant-ligatures: none;
+}
+
+.vcs-diff-body[data-review-wrap] {
+  overflow-x: hidden;
+}
+
+.vcs-diff-columns {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+}
+
+/* One intrinsic-width track keeps every hunk and row painted across the scrollable content. */
+.vcs-diff-column,
+.vcs-diff-body[data-review-view='unified']:not([data-review-wrap]) {
+  display: grid;
+  grid-template-columns: minmax(max-content, 100%);
+  align-content: start;
+}
+
+.vcs-diff-column {
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior: none;
+}
+
+.vcs-diff-column + .vcs-diff-column {
+  border-left: 0.5px solid var(--atelier-alias-border-l3);
+}
+
+/* Horizontal scrollbars stay quiet until the diff is hovered or scrolled,
+   reusing DSH's `--dsh-scrollbar-thumb` variables without toggling `overflow-x`. */
+.vcs-diff-body,
+.vcs-diff-column {
+  --dsh-scrollbar-thumb: transparent;
+  --dsh-scrollbar-thumb-hover: transparent;
+}
+
+.vcs-diff-body[data-h-scrolling],
+.vcs-diff-column[data-h-scrolling] {
+  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l1);
+  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l1);
+}
+
+@media (hover: hover) {
+  .vcs-diff-body:hover,
+  .vcs-diff-columns:hover .vcs-diff-column {
+    --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l1);
+    --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l1);
+  }
+}
+
+.vcs-diff-side-line {
+  display: grid;
+  grid-template-columns: 5.5ch max-content;
+  box-sizing: border-box;
+  min-width: 100%;
+  width: max-content;
+  min-height: var(--vcs-diff-line-height);
+  line-height: var(--vcs-diff-line-height);
+  white-space: pre;
+}
+
+.vcs-diff-note {
+  margin: 0;
+  padding: 4px 16px 8px;
+  font: var(--atelier-font-xs-13);
+  color: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-diff-hunk {
+  margin-bottom: 8px;
+}
+
+.vcs-diff-hunk:last-child {
+  margin-bottom: 0;
+}
+
+.vcs-diff-hunk-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: 4px 10px 4px 14px;
+  color: var(--atelier-alias-label-tertiary);
+  line-height: var(--vcs-diff-line-height);
+  white-space: pre;
+}
+
+/* Keep hunk headers (and their action buttons) pinned to the visible card width
+   so focusing or clicking a hunk never drags a wide diff horizontally off-gutter. */
+.vcs-diff-body[data-review-view='unified']:not([data-review-wrap]) .vcs-diff-hunk-header {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+}
+
+.vcs-diff-column .vcs-diff-hunk-header {
+  position: sticky;
+  left: 0;
+  width: 50cqi;
+}
+
+.vcs-diff-hunk-range {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-diff-hunk-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s ease;
+}
+
+.vcs-diff-hunk-header:focus-within .vcs-diff-hunk-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .vcs-diff-hunk-header:hover .vcs-diff-hunk-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (hover: none) {
+  .vcs-diff-hunk-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.vcs-diff-hunk-btn {
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-xs, 4px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--atelier-font-family, system-ui, -apple-system, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-diff-hunk-btn:hover:not([aria-disabled='true']) {
+    border-color: var(--atelier-alias-border-l3, var(--atelier-alias-border-l2));
+    background: var(--atelier-alias-interactive-bg-hover);
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-diff-hunk-btn[aria-disabled='true'],
+.vcs-diff-selection-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Line numbers fit four digits; the sign column leaves a clear gap before
+   the code so `+` and `−` never touch the first character. */
+.vcs-diff-line {
+  display: grid;
+  grid-template-columns: 5.5ch 5.5ch 2.5ch minmax(0, 1fr);
+  box-sizing: border-box;
+  min-height: var(--vcs-diff-line-height);
+  line-height: var(--vcs-diff-line-height);
+  white-space: pre;
+}
+
+.vcs-diff-split-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: var(--vcs-diff-line-height);
+  line-height: var(--vcs-diff-line-height);
+  white-space: pre;
+}
+
+.vcs-diff-cell {
+  display: grid;
+  grid-template-columns: 5.5ch minmax(0, 1fr);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.vcs-diff-cell + .vcs-diff-cell {
+  border-left: 0.5px solid var(--atelier-alias-border-l3);
+}
+
+.vcs-diff-number {
+  padding-right: 1ch;
+  color: var(--atelier-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  user-select: none;
+}
+
+/* Hovering a stageable changed line's number cell swaps the number for `+` or `−`
+   without shifting layout or obscuring the 3px left status bar. */
+.vcs-diff-number-stageable {
+  position: relative;
+  cursor: pointer;
+}
+
+.vcs-diff-number-text {
+  display: inline-block;
+}
+
+.vcs-diff-line-stage {
+  position: absolute;
+  inset: 0 0 0 3px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vcs-diff-marker, var(--atelier-alias-label-primary));
+  cursor: pointer;
+  opacity: 0;
+}
+
+.vcs-diff-line-stage-icon {
+  width: 12px;
+  height: 12px;
+}
+
+@media (hover: hover) {
+  .vcs-diff-number-stageable:hover .vcs-diff-number-text {
+    opacity: 0;
+  }
+
+  .vcs-diff-number-stageable:hover .vcs-diff-line-stage {
+    opacity: 1;
+  }
+
+  .vcs-diff-number-stageable:hover .vcs-diff-line-stage:not([aria-disabled='true']) {
+    background: color-mix(in srgb, var(--vcs-diff-marker, var(--atelier-alias-brand-primary)) 16%, transparent);
+  }
+}
+
+.vcs-diff-line-stage[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.35;
+}
+
+/* Multi-line selection highlight, single-column split drag guard, and floating bar. */
+[data-line-selected] {
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--atelier-alias-state-business-primary) 12%, transparent);
+}
+
+.vcs-diff-body[data-selecting-side='left'] [data-diff-side='right'],
+.vcs-diff-body[data-selecting-side='right'] [data-diff-side='left'] {
+  user-select: none;
+}
+
+.vcs-diff-selection-bar {
+  position: absolute;
+  right: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2, var(--atelier-alias-bg-layer-1));
+  box-shadow: var(--atelier-elevation-panel);
+}
+
+.vcs-diff-selection-btn {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.vcs-diff-selection-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+  --atelier-alias-interactive-bg-hover: transparent;
+  --atelier-alias-button-primary-bg-hover: var(--atelier-alias-button-primary-bg);
+}
+
+.vcs-diff-sign {
+  text-align: center;
+  user-select: none;
+}
+
+.vcs-diff-text {
+  padding-right: 16px;
+}
+
+.vcs-diff-body[data-review-wrap] .vcs-diff-line,
+.vcs-diff-body[data-review-wrap] .vcs-diff-split-line {
+  white-space: pre-wrap;
+}
+
+.vcs-diff-body[data-review-wrap] .vcs-diff-text {
+  overflow-wrap: anywhere;
+}
+
+.vcs-diff-add {
+  --vcs-diff-gutter-fill: var(--atelier-alias-file-diff-added-gutter);
+  --vcs-diff-marker: var(--atelier-alias-file-diff-added-marker);
+  background: var(--atelier-alias-file-diff-added-bg);
+}
+
+.vcs-diff-del {
+  --vcs-diff-gutter-fill: var(--atelier-alias-file-diff-deleted-gutter);
+  --vcs-diff-marker: var(--atelier-alias-file-diff-deleted-marker);
+  background: var(--atelier-alias-file-diff-deleted-bg);
+}
+
+.vcs-diff-add .vcs-diff-number,
+.vcs-diff-del .vcs-diff-number {
+  color: var(--vcs-diff-marker);
+  background: var(--vcs-diff-gutter-fill);
+}
+
+.vcs-diff-add > .vcs-diff-number:first-of-type,
+.vcs-diff-del > .vcs-diff-number:first-of-type {
+  box-shadow: inset 3px 0 0 var(--vcs-diff-marker);
+}
+
+/* Merged view encodes staging state in the 3px left bar: solid for staged,
+   dashed for unstaged, without shifting line-number alignment. */
+.vcs-diff-line[data-stage-state='unstaged'] > .vcs-diff-number:first-of-type,
+.vcs-diff-side-line[data-stage-state='unstaged'] > .vcs-diff-number:first-of-type,
+.vcs-diff-cell[data-stage-state='unstaged'] > .vcs-diff-number:first-of-type {
+  box-shadow: none;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--vcs-diff-marker) 0 4px,
+    transparent 4px 7px
+  );
+  background-position: left top;
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+}
+
+.vcs-diff-add .vcs-diff-sign,
+.vcs-diff-del .vcs-diff-sign {
+  color: var(--vcs-diff-marker);
+}
+
+.vcs-diff-context .vcs-diff-text {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-diff-context .vcs-diff-text[data-diff-code] {
+  color: var(--shiki-foreground);
+}
+
+.vcs-diff-empty {
+  background: var(--vcs-diff-empty-fill);
+}
+
+/* A run of unchanged lines the comparison left out, and the lines expanded from it. */
+.vcs-diff-gap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: var(--vcs-diff-line-height);
+  padding: 2px 10px 2px 14px;
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-tertiary);
+  font: var(--atelier-font-xs-13);
+}
+
+/* Like hunk headers, gap rows stay pinned to the visible card width so their
+   controls never sit past the edge of a wide, unwrapped comparison. */
+.vcs-diff-body[data-review-view='unified']:not([data-review-wrap]) .vcs-diff-gap {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+}
+
+.vcs-diff-column .vcs-diff-gap {
+  position: sticky;
+  left: 0;
+  width: 50cqi;
+}
+
+.vcs-diff-gap-label {
+  display: inline-flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-diff-gap-actions,
+.vcs-diff-gap-reason {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcs-diff-gap-btn {
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-xs, 4px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.vcs-diff-context {
+  color: var(--atelier-alias-label-secondary);
+}

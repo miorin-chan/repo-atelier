@@ -1,0 +1,994 @@
+/**
+ * The panel header, left to right: the repository toggle, the worktree menu,
+ * working-state facts with sync and branch switching, the panel's message,
+ * then the repository tiling, column layout, and refresh buttons.
+ *
+ * A backend with a separate working tree shows its branch; when it can sync,
+ * the ahead/behind counts sit on the sync button beside the branch, so the
+ * numbers and the action that settles them are one control. When it can
+ * switch, the branch name itself opens the local-branch menu, and a right-click
+ * hands the branch to the panel's shared actions menu. The message (a sync,
+ * switch, or branch-action outcome, or a failure) follows them, so it reads
+ * next to what it reports on. A backend whose working copy is a commit shows
+ * `@`, its change id, and the refs pointing at it. The worktree menu also
+ * offers the history ranges declared by the backend.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ComponentPropsWithoutRef, KeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
+import type { Translate } from './translate.js'
+
+import type {
+  BranchesAnswer, HistoryRange, RepositoryCapabilities, RepositoryInfo, StatusBranch, StatusData, WorktreeInfo,
+} from './api.js'
+import type { ApiFailure } from './api.js'
+import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
+import {
+  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
+  RefBadge, SyncButton, TileIcon, TimelineBesideIcon, Turning, WorkingCopyBadge,
+} from './ui.jsx'
+import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
+import { anchorMenuPoint, isContextMenuKey } from './keys.js'
+import { writeReason } from './overview/directActions.js'
+import { useFloatingMenu } from './useFloatingMenu.js'
+import { workingCopyLabel, worktreeRefLabel } from './worktrees.js'
+
+/** Ref badges shown in the header before the rest are left to the timeline. */
+const HEADER_REFS = 3
+
+/** Width of a header picker menu in CSS pixels, and its viewport inset. */
+const MENU_WIDTH = 260
+const MENU_MARGIN = 8
+const MENU_GAP = 6
+
+/** A fixed position lets the menu hang below the clipped header. */
+interface MenuPosition {
+  left: number
+  top: number
+}
+
+/** One local branch as the header menu lists it. */
+type BranchChoice = BranchesAnswer['branches'][number]
+
+/** Open the shared ref-actions menu for one branch. */
+type BranchActionHandler = (entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null) => void
+
+/** Place one picker menu under its trigger, inside the viewport. */
+function pickerPosition(trigger: HTMLElement | null | undefined): MenuPosition | null {
+  const rect = trigger?.getBoundingClientRect()
+  if (rect === undefined) return null
+  const viewport = typeof window === 'undefined' ? rect.left + MENU_WIDTH + MENU_MARGIN : window.innerWidth
+  return {
+    left: Math.max(MENU_MARGIN, Math.min(rect.left, viewport - MENU_WIDTH - MENU_MARGIN)),
+    top: rect.bottom + MENU_GAP,
+  }
+}
+
+/** A segmented switch in a picker header: its choices, the chosen one, and its group name. */
+interface HeaderRange<Value extends string> {
+  options: readonly (Omit<HistoryRange, 'value'> & { value: Value })[]
+  value: Value
+  onChange: (value: Value) => void
+  /** Translated accessible name of the switch. */
+  label: string
+}
+
+interface PickerHeaderProps<Value extends string> {
+  /** Translated name shown at the start of the row. */
+  title: string
+  range?: HeaderRange<Value>
+  /** Icon actions at the end of the row. */
+  actions?: ReactNode
+  t: Translate
+}
+
+/**
+ * The one header row every picker menu shares: its name, an optional compact
+ * segmented switch beside it, and icon actions at the end. The row stays put
+ * while the choices under it scroll.
+ */
+function PickerHeader<Value extends string>({ title, range, actions, t }: PickerHeaderProps<Value>) {
+  return (
+    <div className="vcs-picker-header">
+      <span className="vcs-picker-header-title" aria-hidden="true">{title}</span>
+      {range === undefined ? null : <RangeSwitch range={range} t={t} />}
+      {actions === undefined ? null : <span className="vcs-picker-actions">{actions}</span>}
+    </div>
+  )
+}
+
+/** Compact segmented switch; `←` / `→` move between its segments. */
+function RangeSwitch<Value extends string>({ range, t }: { range: HeaderRange<Value>; t: Translate }) {
+  const { options, value, onChange, label } = range
+  const moveSegment = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+    const radios = Array.from(event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="menuitemradio"]') ?? [])
+    const index = radios.indexOf(event.currentTarget)
+    if (index < 0 || radios.length < 2) return
+    event.preventDefault()
+    event.stopPropagation()
+    const next = event.key === 'ArrowRight'
+      ? (index + 1) % radios.length
+      : (index - 1 + radios.length) % radios.length
+    radios[next]?.focus()
+  }
+  return (
+    <div className="vcs-picker-range" role="group" aria-label={label}>
+      {options.map(option => (
+        <button
+          key={option.value}
+          type="button"
+          role="menuitemradio"
+          className="vcs-range-option"
+          tabIndex={-1}
+          aria-checked={option.value === value}
+          title={t(option.title)}
+          onClick={() => { if (option.value !== value) onChange(option.value) }}
+          onKeyDown={moveSegment}
+        >
+          {t(option.label)}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+interface PickerActionProps extends Omit<ComponentPropsWithoutRef<'button'>, 'children'> {
+  /** Accessible name and tooltip. */
+  label: string
+  icon: ReactNode
+  /** Short visible text after the icon, for an action the icon alone leaves ambiguous. */
+  text?: string
+  /** Why the action is unavailable; it stays focusable and says so. */
+  unavailable?: string
+  buttonRef?: Ref<HTMLButtonElement>
+}
+
+/** An icon action in a picker header row. */
+function PickerAction({ label, icon, text, unavailable, buttonRef, className, ...buttonProps }: PickerActionProps) {
+  return (
+    <button
+      {...buttonProps}
+      ref={buttonRef}
+      type="button"
+      role="menuitem"
+      className={className ? `vcs-menu-item vcs-picker-action ${className}` : 'vcs-menu-item vcs-picker-action'}
+      tabIndex={-1}
+      aria-label={label}
+      aria-disabled={unavailable === undefined ? undefined : true}
+      aria-description={unavailable}
+      title={unavailable === undefined ? label : `${label} · ${unavailable}`}
+    >
+      {icon}
+      {text === undefined ? null : <span className="vcs-picker-action-text" aria-hidden="true">{text}</span>}
+    </button>
+  )
+}
+
+/** Branch facts and menu state of the header's branch control. */
+interface BranchSwitcherProps {
+  branch: StatusBranch | null | undefined
+  branchText: string
+  branches: readonly BranchChoice[]
+  branchesStatus: string
+  branchesError: ApiFailure | null | undefined
+  branchesTruncated: boolean
+  ranges?: readonly HistoryRange[]
+  refMode: string
+  filtered?: boolean
+  onRefMode?: (ref: string) => void
+  onOpen: () => void
+  onSwitch: (branch: string) => void
+  onOpenActions: BranchActionHandler
+  onRestoreFocus?: () => void
+  switching: boolean
+  busy: boolean
+  canOps: boolean
+  syncable: boolean
+  t: Translate
+  locale?: string
+}
+
+/**
+ * The branch control: a button that opens the repository's local branches,
+ * with a compact header range toggle and a right-click actions menu on the
+ * current branch and on each listed branch. The actions menu itself lives at
+ * the panel root so the timeline's branch ref badges can open the same menu.
+ *
+ * The header clips its children, so the branch menu is positioned `fixed`
+ * rather than inside its flow. It closes on Escape, an outside press, a
+ * resize, or a scroll, and gives focus back to the button. Arrow keys, Home,
+ * and End move between the header range switch and branch items, and the
+ * checked-out branch is marked. Right-click and Shift+F10 hand the branch to
+ * `onOpenActions`.
+ */
+function BranchSwitcher({
+  branch, branchText, branches, branchesStatus, branchesError, branchesTruncated,
+  ranges = [], refMode, filtered = false, onRefMode = () => {},
+  onOpen, onSwitch, onOpenActions, onRestoreFocus = () => {}, switching, busy, canOps, syncable, t, locale,
+}: BranchSwitcherProps) {
+  const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<MenuPosition | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const openedByKeyboardRef = useRef(false)
+  // The checked-out branch's name, or null on a detached HEAD.
+  const currentName = branch?.detached === true || typeof branch?.name !== 'string' ? null : branch.name
+  const branchRanges = ranges.map(range => (
+    range.value === 'HEAD'
+      ? { ...range, label: 'history.head', title: 'history.headTitle' }
+      : range
+  ))
+  const currentRange = branchRanges.find(range => range.value === refMode)
+  const baseLabel = t('top.switchBranchLabel', { branch: branchText })
+  const buttonLabel = filtered && currentRange !== undefined
+    ? `${baseLabel} · ${t(currentRange.label)}`
+    : baseLabel
+  const buttonTitle = filtered && currentRange !== undefined
+    ? `${t(currentRange.title)}\n${t('top.switchBranchHint')}`
+    : t('top.switchBranchHint')
+
+  const close = useCallback((returnFocus: boolean, toNav = false) => {
+    setOpen(false)
+    setPosition(null)
+    if (!returnFocus) return
+    if (toNav || !openedByKeyboardRef.current) {
+      onRestoreFocus()
+      return
+    }
+    requestAnimationFrame(() => { triggerRef.current?.focus() })
+  }, [onRestoreFocus])
+
+  const { onKeyDown: onMenuKeyDown, onBlur: onWrapBlur } = useFloatingMenu({
+    open,
+    menuRef,
+    triggerRef,
+    itemSelector: '[role="menuitemradio"]',
+    onClose: close,
+  })
+
+  const toggle = (event: MouseEvent<HTMLButtonElement> | undefined, keyboard = false) => {
+    if (open) {
+      close(true, !openedByKeyboardRef.current || (event !== undefined && event.detail > 0))
+      return
+    }
+    openedByKeyboardRef.current = keyboard || (event !== undefined && event.detail === 0)
+    setPosition(pickerPosition(triggerRef.current))
+    setOpen(true)
+    onOpen()
+  }
+
+  const openActions = (entry: RefEntry, point: MenuPoint, returnElement: HTMLElement | null) => {
+    if (!canOps) return
+    close(false)
+    onOpenActions(entry, { clientX: point.clientX, clientY: point.clientY }, returnElement)
+  }
+
+  // Move focus into the menu once it has rows (or itself when it has none).
+  useEffect(() => {
+    if (!open || branchesStatus === 'loading') return undefined
+    const frame = requestAnimationFrame(() => {
+      const menu = menuRef.current
+      if (menu === null) return
+      if (typeof document !== 'undefined' && menu.contains(document.activeElement) && document.activeElement !== menu) {
+        return
+      }
+      const current = menu.querySelector<HTMLElement>('[data-branch-current="true"]')
+      const first = menu.querySelector<HTMLElement>('[data-branch-item]')
+      const activeRange = menu.querySelector<HTMLElement>('.vcs-range-option[aria-checked="true"]')
+      const target = current ?? first ?? activeRange ?? menu
+      target?.focus()
+    })
+    return () => { cancelAnimationFrame(frame) }
+  }, [branchesStatus, open])
+
+  return (
+    <div className="vcs-picker-wrap" onBlur={onWrapBlur}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="vcs-picker-button vcs-branch-button"
+        aria-haspopup="menu"
+        aria-expanded={open ? 'true' : undefined}
+        aria-label={buttonLabel}
+        title={buttonTitle}
+        data-filtered={filtered ? '' : undefined}
+        aria-busy={switching || busy ? 'true' : undefined}
+        onClick={event => { toggle(event, false) }}
+        onContextMenu={event => {
+          if (!canOps || currentName === null) return
+          event.preventDefault()
+          openActions({ kind: 'branch', name: currentName, current: true }, event, null)
+        }}
+        onKeyDown={event => {
+          if (isContextMenuKey(event)) {
+            event.preventDefault()
+            if (currentName !== null && triggerRef.current !== null) {
+              openActions(
+                { kind: 'branch', name: currentName, current: true },
+                anchorMenuPoint(triggerRef.current),
+                triggerRef.current,
+              )
+            }
+            return
+          }
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+          event.preventDefault()
+          if (!open) toggle(undefined, true)
+        }}
+      >
+        <Turning turning={switching || busy}><BranchIcon /></Turning>
+        <span className="vcs-branch-name">{branchText}</span>
+        {syncable ? null : <AheadBehind ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0} />}
+        {filtered ? <FilterIcon /> : null}
+        <Chevron open={open} />
+      </button>
+      {open && position !== null ? (
+        <div
+          ref={menuRef}
+          className="vcs-picker-menu vcs-branch-menu"
+          role="menu"
+          aria-label={t('top.switchBranch')}
+          tabIndex={-1}
+          style={position}
+          onKeyDown={onMenuKeyDown}
+        >
+          {branchRanges.length > 0 ? (
+            <PickerHeader
+              title={t('history.commitsLabel')}
+              range={{ options: branchRanges, value: refMode, onChange: onRefMode, label: t('history.refLabel') }}
+              t={t}
+            />
+          ) : (
+            <PickerHeader title={t('top.switchBranch')} t={t} />
+          )}
+          <div className="vcs-picker-choices">
+            {branchesStatus === 'loading' ? (
+              <p className="vcs-picker-menu-note">{t('switch.loading')}</p>
+            ) : null}
+            {branchesStatus === 'error' ? (
+              <p className="vcs-picker-menu-note" role="alert">{errorMessage(t, branchesError)}</p>
+            ) : null}
+            {branchesStatus === 'ready' && branches.length === 0 ? (
+              <p className="vcs-picker-menu-note">{t('switch.empty')}</p>
+            ) : null}
+            {branches.map(entry => (
+              <PickerItem
+                key={entry.name}
+                checked={entry.current}
+                data-branch-item=""
+                data-branch-current={entry.current ? 'true' : undefined}
+                title={entry.name}
+                onClick={event => {
+                  const switched = !entry.current
+                  if (switched) onSwitch(entry.name)
+                  close(true, switched || !openedByKeyboardRef.current || (event !== undefined && event.detail > 0))
+                }}
+                onContextMenu={event => {
+                  if (!canOps) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  openActions({ ...entry, kind: 'branch' }, event, null)
+                }}
+                onKeyDown={event => {
+                  if (!isContextMenuKey(event)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  openActions(
+                    { ...entry, kind: 'branch' },
+                    anchorMenuPoint(event.currentTarget),
+                    openedByKeyboardRef.current ? triggerRef.current : null,
+                  )
+                }}
+              >
+                {entry.name}
+              </PickerItem>
+            ))}
+          </div>
+          {branchesTruncated ? (
+            <p className="vcs-picker-menu-note">
+              {formatPlural(t, 'switch.truncated', branches.length, locale)}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Trigger copy, state, and rows of one anchored header menu. */
+interface HeaderPickerProps {
+  kind: string
+  label: string
+  summary: ReactNode
+  buttonLabel?: string
+  title?: string
+  indicator?: ReactNode
+  filtered?: boolean
+  onMenuKeyDown?: (event: KeyboardEvent<HTMLDivElement>, close: (restore: boolean) => void) => void
+  children: (close: (restore: boolean) => void) => ReactNode
+}
+
+/** An anchored menu for choices already loaded. Its rows decide when to close. */
+function HeaderPicker({
+  kind, label, summary, buttonLabel, title, indicator = null, filtered = false, onMenuKeyDown, children,
+}: HeaderPickerProps) {
+  const [position, setPosition] = useState<MenuPosition | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const open = position !== null
+  const close = useCallback((restore: boolean) => {
+    if (restore) triggerRef.current?.focus({ preventScroll: true })
+    setPosition(null)
+  }, [])
+  const { onKeyDown, onBlur } = useFloatingMenu({
+    open,
+    triggerRef,
+    menuRef,
+    itemSelector: '[aria-checked]',
+    onClose: close,
+    dismissOnScroll: false,
+  })
+  const showMenu = () => { setPosition(pickerPosition(triggerRef.current)) }
+  useEffect(() => {
+    if (!open) return undefined
+    const frame = requestAnimationFrame(() => {
+      const menu = menuRef.current
+      if (menu?.contains(document.activeElement)) return
+      const target = menu?.querySelector<HTMLElement>('[aria-checked="true"]')
+        ?? menu?.querySelector<HTMLElement>('[aria-checked]')
+        ?? menu
+      target?.focus()
+    })
+    return () => { cancelAnimationFrame(frame) }
+  }, [open])
+
+  return (
+    <div className="vcs-picker-wrap" onBlur={onBlur}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`vcs-picker-button vcs-${kind}-button`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={buttonLabel}
+        title={title}
+        data-filtered={filtered ? '' : undefined}
+        onClick={() => { if (open) close(true); else showMenu() }}
+        onKeyDown={event => {
+          if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+          event.preventDefault()
+          showMenu()
+        }}
+      >
+        <span className="vcs-picker-label">{summary}</span>
+        {indicator}
+        <Chevron open={open} />
+      </button>
+      {open ? (
+        <div
+          ref={menuRef}
+          className={`vcs-picker-menu vcs-${kind}-menu`}
+          role="menu"
+          aria-label={label}
+          tabIndex={-1}
+          style={position}
+          onKeyDown={event => {
+            // Backward Tab lands on the trigger, inside the same blur boundary.
+            if (event.key === 'Tab' && event.shiftKey) {
+              event.preventDefault()
+              close(true)
+              return
+            }
+            onMenuKeyDown?.(event, close)
+            if (!event.defaultPrevented) onKeyDown(event)
+          }}
+        >
+          {children(close)}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+interface PickerItemProps extends ComponentPropsWithoutRef<'button'> {
+  checked: boolean
+  detail?: string | null
+  badge?: string
+}
+
+/** Compact selectable row shared by the branch and worktree menus. */
+function PickerItem({ checked, detail, badge, className, children, role = 'menuitemradio', ...buttonProps }: PickerItemProps) {
+  return (
+    <button
+      {...buttonProps}
+      type="button"
+      role={role}
+      className={className ? `vcs-menu-item ${className}` : 'vcs-menu-item'}
+      tabIndex={-1}
+      aria-checked={checked}
+    >
+      <span className="vcs-menu-item-name">{children}</span>
+      {detail ? <span className="vcs-picker-item-detail">{detail}</span> : null}
+      {badge ? <span className="vcs-picker-item-badge">{badge}</span> : null}
+      {checked ? <CheckIcon /> : null}
+    </button>
+  )
+}
+
+/** State and callbacks of the worktree picker. */
+interface WorktreePickerProps {
+  worktrees: readonly WorktreeInfo[]
+  checkedPaths: readonly string[]
+  sessionPath: string | null | undefined
+  commitBased: boolean
+  onToggle: (path: string) => void
+  canCreate: boolean
+  busy: boolean
+  onCreate: (restore: () => void) => void
+  onActions: (tree: WorktreeInfo, sessionPath: string | null | undefined, point: MenuPoint, restore: () => void) => void
+  ranges: readonly HistoryRange[]
+  refMode: string
+  filtered?: boolean
+  onRefMode: (ref: string) => void
+  t: Translate
+  locale?: string
+}
+
+/** The choices affect what is displayed; keep the menu open for successive changes. */
+function WorktreePicker({
+  worktrees, checkedPaths, sessionPath, commitBased, onToggle, canCreate, busy, onCreate, onActions,
+  ranges, refMode, filtered = false, onRefMode, t, locale,
+}: WorktreePickerProps) {
+  const currentRange = ranges.find(range => range.value === refMode)
+  const label = t(commitBased ? 'worktree.workspaces' : 'top.worktrees')
+  const summary = t(commitBased ? 'worktree.workspaceSelection' : 'top.worktreeSelection', {
+    count: formatCount(checkedPaths.length, locale),
+  })
+  const createLabel = t(commitBased ? 'worktree.createWorkspace' : 'worktree.createWorktree')
+  const keepOne = t(commitBased ? 'worktree.keepWorkspace' : 'top.keepWorktree')
+  const disabledCreate = busy ? t('error.busy') : !canCreate ? t('error.worktreeUnsupported') : undefined
+  const createRef = useRef<HTMLButtonElement | null>(null)
+  function startCreate(close: (restore: boolean) => void) {
+    if (disabledCreate !== undefined) return
+    close(false)
+    onCreate(() => close(true))
+  }
+  function renderOptions(close: (restore: boolean) => void) {
+    const restore = () => close(true)
+    return (
+      <>
+        <PickerHeader
+          title={ranges.length > 0 ? t('history.commitsLabel') : label}
+          range={ranges.length > 0
+            ? { options: ranges, value: refMode, onChange: onRefMode, label: t('history.refLabel') }
+            : undefined}
+          actions={(
+            <PickerAction
+              buttonRef={createRef}
+              className="vcs-worktree-create"
+              label={createLabel}
+              icon={<PlusIcon />}
+              text={t('worktree.new')}
+              unavailable={disabledCreate}
+              aria-keyshortcuts="+"
+              onClick={() => { startCreate(close) }}
+            />
+          )}
+          t={t}
+        />
+        <div className="vcs-picker-choices">
+          {worktrees.map(tree => {
+            const { path, name } = tree
+            const refLabel = worktreeRefLabel(tree, t, commitBased)
+            const checked = checkedPaths.includes(path)
+            const last = checked && checkedPaths.length === 1
+            const duplicate = worktrees.some(other => other.path !== path && other.name === name)
+            const detail = duplicate ? path : refLabel === name ? null : refLabel
+            const openActions = (anchor: HTMLElement) => {
+              const rect = anchor.getBoundingClientRect()
+              close(false)
+              onActions(tree, sessionPath, { clientX: rect.left, clientY: rect.bottom }, restore)
+            }
+            const identifyingName = duplicate ? path : name
+            const actionsLabel = t('worktree.actions', { name: identifyingName })
+            return (
+              <div key={path} className="vcs-worktree-choice" role="group" data-duplicate={duplicate || undefined}>
+                <PickerItem
+                  role="menuitemcheckbox"
+                  checked={checked}
+                  detail={detail}
+                  aria-label={duplicate ? `${name} · ${path}` : undefined}
+                  badge={path === sessionPath ? t('top.sessionWorktree') : undefined}
+                  aria-disabled={last || undefined}
+                  aria-description={last ? keepOne : undefined}
+                  title={refLabel === null || refLabel === name ? path : `${path}\n${refLabel}`}
+                  onClick={() => { if (!last) onToggle(path) }}
+                  onContextMenu={event => {
+                    event.preventDefault()
+                    openActions(event.currentTarget)
+                  }}
+                  onKeyDown={event => {
+                    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      const action = event.key === 'ArrowLeft' ? createRef.current
+                        : event.currentTarget.parentElement?.querySelector<HTMLElement>('.vcs-worktree-icon-action')
+                      action?.focus()
+                      return
+                    }
+                    if (!isContextMenuKey(event)) return
+                    event.preventDefault()
+                    event.stopPropagation()
+                    openActions(event.currentTarget)
+                  }}
+                >
+                  {name}
+                </PickerItem>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="vcs-menu-item vcs-worktree-icon-action"
+                  tabIndex={-1}
+                  aria-haspopup="menu"
+                  aria-label={actionsLabel}
+                  aria-keyshortcuts="Shift+F10 ArrowRight"
+                  onKeyDown={event => {
+                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                    event.currentTarget.parentElement?.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus()
+                    if (event.key === 'ArrowLeft') event.preventDefault()
+                  }}
+                  title={actionsLabel}
+                  onClick={event => { openActions(event.currentTarget) }}
+                >
+                  <MoreIcon />
+                </button>
+              </div>
+            )
+          })}
+        </div>
+        {/* Explain the locked row only while one is locked. */}
+        {worktrees.length > 1 && checkedPaths.length === 1 ? (
+          <p className="vcs-picker-menu-note">{keepOne}</p>
+        ) : null}
+      </>
+    )
+  }
+
+  return (
+    <HeaderPicker
+      kind="worktree"
+      label={label}
+      summary={summary}
+      buttonLabel={filtered && currentRange !== undefined ? `${summary} · ${t(currentRange.label)}` : undefined}
+      title={currentRange === undefined ? undefined : t(currentRange.title)}
+      onMenuKeyDown={(event, close) => {
+        if (event.key !== '+') return
+        event.preventDefault()
+        event.stopPropagation()
+        startCreate(close)
+      }}
+      filtered={filtered}
+      indicator={filtered ? <FilterIcon /> : null}
+    >
+      {renderOptions}
+    </HeaderPicker>
+  )
+}
+
+/**
+ * Render the header bar. `refreshing` is a refresh the refresh button
+ * started; `syncing` covers a sync and the refresh it starts afterwards, so
+ * one icon turns from the click until the counts it settles are back;
+ * `switching` is a branch switch, `branchBusy` one of the other branch
+ * actions in flight, `tagBusy` one of the tag actions, and `commitBusy` one
+ * of the commit actions. `twoColumns` is the user's layout preference and
+ * `twoColumnsFit` whether the panel is wide enough to honor it; the toggle
+ * keeps showing the preference and its tooltip says when the width overrides it.
+ */
+export interface TopBarProps {
+  repository: Pick<RepositoryInfo, 'name' | 'path'> | null
+  cwd: string | null | undefined
+  status: StatusData | null
+  capabilities: RepositoryCapabilities | null
+  refMode: string
+  onRefMode: (ref: string) => void
+  onRefresh: () => void
+  refreshing: boolean
+  worktrees?: readonly WorktreeInfo[]
+  checkedPaths?: readonly string[]
+  onToggleWorktree: (path: string) => void
+  onCreateWorktree: WorktreePickerProps['onCreate']
+  onWorktreeActions: WorktreePickerProps['onActions']
+  repoBusy?: boolean
+  activeWrite?: RepoWrite | null
+  sessionPath?: string | null
+  revalidating?: boolean
+  onSync: () => void
+  onSyncMenu?: (point: MenuPoint, element: HTMLElement) => void
+  branches?: readonly BranchChoice[]
+  branchesStatus?: string
+  branchesError?: ApiFailure | null
+  branchesTruncated?: boolean
+  onLoadBranches?: () => void
+  onSwitchBranch?: (branch: string) => void
+  onBranchActions?: BranchActionHandler
+  onRestoreFocus?: () => void
+  notice?: Notice | null
+  twoColumns?: boolean
+  twoColumnsFit?: boolean
+  onTwoColumns?: (next: boolean) => void
+  /** Whether the repository button has opened the overview column. */
+  overviewOpen?: boolean
+  onOverview: () => void
+  /** Repository count when looking at the read-only aggregate timeline. */
+  allRepositoryCount?: number | null
+  /**
+   * Whether the repositories are tiled. With `onTile`, the repository button carries a tile half
+   * while stacked; while tiled, the repository button alone leaves the tiled layout.
+   */
+  tiled?: boolean
+  onTile?: () => void
+  /** While tiled, the state buttons that replace the worktree, branch, and sync controls. */
+  tileControls?: ReactNode
+  t: Translate
+  locale?: string
+}
+
+/** Render the panel header. */
+export function TopBar({
+  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
+  worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
+  revalidating = false, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
+  branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
+  onRestoreFocus = () => {}, notice,
+  twoColumns = true, twoColumnsFit = true, onTwoColumns = () => {}, overviewOpen = false, onOverview, tiled = false,
+  onTile, tileControls = null, allRepositoryCount = null, t, locale,
+}: TopBarProps) {
+  // Work on data already on screen shows as one thin bar under the header,
+  // whether the user asked for it (refresh, sync, switch, a branch, tag, or
+  // commit action) or the panel did (a refresh on becoming visible); the
+  // content stays put.
+  const syncing = activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch'
+  const switching = activeWrite?.domain === 'switch'
+  const branchBusy = activeWrite?.domain === 'branch'
+  const busy = refreshing || revalidating || activeWrite !== null
+  const columnsAction = t(twoColumnsFit
+    ? (twoColumns ? 'top.twoColumnsOff' : 'top.twoColumnsOn')
+    : (twoColumns ? 'top.twoColumnsNarrowOff' : 'top.twoColumnsNarrowOn'))
+  const constrainedColumnsTitle = twoColumnsFit ? undefined : `${columnsAction} ${t('top.twoColumnsNarrow')}`
+  const branch = status?.branch
+  const workingCopy = status?.workingCopy
+  const showsWorkingCopy = capabilities?.workingCopy === 'commit'
+  const activeWorkspace = showsWorkingCopy ? worktrees.find(tree => tree.path === checkedPaths[0]) : undefined
+  let branchText = ''
+  if (branch !== undefined && branch !== null) {
+    if (branch.unborn) branchText = t('top.unborn')
+    else if (branch.detached) branchText = t('top.detached')
+    else branchText = branch.name ?? t('top.detached')
+  }
+  // Sync needs a named branch with commits; the button then owns the counts.
+  const syncable = capabilities?.sync === true
+    && branch !== undefined && branch !== null
+    && !branch.unborn && !branch.detached && typeof branch.name === 'string'
+  // Switching needs a repository with commits; a detached HEAD is the most
+  // useful case, so it stays switchable even though it has no branch name.
+  const branchSwitchable = capabilities?.branchSwitch === true
+    && branch !== undefined && branch !== null
+    && branch.unborn !== true
+  const ranges = capabilities?.ranges ?? []
+  const currentRange = ranges.find(range => range.value === refMode)
+  const baselineRange = capabilities?.defaultRange ?? ranges[0]?.value
+  const rangeFiltered = ranges.length > 1 && currentRange !== undefined && currentRange.value !== baselineRange
+  // Show the header funnel icon on the control closest to the active scope:
+  // on the branch trigger when single-worktree Git is filtering to HEAD,
+  // and on the worktree trigger for multi-worktree, sibling preview, or Jujutsu.
+  const branchOwnsFilterIndicator = !showsWorkingCopy && branchText !== '' && branchSwitchable
+  const capacity = capabilities
+  const branchOps = capacity?.branchOps === true
+  const all = allRepositoryCount !== null
+  const repositoryName = all ? t('all.title') : repository?.name ?? t('top.noRepository')
+  const relativePath = repository == null ? '.' : sessionRelativePath(cwd, repository.path)
+  const overviewTitle = t(overviewOpen ? 'overview.hide' : 'overview.show')
+  // The overview lists the repositories down one column and tiling spreads the
+  // same list across columns, so both entries form one split button. Tiled, the
+  // repository half already folds the columns back into the overview.
+  const tileHalf = onTile !== undefined && !tiled
+  const repositoryButton = (
+    <div className={tileHalf ? 'vcs-picker-wrap vcs-repo-split' : 'vcs-picker-wrap'}>
+      <button
+        type="button"
+        className="vcs-picker-button vcs-repo-button vcs-overview-toggle"
+        aria-pressed={overviewOpen}
+        aria-label={all || repository == null ? repositoryName : t('top.repositoryLabel', { name: repositoryName })}
+        title={all ? formatPlural(t, 'all.count', allRepositoryCount, locale)
+          : relativePath === '.' ? overviewTitle : `${relativePath}\n${overviewTitle}`}
+        onMouseDown={event => { event.stopPropagation() }}
+        onClick={event => { event.stopPropagation(); onOverview() }}
+      >
+        <OverviewIcon open={overviewOpen} />
+        <span className="vcs-picker-label">{repositoryName}</span>
+      </button>
+      {tileHalf ? (
+        <IconButton label={t('tile.toggle')} title={t('tile.on')} onClick={onTile} className="vcs-tile-button">
+          <TileIcon />
+        </IconButton>
+      ) : null}
+    </div>
+  )
+  const headerActions = (
+    <div key="actions" className="vcs-topbar-actions">
+      {tiled ? null : (
+        <IconButton
+          label={t('top.twoColumns')}
+          pressed={twoColumns}
+          title={constrainedColumnsTitle ?? columnsAction}
+          description={constrainedColumnsTitle}
+          onClick={() => { onTwoColumns(!twoColumns) }}
+          className="vcs-columns-toggle"
+        >
+          <TimelineBesideIcon beside={twoColumns && twoColumnsFit} />
+        </IconButton>
+      )}
+      <IconButton
+        label={t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')}
+        title={refreshing ? t('top.refreshing') : undefined}
+        onClick={() => { onRefresh() }}
+        busy={refreshing}
+      >
+        <Turning turning={refreshing}><RefreshIcon /></Turning>
+      </IconButton>
+    </div>
+  )
+  const noticeContent = (
+    <>
+      <span className="vcs-sr-only" role="status">{notice?.tone === 'info' ? notice.text : ''}</span>
+      {notice == null ? null : (
+        <p
+          className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
+          aria-hidden={notice.tone === 'info' ? true : undefined}
+          role={notice.tone === 'error' ? 'alert' : undefined}
+          title={notice.text}
+        >
+          {notice.text}
+        </p>
+      )}
+    </>
+  )
+  if (tiled) {
+    return (
+      <div className="vcs-topbar" data-tiled="true">
+        {repositoryButton}
+        {tileControls}
+        {headerActions}
+        <ProgressLine busy={busy} label={t('top.refreshing')} />
+      </div>
+    )
+  }
+  return (
+    <div className="vcs-topbar">
+      {repositoryButton}
+      {!all && worktrees.length > 0 ? (
+        <WorktreePicker
+          key={repository?.path}
+          worktrees={worktrees}
+          checkedPaths={checkedPaths}
+          sessionPath={sessionPath}
+          commitBased={showsWorkingCopy}
+          onToggle={onToggleWorktree}
+          canCreate={capacity?.worktreeCreate === true}
+          busy={repoBusy ?? activeWrite !== null}
+          onCreate={onCreateWorktree}
+          onActions={onWorktreeActions}
+          ranges={ranges}
+          refMode={refMode}
+          filtered={rangeFiltered && !branchOwnsFilterIndicator}
+          onRefMode={onRefMode}
+          t={t}
+          locale={locale}
+        />
+      ) : null}
+      {all ? null : showsWorkingCopy ? (
+        workingCopy === null || workingCopy === undefined ? null : (
+          <span className="vcs-working-copy" title={t('top.workingCopyTitle')}>
+            <WorkingCopyBadge labels={[activeWorkspace === undefined ? '@' : workingCopyLabel(activeWorkspace, worktrees.length > 1)]}
+              title={t('top.workingCopyTitle')} />
+            {typeof workingCopy.changeId === 'string' && workingCopy.changeId !== ''
+              ? <code className="vcs-working-change">{shortChangeId(workingCopy.changeId)}</code>
+              : null}
+            {workingCopy.refs.slice(0, HEADER_REFS).map(reference => (
+              <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} />
+            ))}
+            {workingCopy.conflict === true ? <span className="vcs-conflict-badge">{t('status.conflict')}</span> : null}
+          </span>
+        )
+      ) : branchText === '' ? null : branchSwitchable ? (
+        <BranchSwitcher
+          branch={branch}
+          branchText={branchText}
+          branches={branches}
+          branchesStatus={branchesStatus}
+          branchesError={branchesError}
+          branchesTruncated={branchesTruncated}
+          ranges={ranges}
+          refMode={refMode}
+          filtered={rangeFiltered}
+          onRefMode={onRefMode}
+          onOpen={onLoadBranches}
+          onSwitch={onSwitchBranch}
+          onOpenActions={onBranchActions}
+          onRestoreFocus={onRestoreFocus}
+          switching={switching}
+          busy={branchBusy}
+          canOps={branchOps}
+          syncable={syncable}
+          t={t}
+          locale={locale}
+        />
+      ) : (
+        <span className="vcs-branch" title={branch?.upstream ?? undefined}>
+          <BranchIcon />
+          <span className="vcs-branch-name">{branchText}</span>
+          {syncable ? null : <AheadBehind ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0} />}
+        </span>
+      )}
+      {!all && syncable ? (
+        <SyncButton
+          upstream={branch?.upstream ?? null}
+          ahead={branch?.ahead ?? 0}
+          behind={branch?.behind ?? 0}
+          syncing={syncing}
+          busyLabel={syncing ? t(writeReason(activeWrite)) : undefined}
+          onSync={onSync}
+          onMenu={onSyncMenu}
+          t={t}
+          locale={locale}
+        />
+      ) : null}
+      {all ? <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')} title={t('all.readOnly')}><LockIcon /></span> : null}
+      {noticeContent}
+      {headerActions}
+      <ProgressLine
+        busy={busy}
+        label={activeWrite !== null ? t(writeReason(activeWrite)) : t('top.refreshing')}
+      />
+    </div>
+  )
+}
+
+/** Milliseconds the progress line takes to fade out; matches `.vcs-progress` in `styles.css`. */
+const PROGRESS_FADE = 240
+
+/** Whether work is running and what to announce for it. */
+interface ProgressLineProps {
+  busy: boolean
+  label: string
+}
+
+/**
+ * The thin sweep along the header's bottom edge. It stays mounted, so it
+ * fades out from wherever its fade-in had got to instead of vanishing
+ * mid-sweep; the sweep itself only runs while busy and during the fade.
+ */
+function ProgressLine({ busy, label }: ProgressLineProps) {
+  // Set once work starts; cleared when the fade-out after it has finished.
+  const [sweeping, setSweeping] = useState(busy)
+  useEffect(() => {
+    if (busy) {
+      setSweeping(true)
+      return undefined
+    }
+    const timer = setTimeout(() => { setSweeping(false) }, PROGRESS_FADE)
+    return () => { clearTimeout(timer) }
+  }, [busy])
+  return (
+    <span
+      className="vcs-progress"
+      role="status"
+      data-busy={busy ? 'true' : undefined}
+      data-sweeping={busy || sweeping ? 'true' : undefined}
+    >
+      {busy ? <span className="vcs-sr-only">{label}</span> : null}
+    </span>
+  )
+}

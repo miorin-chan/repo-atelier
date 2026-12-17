@@ -1,0 +1,269 @@
+
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { pickRepository } from '../dist/react/history/timeline-model.js'
+import {
+  createTurnSummaryStore, normalizeTurnHead, normalizeTurnSummary,
+} from '../dist/react/turn-summary.js'
+
+/** One tool/call event in turn 3. */
+function call(callId, name, args) {
+  return { type: 'tool/call', data: { turn: 3, callId, name, arguments: JSON.stringify(args) } }
+}
+
+/** One successful tool/result in turn 3. */
+function result(callId, { isError = false, surfaceOp = 'append' } = {}) {
+  return {
+    type: 'tool/result',
+    surfaceOp,
+    data: { turn: 3, message: { isError, source: { callId } } },
+  }
+}
+
+/** Start the definition's Turn-3 context. */
+function startContext(definition) {
+  const match = {
+    event: { type: 'turn/start', data: { turn: 3 } },
+    role: 'start',
+  }
+  return { state: definition.start({ key: 'vcs-changes:3' }, match) }
+}
+
+/** Apply one event as an update. */
+function apply(definition, context, event) {
+  return definition.update(context, { event, role: 'update' })
+}
+
+test('pickRepository prefers the persisted path, then the enclosing repository, then the first', () => {
+  const list = [
+    { path: '/w/sub', enclosing: false },
+    { path: '/w', enclosing: true },
+  ]
+  assert.deepEqual(pickRepository(list, '/w/sub'), { path: '/w/sub', enclosing: false })
+  assert.deepEqual(pickRepository(list, '/gone'), { path: '/w', enclosing: true })
+  assert.deepEqual(pickRepository([{ path: '/w/sub', enclosing: false }], null), { path: '/w/sub', enclosing: false })
+  assert.equal(pickRepository([], '/w'), null)
+  assert.equal(pickRepository(null, '/w'), null)
+})
+
+test('normalizeTurnHead and normalizeTurnSummary validate per-turn payloads', () => {
+  assert.deepEqual(normalizeTurnHead({ kind: 'branch', name: 'main' }), { kind: 'branch', name: 'main' })
+  assert.equal(normalizeTurnHead({ kind: 'branch', name: '' }), null)
+  assert.deepEqual(normalizeTurnHead({ kind: 'detached' }), { kind: 'detached' })
+  assert.deepEqual(normalizeTurnHead({ kind: 'unborn' }), { kind: 'unborn' })
+  assert.deepEqual(normalizeTurnHead({ kind: 'workingCopy', changeId: 'qpvuntsm' }), {
+    kind: 'workingCopy',
+    changeId: 'qpvuntsm',
+  })
+  assert.deepEqual(normalizeTurnHead({ kind: 'workingCopy', changeId: '' }), {
+    kind: 'workingCopy',
+    changeId: null,
+  })
+  assert.equal(normalizeTurnHead({ kind: 'unknown' }), null)
+  assert.equal(normalizeTurnHead(null), null)
+
+  assert.deepEqual(normalizeTurnSummary({
+    turn: 3,
+    head: { kind: 'branch', name: 'feat/a' },
+    changed: 2,
+    added: 14,
+    deleted: 3,
+  }), {
+    head: { kind: 'branch', name: 'feat/a' },
+    changed: 2,
+    added: 14,
+    deleted: 3,
+  })
+
+  // Non-repo workspace turn: counts without a repository head.
+  assert.deepEqual(normalizeTurnSummary({
+    turn: 1,
+    head: null,
+    changed: 1,
+    added: 8,
+    deleted: 0,
+  }), {
+    head: null,
+    changed: 1,
+    added: 8,
+    deleted: 0,
+  })
+
+  // Head-only fallback when change counts were not recorded.
+  assert.deepEqual(normalizeTurnSummary({
+    turn: 2,
+    head: { kind: 'workingCopy', changeId: 'abcd1234' },
+    changed: null,
+    added: null,
+    deleted: null,
+  }), {
+    head: { kind: 'workingCopy', changeId: 'abcd1234' },
+    changed: null,
+    added: null,
+    deleted: null,
+  })
+
+  assert.equal(normalizeTurnSummary({ head: null, changed: null, added: null, deleted: null }), null)
+  assert.equal(normalizeTurnSummary({ head: null, changed: -1, added: 0, deleted: 0 }), null)
+  assert.equal(normalizeTurnSummary({ head: null, changed: 1, added: 2 }), null)
+  assert.equal(normalizeTurnSummary(null), null)
+
+  const graph = { path: '/fixture/alpha', name: 'alpha', files: 1 }
+  const summary = { head: null, changed: 2, added: 0, deleted: 0 }
+  assert.deepEqual(normalizeTurnSummary({ ...summary, graphs: [null, graph, graph, { ...graph, path: '/bad', files: -1 }] }), {
+    ...summary, graphs: [graph],
+  })
+  assert.deepEqual(normalizeTurnSummary({ ...summary, graphs: [{ ...graph, files: 3 }] }), summary)
+})
+
+/** Drain pending microtasks of an async store read. */
+async function settle() {
+  for (let i = 0; i < 6; i += 1) await Promise.resolve()
+}
+
+test('the turn-summary store caches resolved turns, remembers missing ones, and retries transient failures', async () => {
+  const calls = []
+  let failNetworkOnce = true
+  const store = createTurnSummaryStore({
+    maxIdle: 2,
+    createApiImpl: sessionId => ({
+      async turn(turn, seq) {
+        calls.push([sessionId, turn, seq])
+        if (turn === 1) {
+          return {
+            turn: 1,
+            head: { kind: 'branch', name: 'main' },
+            changed: 2,
+            added: 15,
+            deleted: 4,
+          }
+        }
+        if (turn === 2) {
+          const err = new Error('gone')
+          err.code = 'not-found'
+          err.status = 404
+          throw err
+        }
+        if (turn === 3 && failNetworkOnce) {
+          failNetworkOnce = false
+          const err = new Error('offline')
+          err.code = 'network'
+          err.status = 0
+          throw err
+        }
+        return {
+          turn,
+          head: { kind: 'branch', name: `branch-${turn}` },
+          changed: 1,
+          added: turn,
+          deleted: 0,
+        }
+      },
+    }),
+  })
+
+  let notified = 0
+  const off1 = store.subscribe('s1', 1, 10, () => { notified += 1 })
+  store.observe('s1', 1, 10)
+  store.observe('s1', 1, 10)
+  await settle()
+
+  assert.deepEqual(calls, [['s1', 1, 10]])
+  assert.equal(notified, 1)
+  assert.deepEqual(store.get('s1', 1, 10), {
+    head: { kind: 'branch', name: 'main' },
+    changed: 2,
+    added: 15,
+    deleted: 4,
+  })
+  off1()
+
+  // Re-observing a cached turn makes no network request.
+  store.observe('s1', 1, 10)
+  await settle()
+  assert.equal(calls.length, 1)
+
+  // A 404 from a pre-restart turn marks the record missing and does not poll again.
+  store.observe('s1', 2, 20)
+  await settle()
+  assert.equal(store.get('s1', 2, 20), null)
+  store.observe('s1', 2, 20)
+  await settle()
+  assert.equal(calls.length, 2)
+
+  // A transient network failure retries on a later observe or connection reset.
+  const off3 = store.subscribe('s1', 3, 30, () => { notified += 1 })
+  store.observe('s1', 3, 30)
+  await settle()
+  assert.equal(store.get('s1', 3, 30), null)
+  store.reset()
+  await settle()
+  assert.deepEqual(store.get('s1', 3, 30), {
+    head: { kind: 'branch', name: 'branch-3' },
+    changed: 1,
+    added: 3,
+    deleted: 0,
+  })
+  // Settled turn 1 survived `reset()`.
+  assert.equal(store.get('s1', 1, 10)?.head?.name, 'main')
+  off3()
+
+  // Unsubscribed entries past `maxIdle` evict in LRU order.
+  store.observe('s1', 4, 40)
+  await settle()
+  assert.equal(store.get('s1', 1, 10), null, 'oldest idle turn evicted past maxIdle=2')
+  assert.equal(store.get('s1', 3, 30)?.head?.name, 'branch-3')
+  assert.equal(store.get('s1', 4, 40)?.head?.name, 'branch-4')
+
+  store.dispose()
+})
+
+test('the turn-summary store aborts an in-flight read when its last banner unmounts', async () => {
+  let aborted = false
+  let requests = 0
+  const store = createTurnSummaryStore({
+    createApiImpl: () => ({
+      turn(_turn, _seq, signal) {
+        requests += 1
+        if (requests === 1) {
+          return new Promise((_, reject) => {
+            signal.addEventListener('abort', () => {
+              aborted = true
+              const err = new Error('aborted')
+              err.name = 'AbortError'
+              reject(err)
+            })
+          })
+        }
+        return Promise.resolve({
+          turn: 5,
+          head: { kind: 'workingCopy', changeId: 'zyxw9876' },
+          changed: 1,
+          added: 6,
+          deleted: 2,
+        })
+      },
+    }),
+  })
+
+  const off = store.subscribe('s2', 5, 50, () => {})
+  store.observe('s2', 5, 50)
+  await Promise.resolve()
+  off()
+  await settle()
+  assert.equal(aborted, true)
+
+  // Mounting again starts a clean request and resolves.
+  const offAgain = store.subscribe('s2', 5, 50, () => {})
+  store.observe('s2', 5, 50)
+  await settle()
+  assert.deepEqual(store.get('s2', 5, 50), {
+    head: { kind: 'workingCopy', changeId: 'zyxw9876' },
+    changed: 1,
+    added: 6,
+    deleted: 2,
+  })
+  offAgain()
+  store.dispose()
+})

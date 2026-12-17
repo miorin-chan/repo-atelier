@@ -1,0 +1,26 @@
+/**
+ * Repo Atelier panel: the React view, its request client, stylesheet, theme
+ * tokens, host primitives, and dictionaries.
+ */
+
+export { VcsView as RepoAtelier } from './VcsView.jsx'
+export type { PanelPresentation, VcsViewProps as RepoAtelierProps } from './VcsView.jsx'
+export { ViewErrorBoundary } from './ViewErrorBoundary.jsx'
+export type { ViewErrorBoundaryProps } from './ViewErrorBoundary.jsx'
+export { createApi } from './api.js'
+export type { Api, ApiOptions } from './api.js'
+export { onPanelCommand, sendPanelCommand } from './commands.js'
+export type { PanelCommand } from './commands.js'
+export { formatCount, formatPlural, shortChangeId } from './format.js'
+export { DICTIONARIES } from './locales.js'
+export type { LocaleDict } from './locales.js'
+export { provideAtelierPrimitives } from './primitives.js'
+export type { AtelierPrimitives } from './primitives.js'
+export { isRecord } from './state.js'
+export { atelierStyles } from './stylesheet.jsx'
+export { createTabTitleStore, fallbackTabTitleSnapshot, formatTabTitle } from './tab-title.js'
+export type { TabTitleSnapshot, TabTitleStore, TabTitleView } from './tab-title.js'
+export { ATELIER_TOKEN_PREFIX, provideAtelierTokenPrefix, tokenVar, withTokenPrefix } from './theme.js'
+export type { Translate } from './translate.js'
+export { createTurnSummaryStore, normalizeTurnHead, normalizeTurnSummary } from './turn-summary.js'
+export type { TurnGraphTarget, TurnHead, TurnSummary, TurnSummaryStore } from './turn-summary.js'
