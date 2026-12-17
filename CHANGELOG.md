@@ -1,0 +1,12 @@
+# 变更日志
+
+## 0.1.0（未发布）
+
+- 从 `dsh-vcs-panel` 0.1.7 之后的源码拆出：时间线、变更树、全景与平铺面板，Git/Jujutsu 引擎与路由，八语词条。
+  行为与拆分前一致。
+- 引擎改为跑在 `AtelierHost` 宿主端口上（文件系统、子进程、作用域，以及可选的代理活动、回合记录与日志），
+  `createAtelierRoutes` 提供全部路由与请求生命周期。
+- 面板的原语、主题 token 前缀与样式文本改由宿主提供：`provideAtelierPrimitives`、`provideAtelierTokenPrefix`、
+  `atelierStyles(prefix)`；样式源码改写为 `--atelier-*` token。
+- 包与产物不再依赖任何 `@deepseek-ai/*` 包；隔离测试检查 `core` 与 `react` 不加载 Node 模块，
+  其声明不暴露 Node 环境类型。

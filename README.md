@@ -1,0 +1,43 @@
+# Repo Atelier
+
+English | [中文](README.zh.md)
+
+A version control panel for **Git** and **Jujutsu** that any host can embed.
+One timeline shows working changes and history with a lane graph, one change tree reads every step's diffs
+and full files, and an overview with tiles shows the branches, worktrees, and stashes across many repositories.
+The Node engine reads and writes repositories through narrow host ports, so the same panel runs
+in the DeepSeek Harness sidebar today and can back a cross-project panel or an editor extension next.
+
+## Subpath exports
+
+- `@miorin/repo-atelier` / `@miorin/repo-atelier/core`: runtime-pure modules shared by the engine and the panel,
+  with no Node, DOM, or React dependency.
+- `@miorin/repo-atelier/node`: the host ports (`AtelierHost`), `createAtelierRoutes` with every HTTP route,
+  the Git and Jujutsu backends, repository discovery, staging, writes, and refresh signals.
+- `@miorin/repo-atelier/react`: the `<RepoAtelier>` panel, its request client, `atelierStyles()`, theme tokens,
+  pluggable host primitives, and eight-locale dictionaries.
+
+## Hosting the panel
+
+A host supplies three things.
+On the server, it implements `AtelierHost` (filesystem, subprocess, and scope lookup, plus optional agent activity,
+turn records, and logging) and serves the routes from `createAtelierRoutes(host, { signal })`.
+In the browser, it renders `<RepoAtelier sessionId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
+and, optionally, its own primitives and theme token prefix.
+The scope identity is all a request carries; the host resolves it to the directory the panel may read.
+
+The DeepSeek Harness adapter, `dsh-vcs-panel`, is the reference host.
+The host contract, invariants, and route table are in [IMPLEMENTATION.md](IMPLEMENTATION.md);
+the product design is in [DESIGN.md](DESIGN.md).
+
+## Development
+
+Use Node.js 22.18 or later.
+
+```sh
+pnpm install --frozen-lockfile # install dependencies and build dist/
+npm run check                  # build, typecheck, tests, and dist freshness
+npm pack --dry-run             # preview package contents
+```
+
+Changelog: [CHANGELOG.md](CHANGELOG.md) · License: MIT ([LICENSE](LICENSE), [NOTICE](NOTICE))
