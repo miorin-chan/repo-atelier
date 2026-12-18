@@ -68,13 +68,13 @@ test('Tooltip primitive delegates to host Tooltip without native title and falls
   })
 })
 
-test('TopBar delegates tooltips to host primitive, suppresses open picker tooltip, and sets no native titles', async () => {
+test('HistoryHeader delegates tooltips to host primitive, suppresses open picker tooltip, and sets no native titles', async () => {
   await withHarness(async harness => {
-    const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
+    const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
     const { react, document } = harness
 
     await withHostTooltip(harness, async () => {
-      harness.mount(react.createElement(TopBar, {
+      harness.mount(react.createElement(HistoryHeader, {
         repository: { path: '/project/sub', name: 'sub' },
         cwd: '/project',
         status: {
@@ -100,9 +100,8 @@ test('TopBar delegates tooltips to host primitive, suppresses open picker toolti
         branchesStatus: 'ready',
         refreshing: false,
         onRefresh: () => {},
-        onOverview: () => {},
-        onTile: () => {},
-        onTwoColumns: () => {},
+        onFold: () => {},
+        crumbs: [{ id: 'repos', label: 'project', detail: '/project', onOpen: () => {} }],
         onLoadBranches: () => {},
         onSwitchBranch: () => {},
         onBranchActions: () => {},
@@ -115,19 +114,21 @@ test('TopBar delegates tooltips to host primitive, suppresses open picker toolti
         t,
       }))
 
-      // No button in TopBar carries a raw HTML title when host Tooltip is active.
+      // No button in the header carries a raw HTML title when host Tooltip is active.
       const buttons = document.body.querySelectorAll('[type="button"]')
       assert.ok(buttons.length >= 6)
       for (const button of buttons) {
         assert.equal(button.attributes.get('title'), undefined, `unexpected native title on ${button.props.className}`)
       }
 
-      const repoBtn = document.body.querySelector('.vcs-repo-button')
-      assert.equal(repoBtn.attributes.get('data-host-tip-label'), 'sub\noverview.show')
-      assert.equal(repoBtn.attributes.get('data-host-tip-side'), 'bottom')
+      const crumb = document.body.querySelector('.vcs-crumb')
+      assert.equal(crumb.attributes.get('data-host-tip-label'), '/project\ncolumn.unfoldRepos')
+      assert.equal(crumb.attributes.get('data-host-tip-side'), 'bottom')
+      const title = document.body.querySelector('.vcs-repo-title')
+      assert.equal(title.attributes.get('data-host-tip-label'), 'sub')
 
-      const colsBtn = document.body.querySelector('.vcs-columns-toggle')
-      assert.equal(colsBtn.attributes.get('data-host-tip-align'), 'end')
+      const foldBtn = document.body.querySelector('.vcs-column-fold')
+      assert.equal(foldBtn.attributes.get('data-host-tip-align'), 'end')
 
       // Opening the branch menu disables its trigger tooltip so it cannot overlap the menu.
       const branchBtn = document.body.querySelector('.vcs-branch-button')
@@ -198,8 +199,6 @@ test('DisplayMenu suppresses trigger tooltip while open and StageHistoryButton o
       onToggleWholeFile: () => {},
       cursorInView: true,
       onToggleCursorInView: () => {},
-      singleColumn: false,
-      onBack: () => {},
       onSelectCommit: () => {},
       isLoaded: () => false,
       revision: { status: 'idle', detail: null, truncated: false, error: null },

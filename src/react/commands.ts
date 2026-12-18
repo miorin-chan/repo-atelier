@@ -1,6 +1,6 @@
 /**
- * Panel commands the application shortcuts send to a mounted panel: toggle the
- * overview column, toggle the tiled layout. A command sent before its Session's
+ * Panel commands the application shortcuts send to a mounted panel: fold or
+ * unfold the Repositories column, toggle the tiles. A command sent before its Session's
  * panel mounts waits for it, so a shortcut that opens the tab still applies.
  */
 

@@ -154,7 +154,19 @@ test('long refs, menu items, and dialog selects keep single-line ellipsis and st
   // header row and mark the active trigger button with a compact filter icon when narrowed.
   assert.match(css, /\.vcs-picker-header \{[\s\S]*?flex: none;/u)
   assert.match(css, /\.vcs-picker-button\[data-filtered\] \.vcs-filter-icon \{[\s\S]*?color: var\(--atelier-alias-brand-primary\);/u)
-  assert.match(css, /\.vcs-root\[data-narrow\] \.vcs-topbar \{[\s\S]*?column-gap: 6px;/u)
+})
+
+test('every column header has one height and lets its subject yield width before its actions', () => {
+  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const css = read('styles.css')
+  assert.match(css, /\.vcs-column-head \{[^}]*height: 44px;[^}]*overflow: hidden;[^}]*white-space: nowrap;/u)
+  assert.match(css, /\.vcs-column-subject \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/u)
+  assert.match(css, /\.vcs-column-actions \{[^}]*flex: none;/u)
+  // The Step header is the detail toolbar, so it takes the same rule rather than its own height.
+  assert.match(read('detail/DetailPane.tsx'), /className="vcs-detail-toolbar vcs-column-head"/u)
+  assert.doesNotMatch(css, /\.vcs-detail-toolbar \{[^}]*height:/u)
+  // The old top bar and the overview drawer are gone.
+  assert.doesNotMatch(css, /\.vcs-topbar|data-overview|data-single-column/u)
 })
 
 test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, and hover-only horizontal scrollbars', () => {

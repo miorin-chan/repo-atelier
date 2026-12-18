@@ -46,7 +46,8 @@ test('defaultState is fresh each time', () => {
   assert.equal(first.wrap, true)
   assert.equal(first.cursorInView, true)
   assert.equal(first.mergeStaging, true)
-  assert.equal(first.twoColumns, true)
+  assert.equal(first.historyFolded, false)
+  assert.equal(first.reposFolded, null)
   assert.equal(first.sidebarWidth, 320)
 })
 
@@ -143,7 +144,7 @@ test('sanitizeState drops the old untracked row keys and keeps current ones', ()
 })
 
 test('sanitizeState keeps default-on preferences unless an explicit false turns them off', () => {
-  for (const field of ['wrap', 'mergeStaging', 'twoColumns']) {
+  for (const field of ['wrap', 'mergeStaging']) {
     assert.equal(defaultState()[field], true, `${field} defaults on`)
     assert.equal(sanitizeState({})[field], true, `older state without ${field} keeps it on`)
     assert.equal(sanitizeState({ [field]: false })[field], false, `explicit false disables ${field}`)

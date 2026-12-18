@@ -23,8 +23,6 @@
   --vcs-state-foreign: var(--atelier-alias-label-tertiary);
   --vcs-state-synced: var(--atelier-alias-label-secondary);
   --vcs-state-shadow: var(--atelier-alias-label-tertiary);
-  --vcs-layout-ease: cubic-bezier(.2, .7, .2, 1);
-  --vcs-layout-duration: 280ms;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -39,7 +37,6 @@
   font-size: 13px;
   line-height: 20px;
   font-kerning: normal;
-  transition: padding-left var(--vcs-layout-duration) var(--vcs-layout-ease);
 }
 
 .vcs-root:focus {
@@ -122,19 +119,112 @@
   box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
 }
 
-/* Header ------------------------------------------------------------------ */
+/* Column headers -----------------------------------------------------------
+   Every column opens with one header of the same height, so the three stand
+   on one row and read as a path: crumbs of the folded columns, the subject,
+   then the actions on that subject. The subject yields width first. */
 
-.vcs-topbar {
+.vcs-column-head {
   position: relative;
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   box-sizing: border-box;
-  height: 38px;
-  padding: 0 10px;
+  height: 44px;
+  padding: 0 8px 0 12px;
   border-bottom: 0.5px solid var(--atelier-alias-border-l3);
   overflow: hidden;
+  white-space: nowrap;
+}
+
+.vcs-column-subject {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vcs-column-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+/* The subject's name yields last: the pickers and counts after it shrink to their ellipses first. */
+.vcs-column-subject > :first-child {
+  flex: 0 0 auto;
+  max-width: 50%;
+}
+
+.vcs-column-subject > .vcs-picker-wrap {
+  flex: 0 1 auto;
+}
+
+.vcs-column-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+.vcs-column-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+/* A crumb names a folded column and unfolds it; it is the way back, so it keeps its width. */
+.vcs-crumbs {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vcs-crumb {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  max-width: 140px;
+  height: 26px;
+  padding: 0 7px 0 3px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vcs-crumb .vcs-icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.vcs-crumb-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (hover: hover) {
+  .vcs-crumb:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
 }
 
 .vcs-branch,
@@ -155,8 +245,7 @@
   text-overflow: ellipsis;
 }
 
-.vcs-branch-name,
-.vcs-repo-button .vcs-picker-label {
+.vcs-branch-name {
   max-width: 160px;
 }
 
@@ -190,44 +279,6 @@
     color: var(--atelier-alias-label-primary);
     background: var(--atelier-alias-interactive-bg-hover);
   }
-}
-
-.vcs-overview-toggle .vcs-icon {
-  flex: none;
-}
-
-.vcs-overview-toggle[aria-pressed='true'] .vcs-icon {
-  color: var(--atelier-alias-label-primary);
-}
-
-/* The repository button and the tile button read as one control split in two:
-   hovering either half, or an open overview, outlines both halves, and the tile
-   half's leading edge is the divider. */
-.vcs-repo-split .vcs-repo-button {
-  border-inline-end-width: 0;
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-
-.vcs-repo-split .vcs-tile-button {
-  border: 0.5px solid transparent;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-}
-
-@media (hover: hover) {
-  .vcs-repo-split .vcs-tile-button:hover {
-    color: var(--atelier-alias-label-primary);
-    background: var(--atelier-alias-interactive-bg-hover);
-  }
-
-  .vcs-repo-split:hover > button {
-    border-color: var(--atelier-alias-border-l3);
-  }
-}
-
-.vcs-repo-split:has(> [aria-pressed='true']) > button {
-  border-color: var(--atelier-alias-border-l3);
 }
 
 /* Fixed so menus can hang below the clipped header or open over the panel. */
@@ -1136,15 +1187,6 @@ select.vcs-dialog-input {
   color: var(--atelier-alias-state-warn-primary);
 }
 
-/* The trailing buttons wrap as a group and stay aligned to the end. */
-.vcs-topbar-actions {
-  display: flex;
-  flex: none;
-  align-items: center;
-  column-gap: inherit;
-  margin-inline-start: auto;
-}
-
 /* The counts and the action that settles them, as one control. */
 .vcs-sync {
   display: inline-flex;
@@ -1185,23 +1227,40 @@ select.vcs-dialog-input {
   opacity: 1;
 }
 
-/* Main two-column body ---------------------------------------------------- */
+/* Columns ------------------------------------------------------------------
+   Repositories, History, and Step side by side. A fixed column keeps its
+   width; the one that takes the rest carries `data-flex`. */
 
-.vcs-main {
+.vcs-columns {
   display: flex;
   flex: 1;
-  min-height: 0;
   min-width: 0;
+  min-height: 0;
 }
 
-.vcs-sidebar {
+.vcs-column {
   display: flex;
   flex: none;
   flex-direction: column;
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
+}
+
+.vcs-column[data-flex] {
+  flex: 1 1 0;
+}
+
+.vcs-repos-column,
+.vcs-sidebar {
   background: var(--atelier-specific-sidebar-fill, var(--atelier-alias-bg-layer-1));
+}
+
+/* Columns that do not resize still part with a hairline. */
+.vcs-divider {
+  flex: none;
+  width: 0.5px;
+  background: var(--atelier-alias-border-l3);
 }
 
 .vcs-resizer {
@@ -1226,13 +1285,6 @@ select.vcs-dialog-input {
   background: var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
 }
 
-.vcs-content {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-}
 
 /* Timeline ---------------------------------------------------------------- */
 
@@ -1608,18 +1660,6 @@ select.vcs-dialog-input {
   min-height: 0;
 }
 
-.vcs-detail-toolbar {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  height: 38px;
-  padding: 0 10px;
-  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
-  overflow: hidden;
-  white-space: nowrap;
-}
 
 .vcs-detail-toolbar .vcs-activity-open {
   display: inline-flex;
@@ -2863,7 +2903,7 @@ button.vcs-file-mark:hover::after {
   font-size: 11px;
 }
 
-/* The top bar's message: one line that yields width first; the title carries the full text. */
+/* The History header's message: one line that yields width first; the title carries the full text. */
 .vcs-notice {
   flex: 0 1 auto;
   min-width: 0;
@@ -3069,19 +3109,15 @@ button.vcs-file-mark:hover::after {
 }
 
 /* The first page before any repository is known: the sidebar keeps its edge. */
-.vcs-sidebar-loading {
-  border-right: 0.5px solid var(--atelier-alias-border-l1);
-}
-
-/* Work on content already shown: a thin sweep along the header's bottom edge.
+/* Work on content already shown: a thin sweep along the bottom of the header row.
    It stays mounted and fades with transitions, which start from the current
    opacity: work that ends during the fade-in delay never shows, and work that
    ends mid-sweep fades out with the sweep still moving. The fade-out time is
-   `PROGRESS_FADE` in `TopBar.jsx`. */
+   `PROGRESS_FADE` in `ColumnHeader.jsx`. */
 .vcs-progress {
   position: absolute;
+  top: 42px;
   right: 0;
-  bottom: 0;
   left: 0;
   height: 2px;
   overflow: hidden;
@@ -3117,35 +3153,6 @@ button.vcs-file-mark:hover::after {
 .vcs-turning {
   display: inline-flex;
   flex: none;
-}
-
-/* Narrow panel and single-column layout ----------------------------------- */
-
-/* A narrow Sidebar keeps every header control reachable by wrapping instead of
-   clipping the right end of the bar. */
-.vcs-root[data-narrow] .vcs-topbar {
-  height: auto;
-  min-height: 42px;
-  flex-wrap: wrap;
-  column-gap: 6px;
-  row-gap: 4px;
-  padding-block: 6px;
-}
-
-.vcs-root[data-narrow] .vcs-notice {
-  flex: 1 1 120px;
-}
-
-.vcs-root[data-narrow] .vcs-repo-button {
-  max-width: 150px;
-}
-
-/* One column at a time, because the panel is narrow or the user put the
-   timeline away: the timeline takes the full width while it is the column
-   on show. */
-.vcs-root[data-single-column] .vcs-sidebar {
-  flex: 1;
-  width: auto;
 }
 
 /* Working-copy state and bookmarks --------------------------------------- */
@@ -3235,57 +3242,15 @@ button.vcs-file-mark:hover::after {
   font-size: 11px;
 }
 
-/* Overview column and tiled layout -------------------------------------------
-   The overview is navigation pushed in from the left: the panel takes padding
-   as wide as the column and the column slides in on the same curve. Below
-   OVERVIEW_DRAWER_REST beside it, the column covers the panel as a drawer.
+/* Repositories and the tiles ----------------------------------------------
    States carry one color each; the kind of pointer is its glyph's shape. */
 
-.vcs-root[data-overview='open']:not([data-overview-drawer]) {
-  padding-left: var(--vcs-overview-width);
-}
-
-.vcs-root[data-tile-transition] {
-  transition: none;
-}
-
-.vcs-body {
+.vcs-overview {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-}
-
-.vcs-overview {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  max-width: 88%;
-  border-right: 0.5px solid var(--atelier-alias-border-l3);
-  background: var(--atelier-alias-bg-layer-1, var(--atelier-alias-bg-base));
-  transform: translateX(-102%);
-  transition: transform var(--vcs-layout-duration) var(--vcs-layout-ease);
-}
-
-.vcs-root[data-overview='open'] .vcs-overview {
-  transform: none;
-}
-
-/* Anchor the drawer below the (possibly wrapped) toolbar, so it never covers its toggle. */
-.vcs-root[data-overview-drawer] .vcs-body {
-  position: relative;
-}
-
-.vcs-root[data-overview-drawer] .vcs-overview {
-  box-shadow: var(--atelier-elevation-prominent);
-  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
-  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
 }
 
 .vcs-overview-head {
@@ -3295,34 +3260,6 @@ button.vcs-file-mark:hover::after {
   gap: 8px;
   padding: 10px 12px 8px;
   border-bottom: 0.5px solid var(--atelier-alias-border-l1);
-}
-
-.vcs-overview-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.vcs-overview-title h2 {
-  flex: none;
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.vcs-overview-scope {
-  overflow: hidden;
-  color: var(--atelier-alias-label-secondary);
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.vcs-icon-button.vcs-overview-manage {
-  width: 24px;
-  height: 24px;
-  margin-left: auto;
 }
 
 .vcs-overview-search {
@@ -3770,15 +3707,6 @@ button.vcs-file-mark:hover::after {
   white-space: normal;
 }
 
-.vcs-overview-resizer {
-  position: absolute;
-  top: 0;
-  right: -3px;
-  bottom: 0;
-  width: 6px;
-  cursor: col-resize;
-}
-
 /* Kind glyphs: local branch filled, detached head hollow, stash a diamond,
    a remote branch without a local counterpart a thin ring. */
 .vcs-pointer-glyph {
@@ -3858,7 +3786,11 @@ button.vcs-file-mark:hover::after {
 
 /* Tiled layout: the columns scroll sideways; the bar and the rail stay under them. */
 .vcs-main-tiled {
+  display: flex;
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 .vcs-tiled {

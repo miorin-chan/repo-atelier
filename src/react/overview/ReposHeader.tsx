@@ -1,0 +1,99 @@
+/**
+ * The Repositories column's header: the scope the repositories were
+ * discovered in (or the host's own scope control) and how many there are;
+ * then tiling, repository management, and folding.
+ *
+ * Tiling folds History beside this column, so the same button tiles the
+ * repositories and returns them to the list.
+ */
+
+import type { ReactNode } from 'react'
+import type { Translate } from '../translate.js'
+import type { RepositoryInfo } from '../api.js'
+import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
+import { formatCommitTime, formatPlural } from '../format.js'
+import { Tooltip } from '../primitives.js'
+import { IconButton, SettingsIcon, TileIcon } from '../ui.jsx'
+import { ColumnHeader, FoldButton } from '../ColumnHeader.jsx'
+import type { RepositoryView } from './model.js'
+
+export interface ReposHeaderProps {
+  /** The host's scope control, such as a workspace switcher; it replaces the scope name. */
+  leading?: ReactNode
+  cwd: string | null
+  repositories: readonly RepositoryInfo[]
+  unlisted: DiscoveryTruncation | null
+  views: readonly RepositoryView[]
+  tiled: boolean
+  onTile: () => void
+  onFold: () => void
+  onManageRepositories: (restoreFocus: () => void) => void
+  /** While tiled, the controls that step through the tiles by state. */
+  tileControls?: ReactNode
+  /** The host's trailing control while Repositories is the only column on show. */
+  trailing?: ReactNode
+  t: Translate
+  locale?: string
+}
+
+/** The last segment of the discovery scope. */
+export function scopeName(cwd: string | null | undefined): string {
+  return cwd == null ? '' : cwd.split('/').filter(Boolean).at(-1) ?? cwd
+}
+
+/** Render the Repositories column's header. */
+export function ReposHeader({
+  leading = null, cwd, repositories, unlisted, views, tiled, onTile, onFold, onManageRepositories, tileControls = null,
+  trailing = null, t, locale,
+}: ReposHeaderProps) {
+  const discovered = new Set(repositories.map(entry => entry.path))
+  const registered = views.filter(view => view.registered && discovered.has(view.path))
+  const unfetched = registered.filter(view => view.remotes.length > 0 && view.fetchedAt === null).length
+  const times = registered.filter(view => view.fetchedAt !== null).map(view => view.fetchedAt as number)
+  const fetchText = unfetched > 0 ? formatPlural(t, 'overview.unfetched', unfetched, locale)
+    : times.length > 0 ? t('overview.oldestFetch', { time: formatCommitTime(Math.min(...times) * 1000, Date.now(), locale) }) : ''
+  const count = formatPlural(t, unlisted === null ? 'all.count' : 'overview.countUnlisted', repositories.length, locale)
+  const name = scopeName(cwd)
+  const subject = (
+    <>
+      {leading ?? (
+        <Tooltip label={cwd ?? undefined} side="bottom" delayMs={350} maxWidth={400}>
+          <span className="vcs-column-title">{name === '' ? t('overview.title') : name}</span>
+        </Tooltip>
+      )}
+      <Tooltip label={fetchText === '' ? undefined : fetchText} side="bottom" delayMs={350} maxWidth={360}>
+        <span className="vcs-column-meta">{count}</span>
+      </Tooltip>
+      {tileControls}
+    </>
+  )
+  const actions = (
+    <>
+      <IconButton
+        label={t('tile.toggle')}
+        title={t(tiled ? 'tile.off' : 'tile.on')}
+        pressed={tiled}
+        onClick={onTile}
+        className="vcs-tile-button"
+        tooltipSide="bottom"
+        tooltipAlign="end"
+      >
+        <TileIcon />
+      </IconButton>
+      <IconButton
+        className="vcs-overview-manage"
+        label={t('repositoryConfig.manage')}
+        tooltipSide="bottom"
+        tooltipAlign="end"
+        onClick={event => {
+          const gear = event.currentTarget
+          onManageRepositories(() => { gear.focus({ preventScroll: true }) })
+        }}
+      >
+        <SettingsIcon />
+      </IconButton>
+      <FoldButton column="repos" onFold={onFold} t={t} />
+    </>
+  )
+  return <ColumnHeader column="repos" subject={subject} actions={actions} trailing={trailing} t={t} />
+}

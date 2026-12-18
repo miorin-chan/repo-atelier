@@ -63,7 +63,7 @@ test('fallbackTabTitleSnapshot restores persisted views and survives unreadable 
   assert.equal(fallbackTabTitleSnapshot('', storage), null)
   assert.equal(fallbackTabTitleSnapshot('s1', storage), null)
 
-  saveState('s-tiled', { ...defaultState(), tiled: true, timelineScope: 'all', repo: '/a/b' }, storage)
+  saveState('s-tiled', { ...defaultState(), reposFolded: false, historyFolded: true, timelineScope: 'all', repo: '/a/b' }, storage)
   assert.deepEqual(fallbackTabTitleSnapshot('s-tiled', storage), { mode: 'tiled', repositoryCount: null })
 
   saveState('s-all', { ...defaultState(), timelineScope: 'all', repo: '/a/b' }, storage)

@@ -614,7 +614,7 @@ export function FoldIcon({ expanded }: { expanded?: boolean }) {
   )
 }
 
-/** Back arrow used by the narrow single-column layout. */
+/** Leftward arrow: the crumb of a folded column. */
 export function BackIcon() {
   return (
     <Icon>
@@ -681,25 +681,15 @@ export function StagingLayoutIcon({ merged }: { merged?: boolean }) {
   )
 }
 
-/** Pane with a left column that fills while its companion view is active. */
-function SidebarPaneIcon({ filled, fillOpacity }: { filled?: boolean; fillOpacity: number }) {
+/** A pane whose left column folds away toward the left. */
+export function ColumnFoldIcon() {
   return (
     <Icon>
-      {filled ? <rect x="2" y="3" width="4" height="10" rx="0.6" fill="currentColor" opacity={fillOpacity} /> : null}
       <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" strokeWidth="1" />
       <path d="M6.5 2.5v11" stroke="currentColor" strokeWidth="1" />
+      <path d="M4.6 6.2 3.2 8l1.4 1.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
     </Icon>
   )
-}
-
-/** The left column is filled while the timeline stands beside the changes. */
-export function TimelineBesideIcon({ beside }: { beside?: boolean }) {
-  return <SidebarPaneIcon filled={beside} fillOpacity={0.4} />
-}
-
-/** A pane with a column at its left edge, filled while the overview is open. */
-export function OverviewIcon({ open }: { open?: boolean }) {
-  return <SidebarPaneIcon filled={open} fillOpacity={0.55} />
 }
 
 /** Stacked repositories in the overview's aggregate row. */

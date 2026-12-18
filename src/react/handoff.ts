@@ -7,14 +7,13 @@
  * paths, timeline node, history range, detail view, file-view state, diff
  * expansions, scroll anchors, aggregate activity selection, and optionally the
  * tiled layout — while letting each surface keep its own layout geometry
- * (overview visibility and width, timeline width, column mode, and display
- * toggles).
+ * (which columns it folded, their widths, and display toggles).
  */
 
 import type { BrowseState } from './detail/browse.js'
 import type { LineRange } from './diff/context.js'
 import {
-  loadState, sanitizeState, saveState, WORKING_COPY, WORKTREE, worktreePath,
+  isTiled, loadState, sanitizeState, saveState, tilePatch, WORKING_COPY, WORKTREE, worktreePath,
 } from './state.js'
 import type { DetailView, PanelState, ReadingAnchor, TileOrder, TimelineScope } from './state.js'
 
@@ -89,7 +88,7 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     activityEntry: clean.activityEntry,
     activityExpanded: clean.activityExpanded,
     activityScroll: clean.activityScroll,
-    tiled: clean.tiled,
+    tiled: isTiled(clean),
     tileOrder: clean.tileOrder,
     tileExpanded: clean.tileExpanded,
   }
@@ -125,14 +124,9 @@ export function applyReadingSnapshot(
 ): PanelState {
   const preserveTiled = options.preserveTiled !== false
   const nextTiled = preserveTiled && snapshot.tiled
-  const overview = nextTiled
-    ? false
-    : target.tiled
-      ? target.overviewBeforeTile
-      : target.overview
-  const overviewBeforeTile = nextTiled
-    ? (target.tiled ? target.overviewBeforeTile : target.overview === true)
-    : false
+  // Tiling folds History beside an open Repositories column; leaving the tiles
+  // unfolds History and keeps Repositories open as a list.
+  const folds = nextTiled || isTiled(target) ? tilePatch(nextTiled) : {}
   return sanitizeState({
     ...target,
     repo: snapshot.repo,
@@ -154,9 +148,7 @@ export function applyReadingSnapshot(
     activityEntry: snapshot.activityEntry,
     activityExpanded: snapshot.activityExpanded,
     activityScroll: snapshot.activityScroll,
-    overview,
-    tiled: nextTiled,
-    overviewBeforeTile,
+    ...folds,
     ...(nextTiled ? { tileOrder: snapshot.tileOrder, tileExpanded: snapshot.tileExpanded } : {}),
   })
 }

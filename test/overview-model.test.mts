@@ -7,7 +7,7 @@ import {
 } from '../dist/react/overview/model.js'
 import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
 import { createApi } from '../dist/react/api.js'
-import { loadState, OVERVIEW_MAX, OVERVIEW_MIN, resolveOverviewDefault, sanitizeState } from '../dist/react/state.js'
+import { isTiled, loadState, OVERVIEW_MAX, OVERVIEW_MIN, resolveReposDefault, sanitizeState, tilePatch } from '../dist/react/state.js'
 
 const sha = (digit: string) => digit.repeat(40)
 const checkout = (path: string, extra: Record<string, unknown> = {}) => ({
@@ -288,43 +288,55 @@ test('a pointer opens its working tree when unsaved, a stash its own node, anyth
   assert.deepEqual(pointerTarget(named('pr')), { commit: sha('a') })
 })
 
-test('the first repository listing opens an unset overview only for multiple repositories', () => {
+test('the first repository listing unfolds an unset Repositories column only for multiple repositories', () => {
   const fresh = loadState('none', undefined)
-  assert.equal(fresh.overview, null)
-  assert.equal(sanitizeState({ overview: null }).overview, null)
-  assert.equal(resolveOverviewDefault(fresh, 0).overview, false)
-  const single = resolveOverviewDefault(fresh, 1)
-  const multiple = resolveOverviewDefault(fresh, 2)
-  assert.equal(single.overview, false)
-  assert.equal(multiple.overview, true)
-  assert.equal(resolveOverviewDefault(single, 2), single)
-  assert.equal(resolveOverviewDefault(multiple, 1), multiple)
-  assert.equal(resolveOverviewDefault(sanitizeState({ tiled: true }), 2).overview, false)
+  assert.equal(fresh.reposFolded, null)
+  assert.equal(sanitizeState({ reposFolded: null }).reposFolded, null)
+  assert.equal(resolveReposDefault(fresh, 0).reposFolded, true)
+  const single = resolveReposDefault(fresh, 1)
+  const multiple = resolveReposDefault(fresh, 2)
+  assert.equal(single.reposFolded, true)
+  assert.equal(multiple.reposFolded, false)
+  assert.equal(resolveReposDefault(single, 2), single)
+  assert.equal(resolveReposDefault(multiple, 1), multiple)
 })
 
-test('a saved overview choice takes precedence over the repository count', () => {
-  const closed = sanitizeState({ overview: false })
-  const open = sanitizeState({ overview: true })
-  assert.equal(closed.overview, false)
-  assert.equal(open.overview, true)
-  assert.equal(resolveOverviewDefault(closed, 2), closed)
-  assert.equal(resolveOverviewDefault(open, 1), open)
+test('a saved Repositories fold takes precedence over the repository count', () => {
+  const folded = sanitizeState({ reposFolded: true })
+  const open = sanitizeState({ reposFolded: false })
+  assert.equal(folded.reposFolded, true)
+  assert.equal(open.reposFolded, false)
+  assert.equal(resolveReposDefault(folded, 2), folded)
+  assert.equal(resolveReposDefault(open, 1), open)
 })
 
-test('panel state keeps the overview and tiled layout, clamping and dropping bad values', () => {
+test('tiling is Repositories open while History is folded', () => {
+  assert.equal(isTiled(sanitizeState({ reposFolded: false, historyFolded: true })), true)
+  // History folded alone, or both folded, leaves the changes alone instead.
+  assert.equal(isTiled(sanitizeState({ reposFolded: true, historyFolded: true })), false)
+  assert.equal(isTiled(sanitizeState({ historyFolded: true })), false)
+  assert.equal(isTiled(sanitizeState({ reposFolded: false })), false)
+  assert.equal(isTiled({ ...sanitizeState({}), ...tilePatch(true) }), true)
+  const untiled = { ...sanitizeState({ reposFolded: false, historyFolded: true }), ...tilePatch(false) }
+  assert.equal(isTiled(untiled), false)
+  assert.equal(untiled.reposFolded, false, 'leaving the tiles keeps Repositories open as a list')
+  // Earlier layout fields are not read.
+  assert.equal(isTiled(sanitizeState({ tiled: true, overview: true })), false)
+})
+
+test('panel state keeps the column folds and tile settings, clamping and dropping bad values', () => {
   const state = sanitizeState({
-    overview: true, overviewWidth: 9999, tiled: true, overviewBeforeTile: true, tileOrder: 'directory', tileExpanded: ['/a', '/a', 3],
+    reposFolded: false, historyFolded: true, overviewWidth: 9999, tileOrder: 'directory', tileExpanded: ['/a', '/a', 3],
   })
-  assert.equal(state.overview, true)
+  assert.equal(state.reposFolded, false)
+  assert.equal(state.historyFolded, true)
   assert.equal(state.overviewWidth, OVERVIEW_MAX)
-  assert.equal(state.tiled, true)
-  assert.equal(state.overviewBeforeTile, true)
   assert.equal(state.tileOrder, 'directory')
   assert.deepEqual(state.tileExpanded, ['/a'])
-  const rejected = sanitizeState({ overview: 'yes', overviewWidth: 10, tiled: 1, tileOrder: 'random', tileExpanded: 'x' })
-  assert.equal(rejected.overview, null)
+  const rejected = sanitizeState({ reposFolded: 'yes', historyFolded: 1, overviewWidth: 10, tileOrder: 'random', tileExpanded: 'x' })
+  assert.equal(rejected.reposFolded, null)
+  assert.equal(rejected.historyFolded, false)
   assert.equal(rejected.overviewWidth, OVERVIEW_MIN)
-  assert.equal(rejected.tiled, false)
   assert.equal(rejected.tileOrder, 'attention')
   assert.deepEqual(rejected.tileExpanded, [])
   assert.equal(loadState('none', undefined).overviewWidth, 400)

@@ -14,7 +14,7 @@ import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
 import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
-import { AllRepositoriesIcon, Chevron, IconButton, PaneResizer, SettingsIcon, SyncButton } from '../ui.jsx'
+import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import { SYNC_BUSY_KEYS, type BatchSyncAction } from '../sync.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
@@ -34,7 +34,7 @@ import { repositoryRects } from './motion.js'
 export interface OverviewControl {
   /** Focus the last cursor position, falling back to the default row. */
   focus(): boolean
-  /** Focus the current repository row, or the manage button when there are no rows. */
+  /** Focus the current repository row, or the search box when there are no rows. */
   focusCurrent(): void
   /** Focus the search box. */
   focusSearch(): void
@@ -58,14 +58,14 @@ export interface OverviewPaneProps {
   onSelectAll: (keyboard: boolean) => void
   /** The pointer the timeline's selection names. */
   selected: string | null
-  width: number
-  onResize: (width: number) => void
   /** Select a repository; `keyboard` hands focus to the timeline. */
   onSelectRepository: (path: string, keyboard: boolean) => void
   /** Move the timeline to a pointer; `keyboard` hands focus to the timeline. */
   onSelectPointer: (pointer: PointerView, keyboard: boolean) => void
   onPointerActions: (pointer: PointerView, point: { clientX: number, clientY: number }, element: HTMLElement | null) => void
   onManageRepositories: (restoreFocus: () => void) => void
+  /** Focus the column's management entry, for a list with no row to focus. */
+  onFocusManage: () => void
   /** Each repository's write in flight. */
   writes: ReadonlyMap<string, RepoWrite>
   /** Each repository's last result; a sync or fetch outcome shows under its row. */
@@ -239,12 +239,11 @@ function PendingPointers() {
 }
 
 export function OverviewPane({
-  data, repositories, unlisted, views, cwd, currentRepo, selected, width, onResize, onSelectRepository, onSelectPointer, onPointerActions,
-  allRepositories, onSelectAll, onManageRepositories, writes, notices, fetchUpdates, onSync, onSyncMenu, onBatchSyncMenu,
+  data, repositories, unlisted, views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
+  allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu, onBatchSyncMenu,
   batchSyncing, batchAction, batchSyncResult, onBatchSync, control, t, locale,
   turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
 }: OverviewPaneProps) {
-  const titleRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const focusAfterFilterRef = useRef(false)
@@ -347,7 +346,7 @@ export function OverviewPane({
   }
 
   const focusDefault = () => {
-    if (!focusRow(defaultKey)) titleRef.current?.querySelector<HTMLElement>('.vcs-overview-manage')?.focus({ preventScroll: true })
+    if (!focusRow(defaultKey)) onFocusManage()
   }
 
   useImperativeHandle(control, () => ({
@@ -449,16 +448,6 @@ export function OverviewPane({
     event.stopPropagation()
     focusRow(rows[next]?.key ?? null)
   }
-
-  const scopeText = (() => {
-    const root = cwd === null ? '' : cwd.split('/').filter(Boolean).at(-1) ?? cwd
-    const unfetched = registered.filter(view => view.remotes.length > 0 && view.fetchedAt === null).length
-    const times = registered.filter(view => view.fetchedAt !== null).map(view => view.fetchedAt as number)
-    const fetchText = unfetched > 0 ? formatPlural(t, 'overview.unfetched', unfetched, locale)
-      : times.length > 0 ? t('overview.oldestFetch', { time: formatCommitTime(Math.min(...times) * 1000, Date.now(), locale) }) : ''
-    const scope = formatPlural(t, unlisted === null ? 'overview.scope' : 'overview.scopeUnlisted', repositories.length, locale, { name: root })
-    return [scope, fetchText].filter(Boolean).join(' · ')
-  })()
 
   const currentTag = (current: boolean) => current
     ? <span className="vcs-overview-tag" data-current="">{t('overview.current')}</span>
@@ -816,32 +805,12 @@ export function OverviewPane({
   )
 
   return (
-    <aside
+    <div
       className="vcs-overview"
-      aria-label={t('overview.title')}
-      style={{ width: `${width}px` }}
       onMouseDown={event => { event.stopPropagation() }}
       onClick={(event: ReactMouseEvent) => { event.stopPropagation() }}
     >
       <div className="vcs-overview-head">
-        <div className="vcs-overview-title" ref={titleRef}>
-          <h2>{t('overview.title')}</h2>
-          <Tooltip label={cwd ?? undefined} side="bottom" delayMs={350} maxWidth={400}>
-            <span className="vcs-overview-scope">{scopeText}</span>
-          </Tooltip>
-          <IconButton
-            className="vcs-overview-manage"
-            label={t('repositoryConfig.manage')}
-            tooltipSide="bottom"
-            tooltipAlign="end"
-            onClick={event => {
-              const gear = event.currentTarget
-              onManageRepositories(() => { gear.focus({ preventScroll: true }) })
-            }}
-          >
-            <SettingsIcon />
-          </IconButton>
-        </div>
         <label className="vcs-overview-search">
           <SearchIcon size={14} className="vcs-overview-search-icon" />
           <input
@@ -956,15 +925,6 @@ export function OverviewPane({
           </button>
         ) : null}
       </div>
-      <PaneResizer
-        className="vcs-overview-resizer"
-        label={t('overview.resize')}
-        value={width}
-        min={320}
-        max={600}
-        onResize={onResize}
-        stopKeyPropagation
-      />
-    </aside>
+    </div>
   )
 }

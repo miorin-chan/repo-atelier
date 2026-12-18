@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import type { Translate } from './translate.js'
 import { ApiError, createApi, failureOf } from './api.js'
 import type {
@@ -20,8 +20,8 @@ import type { StashEntry } from '../core/stash-types.js'
 import { stashNode, stashSha } from './stash.js'
 import type { StashTarget } from './stash.js'
 import {
-  expandActivity, loadState, nodePatch, resolveOverviewDefault, resolveTimelineScope, saveState,
-  SIDEBAR_MAX, SIDEBAR_MIN, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
+  expandActivity, isTiled, loadState, nodePatch, OVERVIEW_MAX, OVERVIEW_MIN, resolveReposDefault, resolveTimelineScope, saveState,
+  SIDEBAR_MAX, SIDEBAR_MIN, tilePatch, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
 } from './state.js'
 import type { DetailView, PanelState, ReadingAnchor } from './state.js'
 import { EMPTY_BROWSE } from './detail/browse.js'
@@ -59,7 +59,11 @@ import { activityCommitKey, activityNode, activitySelection, buildActivity, entr
 import type { ActivityStop } from './history/activity-model.js'
 import { useActivity } from './history/useActivity.js'
 import { DetailPane, detailCacheKey } from './detail/DetailPane.jsx'
-import { TopBar } from './TopBar.jsx'
+import { HistoryHeader } from './HistoryHeader.jsx'
+import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
+import type { Crumb } from './ColumnHeader.jsx'
+import { columnLayout, isShown } from './columns.js'
+import type { ColumnId } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
 import { BranchDialog } from './BranchDialogs.jsx'
 import { TagDialog } from './TagDialog.jsx'
@@ -84,11 +88,12 @@ import {
   FILTERS,
   buildSkeleton, columnOrder, filterCounts, pointerTarget, repositoryView, selectedPointerId, stashPointerTarget, stepIndex, tileOrder, traversal,
 } from './overview/model.js'
-import { tileDirectActions } from './overview/directActions.js'
+import { tileDirectActions, writeReason } from './overview/directActions.js'
 import type { TileDirectAction } from './overview/directActions.js'
 import { useOverview } from './overview/useOverview.js'
 import { historyOf, useTileHistories } from './overview/useTileHistories.js'
 import { OverviewPane } from './overview/OverviewPane.jsx'
+import { ReposHeader, scopeName } from './overview/ReposHeader.jsx'
 import type { OverviewControl } from './overview/OverviewPane.jsx'
 import { TiledView } from './overview/TiledView.jsx'
 import type { TileColumn, TiledControl } from './overview/TiledView.jsx'
@@ -102,14 +107,14 @@ import type { TabTitleSnapshot } from './tab-title.js'
 const PAGE_SIZE = 300
 /** Limit concurrent reads for backends that don't snapshot into a shared store. */
 const STATUS_CONCURRENCY = 4
-/** Below this width the panel shows one column at a time, whatever the preference. */
+/** Below this width the tiles draw one column of pointers at a time. */
 const NARROW_WIDTH = 760
-/** Below this width beside the overview, the overview covers the panel as a drawer instead. */
-const OVERVIEW_DRAWER_REST = 360
 /** The width the tiled layout asks the Sidebar for before requesting fullscreen. */
 const TILE_ROOM = 900
-/** How long the overview takes to slide; matches `.vcs-overview` in `styles.css`. */
-const OVERVIEW_SLIDE_MS = 280
+/** How long the tiles take to move into place before automatic fetches sample the rows on show. */
+const LAYOUT_MOTION_MS = 280
+/** The column each fold hands the reading to. */
+const NEXT_COLUMN: Readonly<Record<ColumnId, ColumnId>> = Object.freeze({ repos: 'history', history: 'step', step: 'step' })
 
 /** Row-key prefix of the unstaged group, where untracked directories load. */
 const UNSTAGED_PREFIX = 'unstaged|'
@@ -350,8 +355,8 @@ export function RepoAtelier({
   const [refreshing, setRefreshing] = useState<string | null>(null)
   const refreshingRef = useRef(refreshing)
   refreshingRef.current = refreshing
-  // The column the single-column layout shows: 'timeline' or 'detail'.
-  const [singleView, setSingleView] = useState<'timeline' | 'detail'>('timeline')
+  // The column being read: it always shows, and a narrow panel folds the columns to its left.
+  const [reading, setReading] = useState<ColumnId>('history')
   const [dirChildren, setDirChildren] = useState<Record<string, readonly UntrackedChild[]>>({})
   const [loadingDirs, setLoadingDirs] = useState<Record<string, boolean>>({})
   // Results stay with their repository when a write outlives its selection.
@@ -403,19 +408,27 @@ export function RepoAtelier({
   // A focus request waits for the Sidebar host to focus its pane first.
   const hostFocusPendingRef = useRef(false)
 
-  // The overview pushes the panel right; what remains decides the columns,
-  // unless too little remains and the overview covers the panel instead.
-  const overviewOpen = state.overview === true && !state.tiled
+  // Folding and the width decide the columns on show; tiling is Repositories
+  // left open while History is folded, so Repositories takes the width.
   const allScope = state.timelineScope === 'all'
-  const overviewNeedsDrawer = width > 0 && width - state.overviewWidth < OVERVIEW_DRAWER_REST
-  const overviewDrawer = overviewOpen && overviewNeedsDrawer
-  const contentWidth = overviewOpen && !overviewDrawer ? width - state.overviewWidth : width
-  const narrow = contentWidth > 0 && contentWidth < NARROW_WIDTH
-  // One column at a time when the panel is too narrow for two, or when the
-  // user put the timeline away.
-  const singleColumn = narrow || !state.twoColumns
-  const showTimeline = !singleColumn || singleView === 'timeline'
-  const showDetail = !singleColumn || singleView === 'detail'
+  const tiled = isTiled(state)
+  const narrow = width > 0 && width < NARROW_WIDTH
+  const openColumns = useMemo(() => new Set<ColumnId>([
+    ...(state.reposFolded === false ? ['repos' as const] : []),
+    ...(state.historyFolded ? [] : ['history' as const]),
+  ]), [state.historyFolded, state.reposFolded])
+  const columns = columnLayout({
+    width, open: openColumns, reading, widths: { repos: state.overviewWidth, history: state.sidebarWidth }, widen: tiled ? 'repos' : null,
+  })
+  const reposShown = isShown(columns, 'repos')
+  const showTimeline = isShown(columns, 'history')
+  const showDetail = isShown(columns, 'step')
+  // The changes on show without the timeline beside them.
+  const detailAlone = showDetail && !showTimeline
+  // History and Step side by side: the keyboard moves between them instead of the reading.
+  const beside = showTimeline && showDetail
+  const layoutRef = useRef({ reposShown, showTimeline, showDetail })
+  layoutRef.current = { reposShown, showTimeline, showDetail }
   const repoInfo = repositories.list.find(entry => entry.path === state.repo) ?? null
   const repositoryReady = repositories.status === 'ready' && repoInfo !== null && sessionRef.current === scopeId
   const worktrees = useMemo(() => repositoryWorktrees(repoInfo), [repoInfo])
@@ -425,7 +438,7 @@ export function RepoAtelier({
   const statusPathsKey = JSON.stringify(statusPaths)
   // Tiled Git actions address the repository entry, independently of which
   // worktrees the stacked timeline shows.
-  const tileAnchorActions = state.tiled && repoInfo?.capabilities.workingCopy === 'row'
+  const tileAnchorActions = tiled && repoInfo?.capabilities.workingCopy === 'row'
   const statusReadPathsKey = tileAnchorActions && state.repo !== null && !statusPaths.includes(state.repo)
     ? JSON.stringify([state.repo, ...statusPaths]) : statusPathsKey
   const statusScope = JSON.stringify([scopeId, state.repo, manual.working, statusReadPathsKey])
@@ -523,13 +536,13 @@ export function RepoAtelier({
   const titleSnapshot = useMemo(() => buildTabTitleSnapshot({
     repositoriesStatus: repositories.status,
     repositoryCount: repositories.list.length,
-    tiled: state.tiled,
+    tiled,
     allScope,
     repoInfo,
     checkedTrees,
     worktrees,
     status: checkedPaths.length > 1 ? null : status.data,
-  }), [allScope, checkedPaths.length, checkedTrees, repoInfo, repositories.list.length, repositories.status, state.tiled, status.data, worktrees])
+  }), [allScope, checkedPaths.length, checkedTrees, repoInfo, repositories.list.length, repositories.status, status.data, tiled, worktrees])
 
   useEffect(() => {
     if (onTitleChange !== undefined && titleSnapshot !== null) onTitleChange(titleSnapshot)
@@ -561,11 +574,11 @@ export function RepoAtelier({
       hostFocusPendingRef.current = false
       return undefined
     }
-    if (focusRequest === 0 && stateRef.current.overview) return undefined
+    if (focusRequest === 0 && stateRef.current.reposFolded === false) return undefined
     pendingReadyFocusRef.current = true
     hostFocusPendingRef.current = true
     if (focusRequest > 0) {
-      navZoneRef.current = singleColumn && singleView === 'detail' ? 'tree' : 'timeline'
+      navZoneRef.current = detailAlone ? 'tree' : 'timeline'
     }
     let second: number | undefined
     const first = requestAnimationFrame(() => {
@@ -788,7 +801,8 @@ export function RepoAtelier({
     logKeyRef.current = ''
     pageControllerRef.current?.abort()
     pageControllerRef.current = null
-    setSingleView('timeline')
+    // Another repository's step was not chosen yet: read its history.
+    setReading(previous => (previous === 'step' ? 'history' : previous))
     resetDirectories()
     diffCacheRef.current.clear()
     detailCacheRef.current.clear()
@@ -832,7 +846,7 @@ export function RepoAtelier({
       ? { repo: nextRepo, ref, length: saved.historyLength }
       : null
     clearRepoReadState()
-    if (!current.tiled) setNotice(null, nextRepo)
+    if (!isTiled(current)) setNotice(null, nextRepo)
     anchorRef.current = reading?.anchor ?? null
     // The file view's paths belong to the repository, whichever node opens.
     const browse = saved?.browse ?? EMPTY_BROWSE
@@ -876,26 +890,19 @@ export function RepoAtelier({
   const overviewFocusRequestRef = useRef<{ from: Element | null } | null>(null)
   const tiledControl = useRef<TiledControl | null>(null)
   const [tileTraversal, setTileTraversal] = useState<TileTraversal>(NO_TRAVERSAL)
-  const [overviewPhase, setOverviewPhase] = useState<'closed' | 'opening' | 'open' | 'closing'>(
-    () => (state.overview && !state.tiled ? 'open' : 'closed'),
-  )
   const [pointerRequestTick, setPointerRequestTick] = useState(0)
   const pendingPointerActionRef = useRef<{ scopeId: string; request: PointerActionRequest } | null>(null)
   const pendingRevealRef = useRef<string | null>(null)
   const fullscreenRequestedRef = useRef(false)
   const motionRef = useRef<TileTransition | null>(null)
   const tileTransition = motionRef.current
-  // Tile transitions lay out their destination at once; the columns animate
-  // between the two positions instead of also chasing the overview slide.
-  const overviewPresentation = state.tiled ? 'closed' : tileTransition?.into === 'timeline'
-    ? (overviewOpen ? 'open' : 'closed') : overviewPhase
   const presentationRef = useRef(presentation)
   presentationRef.current = presentation
   const widthRef = useRef(width)
   widthRef.current = width
 
   const activity = useActivity(api, {
-    active: allScope && !state.tiled && visible && repositories.status === 'ready' && repositories.list.length >= 2
+    active: allScope && !tiled && visible && repositories.status === 'ready' && repositories.list.length >= 2
       && sessionRef.current === scopeId,
     revalidateKey: JSON.stringify([background.history, background.repositories, background.activity]),
   })
@@ -914,7 +921,7 @@ export function RepoAtelier({
       // Discovery and activity are both read-only. The one-repository manual
       // refresh can snapshot Jujutsu and resets its reading state.
       refresh('repositories')
-      if (!state.tiled) {
+      if (!tiled) {
         activityDiffCache.current.clear()
         activityDetailCache.current.clear()
         activity.refresh('reset')
@@ -932,7 +939,7 @@ export function RepoAtelier({
   }, [activity.status, allScope, selectedActivity, state.activityEntry, state.activitySelected, update])
 
   const overviewData = useOverview(api, {
-    active: (overviewOpen || state.tiled) && !waitingForSnapshots,
+    active: reposShown && !waitingForSnapshots,
     reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, manual.working, overviewWriteRevision]),
     repo: state.repo,
     repoKey: JSON.stringify([state.repo, background.history, background.working]),
@@ -948,7 +955,7 @@ export function RepoAtelier({
   const tilePathsKey = JSON.stringify(repositories.list.map(entry => entry.path))
   const tilePaths = useMemo(() => parseJson<string[]>(tilePathsKey), [tilePathsKey])
   const tileHistories = useTileHistories(
-    api, tilePaths, state.tiled, JSON.stringify([scopeId, manual.history, background.history, overviewWriteRevision,
+    api, tilePaths, tiled && reposShown, JSON.stringify([scopeId, manual.history, background.history, overviewWriteRevision,
       allScope ? manual.repositories : null]),
     waitingForSnapshots, fetchUpdates,
   )
@@ -1005,46 +1012,23 @@ export function RepoAtelier({
   const measured = width > 0
   useEffect(() => {
     if (!visible || !measured) return
-    if (state.tiled) requestRoom(TILE_ROOM)
-    else if (overviewOpen) requestRoom(stateRef.current.overviewWidth + NARROW_WIDTH)
+    if (tiled) requestRoom(TILE_ROOM)
     else releaseRoom()
-  }, [measured, overviewOpen, releaseRoom, requestRoom, state.tiled, visible])
+  }, [measured, releaseRoom, requestRoom, tiled, visible])
 
-  // The overview slides in from the left and out again; reduced motion and the
-  // switch into the tiled layout skip the slide.
-  useEffect(() => {
-    if (overviewOpen) {
-      if (overviewPhase === 'closed' || overviewPhase === 'closing') setOverviewPhase(reducedMotion() ? 'open' : 'opening')
-      return undefined
-    }
-    if (overviewPhase === 'closed') return undefined
-    if (state.tiled || reducedMotion()) {
-      setOverviewPhase('closed')
-      return undefined
-    }
-    setOverviewPhase('closing')
-    const timer = setTimeout(() => { setOverviewPhase('closed') }, OVERVIEW_SLIDE_MS)
-    return () => { clearTimeout(timer) }
-  }, [overviewOpen, overviewPhase, state.tiled])
-  useEffect(() => {
-    if (overviewPhase !== 'opening') return undefined
-    let second = 0
-    const first = requestAnimationFrame(() => { second = requestAnimationFrame(() => { setOverviewPhase('open') }) })
-    return () => {
-      cancelAnimationFrame(first)
-      cancelAnimationFrame(second)
-    }
-  }, [overviewPhase])
-
-  /** Switch layouts, recording the boxes that will be gone after the render. */
-  const setTiled = useCallback((on: boolean, restoreOverview?: boolean) => {
+  /**
+   * Tile the repositories or return them to the list, recording the boxes that
+   * will be gone after the render. Tiling folds History beside an open
+   * Repositories column; leaving the tiles unfolds History.
+   */
+  const setTiled = useCallback((on: boolean) => {
     const current = stateRef.current
-    if (current.tiled === on) return
+    if (isTiled(current) === on) return
     const root = rootRef.current
     clearMotionGhosts(root)
     const animate = typeof root?.animate === 'function' && !reducedMotion()
     if (on) {
-      const sources = (animate && current.overview ? overviewControl.current?.repositoryRects() : undefined) ?? new Map()
+      const sources = (animate ? overviewControl.current?.repositoryRects() : undefined) ?? new Map()
       if (animate) {
         const sidebar = root?.querySelector<HTMLElement>('.vcs-sidebar')
         if (current.timelineScope === 'all') fadeOutInPlace(root, sidebar ?? null, 0)
@@ -1052,19 +1036,20 @@ export function RepoAtelier({
         fadeOutInPlace(root, root?.querySelector<HTMLElement>('.vcs-content') ?? null, current.timelineScope === 'all' ? 0 : undefined)
       }
       motionRef.current = { into: 'tile', sources }
-      update({ tiled: true, overviewBeforeTile: current.overview === true, overview: false })
+      update(tilePatch(true))
+      setReading('repos')
     } else {
       const boxes = animate ? tiledControl.current?.columnRects() : undefined
       motionRef.current = { into: 'timeline', tiles: boxes === undefined ? [] : copyTiles(root, boxes) }
       setTileTraversal(NO_TRAVERSAL)
-      update({ tiled: false, overview: restoreOverview ?? current.overviewBeforeTile, overviewBeforeTile: false })
+      update(tilePatch(false))
+      setReading('history')
     }
   }, [update])
   useLayoutEffect(() => {
-    if (tileTransition === null || (tileTransition.into === 'tile') !== state.tiled) return
+    if (tileTransition === null || (tileTransition.into === 'tile') !== tiled) return
     motionRef.current = null
     const root = rootRef.current
-    setOverviewPhase(overviewPresentation)
     if (tileTransition.into === 'tile') {
       enterTiles(root, tileTransition.sources)
       // The timeline or overview that held focus is gone; the columns take it.
@@ -1080,33 +1065,59 @@ export function RepoAtelier({
     }
   })
 
-  const toggleOverview = useCallback(() => {
+  /** Unfold a column, if the user folded it, and read it: a crumb, `←`, or the overview shortcut. */
+  const openColumn = useCallback((id: ColumnId) => {
     const current = stateRef.current
-    overviewFocusRequestRef.current = current.tiled || !current.overview
-      ? { from: rootRef.current?.ownerDocument.activeElement ?? null }
-      : null
-    if (current.tiled) {
-      // The overview is closed while tiled, so its button opens it and leaves the tiled layout.
-      setTiled(false, true)
-    } else update({ overview: !current.overview })
+    if (id === 'repos') {
+      overviewFocusRequestRef.current = { from: rootRef.current?.ownerDocument.activeElement ?? null }
+      if (current.reposFolded !== false) update({ reposFolded: false })
+    } else if (id === 'history') {
+      if (isTiled(current)) setTiled(false)
+      else if (current.historyFolded) update({ historyFolded: false })
+      navZoneRef.current = 'timeline'
+      panelOwnsFocusRef.current = true
+      pendingRestoreFocusRef.current = true
+    }
+    setReading(id)
   }, [setTiled, update])
 
-  /** An overview choice gives the timeline its usual view, focus, and drawer behavior. */
-  const finishOverviewChoice = useCallback((keyboard: boolean, showTimeline: boolean) => {
-    if (showTimeline || keyboard) {
+  /**
+   * Fold Repositories or History into a crumb of the next column on show.
+   * Folding History beside an open Repositories column tiles the repositories.
+   */
+  const foldColumn = useCallback((id: 'repos' | 'history') => {
+    const current = stateRef.current
+    if (id === 'history' && current.reposFolded === false) {
+      setTiled(true)
+      return
+    }
+    update(id === 'repos' ? { reposFolded: true } : { historyFolded: true })
+    setReading(previous => (previous === id ? NEXT_COLUMN[id] : previous))
+    navZoneRef.current = id === 'history' ? 'tree' : 'timeline'
+    if (panelOwnsFocusRef.current) pendingRestoreFocusRef.current = true
+  }, [setTiled, update])
+
+  /** The overview shortcut and the Repositories fold: fold it while it shows, else unfold it. */
+  const toggleRepos = useCallback(() => {
+    if (layoutRef.current.reposShown) foldColumn('repos')
+    else openColumn('repos')
+  }, [foldColumn, openColumn])
+
+  /** A choice in Repositories moves the reading to History, with focus there for the keyboard. */
+  const finishOverviewChoice = useCallback((keyboard: boolean, toTimeline: boolean) => {
+    if (toTimeline || keyboard) {
       navZoneRef.current = 'timeline'
       pendingDetailFocusRef.current = false
-      setSingleView('timeline')
     }
+    setReading('history')
     if (keyboard) {
       // Hand focus to the timeline now, and to the selected row once it is read.
       panelOwnsFocusRef.current = true
       pendingRestoreFocusRef.current = true
       pendingReadyFocusRef.current = true
     }
-    if (overviewDrawer) update({ overview: false })
     if (keyboard) setFocusTick(value => value + 1)
-  }, [overviewDrawer, update])
+  }, [])
 
   /** Reveal any node in its repository, extending the loaded history if necessary. */
   const revealInRepository = useCallback((repo: string, node: string, keyboard: boolean, occupant?: string) => {
@@ -1173,7 +1184,7 @@ export function RepoAtelier({
     pendingPointerActionRef.current = null
     // Opening actions is not navigation: keep the drawer and its opener visible.
     if (stateRef.current.repo !== pointer.repo) switchRepo(entry)
-    if (!stateRef.current.tiled && stateRef.current.timelineScope === 'all') update({ timelineScope: 'repository' })
+    if (!isTiled(stateRef.current) && stateRef.current.timelineScope === 'all') update({ timelineScope: 'repository' })
     pendingPointerActionRef.current = { scopeId, request }
     setPointerRequestTick(value => value + 1)
   }, [repositories.list, scopeId, switchRepo, update])
@@ -1210,15 +1221,15 @@ export function RepoAtelier({
 
   // A traversal step brings its chip into view once the columns rendered it.
   useEffect(() => {
-    if (!state.tiled || tileTraversal.focus === null) return
+    if (!tiled || tileTraversal.focus === null) return
     tiledControl.current?.reveal(tileTraversal.focus)
-  }, [state.tiled, tileTraversal.focus, tileTraversal.index])
+  }, [tiled, tileTraversal.focus, tileTraversal.index])
 
   // The application shortcuts for the overview and the tiled layout.
   useEffect(() => onPanelCommand(scopeId, command => {
-    if (command === 'overview') toggleOverview()
-    else setTiled(!stateRef.current.tiled)
-  }), [scopeId, setTiled, toggleOverview])
+    if (command === 'overview') toggleRepos()
+    else setTiled(!isTiled(stateRef.current))
+  }), [scopeId, setTiled, toggleRepos])
 
   // Expose live reading state for cross-view handoff and accept incoming handoffs.
   const repositoriesRef = useRef(repositories)
@@ -1231,7 +1242,7 @@ export function RepoAtelier({
     const nodeChanged = current.node !== next.node
     if (repoChanged) {
       clearRepoReadState()
-      if (!next.tiled) setNotice(null, next.repo)
+      if (!isTiled(next)) setNotice(null, next.repo)
     } else if (nodeChanged) {
       resetDirectories()
     }
@@ -1275,7 +1286,9 @@ export function RepoAtelier({
     api.repositories(controller.signal).then(answer => {
       if (controller.signal.aborted) return
       const list: RepositoryInfo[] = Array.isArray(answer?.repositories) ? answer.repositories : []
-      setState(previous => resolveOverviewDefault({
+      // A first listing with a choice to make starts where the choice is.
+      if (stateRef.current.reposFolded === null && list.length >= 2) setReading('repos')
+      setState(previous => resolveReposDefault({
         ...previous, timelineScope: resolveTimelineScope(previous.timelineScope, list.length),
       }, list.length))
       setRepositories({
@@ -1471,9 +1484,9 @@ export function RepoAtelier({
     current: currentGitRepo,
     currentBusy: actions.repoBusy || refreshing !== null,
     repositories: repositories.status === 'ready' ? repositories.list : null,
-    layout: state.tiled ? 'tiled' : overviewOpen ? 'overview' : null,
-    layoutReady: measured && (state.tiled || overviewPresentation === 'open'),
-    openingDelay: reducedMotion() ? 0 : OVERVIEW_SLIDE_MS,
+    layout: !reposShown ? null : tiled ? 'tiled' : 'overview',
+    layoutReady: measured,
+    openingDelay: reducedMotion() ? 0 : LAYOUT_MOTION_MS,
     rootRef,
     isRepoWriting: actions.isRepoWriting,
     onFetched,
@@ -1518,9 +1531,9 @@ export function RepoAtelier({
     setTurnGraphUnavailable(false)
     consumedGraph.current = null
     overviewFocusRequestRef.current = null
-    setOverviewPhase(restored.overview && !restored.tiled ? 'open' : 'closed')
     pendingPointerActionRef.current = null
     setTileTraversal(NO_TRAVERSAL)
+    setReading('history')
     navZoneRef.current = 'timeline'
     pendingReadyFocusRef.current = false
     pendingRestoreFocusRef.current = false
@@ -1557,17 +1570,18 @@ export function RepoAtelier({
     setTurnFilter(choose)
     if (choose) {
       pendingReadyFocusRef.current = true
-      if (stateRef.current.tiled) setTiled(false, true)
-      else update({ overview: true })
+      if (isTiled(stateRef.current)) setTiled(false)
+      update({ reposFolded: false })
+      setReading('repos')
     } else if (graphs.length === 1) {
       const entry = repositories.list.find(item => item.path === graphs[0].path)
-      if (stateRef.current.tiled) setTiled(false, false)
+      if (isTiled(stateRef.current)) setTiled(false)
       if (entry !== undefined && stateRef.current.repo !== entry.path) switchRepo(entry)
-      update({ timelineScope: 'repository', ...(overviewNeedsDrawer && { overview: false }) })
+      update({ timelineScope: 'repository' })
       finishOverviewChoice(false, true)
       pendingReadyFocusRef.current = true
     }
-  }, [finishOverviewChoice, graphRevision, overviewNeedsDrawer, repositories, repositoriesKey, scopeId,
+  }, [finishOverviewChoice, graphRevision, repositories, repositoriesKey, scopeId,
     settledRepositoriesKey, setTiled, switchRepo, turnGraph, update, visible])
 
   const selectedRow = rowOf(rowIndex, state.node)
@@ -1586,14 +1600,22 @@ export function RepoAtelier({
     if (!visible || repositories.status !== 'ready' || stateRef.current.repo === null || missingTool) {
       return false
     }
-    const wantTree = singleColumn ? singleView === 'detail' : navZoneRef.current === 'tree'
+    if (!showTimeline && !showDetail) {
+      // Repositories is the one column on show.
+      if (tiled) {
+        tiledControl.current?.focus()
+        return tiledControl.current !== null
+      }
+      return overviewControl.current?.focus() === true
+    }
+    const wantTree = showTimeline ? navZoneRef.current === 'tree' : showDetail
     if (wantTree) {
       if (detailControl.current?.restoreFocus() === true) {
         panelOwnsFocusRef.current = true
         navZoneRef.current = 'tree'
         return true
       }
-      if (singleColumn || pendingDetailFocusRef.current) {
+      if (!showTimeline || pendingDetailFocusRef.current) {
         if (rootRef.current === null) return false
         rootRef.current.focus({ preventScroll: true })
         panelOwnsFocusRef.current = true
@@ -1605,14 +1627,14 @@ export function RepoAtelier({
     panelOwnsFocusRef.current = true
     navZoneRef.current = 'timeline'
     return true
-  }, [missingTool, repositories.status, showTimeline, singleColumn, singleView, visible])
+  }, [missingTool, repositories.status, showDetail, showTimeline, tiled, visible])
   restoreNavFocusRef.current = restoreNavFocus
 
   // An explicit opening requests focus on the current repository. Discovery
   // is enough to land on that row; the pointer stream can still be pending.
   useLayoutEffect(() => {
     const request = overviewFocusRequestRef.current
-    if (request === null || !overviewOpen || overviewPresentation !== 'open'
+    if (request === null || !reposShown || overviewControl.current === null
       || !visible || hasOpenOverlay || repositories.status === 'loading') return
     overviewFocusRequestRef.current = null
     const root = rootRef.current
@@ -1662,23 +1684,25 @@ export function RepoAtelier({
     if (hostFocusPendingRef.current) return
     if (repositories.status === 'loading') return
     if (repositories.status === 'ready' && state.repo === null && repositories.list.length > 0) return
-    const chooseTurnGraph = turnFilter && availableTurnGraphs.length > 0 && !state.tiled && overviewOpen
+    const chooseTurnGraph = turnFilter && availableTurnGraphs.length > 0 && !tiled && reposShown
     if (repositories.status !== 'ready' || (!chooseTurnGraph && (state.repo === null || missingTool))) {
       pendingReadyFocusRef.current = false
       return
     }
-    if ((overviewDrawer || chooseTurnGraph) ? overviewPresentation !== 'open' : showTimeline && !timelineSettled) return
+    // Reading Repositories, or a turn's repositories to choose from, takes focus first.
+    const reposFirst = chooseTurnGraph || (reposShown && !tiled && (reading === 'repos' || (!showTimeline && !showDetail)))
+    if (!reposFirst && showTimeline && !timelineSettled) return
     pendingReadyFocusRef.current = false
     if (hasOpenOverlay) return
     const active = typeof document === 'undefined' ? null : document.activeElement
     if (!canClaimFocusFrom(active, rootRef.current)) return
-    if (overviewDrawer || chooseTurnGraph) {
+    if (reposFirst) {
       if (overviewControl.current?.focus() === true) panelOwnsFocusRef.current = true
     } else restoreNavFocus()
   }, [
-    availableTurnGraphs.length, focusRequest, focusTick, hasOpenOverlay, missingTool, overviewDrawer, overviewOpen,
-    overviewPresentation, repositories.list.length, repositories.status, restoreNavFocus, showTimeline, state.repo,
-    state.tiled, timelineSettled, graphRevision, turnFilter, visible,
+    availableTurnGraphs.length, focusRequest, focusTick, hasOpenOverlay, missingTool, reading, reposShown,
+    repositories.list.length, repositories.status, restoreNavFocus, showDetail, showTimeline, state.repo,
+    tiled, timelineSettled, graphRevision, turnFilter, visible,
   ])
 
   // Switching back to this window or browser tab finds keyboard navigation ready.
@@ -1833,17 +1857,17 @@ export function RepoAtelier({
     update({ wholeFile, wholeFiles: {} })
   }, [update])
 
-  /** Focus and select one timeline node, switching to detail in single-column mode. */
+  /** Focus and select one timeline node; without Step beside the timeline, read it in Step. */
   const activateTimelineNode = useCallback((node: string) => {
     panelOwnsFocusRef.current = true
     pendingRestoreFocusRef.current = true
-    navZoneRef.current = singleColumn ? 'tree' : 'timeline'
+    navZoneRef.current = beside ? 'timeline' : 'tree'
     selectNode(node, true)
-    if (singleColumn) {
+    if (!beside) {
       pendingDetailFocusRef.current = true
-      setSingleView('detail')
+      setReading('step')
     }
-  }, [selectNode, singleColumn])
+  }, [beside, selectNode])
 
   /** Choose the node on one timeline row. */
   const selectRow = useCallback((index: number) => {
@@ -1898,10 +1922,10 @@ export function RepoAtelier({
     const newActivity = activityStop !== undefined && activityStop.key !== selectedActivity?.key
     if (newActivity) update({ activitySelected: activityStop.key, activityEntry: entryKey(activityStop.entry) })
     pendingDetailFocusRef.current = true
-    if (singleColumn) {
+    setReading('step')
+    if (!showDetail) {
       navZoneRef.current = 'tree'
       pendingRestoreFocusRef.current = true
-      setSingleView('detail')
       return
     }
     if (newActivity) return
@@ -1925,14 +1949,14 @@ export function RepoAtelier({
         }
       })
     })
-  }, [allScope, rows, hasTimelineRows, selectNode, selectedActivity?.key, selectedRow, singleColumn, update])
+  }, [allScope, rows, hasTimelineRows, selectNode, selectedActivity?.key, selectedRow, showDetail, update])
 
   /** Complete a deferred detail focus once the selected node's rows arrive. */
   const onDetailSettled = useCallback((hasRows: boolean) => {
     if (!pendingDetailFocusRef.current) return
     pendingDetailFocusRef.current = false
     if (!hasRows) {
-      if (!singleColumn) navZoneRef.current = 'timeline'
+      if (beside) navZoneRef.current = 'timeline'
       return
     }
     const active = typeof document === 'undefined' ? null : document.activeElement
@@ -1941,50 +1965,20 @@ export function RepoAtelier({
       panelOwnsFocusRef.current = true
       navZoneRef.current = 'tree'
     }
-  }, [singleColumn])
+  }, [beside])
 
-  /** Return the keyboard to the timeline, closing the single-column detail. */
+  /** Return the keyboard to the timeline, unfolding it when the changes showed alone. */
   const leaveDetail = useCallback(() => {
     pendingDetailFocusRef.current = false
     panelOwnsFocusRef.current = true
     navZoneRef.current = 'timeline'
-    if (singleColumn) {
-      pendingRestoreFocusRef.current = true
-      setSingleView('timeline')
+    if (!showTimeline) {
+      openColumn('history')
       return
     }
+    setReading('history')
     if (!restoreNavFocus()) pendingRestoreFocusRef.current = true
-  }, [restoreNavFocus, singleColumn])
-
-  /**
-   * Show the timeline beside the changes, or one column at a time. Putting the
-   * timeline away on a wide panel leaves the selected node's changes in front:
-   * reading them is what wants the width. A narrow panel already shows one
-   * column, so only the stored preference changes there.
-   */
-  const setTwoColumns = useCallback((next: boolean) => {
-    const active = typeof document === 'undefined' ? null : document.activeElement
-    const keepButtonFocus = active !== null
-      && rootRef.current?.contains(active) === true
-      && isDiscreteActionButton(active, rootRef.current)
-    if (!next && !narrow) {
-      if (allScope ? selectedActivity !== null : stateRef.current.node !== null) {
-        navZoneRef.current = 'tree'
-        if (!keepButtonFocus) {
-          pendingDetailFocusRef.current = true
-          pendingRestoreFocusRef.current = true
-        }
-        setSingleView('detail')
-      } else {
-        navZoneRef.current = 'timeline'
-        if (!keepButtonFocus) pendingRestoreFocusRef.current = true
-        setSingleView('timeline')
-      }
-    } else if (panelOwnsFocusRef.current && !keepButtonFocus) {
-      pendingRestoreFocusRef.current = true
-    }
-    update({ twoColumns: next })
-  }, [allScope, narrow, selectedActivity, update])
+  }, [openColumn, restoreNavFocus, showTimeline])
 
   /** Jump to a loaded commit named in the detail, such as a parent. */
   const selectCommit = activateTimelineNode
@@ -2001,8 +1995,8 @@ export function RepoAtelier({
     const row = index === undefined ? undefined : activityModel.rows[index]
     panelOwnsFocusRef.current = true
     pendingRestoreFocusRef.current = true
-    pendingDetailFocusRef.current = singleColumn
-    navZoneRef.current = singleColumn ? 'tree' : 'timeline'
+    pendingDetailFocusRef.current = !beside
+    navZoneRef.current = beside ? 'timeline' : 'tree'
     setState(previous => ({
       ...previous, activitySelected: entry, activityEntry: entry,
       activityExpanded: row?.kind === 'batch' || row?.kind === 'burst'
@@ -2013,10 +2007,10 @@ export function RepoAtelier({
   }
 
   useEffect(() => {
-    if (!allScope || !showTimeline || state.tiled || !activityScrollOnReturn.current) return
+    if (!allScope || !showTimeline || tiled || !activityScrollOnReturn.current) return
     activityScrollOnReturn.current = false
     setActivityScrollRequest(value => value + 1)
-  }, [allScope, showTimeline, state.tiled])
+  }, [allScope, showTimeline, tiled])
 
   // Read through a ref so the detail's request effects do not restart on every status answer.
   const fallbackNodeRef = useRef<string | null>(null)
@@ -2135,7 +2129,7 @@ export function RepoAtelier({
     const { request } = pending
     const { pointer } = request
     if (pending.scopeId !== scopeId || state.repo !== pointer.repo
-      || (request.kind === 'direct' && (!state.tiled || tileTraversal.focus !== pointer.id))) {
+      || (request.kind === 'direct' && (!tiled || tileTraversal.focus !== pointer.id))) {
       pendingPointerActionRef.current = null
       return
     }
@@ -2177,7 +2171,7 @@ export function RepoAtelier({
     } else if (pointer.kind === 'remote' && typeof pointer.remote === 'string' && typeof pointer.branch === 'string') {
       actions.openBranchActions({ kind: 'remote', name: pointer.name, remote: pointer.remote, branch: pointer.branch }, point, element)
     }
-  }, [actions, actionStatus, baseCapabilities, pointerRequestTick, repoInfo, scopeId, setNotice, state.repo, state.tiled,
+  }, [actions, actionStatus, baseCapabilities, pointerRequestTick, repoInfo, scopeId, setNotice, state.repo, tiled,
     statusPath, t, tileAnchorActions, tileTraversal.focus, update, viewByPath, worktrees])
 
   /** Keep focus on the active navigation stop across primary clicks on discrete buttons. */
@@ -2225,11 +2219,12 @@ export function RepoAtelier({
   }
 
   /**
-   * Keys of the overview and the tiled layout: `T` tiles, `/` searches the open
-   * overview, `←` in the timeline returns to it; while tiled, `1`–`7` step
-   * through a state (Shift steps back), `n` continues, `←`/`→` move along the
-   * columns, `Enter` opens the focused pointer in the timeline, and `Esc` first
-   * clears the traversal, then leaves the tiled layout.
+   * Keys of Repositories and the tiles: `T` tiles, `/` searches the
+   * repository list, `←` in the timeline moves the reading to Repositories;
+   * in the tiles, `1`–`7` step through a state (Shift steps back), `n`
+   * continues, `←`/`→` move along the columns, `Enter` opens the focused
+   * pointer in History, and `Esc` first clears the traversal, then returns
+   * the tiles to the list.
    */
   const handleLayoutKey = (event: ReactKeyboardEvent<HTMLDivElement>): boolean => {
     if (event.metaKey || event.ctrlKey || event.altKey) return false
@@ -2239,14 +2234,15 @@ export function RepoAtelier({
       return true
     }
     if (event.key === 't' || event.key === 'T') {
-      setTiled(!state.tiled)
+      setTiled(!tiled)
       return handled()
     }
-    if (event.key === '/' && overviewOpen) {
+    if (event.key === '/' && reposShown && !tiled) {
       overviewControl.current?.focusSearch()
       return handled()
     }
-    if (state.tiled) {
+    const inStep = findAncestor(event.target, rootRef.current, node => hasClass(node, 'vcs-content')) !== null
+    if (tiled && reposShown && !inStep) {
       const digit = /^Digit([1-7])$/u.exec(event.code ?? '')
       const insideList = findAncestor(event.target, rootRef.current, node => hasClass(node, 'vcs-tile-body')) !== null
       if (digit !== null) {
@@ -2275,11 +2271,15 @@ export function RepoAtelier({
         if (pointer !== undefined) openFromTile(pointer.repo, pointer)
         return handled()
       }
-      // The stacked timeline is not mounted while tiled.
+      // History is folded while tiled; the tiles take the keys.
       return event.key !== 'Tab'
     }
-    if (overviewOpen && movement(event) === BACK && zoneOf(event.target, rootRef.current) !== 'tree'
-      && !(singleColumn && singleView === 'detail') && navZoneRef.current === 'timeline') {
+    if (showTimeline && movement(event) === BACK && zoneOf(event.target, rootRef.current) !== 'tree'
+      && navZoneRef.current === 'timeline') {
+      if (!reposShown) {
+        openColumn('repos')
+        return handled()
+      }
       if (overviewControl.current?.focus() === true) {
         pendingReadyFocusRef.current = false
         return handled()
@@ -2306,7 +2306,7 @@ export function RepoAtelier({
       if (movement(event) === null && rowStep(event) === 0 && changeStep(event) === 0) return
     }
     if (zoneOf(event.target, rootRef.current) !== null) {
-      if (singleColumn && singleView === 'detail' && (event.key === 'Escape' || movement(event) === BACK)) {
+      if (detailAlone && (event.key === 'Escape' || movement(event) === BACK)) {
         event.preventDefault()
         leaveDetail()
       }
@@ -2316,12 +2316,12 @@ export function RepoAtelier({
       typeof node?.tagName === 'string' && node.tagName.toUpperCase() === 'BUTTON'
     )) !== null
     if (onButton && (event.key === 'Enter' || event.key === ' ')) return
-    if (event.key === 'Escape' && event.target !== rootRef.current && !(singleColumn && singleView === 'detail')) {
+    if (event.key === 'Escape' && event.target !== rootRef.current && !detailAlone) {
       event.preventDefault()
       restoreNavFocus()
       return
     }
-    if (singleColumn && singleView === 'detail') {
+    if (detailAlone) {
       if (detailControl.current?.handleKeyDown(event) === true) return
       if (event.key === 'Escape' || movement(event) === BACK) {
         event.preventDefault()
@@ -2329,14 +2329,14 @@ export function RepoAtelier({
       }
       return
     }
-    const wantTree = !singleColumn && navZoneRef.current === 'tree'
+    const wantTree = beside && navZoneRef.current === 'tree'
     if (wantTree) {
       if (detailControl.current?.handleKeyDown(event) === true) return
       if (showTimeline && timelineControl.current?.handleKeyDown(event) === true) return
       return
     }
     if (showTimeline && timelineControl.current?.handleKeyDown(event) === true) return
-    if (!singleColumn && showDetail) detailControl.current?.handleKeyDown(event)
+    if (beside) detailControl.current?.handleKeyDown(event)
   }
 
   const discoveryToolMissing = repositories.error?.code === 'vcs-missing'
@@ -2352,7 +2352,7 @@ export function RepoAtelier({
   const activeTimeline = allScope ? (
     <ActivityTimeline
       key={scopeId} model={activityModel} entries={activityEntries} repositories={activityRepos} selectedRow={activityIndex}
-      onSelect={selectActivity} onOpen={openDetail} onReveal={revealActivity} onToggle={toggleActivity} singleColumn={singleColumn}
+      onSelect={selectActivity} onOpen={openDetail} onReveal={revealActivity} onToggle={toggleActivity} openOnClick={!showDetail}
       control={timelineControl} t={t} locale={locale}
       loading={activity.status === 'idle' || activity.status === 'loading'} loadingMore={activity.loadingMore}
       error={activity.error} failures={activity.failures} hasMore={activity.next !== null} capped={activity.capped}
@@ -2393,11 +2393,18 @@ export function RepoAtelier({
     />
   )
 
-  const topBarWrite: RepoWrite | null = actions.activeWrite
+  const headerWrite: RepoWrite | null = actions.activeWrite
     ?? (refreshing === 'worktree' ? { domain: 'worktree', action: 'create' }
       : refreshing === 'sync' ? { domain: 'sync', action: 'sync' }
       : refreshing === 'stage' ? { domain: 'stage', action: 'stage' }
       : null)
+  const panelRefreshing = allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'
+  // Work on data already on screen shows as one thin bar under the headers,
+  // whether the user asked for it (refresh, sync, switch, a branch, tag, or
+  // commit action) or the panel did (a refresh on becoming visible); the
+  // content stays put.
+  const progressBusy = panelRefreshing || headerWrite !== null
+    || Object.values(statuses).some(entry => entry.status === 'refreshing')
   const dialogCommon = {
     error: actions.dialogError,
     busy: actions.dialogWriting,
@@ -2406,35 +2413,159 @@ export function RepoAtelier({
     t,
   }
 
-  return (
-    <div
-      ref={rootRef}
-      className="vcs-root"
-      data-narrow={narrow ? 'true' : undefined}
-      data-single-column={singleColumn ? 'true' : undefined}
-      data-overview={overviewPresentation === 'closed' ? undefined : overviewPresentation}
-      data-overview-drawer={overviewPresentation !== 'closed' && overviewNeedsDrawer ? 'true' : undefined}
-      data-tiled={state.tiled ? 'true' : undefined}
-      data-tile-transition={tileTransition !== null || undefined}
-      style={overviewPresentation === 'closed' ? undefined : { '--vcs-overview-width': `${state.overviewWidth}px` } as CSSProperties}
-      tabIndex={-1}
-      onFocus={event => {
-        panelOwnsFocusRef.current = true
-        const zone = zoneOf(event.target, rootRef.current)
-        if (zone !== null) navZoneRef.current = zone
-      }}
-      onBlur={event => {
-        if (event.relatedTarget !== null && event.relatedTarget !== undefined && !rootRef.current?.contains(event.relatedTarget)) {
-          panelOwnsFocusRef.current = false
-        }
-      }}
-      onMouseDown={onMouseDown}
-      onClick={onClick}
-      onKeyDown={onKeyDown}
+  // A folded column's crumb names its subject: the discovery scope, or the repository.
+  const crumbOf = (id: ColumnId): Crumb => (id === 'repos' ? {
+    id, label: scopeName(repositories.cwd) || t('overview.title'), detail: repositories.cwd ?? undefined,
+    onOpen: () => { openColumn('repos') },
+  } : {
+    id, label: allScope ? t('all.title') : repoInfo?.name ?? t('top.noRepository'),
+    detail: allScope || repoInfo === null ? undefined : repoInfo.path,
+    onOpen: () => { openColumn('history') },
+  })
+  const crumbsOf = (id: ColumnId): Crumb[] => (columns.find(column => column.id === id)?.crumbs ?? []).map(crumbOf)
+  // The host's trailing control ends the rightmost header, at the panel's right edge.
+  const trailingOf = (id: ColumnId): ReactNode => (columns[columns.length - 1]?.id === id ? headerTrailing ?? null : null)
+  const stepCrumbs = crumbsOf('step')
+  const stepTrailing = trailingOf('step')
+  const bareStepHeader = <ColumnHeader column="step" crumbs={stepCrumbs} subject={null} trailing={stepTrailing} t={t} />
+
+  const notes = (
+    <>
+      {!tiled && notice?.domain === 'worktree' ? (
+        <p className="vcs-note vcs-worktree-path" role="status">{notice.text}</p>
+      ) : null}
+      {graphRevision > 0 && consumedGraph.current?.revision !== graphRevision
+        && settledRepositoriesKey !== repositoriesKey && repositories.status === 'ready' ? (
+        <p className="vcs-note" role="status">{t('loading.repositories')}</p>
+      ) : null}
+      {(turnGraphUnavailable || (turnFilter && availableTurnGraphs.length < turnGraphs.length)) && repositories.status === 'ready' ? (
+        <p className="vcs-note" role="status">{t('turn.graphUnavailable')}</p>
+      ) : null}
+      {repositories.worktreesTruncated ? <p className="vcs-note">{t('repositories.worktreesTruncated')}</p> : null}
+      {repositories.configError ? (
+        <p className="vcs-note" role="alert">{errorMessage(t, { code: repositories.configError })}</p>
+      ) : null}
+    </>
+  )
+
+  const reposColumn = (width: number | null) => (
+    <section
+      key="repos"
+      className="vcs-column vcs-repos-column"
+      data-column="repos"
+      data-flex={width === null ? '' : undefined}
+      style={width === null ? undefined : { width: `${width}px` }}
+      aria-label={t('overview.title')}
     >
-      <TopBar
-        headerLeading={headerLeading}
-        headerTrailing={headerTrailing}
+      <div className="vcs-column-head-wrap" onMouseDown={event => { event.stopPropagation() }} onClick={event => { event.stopPropagation() }}>
+        <ReposHeader
+          leading={headerLeading}
+          cwd={overviewCwd}
+          repositories={repositories.list}
+          unlisted={repositories.truncation}
+          views={overviewViews}
+          tiled={tiled}
+          onTile={() => { setTiled(!tiled) }}
+          onFold={() => { foldColumn('repos') }}
+          onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
+          tileControls={tiled ? (
+            <StateButtons
+              counts={tileCounts}
+              filter={tileTraversal.filter}
+              index={tileTraversal.index}
+              total={tileHits.length}
+              order={state.tileOrder}
+              onStep={stepTraversal}
+              onOrder={tileOrder => { update({ tileOrder }) }}
+              t={t}
+            />
+          ) : null}
+          trailing={trailingOf('repos')}
+          t={t}
+          locale={locale}
+        />
+      </div>
+      {tiled && repositories.status === 'ready' && state.repo !== null ? (
+        <div className="vcs-main-tiled">
+          <TiledView
+            columns={tileColumns}
+            overviewData={overviewData}
+            fetchUpdates={fetchUpdates}
+            cwd={overviewCwd}
+            currentRepo={allScope ? null : state.repo}
+            expanded={state.tileExpanded}
+            filter={tileTraversal.filter}
+            focus={tileTraversal.focus}
+            narrow={narrow}
+            inFlight={actions.inFlight}
+            notices={notices}
+            onFocusPointer={focusTilePointer}
+            onOpenTimeline={(path, pointer) => { openFromTile(path, pointer) }}
+            onExpand={path => { update({ tileExpanded: [...state.tileExpanded.filter(item => item !== path), path] }) }}
+            onCollapse={path => { update({ tileExpanded: state.tileExpanded.filter(item => item !== path) }) }}
+            onSync={path => { void actions.syncRepository(path) }}
+            onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
+            onPointerActions={openPointerActions}
+            onDirectAction={(pointer, action, restore) => { requestPointerAction({ kind: 'direct', pointer, action, restore }) }}
+            unlisted={repositories.truncation}
+            onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
+            control={tiledControl}
+            t={t}
+            locale={locale}
+          />
+        </div>
+      ) : (
+        <OverviewPane
+          onFocusManage={() => {
+            rootRef.current?.querySelector<HTMLElement>('.vcs-overview-manage')?.focus({ preventScroll: true })
+          }}
+          data={overviewData}
+          repositories={repositories.list}
+          unlisted={repositories.truncation}
+          views={overviewViews}
+          cwd={overviewCwd}
+          currentRepo={allScope ? null : state.repo}
+          turnGraphs={availableTurnGraphs}
+          turnRevision={consumedGraph.current?.revision}
+          turnFilter={turnFilter && availableTurnGraphs.length > 0}
+          onTurnFilter={setTurnFilter}
+          allRepositories={repositories.list.length >= 2 ? { active: allScope, count: repositories.list.length } : null}
+          onSelectAll={selectAllRepositories}
+          selected={selectedPointer}
+          onSelectRepository={selectOverviewRepository}
+          onSelectPointer={revealPointer}
+          onPointerActions={openPointerActions}
+          onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
+          writes={actions.inFlight}
+          notices={notices}
+          fetchUpdates={fetchUpdates}
+          onSync={path => { void actions.syncRepository(path) }}
+          onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
+          onBatchSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
+          batchSyncing={actions.batchSyncing}
+          batchAction={actions.batchAction}
+          batchSyncResult={actions.batchSyncResult}
+          onBatchSync={(paths, total) => { void actions.syncRepositories(paths, total) }}
+          control={overviewControl}
+          t={t}
+          locale={locale}
+        />
+      )}
+    </section>
+  )
+
+  const historyColumn = (width: number | null) => (
+    <section
+      key="history"
+      className={repositories.status === 'loading' ? 'vcs-column vcs-sidebar vcs-sidebar-loading' : 'vcs-column vcs-sidebar'}
+      data-column="history"
+      data-flex={width === null ? '' : undefined}
+      style={width === null ? undefined : { width: `${width}px` }}
+    >
+      <HistoryHeader
+        crumbs={crumbsOf('history')}
+        trailing={trailingOf('history')}
+        onFold={() => { foldColumn('history') }}
         repository={repoInfo}
         cwd={repositories.cwd}
         worktrees={worktrees}
@@ -2443,15 +2574,14 @@ export function RepoAtelier({
         onCreateWorktree={actions.openWorktreeCreate}
         onWorktreeActions={actions.openWorktreeActions}
         repoBusy={actions.repoBusy}
-        activeWrite={topBarWrite}
+        activeWrite={headerWrite}
         sessionPath={repoInfo?.enclosing === true ? state.repo : null}
         status={checkedPaths.length > 1 ? null : status.data}
         capabilities={capabilities}
         refMode={state.ref}
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
-        refreshing={allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'}
-        revalidating={Object.values(statuses).some(entry => entry.status === 'refreshing')}
+        refreshing={panelRefreshing}
         onSync={() => { void actions.sync() }}
         onSyncMenu={currentGitRepo === null || repoInfo === null ? undefined : (point, element) => {
           const branch = status.data?.branch
@@ -2474,250 +2604,187 @@ export function RepoAtelier({
         onBranchActions={actions.openBranchActions}
         onRestoreFocus={() => { if (!restoreNavFocus()) pendingReadyFocusRef.current = true }}
         notice={notice?.domain === 'worktree' ? null : notice}
-        twoColumns={state.twoColumns}
-        twoColumnsFit={!narrow}
-        onTwoColumns={setTwoColumns}
-        overviewOpen={overviewOpen}
-        onOverview={toggleOverview}
         allRepositoryCount={allScope ? repositories.list.length : null}
-        tiled={state.tiled}
-        onTile={() => { setTiled(!state.tiled) }}
-        tileControls={state.tiled ? (
-          <StateButtons
-            counts={tileCounts}
-            filter={tileTraversal.filter}
-            index={tileTraversal.index}
-            total={tileHits.length}
-            order={state.tileOrder}
-            onStep={stepTraversal}
-            onOrder={tileOrder => { update({ tileOrder }) }}
-            t={t}
-          />
-        ) : null}
         t={t}
         locale={locale}
       />
-      <div className="vcs-body">
-        {overviewPresentation === 'closed' ? null : (
-          <OverviewPane
-            data={overviewData}
-            repositories={repositories.list}
-            unlisted={repositories.truncation}
-            views={overviewViews}
-            cwd={overviewCwd}
-            currentRepo={allScope ? null : state.repo}
-            turnGraphs={availableTurnGraphs}
-            turnRevision={consumedGraph.current?.revision}
-            turnFilter={turnFilter && availableTurnGraphs.length > 0}
-            onTurnFilter={setTurnFilter}
-            allRepositories={repositories.list.length >= 2 ? { active: allScope, count: repositories.list.length } : null}
-            onSelectAll={selectAllRepositories}
-            selected={selectedPointer}
-            width={state.overviewWidth}
-            onResize={overviewWidth => { update({ overviewWidth }) }}
-            onSelectRepository={selectOverviewRepository}
-            onSelectPointer={revealPointer}
-            onPointerActions={openPointerActions}
-            onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
-            writes={actions.inFlight}
-            notices={notices}
-            fetchUpdates={fetchUpdates}
-            onSync={path => { void actions.syncRepository(path) }}
-            onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
-            onBatchSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
-            batchSyncing={actions.batchSyncing}
-            batchAction={actions.batchAction}
-            batchSyncResult={actions.batchSyncResult}
-            onBatchSync={(paths, total) => { void actions.syncRepositories(paths, total) }}
-            control={overviewControl}
-            t={t}
-            locale={locale}
-          />
-        )}
-        {!state.tiled && notice?.domain === 'worktree' ? (
-          <p className="vcs-note vcs-worktree-path" role="status">{notice.text}</p>
-        ) : null}
-        {graphRevision > 0 && consumedGraph.current?.revision !== graphRevision
-          && settledRepositoriesKey !== repositoriesKey && repositories.status === 'ready' ? (
-          <p className="vcs-note" role="status">{t('loading.repositories')}</p>
-        ) : null}
-        {(turnGraphUnavailable || (turnFilter && availableTurnGraphs.length < turnGraphs.length)) && repositories.status === 'ready' ? (
-          <p className="vcs-note" role="status">{t('turn.graphUnavailable')}</p>
-        ) : null}
-        {repositories.worktreesTruncated ? <p className="vcs-note">{t('repositories.worktreesTruncated')}</p> : null}
-        {repositories.configError ? (
-          <p className="vcs-note" role="alert">{errorMessage(t, { code: repositories.configError })}</p>
-        ) : null}
-        {repositories.status === 'error' ? (
-          <div className="vcs-center">
-            <p className="vcs-empty-title">{discoveryToolMissing ? t('error.vcsMissing') : t('repositories.error')}</p>
-            <p className="vcs-note">{discoveryToolMissing ? t('error.vcsMissingHint') : errorMessage(t, repositories.error)}</p>
-            <button type="button" className="vcs-button" onClick={refreshPanel}>{t('error.retry')}</button>
-          </div>
-        ) : repositories.status === 'loading' ? (
-          // Nothing is known yet, not even the backend: draw both columns as
-          // they will be, so the panel settles in place instead of popping in.
-          <div className="vcs-main">
-            <section
-              className="vcs-sidebar vcs-sidebar-loading"
-              style={singleColumn ? undefined : { width: `${state.sidebarWidth}px` }}
-            >
-              <TimelineSkeleton rowHeight={ROW_HEIGHT} label={t('loading.repositories')} />
-            </section>
-            {singleColumn ? null : <section className="vcs-content"><TreeSkeleton /></section>}
-          </div>
-        ) : state.repo === null ? (
-          <div className="vcs-center">
-            <p className="vcs-empty-title">{t('empty.repository')}</p>
-            <p className="vcs-note">{t('empty.repositoryHint')}</p>
-          </div>
-        ) : state.tiled ? (
-          <div className="vcs-main vcs-main-tiled">
-            <TiledView
-              columns={tileColumns}
-              overviewData={overviewData}
-              fetchUpdates={fetchUpdates}
-              cwd={overviewCwd}
-              currentRepo={allScope ? null : state.repo}
-              expanded={state.tileExpanded}
-              filter={tileTraversal.filter}
-              focus={tileTraversal.focus}
-              narrow={narrow}
-              inFlight={actions.inFlight}
-              notices={notices}
-              onFocusPointer={focusTilePointer}
-              onOpenTimeline={(path, pointer) => { openFromTile(path, pointer) }}
-              onExpand={path => { update({ tileExpanded: [...state.tileExpanded.filter(item => item !== path), path] }) }}
-              onCollapse={path => { update({ tileExpanded: state.tileExpanded.filter(item => item !== path) }) }}
-              onSync={path => { void actions.syncRepository(path) }}
-              onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
-              onPointerActions={openPointerActions}
-              onDirectAction={(pointer, action, restore) => { requestPointerAction({ kind: 'direct', pointer, action, restore }) }}
-              unlisted={repositories.truncation}
-              onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
-              control={tiledControl}
-              t={t}
-              locale={locale}
-            />
-          </div>
-        ) : (
-          <div className="vcs-main">
-            {showTimeline ? (
-              <section className="vcs-sidebar" style={singleColumn ? undefined : { width: `${state.sidebarWidth}px` }}>
-                {activeTimeline}
-              </section>
-            ) : null}
-            {!singleColumn ? (
-              <PaneResizer
-                className="vcs-resizer"
-                label={t('panel.resize')}
-                value={state.sidebarWidth}
-                min={SIDEBAR_MIN}
-                max={SIDEBAR_MAX}
-                onResize={sidebarWidth => { update({ sidebarWidth }) }}
-              />
-            ) : null}
-            {showDetail ? (
-              <section className="vcs-content">
-                {allScope ? (
-                  selectedActivity === null || activityRepo === undefined
-                    ? activityBusy || activity.status === 'idle' ? <TreeSkeleton label={t('changes.loading')} /> : null
-                    : <ActivityDetail
-                        key={selectedActivity.key} row={selectedActivity} repository={activityRepo} memory={activityReading.current}
-                        onReveal={revealActivity} api={api} split={state.split} wrap={state.wrap}
-                        onToggleSplit={split => { update({ split }) }} onToggleWrap={wrap => { update({ wrap }) }}
-                        cursorInView={state.cursorInView} onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
-                        wholeFile={state.wholeFile} onToggleWholeFile={toggleWholeFile}
-                        singleColumn={singleColumn} onBack={leaveDetail} onLeaveNav={leaveDetail}
-                        onSelectCommit={selectActivityParent} isLoaded={isActivityCommitLoaded} onSettled={onDetailSettled}
-                        revision={activity.revision} cache={activityDiffCache.current} detailCache={activityDetailCache.current}
-                        control={detailControl} t={t} locale={locale}
-                      />
-                ) : missingTool ? (singleColumn ? missingToolMessage : null)
-                  : detailNode === null || state.node === WORKTREE || state.node === WORKING_COPY
-                  || (selectedStashSha !== null && baseCapabilities?.stashOps !== true)
-                  || (worktreePath(state.node) !== null && selectedTree === null) ? (
-                  commitBased && selectedTree !== null && detailStatus.status === 'error'
-                    ? <p className="vcs-note" role="alert">{t('changes.error')} {errorMessage(t, detailStatus.error)}</p>
-                    : <TreeSkeleton label={t('changes.loading')} />
-                ) : (
-                  <DetailPane
-                    key={`${state.repo}|${state.node}`}
-                    api={detailApi}
-                    repo={detailRoot as string}
-                    node={detailNode}
-                    worktree={selectedWorktree}
-                    workingCopies={summary?.workingCopies ?? (commitBased && selectedTree !== null ? [selectedTree] : NO_WORKTREE_ROWS)}
-                    snapshotError={commitBased && selectedTree !== null && detailStatus.status === 'error' ? detailStatus.error : null}
-                    showCurrentHead={showCurrentHead}
-                    summary={summary}
-                    stashEntry={selectedStash ?? null}
-                    status={detailStatus.data}
-                    statusState={detailStatus.status as DetailStatusState}
-                    statusError={detailStatus.error}
-                    dirChildren={dirChildren}
-                    loadingDirs={loadingDirs}
-                    dirs={state.dirs}
-                    collapsed={state.collapsed}
-                    onToggleDir={toggleRow}
-                    folds={state.folds}
-                    onToggleFold={toggleFold}
-                    onSetFolds={folds => { update({ folds }) }}
-                    context={state.context}
-                    onSetContext={setContext}
-                    wholeFile={state.wholeFile}
-                    onToggleWholeFile={toggleWholeFile}
-                    wholeFiles={state.wholeFiles}
-                    onSetFileWhole={setFileWhole}
-                    split={state.split}
-                    wrap={state.wrap}
-                    onToggleSplit={split => { update({ split }) }}
-                    onToggleWrap={wrap => { update({ wrap }) }}
-                    cursorInView={state.cursorInView}
-                    onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
-                    detailView={state.detailView}
-                    onSetDetailView={setDetailView}
-                    browse={detailBrowse}
-                    onBrowse={onBrowse}
-                    onBrowseAnchor={onBrowseAnchor}
-                    mergeStaging={state.mergeStaging}
-                    onToggleStageLayout={(mergeStaging, anchor, folds) => {
-                      anchorRef.current = anchor
-                      update({ mergeStaging, anchor, folds })
-                    }}
-                    singleColumn={singleColumn}
-                    onBack={leaveDetail}
-                    onLeaveNav={leaveDetail}
-                    onSelectCommit={selectCommit}
-                    isLoaded={sha => commitIndex.has(sha)}
-                    onMissing={onMissing}
-                    onSettled={onDetailSettled}
-                    revision={selectedStashSha !== null ? stashRevision : selectedTree === null ? manual.history : revision}
-                    backgroundDiffRevision={selectedTree === null ? undefined : backgroundDiffRevision}
-                    onInteractionChange={setDetailInteracting}
-                    cache={diffCacheRef.current}
-                    detailCache={detailCacheRef.current}
-                    initialAnchor={anchorRef.current}
-                    onReading={onReading}
-                    control={detailControl}
-                    capabilities={capabilities}
-                    onStage={canStage ? actions.stage : undefined}
-                    onStageHistory={canStage ? actions.stageHistory : undefined}
-                    onSaveStash={canStage && capabilities?.stashOps === true ? actions.openStashSave : undefined}
-                    onStashActions={timelineStashActions}
-                    stageDisabled={actions.repoBusy || refreshing !== null || detailStatus.status !== 'ready'}
-                    onRefActions={capabilities?.branchOps === true || capabilities?.tagOps === true
-                      ? actions.onRefActions
-                      : undefined}
-                    t={t}
-                    locale={locale}
-                  />
-                )}
-              </section>
-            ) : null}
-          </div>
-        )}
+      {notes}
+      {repositories.status === 'error' ? (
+        <div className="vcs-center">
+          <p className="vcs-empty-title">{discoveryToolMissing ? t('error.vcsMissing') : t('repositories.error')}</p>
+          <p className="vcs-note">{discoveryToolMissing ? t('error.vcsMissingHint') : errorMessage(t, repositories.error)}</p>
+          <button type="button" className="vcs-button" onClick={refreshPanel}>{t('error.retry')}</button>
+        </div>
+      ) : repositories.status === 'loading' ? (
+        // Nothing is known yet, not even the backend: draw the columns as they
+        // will be, so the panel settles in place instead of popping in.
+        <TimelineSkeleton rowHeight={ROW_HEIGHT} label={t('loading.repositories')} />
+      ) : state.repo === null ? (
+        <div className="vcs-center">
+          <p className="vcs-empty-title">{t('empty.repository')}</p>
+          <p className="vcs-note">{t('empty.repositoryHint')}</p>
+        </div>
+      ) : activeTimeline}
+    </section>
+  )
+
+  const stepBody = repositories.status === 'loading' ? (
+    <>{bareStepHeader}<TreeSkeleton /></>
+  ) : repositories.status === 'error' || state.repo === null ? bareStepHeader : allScope ? (
+    selectedActivity === null || activityRepo === undefined
+      ? <>{bareStepHeader}{activityBusy || activity.status === 'idle' ? <TreeSkeleton label={t('changes.loading')} /> : null}</>
+      : <ActivityDetail
+        key={selectedActivity.key} row={selectedActivity} repository={activityRepo} memory={activityReading.current}
+        onReveal={revealActivity} api={api} split={state.split} wrap={state.wrap}
+        onToggleSplit={split => { update({ split }) }} onToggleWrap={wrap => { update({ wrap }) }}
+        cursorInView={state.cursorInView} onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
+        wholeFile={state.wholeFile} onToggleWholeFile={toggleWholeFile}
+        crumbs={stepCrumbs} trailing={stepTrailing} onLeaveNav={leaveDetail}
+        onSelectCommit={selectActivityParent} isLoaded={isActivityCommitLoaded} onSettled={onDetailSettled}
+        revision={activity.revision} cache={activityDiffCache.current} detailCache={activityDetailCache.current}
+        control={detailControl} t={t} locale={locale}
+        />
+  ) : missingTool ? <>{bareStepHeader}{showTimeline ? null : missingToolMessage}</>
+    : detailNode === null || state.node === WORKTREE || state.node === WORKING_COPY
+    || (selectedStashSha !== null && baseCapabilities?.stashOps !== true)
+    || (worktreePath(state.node) !== null && selectedTree === null) ? (
+      <>
+        {bareStepHeader}
+        {commitBased && selectedTree !== null && detailStatus.status === 'error'
+          ? <p className="vcs-note" role="alert">{t('changes.error')} {errorMessage(t, detailStatus.error)}</p>
+          : <TreeSkeleton label={t('changes.loading')} />}
+      </>
+    ) : (
+      <DetailPane
+        key={`${state.repo}|${state.node}`}
+        api={detailApi}
+        repo={detailRoot as string}
+        node={detailNode}
+        worktree={selectedWorktree}
+        workingCopies={summary?.workingCopies ?? (commitBased && selectedTree !== null ? [selectedTree] : NO_WORKTREE_ROWS)}
+        snapshotError={commitBased && selectedTree !== null && detailStatus.status === 'error' ? detailStatus.error : null}
+        showCurrentHead={showCurrentHead}
+        summary={summary}
+        stashEntry={selectedStash ?? null}
+        status={detailStatus.data}
+        statusState={detailStatus.status as DetailStatusState}
+        statusError={detailStatus.error}
+        dirChildren={dirChildren}
+        loadingDirs={loadingDirs}
+        dirs={state.dirs}
+        collapsed={state.collapsed}
+        onToggleDir={toggleRow}
+        folds={state.folds}
+        onToggleFold={toggleFold}
+        onSetFolds={folds => { update({ folds }) }}
+        context={state.context}
+        onSetContext={setContext}
+        wholeFile={state.wholeFile}
+        onToggleWholeFile={toggleWholeFile}
+        wholeFiles={state.wholeFiles}
+        onSetFileWhole={setFileWhole}
+        split={state.split}
+        wrap={state.wrap}
+        onToggleSplit={split => { update({ split }) }}
+        onToggleWrap={wrap => { update({ wrap }) }}
+        cursorInView={state.cursorInView}
+        onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
+        detailView={state.detailView}
+        onSetDetailView={setDetailView}
+        browse={detailBrowse}
+        onBrowse={onBrowse}
+        onBrowseAnchor={onBrowseAnchor}
+        mergeStaging={state.mergeStaging}
+        onToggleStageLayout={(mergeStaging, anchor, folds) => {
+          anchorRef.current = anchor
+          update({ mergeStaging, anchor, folds })
+        }}
+        crumbs={stepCrumbs}
+        trailing={stepTrailing}
+        onLeaveNav={leaveDetail}
+        onSelectCommit={selectCommit}
+        isLoaded={sha => commitIndex.has(sha)}
+        onMissing={onMissing}
+        onSettled={onDetailSettled}
+        revision={selectedStashSha !== null ? stashRevision : selectedTree === null ? manual.history : revision}
+        backgroundDiffRevision={selectedTree === null ? undefined : backgroundDiffRevision}
+        onInteractionChange={setDetailInteracting}
+        cache={diffCacheRef.current}
+        detailCache={detailCacheRef.current}
+        initialAnchor={anchorRef.current}
+        onReading={onReading}
+        control={detailControl}
+        capabilities={capabilities}
+        onStage={canStage ? actions.stage : undefined}
+        onStageHistory={canStage ? actions.stageHistory : undefined}
+        onSaveStash={canStage && capabilities?.stashOps === true ? actions.openStashSave : undefined}
+        onStashActions={timelineStashActions}
+        stageDisabled={actions.repoBusy || refreshing !== null || detailStatus.status !== 'ready'}
+        onRefActions={capabilities?.branchOps === true || capabilities?.tagOps === true
+          ? actions.onRefActions
+          : undefined}
+        t={t}
+        locale={locale}
+      />
+    )
+
+  const stepColumn = (width: number | null) => (
+    <section
+      key="step"
+      className="vcs-column vcs-content"
+      data-column="step"
+      data-flex={width === null ? '' : undefined}
+      style={width === null ? undefined : { width: `${width}px` }}
+    >
+      {stepBody}
+    </section>
+  )
+
+  /** The divider after a column: it resizes a fixed Repositories or History column. */
+  const dividerAfter = (id: ColumnId, width: number | null) => (width === null ? (
+    <span key={`${id}-divider`} className="vcs-divider" aria-hidden="true" />
+  ) : id === 'repos' ? (
+    <PaneResizer
+      key="repos-resizer" className="vcs-resizer" label={t('overview.resize')} value={width} min={OVERVIEW_MIN} max={OVERVIEW_MAX}
+      onResize={overviewWidth => { update({ overviewWidth }) }}
+    />
+  ) : id === 'history' ? (
+    <PaneResizer
+      key="history-resizer" className="vcs-resizer" label={t('panel.resize')} value={width} min={SIDEBAR_MIN} max={SIDEBAR_MAX}
+      onResize={sidebarWidth => { update({ sidebarWidth }) }}
+    />
+  ) : <span key={`${id}-divider`} className="vcs-divider" aria-hidden="true" />)
+
+  return (
+    <div
+      ref={rootRef}
+      className="vcs-root"
+      data-narrow={narrow ? 'true' : undefined}
+      data-columns={columns.map(column => column.id).join(' ')}
+      data-tiled={tiled ? 'true' : undefined}
+      tabIndex={-1}
+      onFocus={event => {
+        panelOwnsFocusRef.current = true
+        const zone = zoneOf(event.target, rootRef.current)
+        if (zone !== null) navZoneRef.current = zone
+      }}
+      onBlur={event => {
+        if (event.relatedTarget !== null && event.relatedTarget !== undefined && !rootRef.current?.contains(event.relatedTarget)) {
+          panelOwnsFocusRef.current = false
+        }
+      }}
+      onMouseDown={onMouseDown}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
+    >
+      <div className="vcs-columns">
+        {columns.flatMap((column, index) => [
+          column.id === 'repos' ? reposColumn(column.width)
+            : column.id === 'history' ? historyColumn(column.width) : stepColumn(column.width),
+          ...(index < columns.length - 1 ? [dividerAfter(column.id, column.width)] : []),
+        ])}
       </div>
+      <ProgressLine busy={progressBusy} label={headerWrite !== null ? t(writeReason(headerWrite)) : t('top.refreshing')} />
       {manageCurrentRepositories ? (
         <RepositoryConfigDialog
           api={api}

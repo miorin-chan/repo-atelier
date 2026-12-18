@@ -1777,7 +1777,7 @@ test('useElementWidth measures on mount even without ResizeObserver', async () =
   })
 })
 
-test('RepoAtelier layout toggle shows the timeline beside the changes or one column at a time', async () => {
+test('RepoAtelier folds History into a crumb and folds columns from the left when the panel narrows', async () => {
   const sha = 'd'.repeat(40)
   const json = body => ({ ok: true, status: 200, async json() { return body } })
   const fetchImpl = async url => {
@@ -1826,17 +1826,19 @@ test('RepoAtelier layout toggle shows the timeline beside the changes or one col
   const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   globalThis.fetch = fetchImpl
   Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true })
-  /** The columns and controls the layout decides. */
+  /** The columns the layout shows, and the controls that fold and unfold them. */
   const columns = body => ({
     root: body.querySelector('.vcs-root'),
-    toggle: body.querySelector('.vcs-columns-toggle'),
+    shown: body.querySelector('.vcs-root').attributes.get('data-columns'),
     timeline: body.querySelector('.vcs-sidebar'),
     detail: body.querySelector('.vcs-content'),
     resizer: body.querySelector('.vcs-resizer'),
-    back: body.querySelector('[aria-label="detail.back"]'),
+    foldHistory: body.querySelector('.vcs-sidebar')?.querySelector('.vcs-column-fold') ?? null,
+    crumbs: column => (body.querySelector(`.vcs-column-head[data-column="${column}"]`)?.querySelectorAll('.vcs-crumb') ?? [])
+      .map(crumb => crumb.dataset.column),
   })
   try {
-    // A wide panel: two columns by default; the toggle puts the timeline away.
+    // A wide panel shows History beside Step; one repository leaves Repositories folded into a crumb.
     await withHarness({ width: 1000 }, async harness => {
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns', t, locale: 'en-US' }))
@@ -1844,64 +1846,38 @@ test('RepoAtelier layout toggle shows the timeline beside the changes or one col
       const body = harness.document.body
 
       let view = columns(body)
-      assert.notEqual(view.toggle, null, 'the header carries the layout toggle')
-      assert.equal(view.toggle.attributes.get('aria-label'), 'top.twoColumns')
-      assert.equal(view.toggle.attributes.get('aria-pressed'), 'true')
-      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsOff', 'the tooltip names what a click does')
-      assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 3, 'the wide icon shows both panes')
-      assert.equal(view.root.attributes.get('data-single-column'), undefined)
+      assert.equal(view.shown, 'history step')
       assert.notEqual(view.timeline, null)
       assert.notEqual(view.detail, null)
-      assert.notEqual(view.resizer, null)
-      assert.equal(view.back, null, 'two columns need no way back')
+      assert.notEqual(view.resizer, null, 'the fixed History column resizes')
+      assert.deepEqual(view.crumbs('history'), ['repos'], 'the folded Repositories column leaves a crumb')
+      assert.deepEqual(view.crumbs('step'), [])
+      assert.equal(textOf(body.querySelector('.vcs-crumb[data-column="repos"]')), 'repo', 'the crumb names the scope')
+      assert.equal(view.foldHistory.attributes.get('aria-label'), 'column.foldHistory')
+      assert.equal(body.querySelectorAll('.vcs-column-head').length, 2, 'each shown column has one header')
 
-      // One column at a time: the selected node's changes stay in front.
-      view.toggle.props.onClick()
+      // Folding History hands its place to a crumb at the start of the Step header.
+      view.foldHistory.props.onClick()
       await harness.settle()
       view = columns(body)
-      assert.equal(view.toggle.attributes.get('aria-pressed'), 'false')
-      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsOn')
-      assert.equal(view.root.attributes.get('data-single-column'), 'true')
-      assert.equal(view.root.attributes.get('data-narrow'), undefined, 'a wide header keeps its single row')
+      assert.equal(view.shown, 'step')
       assert.equal(view.timeline, null)
       assert.notEqual(view.detail, null, 'the changes take the full width')
       assert.equal(view.resizer, null)
-      assert.notEqual(view.back, null)
-      assert.equal(JSON.parse(stored.get('vcs:session-columns')).twoColumns, false, 'the choice is kept for the Session')
+      assert.deepEqual(view.crumbs('step'), ['repos', 'history'])
+      assert.equal(textOf(body.querySelector('.vcs-crumb[data-column="history"]')), 'repo')
+      assert.equal(JSON.parse(stored.get('vcs:session-columns')).historyFolded, true, 'the fold is kept for the Session')
 
-      // Back opens the timeline at full width; opening a node returns to its changes.
-      view.back.props.onClick()
+      // The crumb unfolds History again.
+      harness.mouseClick(body.querySelector('.vcs-crumb[data-column="history"]'))
       await harness.settle()
       view = columns(body)
-      assert.notEqual(view.timeline, null)
-      assert.equal(view.timeline.props.style, undefined, 'the single timeline is not held to the column width')
-      assert.equal(view.detail, null)
-      const row = body.querySelector('[data-timeline-index="0"]')
-      assert.notEqual(row, null)
-      harness.keyDown(row, 'ArrowRight')
-      await harness.settle()
-      view = columns(body)
-      assert.equal(view.timeline, null)
-      assert.notEqual(view.detail, null)
-      harness.keyDown(view.detail, 'Escape')
-      await harness.settle()
-      view = columns(body)
-      assert.notEqual(view.timeline, null, 'Escape returns to the timeline')
-      assert.equal(view.detail, null)
-
-      // Beside again: both columns and the divider come back.
-      view.toggle.props.onClick()
-      await harness.settle()
-      view = columns(body)
-      assert.equal(view.toggle.attributes.get('aria-pressed'), 'true')
-      assert.notEqual(view.timeline, null)
-      assert.notEqual(view.detail, null)
+      assert.equal(view.shown, 'history step')
       assert.notEqual(view.resizer, null)
-      assert.equal(view.back, null)
-      assert.equal(JSON.parse(stored.get('vcs:session-columns')).twoColumns, true)
+      assert.equal(JSON.parse(stored.get('vcs:session-columns')).historyFolded, false)
 
-      // A Session that put the timeline away opens one column at a time.
-      view.toggle.props.onClick()
+      // A Session that folded History opens with it folded.
+      view.foldHistory.props.onClick()
       await harness.settle()
     })
     await withHarness({ width: 1000 }, async harness => {
@@ -1909,11 +1885,10 @@ test('RepoAtelier layout toggle shows the timeline beside the changes or one col
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns', t, locale: 'en-US' }))
       await harness.settle()
       const view = columns(harness.document.body)
-      assert.equal(view.toggle.attributes.get('aria-pressed'), 'false', 'the restored panel keeps one column')
-      assert.notEqual(view.timeline, null, 'a restored single column starts on the timeline')
-      assert.equal(view.detail, null)
+      assert.equal(view.shown, 'step', 'the restored panel keeps History folded')
+      assert.deepEqual(view.crumbs('step'), ['repos', 'history'])
     })
-    // A narrow panel is one column whatever the preference; the toggle says so.
+    // A narrow panel shows the column being read; columns to its left become crumbs.
     await withHarness({ width: 620 }, async harness => {
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns-narrow', t, locale: 'en-US' }))
@@ -1921,30 +1896,32 @@ test('RepoAtelier layout toggle shows the timeline beside the changes or one col
       const body = harness.document.body
       let view = columns(body)
       assert.equal(view.root.attributes.get('data-narrow'), 'true')
-      assert.equal(view.root.attributes.get('data-single-column'), 'true')
-      assert.equal(view.toggle.attributes.get('aria-pressed'), 'true', 'the toggle keeps showing the preference')
-      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsNarrowOff top.twoColumnsNarrow')
-      const narrowIcon = view.toggle.querySelector('.vcs-icon')
-      assert.equal(narrowIcon.children.length, 2, 'the narrow icon leaves the timeline pane unfilled despite the preference')
-      assert.notEqual(view.timeline, null)
+      assert.equal(view.shown, 'history', 'History and Step do not fit side by side')
       assert.equal(view.detail, null)
+      assert.equal(view.resizer, null, 'a lone column takes the whole width')
+      assert.equal(view.timeline.props.style, undefined, 'the lone timeline is not held to the column width')
 
-      view.toggle.props.onClick()
+      // Opening a node reads it in Step; History folds into a crumb behind it.
+      const row = body.querySelector('[data-timeline-index="0"]')
+      assert.notEqual(row, null)
+      harness.keyDown(row, 'ArrowRight')
       await harness.settle()
       view = columns(body)
-      assert.equal(view.toggle.attributes.get('aria-pressed'), 'false')
-      assert.equal(view.toggle.attributes.get('title'), 'top.twoColumnsNarrowOn top.twoColumnsNarrow')
-      assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 2)
-      assert.notEqual(view.timeline, null, 'a narrow panel stays on the column it showed')
-      assert.equal(view.detail, null)
-      view.toggle.props.onClick()
+      assert.equal(view.shown, 'step')
+      assert.deepEqual(view.crumbs('step'), ['repos', 'history'])
+      harness.keyDown(view.detail, 'Escape')
       await harness.settle()
+      view = columns(body)
+      assert.equal(view.shown, 'history', 'Escape moves the reading back left')
+      assert.equal(JSON.parse(stored.get('vcs:session-columns-narrow')).historyFolded, false, 'width folds nothing in the saved state')
+
+      // Widening the panel brings Step back beside History.
       view.root.clientWidth = 1000
       for (const observer of harness.resizes) observer.callback()
       await harness.settle()
       view = columns(body)
-      assert.equal(view.root.attributes.get('data-single-column'), undefined)
-      assert.equal(view.toggle.querySelector('.vcs-icon').children.length, 3, 'the icon follows the wider layout')
+      assert.equal(view.shown, 'history step')
+      assert.equal(view.root.attributes.get('data-narrow'), undefined)
     })
   } finally {
     globalThis.fetch = savedFetch
@@ -1952,6 +1929,11 @@ test('RepoAtelier layout toggle shows the timeline beside the changes or one col
     else Object.defineProperty(globalThis, 'sessionStorage', savedStorage)
   }
 })
+
+/** The crumb that unfolds a folded column. */
+const crumbOf = (body, column) => body.querySelector(`.vcs-crumb[data-column="${column}"]`)
+/** The columns on show, left to right. */
+const shownColumns = body => body.querySelector('.vcs-root').attributes.get('data-columns')
 
 const tileAlpha = '/fixture/alpha'
 const tileBeta = '/fixture/beta'
@@ -1999,7 +1981,7 @@ async function withGitPanel(repositories, {
   return withHarness({ width }, async harness => {
   const scopeId = 'tiled-git'
   const store = new Map([[storageKey(scopeId), JSON.stringify({
-    repo: repositories[0].path, tiled: true, tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
+    repo: repositories[0].path, reposFolded: false, historyFolded: true, tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
   })]])
   Object.defineProperty(globalThis, 'sessionStorage', {
     value: { getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value) } },
@@ -2394,7 +2376,7 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     navigate(4)
     await harness.settle()
     if (body.querySelector(`[data-overview-key="repo:${alpha.path}"]`) === null) {
-      harness.mouseClick(body.querySelector('.vcs-repo-button'))
+      harness.mouseClick(crumbOf(body, 'repos'))
       await harness.settle()
     }
     harness.mouseClick(body.querySelector(`[data-overview-key="repo:${alpha.path}"]`))
@@ -2455,16 +2437,18 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.deepEqual(columns(), tileOrder === 'directory' ? attention : directory)
       assert.equal(persisted().tileOrder, tileOrder === 'directory' ? 'attention' : 'directory')
 
-      const trigger = body.querySelector('.vcs-repo-button')
-      assert.equal(textOf(trigger), alpha.name, 'the repository button stays first in the tiled toolbar')
-      assert.equal(trigger.attributes.get('aria-pressed'), 'false')
-      harness.keyClick(trigger)
+      // The tiles fold History; Step names it in a crumb, and the tile button stays pressed.
+      assert.equal(shownColumns(body), 'repos step')
+      assert.equal(body.querySelector('.vcs-tile-button').attributes.get('aria-pressed'), 'true')
+      const history = crumbOf(body, 'history')
+      assert.equal(textOf(history), alpha.name, 'the History crumb names the repository it reads')
+      harness.keyClick(history)
       await harness.settle()
       assert.equal(body.querySelector('.vcs-tiled'), null)
-      assert.equal(body.querySelector('.vcs-repo-button').attributes.get('aria-pressed'), 'true')
-      const current = body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`)
-      assert.ok(current.classList.contains('vcs-overview-quiet-row'))
-      assert.equal(harness.document.activeElement, current, 'leaving tiles with the repository button opens and focuses the overview')
+      assert.equal(persisted().historyFolded, false)
+      assert.equal(persisted().reposFolded, false, 'leaving the tiles keeps Repositories open as a list')
+      assert.equal(shownColumns(body), 'history step', 'at this width the list folds behind History')
+      assert.ok(body.querySelector('.vcs-sidebar').contains(harness.document.activeElement), 'unfolding History reads it')
     })
   }
 })
@@ -2475,7 +2459,7 @@ test('overview navigation restores each repository’s worktrees, commit, range,
   const alpha = tileRepo(tileAlpha, [], [tileTree(tileAlpha), tileTree(alphaTree, { primary: false })])
   const beta = tileRepo(tileBeta, [], [tileTree(tileBeta), tileTree(betaTree, { primary: false })])
   const commits = [tileMain, ...Array.from({ length: 330 }, (_, index) => (index + 100).toString(16).padStart(40, '0'))]
-  await withGitPanel([alpha, beta], { width: 1200, panelState: { tiled: false, overview: false }, commits }, async ({ harness, body, persisted, discovery }) => {
+  await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: true, historyFolded: false }, commits }, async ({ harness, body, persisted, discovery }) => {
     const q = selector => body.querySelector(selector)
     const repoRow = path => q(`[data-overview-key="repo:${path}"]`)
     const timelineRow = index => q(`[data-timeline-index="${index}"]`)
@@ -2500,8 +2484,9 @@ test('overview navigation restores each repository’s worktrees, commit, range,
       harness.mouseClick(timelineRow(index))
     }
 
-    harness.mouseClick(q('.vcs-repo-button'))
+    harness.mouseClick(crumbOf(body, 'repos'))
     await harness.settle()
+    assert.equal(shownColumns(body), 'repos history step', 'a wide panel shows all three columns')
     assert.equal(harness.document.activeElement, repoRow(tileAlpha))
     await setReading(alphaTree, 'HEAD', 5, 148)
     harness.mouseClick(repoRow(tileBeta))
@@ -2543,7 +2528,7 @@ test('the active timeline follows discovery when the current repository disappea
   const first = tileRepo('/fixture/first', [])
   const enclosing = { ...tileRepo(tileAlpha, []), enclosing: true }
   const chosen = tileRepo(tileBeta, [])
-  await withGitPanel([first, enclosing, chosen], { panelState: { repo: chosen.path, tiled: false } }, async ({
+  await withGitPanel([first, enclosing, chosen], { panelState: { repo: chosen.path, reposFolded: null, historyFolded: false } }, async ({
     harness, body, reads, persisted, discovery,
   }) => {
     assert.equal(persisted().repo, chosen.path)
@@ -2563,7 +2548,7 @@ test('the active timeline follows discovery when the current repository disappea
     await refresh([])
     assert.equal(persisted().repo, null)
     assert.equal(body.querySelector('.vcs-timeline'), null)
-    assert.equal(textOf(body.querySelector('.vcs-repo-button')), 'top.noRepository')
+    assert.equal(textOf(body.querySelector('.vcs-repo-title')), 'top.noRepository')
     assert.equal(reads.log.at(-1), first.path, 'empty discovery does not read another repository')
   })
 })
@@ -2617,14 +2602,14 @@ test('the overview switches to pending and failed repositories and follows the f
     const row = path => q(`[data-overview-key="repo:${path}"]`)
     const list = () => q('.vcs-overview-list')
     const active = () => harness.document.activeElement
-    const title = () => q('.vcs-picker-label')
+    const title = () => q('.vcs-repo-title')
     const sections = () => list().querySelectorAll('.vcs-overview-section').map(section => textOf(section).split(':')[0])
 
-    assert.equal(q('.vcs-repo-button').attributes.get('aria-pressed'), 'true')
+    assert.equal(shownColumns(harness.document.body), 'repos history step')
     assert.ok(row(tileAlpha), 'the default overview lists the current repository before its pointers arrive')
     row(tileAlpha).focus()
     assert.equal(textOf(row(tileAlpha).querySelector('[data-current]')), 'overview.current')
-    assert.match(textOf(q('.vcs-overview-scope')), /"count":"3"/u)
+    assert.match(textOf(q('.vcs-column-meta')), /"count":"3"/u)
     assert.deepEqual(list().querySelectorAll('[data-pending]').map(item => item.dataset.repository), repositories.map(repo => repo.path))
     assert.deepEqual(sections(), ['overview.loading.other'])
     const activeStatus = () => list().querySelectorAll('[role="status"]').filter(element => textOf(element) !== '')
@@ -2683,7 +2668,7 @@ test('the overview switches to pending and failed repositories and follows the f
 test('restoring an open overview expands the current quiet group and sets its cursor without taking focus', async () => {
   const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   const beta = tileRepo(tileBeta, [])
-  await withGitPanel([alpha, beta], { panelState: { tiled: false, overview: true, repo: tileBeta } }, async ({ harness, body }) => {
+  await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: false, historyFolded: false, repo: tileBeta } }, async ({ harness, body }) => {
     const current = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
     assert.ok(current.classList.contains('vcs-overview-quiet-row'))
     assert.equal(current.props.tabIndex, 0)
@@ -2695,7 +2680,7 @@ test('restoring an open overview expands the current quiet group and sets its cu
 test('the in-sync heading folds its group on the same button and holds the fold while the current repository stays', async () => {
   const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   const beta = tileRepo(tileBeta, [])
-  await withGitPanel([alpha, beta], { panelState: { tiled: false, overview: true, repo: tileBeta } }, async ({ harness, body }) => {
+  await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: false, historyFolded: false, repo: tileBeta } }, async ({ harness, body }) => {
     const q = selector => body.querySelector(selector)
     const row = () => q(`[data-overview-key="repo:${tileBeta}"]`)
     const heading = q('.vcs-overview-quiet-heading')
@@ -2715,7 +2700,7 @@ test('the in-sync heading folds its group on the same button and holds the fold 
     assert.equal(q('.vcs-overview-quiet-heading'), null)
     harness.mouseClick(q(`[data-overview-key="repo:${tileAlpha}"]`))
     await harness.settle()
-    assert.equal(q('.vcs-root').attributes.get('data-overview-drawer'), undefined)
+    assert.equal(shownColumns(body), 'repos history step', 'a choice beside History keeps the list on show')
     assert.equal(row(), null, 'switching to a repository that needs attention keeps the fold')
 
     summary.focus()
@@ -2728,23 +2713,25 @@ test('the in-sync heading folds its group on the same button and holds the fold 
   })
 })
 
-test('a drawer closes when selecting either another repository or the current repository', async () => {
+test('a narrow panel reads Repositories alone and moves the reading to History on any choice', async () => {
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
-  await withGitPanel([alpha, beta], { width: 700, panelState: { tiled: false } }, async ({ harness, body, reads, persisted }) => {
+  await withGitPanel([alpha, beta], { width: 700, panelState: { reposFolded: null, historyFolded: false } }, async ({ harness, body, reads, persisted }) => {
     const q = selector => body.querySelector(selector)
     const open = async () => {
-      harness.mouseClick(q('.vcs-repo-button'))
+      harness.mouseClick(crumbOf(body, 'repos'))
       await harness.settle()
-      assert.equal(q('.vcs-root').attributes.get('data-overview-drawer'), 'true')
+      assert.equal(shownColumns(body), 'repos history')
     }
-    assert.equal(q('.vcs-root').attributes.get('data-overview-drawer'), 'true')
+    assert.equal(shownColumns(body), 'repos history', 'a first listing with a choice starts at Repositories')
     assert.ok(harness.document.activeElement === q(`[data-overview-key="repo:${tileAlpha}"]`),
-      'keyboard focus lands in the default drawer rather than the covered timeline')
+      'keyboard focus lands on the list rather than a folded timeline')
     harness.mouseClick(q(`[data-overview-key="repo:${tileBeta}"]`))
     await harness.settle()
     assert.equal(persisted().repo, tileBeta)
-    assert.equal(q('.vcs-repo-button').attributes.get('aria-pressed'), 'false')
+    assert.equal(shownColumns(body), 'history')
+    assert.deepEqual(q('.vcs-sidebar').querySelectorAll('.vcs-crumb').map(crumb => crumb.dataset.column), ['repos'])
+    assert.equal(persisted().reposFolded, false, 'the reading moved right; nothing was folded')
     assert.equal(reads.log.at(-1), tileBeta)
 
     await open()
@@ -2754,10 +2741,10 @@ test('a drawer closes when selecting either another repository or the current re
     assert.ok(harness.keyDown(current, 'Enter').prevented)
     await harness.settle()
     assert.equal(persisted().repo, tileBeta)
-    assert.equal(q('.vcs-repo-button').attributes.get('aria-pressed'), 'false')
+    assert.equal(shownColumns(body), 'history')
     assert.equal(reads.log.length, before, 'choosing the current row does not switch or reread the timeline')
     assert.ok(q('.vcs-sidebar').contains(harness.document.activeElement),
-      `focus after closing the drawer: ${harness.document.activeElement?.tagName} ${harness.document.activeElement?.props?.className}`)
+      `focus after choosing: ${harness.document.activeElement?.tagName} ${harness.document.activeElement?.props?.className}`)
   })
 })
 
@@ -2930,127 +2917,104 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
   })
 })
 
-test('TopBar splits the repository button with a tile half that only the stacked layout shows', async () => {
+test('ReposHeader names the scope and acts on Repositories: tiling, management, and folding', async () => {
   await withHarness(async harness => {
-    const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
-    let tiled = false
-    let overviews = 0
-    const render = (tileable = true) => harness.mount(harness.react.createElement(TopBar, {
-      repository: null, refreshing: false, onRefresh: () => {},
-      onOverview: () => { overviews += 1; tiled = false }, tiled,
-      onTile: tileable ? () => { tiled = !tiled } : undefined, t,
-    }))
-    const header = () => harness.document.body.querySelector('.vcs-topbar')
-    const repositoryGroup = () => header().children[0]
-    const halves = () => repositoryGroup().children.map(button => button.attributes.get('aria-label'))
-    const actions = () => header().querySelector('.vcs-topbar-actions').children
-    const labels = () => actions().map(button => button.attributes.get('aria-label'))
-    render()
-    assert.equal(repositoryGroup().props.className, 'vcs-picker-wrap vcs-repo-split')
-    assert.deepEqual(halves(), ['top.noRepository', 'tile.toggle'])
-    const tileHalf = repositoryGroup().children[1]
-    assert.ok(tileHalf.classList.contains('vcs-tile-button'))
-    assert.equal(tileHalf.attributes.get('title'), 'tile.on')
-    assert.equal(tileHalf.attributes.get('aria-pressed'), undefined, 'the tile half enters the layout, it does not toggle it')
-    assert.equal(header().querySelector('.vcs-readonly'), null)
-    assert.deepEqual(labels(), ['top.twoColumns', 'top.refresh'])
-    harness.keyClick(tileHalf)
-    assert.equal(tiled, true)
-    render()
-    assert.equal(repositoryGroup().props.className, 'vcs-picker-wrap', 'tiled, the repository button stands alone')
-    assert.deepEqual(halves(), ['top.noRepository'])
-    assert.equal(header().querySelector('.vcs-tile-button'), null)
-    assert.deepEqual(labels(), ['top.refresh'])
-    harness.mouseClick(repositoryGroup().children[0])
-    assert.equal(overviews, 1)
-    assert.equal(tiled, false)
-    render()
-    assert.deepEqual(halves(), ['top.noRepository', 'tile.toggle'])
-    assert.deepEqual(labels(), ['top.twoColumns', 'top.refresh'])
-    render(false)
-    assert.equal(repositoryGroup().props.className, 'vcs-picker-wrap', 'without a tile action there is no tile half')
-    assert.deepEqual(halves(), ['top.noRepository'])
-  })
-})
-
-test('TopBar renders an optional headerLeading node before the repository button in normal and tiled modes', async () => {
-  await withHarness(async harness => {
-    const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
-    const leading = harness.react.createElement('span', { className: 'host-scope-crumb' }, 'alpha')
-    const trailing = harness.react.createElement('button', { type: 'button', className: 'host-jump-btn' }, 'jump')
-    const render = (props = {}) => harness.mount(harness.react.createElement(TopBar, {
-      repository: { path: '/project', name: 'project' }, refreshing: false, onRefresh: () => {},
-      onOverview: () => {}, onTile: () => {}, t, ...props,
-    }))
-    const header = () => harness.document.body.querySelector('.vcs-topbar')
-    const actions = () => header().querySelector('.vcs-topbar-actions')
-
-    render()
-    assert.equal(header().querySelector('.host-scope-crumb'), null)
-    assert.equal(actions().querySelector('.host-jump-btn'), null)
-    assert.ok(header().children[0].classList.contains('vcs-picker-wrap'))
-
-    render({ headerLeading: leading, headerTrailing: trailing, tiled: false })
-    assert.equal(header().children[0].props.className, 'host-scope-crumb')
-    assert.equal(textOf(header().children[0]), 'alpha')
-    assert.ok(header().children[1].classList.contains('vcs-picker-wrap'))
-    assert.equal(actions().children.at(-1).props.className, 'host-jump-btn')
-
-    render({ headerLeading: leading, headerTrailing: trailing, tiled: true })
-    assert.equal(header().attributes.get('data-tiled'), 'true')
-    assert.equal(header().children[0].props.className, 'host-scope-crumb')
-    assert.ok(header().children[1].classList.contains('vcs-picker-wrap'))
-    assert.equal(actions().children.at(-1).props.className, 'host-jump-btn')
-  })
-})
-
-test('TopBar repository button shows a relative path and toggles the overview without a menu', async () => {
-  await withHarness({ width: 300 }, async harness => {
-    const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
-    let open = false
-    let calls = 0
-    const render = repository => harness.mount(harness.react.createElement(TopBar, {
-      repository, cwd: '/project', overviewOpen: open, onOverview: () => { calls += 1; open = !open }, t,
+    const { ReposHeader } = await loadClientModule('src/react/overview/ReposHeader.tsx', harness)
+    const calls = []
+    const render = (props = {}) => harness.mount(harness.react.createElement(ReposHeader, {
+      cwd: '/work/project',
+      repositories: [{ path: '/work/project/a', name: 'a' }, { path: '/work/project/b', name: 'b' }],
+      unlisted: null,
+      views: [],
+      tiled: false,
+      onTile: () => { calls.push('tile') },
+      onFold: () => { calls.push('fold') },
+      onManageRepositories: () => { calls.push('manage') },
+      t,
+      ...props,
     }))
     const body = harness.document.body
-    const nested = { path: '/project/backend/shared', name: 'shared' }
-    render(nested)
-    const trigger = body.querySelector('.vcs-repo-button')
-    assert.equal(trigger.parentElement.props.className, 'vcs-picker-wrap')
-    assert.ok(trigger.classList.contains('vcs-picker-button') && trigger.classList.contains('vcs-overview-toggle'))
-    assert.equal(textOf(trigger.querySelector('.vcs-picker-label')), 'shared')
-    assert.equal(trigger.attributes.get('aria-label'), t('top.repositoryLabel', { name: 'shared' }))
-    assert.equal(trigger.attributes.get('title'), 'backend/shared\noverview.show')
-    assert.equal(trigger.attributes.get('aria-haspopup'), undefined)
-    assert.equal(trigger.querySelector('.vcs-chevron'), null)
-    assert.equal(trigger.querySelector('.vcs-filter-icon'), null)
+    const head = () => body.querySelector('.vcs-column-head')
+    const actions = () => head().querySelector('.vcs-column-actions').children
+    render()
+    assert.equal(head().dataset.column, 'repos')
+    assert.equal(textOf(head().querySelector('.vcs-column-title')), 'project')
+    assert.equal(head().querySelector('.vcs-column-title').attributes.get('title'), '/work/project')
+    assert.match(textOf(head().querySelector('.vcs-column-meta')), /^all\.count\.other.*"count":"2"/u)
+    assert.deepEqual(actions().map(button => button.attributes.get('aria-label')), ['tile.toggle', 'repositoryConfig.manage', 'column.foldRepos'])
+    const tile = head().querySelector('.vcs-tile-button')
+    assert.equal(tile.attributes.get('aria-pressed'), 'false')
+    assert.equal(tile.attributes.get('title'), 'tile.on')
+    for (const button of actions()) harness.mouseClick(button)
+    assert.deepEqual(calls, ['tile', 'manage', 'fold'])
+    assert.equal(head().querySelector('.vcs-crumb'), null, 'nothing folds to the left of Repositories')
 
-    trigger.focus()
-    harness.keyClick(trigger, ' ')
-    render(nested)
-    assert.equal(calls, 1)
-    assert.equal(trigger.attributes.get('aria-pressed'), 'true')
-    assert.equal(trigger.attributes.get('title'), 'backend/shared\noverview.hide')
-    harness.keyClick(trigger)
+    // Tiled, the same button returns to the list.
+    render({ tiled: true })
+    assert.equal(tile.attributes.get('aria-pressed'), 'true')
+    assert.equal(tile.attributes.get('title'), 'tile.off')
+
+    // A load limit makes the count a floor, and the host's scope control replaces the scope name.
+    const leading = harness.react.createElement('span', { className: 'host-scope-crumb' }, 'alpha')
+    const trailing = harness.react.createElement('button', { type: 'button', className: 'host-jump-btn' }, 'jump')
+    render({ unlisted: { limit: 2 }, leading, trailing })
+    assert.match(textOf(head().querySelector('.vcs-column-meta')), /^overview\.countUnlisted\./u)
+    assert.equal(head().querySelector('.vcs-column-subject').children[0].props.className, 'host-scope-crumb')
+    assert.equal(head().querySelector('.vcs-column-title'), null)
+    assert.equal(head().querySelector('.vcs-column-actions').children.at(-1).props.className, 'host-jump-btn', 'the host control ends the header')
+
+    // Without a scope the column takes its own name.
+    render({ cwd: null })
+    assert.equal(textOf(head().querySelector('.vcs-column-title')), 'overview.title')
+  })
+})
+
+test('HistoryHeader names the repository with its relative path, carries crumbs, and folds History', async () => {
+  await withHarness({ width: 300 }, async harness => {
+    const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
+    const calls = []
+    const render = (repository, props = {}) => harness.mount(harness.react.createElement(HistoryHeader, {
+      repository, cwd: '/project', refreshing: false, onRefresh: () => { calls.push('refresh') },
+      onFold: () => { calls.push('fold') }, t, ...props,
+    }))
+    const body = harness.document.body
+    const head = () => body.querySelector('.vcs-column-head')
+    const title = () => head().querySelector('.vcs-repo-title')
+    render({ path: '/project/backend/shared', name: 'shared' })
+    assert.equal(head().dataset.column, 'history')
+    assert.equal(textOf(title()), 'shared')
+    assert.equal(title().attributes.get('title'), 'backend/shared')
+    assert.equal(title().props.onClick, undefined, 'the repository is a name, not a control: Repositories chooses it')
+    const actions = head().querySelector('.vcs-column-actions').children
+    assert.deepEqual(actions.map(button => button.attributes.get('aria-label')), ['top.refresh', 'column.foldHistory'])
+    for (const button of actions) harness.mouseClick(button)
+    assert.deepEqual(calls, ['refresh', 'fold'])
+
     render({ path: '/project', name: 'project' })
-    assert.equal(calls, 2)
-    assert.equal(trigger.attributes.get('aria-pressed'), 'false')
-    assert.equal(trigger.attributes.get('title'), 'overview.show', 'the session directory has no path line')
+    assert.equal(title().attributes.get('title'), undefined, 'the session directory has no path line')
+    render(null)
+    assert.equal(textOf(title()), 'top.noRepository')
 
-    render(null)
-    assert.equal(trigger.attributes.get('aria-label'), 'top.noRepository')
-    assert.equal(textOf(trigger), 'top.noRepository')
-    assert.ok(!trigger.props.disabled)
-    harness.mouseClick(trigger)
-    render(null)
-    assert.equal(calls, 3)
-    assert.equal(trigger.attributes.get('aria-pressed'), 'true')
+    // A folded Repositories column is a crumb before the subject; the host control ends the header.
+    const trailing = harness.react.createElement('button', { type: 'button', className: 'host-jump-btn' }, 'jump')
+    render({ path: '/project', name: 'project' }, {
+      crumbs: [{ id: 'repos', label: 'project', detail: '/project', onOpen: () => { calls.push('repos') } }],
+      trailing,
+    })
+    const crumb = head().querySelector('.vcs-crumb')
+    assert.equal(head().children[0].props.className, 'vcs-crumbs')
+    assert.equal(crumb.dataset.column, 'repos')
+    assert.equal(crumb.attributes.get('aria-label'), t('column.unfold', { name: 'project' }))
+    assert.equal(crumb.attributes.get('title'), '/project\ncolumn.unfoldRepos')
+    harness.mouseClick(crumb)
+    assert.equal(calls.at(-1), 'repos')
+    assert.equal(head().querySelector('.vcs-column-actions').children.at(-1).props.className, 'host-jump-btn')
   })
 })
 
 test('the worktree menu keeps its icon action in the header and explains only locked rows', async () => {
   await withHarness({ width: 300 }, async harness => {
-    const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
+    const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
     const worktrees = [
       { path: '/project', name: 'project', branch: 'main' },
       { path: '/topic', name: 'topic', branch: 'topic' },
@@ -3060,7 +3024,8 @@ test('the worktree menu keeps its icon action in the header and explains only lo
       { value: 'HEAD', label: 'history.selectedWorktrees', title: 'history.selectedWorktreesTitle' },
     ]
     const created = []
-    const render = checkedPaths => harness.mount(harness.react.createElement(TopBar, {
+    const render = checkedPaths => harness.mount(harness.react.createElement(HistoryHeader, {
+      onFold: () => {},
       repository: { path: '/project', name: 'project' },
       cwd: '/project',
       capabilities: { ranges, worktreeCreate: true },
@@ -3107,7 +3072,8 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
   const sync = Promise.withResolvers()
   try {
     await withGitPanel([alpha, beta], {
-      panelState: { tiled: false, overview: false },
+      width: 1200,
+      panelState: { reposFolded: true, historyFolded: false },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.sync')
         if (body.repo === tileAlpha) await sync.promise
@@ -3115,8 +3081,9 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
       },
     }, async ({ harness, body, reads, writes }) => {
       const q = selector => body.querySelector(selector)
-      const trigger = () => q('.vcs-repo-button')
-      const syncButton = () => q('.vcs-sync')
+      const trigger = () => q('.vcs-repo-title')
+      // The History header's sync; the Repositories column on its left has its own.
+      const syncButton = () => q('.vcs-sidebar').querySelector('.vcs-sync')
       const row = path => q(`[data-overview-key="repo:${path}"]`)
       const branchMenu = async () => {
         q('.vcs-branch-button').props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {} })
@@ -3130,8 +3097,9 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
       assert.equal(syncButton().attributes.get('aria-busy'), 'true')
       assert.equal((await branchMenu()).attributes.get('aria-disabled'), 'true')
       harness.keyDown(harness.document.activeElement, 'Escape')
+      await harness.settle()
 
-      harness.keyClick(trigger())
+      harness.keyClick(crumbOf(body, 'repos'))
       await harness.settle()
       assert.equal(harness.document.activeElement, row(tileAlpha))
       assert.deepEqual(reads.log, [tileAlpha], 'opening the overview does not mount preview timelines')
@@ -3167,7 +3135,7 @@ test('overview rows sync their own repository in place and keep turning until th
   const answers = new Map([[tileAlpha, Promise.withResolvers()], [tileBeta, Promise.withResolvers()]])
   try {
     await withGitPanel([alpha, beta, detached], {
-      panelState: { tiled: false, overview: true },
+      width: 1200, panelState: { reposFolded: false, historyFolded: false },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.sync')
         return json(await answers.get(body.repo).promise)
@@ -3177,7 +3145,7 @@ test('overview rows sync their own repository in place and keep turning until th
       const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
       const note = path => row(path)?.querySelector('.vcs-overview-sync-note') ?? null
       const headerSync = () => body.querySelectorAll('.vcs-sync').find(button => !button.props.className.includes('vcs-overview-sync'))
-      const trigger = () => body.querySelector('.vcs-repo-button')
+      const trigger = () => body.querySelector('.vcs-repo-title')
 
       assert.equal(rowSync('/fixture/gamma'), null, 'a detached entry has no branch to sync')
       assert.match(rowSync(tileBeta).attributes.get('aria-label'), /^top\.syncLabel:.*"ahead":"1"/u)
@@ -3234,7 +3202,7 @@ test('overview rows open a context menu on Sync without changing panel selection
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
   let failBetaFetch = false
   await withGitPanel([tileRepo(tileAlpha, []), beta, detached], {
-    panelState: { tiled: false, overview: true },
+    width: 1200, panelState: { reposFolded: false, historyFolded: false },
     write(path, body, json) {
       if (path === '/api/vcs.fetch') {
         assert.equal(body.mode, 'manual')
@@ -3247,7 +3215,7 @@ test('overview rows open a context menu on Sync without changing panel selection
   }, async ({ harness, body, dialog, reads, writes, scopeId }) => {
     const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
     const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
-    const selected = () => textOf(body.querySelector('.vcs-repo-button'))
+    const selected = () => textOf(body.querySelector('.vcs-repo-title'))
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
     assert.equal(selected(), 'alpha')
     assert.equal(body.querySelector('.vcs-fetch-button'), null, 'no standalone fetch buttons exist')
@@ -3296,7 +3264,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
   const holdAlpha = Promise.withResolvers()
   try {
     await withGitPanel([unpub, beta], {
-      panelState: { tiled: false, overview: true },
+      width: 1200, panelState: { reposFolded: false, historyFolded: false },
       async write(path, body, json) {
         if (path === '/api/vcs.fetch') {
           if (body.repo === tileAlpha) {
@@ -3372,7 +3340,7 @@ test('All repositories sync button context menu fetches detached repos and runs 
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 2 })
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
   await withGitPanel([alpha, detached], {
-    panelState: { tiled: false, overview: true },
+    width: 1200, panelState: { reposFolded: false, historyFolded: false },
     write(path, body, json) {
       if (path === '/api/vcs.fetch') return json({ outcome: 'fetched', remote: 'origin' })
       assert.equal(path, '/api/vcs.sync')
@@ -3479,7 +3447,7 @@ test('tiled column headers and action bar sync button expose sync and context me
 test('automatic fetch waits for the panel, document and window, then reattempts on return without showing failures', async () => {
   const answer = Promise.withResolvers()
   await withGitPanel([tileRepo(tileAlpha, [])], {
-    panelState: { tiled: false, overview: false },
+    panelState: { reposFolded: true, historyFolded: false },
     async write(path, request, json) {
       assert.equal(path, '/api/vcs.fetch')
       assert.equal(request.mode, 'auto')
@@ -3535,7 +3503,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
   const first = Promise.withResolvers()
   try {
     await withGitPanel([alpha, beta, detached], {
-      panelState: { tiled: false, overview: true },
+      width: 1200, panelState: { reposFolded: false, historyFolded: false },
       async write(path, { repo }, json) {
         assert.equal(path, '/api/vcs.sync')
         if (repo === tileAlpha) {
@@ -3590,7 +3558,7 @@ test('an overview row sync is unavailable while another write holds its reposito
   const push = Promise.withResolvers()
   try {
     await withGitPanel([alpha, tileRepo(tileBeta, [])], {
-      panelState: { tiled: false, overview: true },
+      width: 1200, panelState: { reposFolded: false, historyFolded: false },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.branch')
         await push.promise
@@ -4630,7 +4598,6 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'worktree-session', t }))
     await harness.settle()
     const body = harness.document.body
-    const chooseRepo = body.querySelector('.vcs-repo-button')
     const button = body.querySelector('.vcs-worktree-button')
     const menu = () => body.querySelector('.vcs-worktree-menu')
     const items = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
@@ -4785,7 +4752,6 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     offered = false
     body.querySelector('[aria-label="top.refresh"]').props.onClick()
     await harness.settle()
-    assert.equal(chooseRepo.attributes.get('title'), 'overview.show')
     assert.equal(rows().length, 1)
     assert.equal(rows()[0].attributes.get('title'), source, 'a removed selection falls back to the session worktree')
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] }, 'refresh preserves the chosen history range')
@@ -5209,7 +5175,7 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
   let backend = 'jujutsu'
   const reads = []
   const json = body => ({ ok: true, status: 200, async json() { return body } })
-  await withHarness({ width: 500 }, async harness => {
+  await withHarness({ width: 1000 }, async harness => {
   globalThis.fetch = async url => {
     const { pathname } = new URL(url, 'http://127.0.0.1')
     if (pathname === '/api/vcs.repositories') {
@@ -5271,11 +5237,11 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.notEqual(body.querySelector('.vcs-working-copy-row'), null)
     assert.equal(body.querySelector('.vcs-branch-button'), null, 'Jujutsu offers no branch switch')
 
-    // Read the working copy in the single-column detail, as a reader would.
+    // Read the working copy in Step, as a reader would.
     harness.keyClick(body.querySelector('.vcs-working-copy-row'))
     await harness.settle()
-    assert.notEqual(body.querySelector('[aria-label="detail.back"]'), null)
-    assert.equal(body.querySelector('.vcs-sidebar'), null)
+    assert.equal(shownColumns(body), 'history step')
+    assert.match(textOf(body.querySelector('.vcs-content')), /@working copy/u)
 
     backend = 'git'
     body.querySelector('[aria-label="top.refreshSnapshots"]').props.onClick()
@@ -5284,8 +5250,8 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.ok(reads.filter(read => read === 'log:git').length > 0, 'history is reread through Git')
     assert.equal(body.querySelector('.vcs-working-copy-row'), null, 'the old working-copy commit leaves the view')
     assert.notEqual(body.querySelector('.vcs-branch-button'), null)
-    assert.equal(body.querySelector('[aria-label="detail.back"]'), null, 'the backend change returns to the timeline')
-    assert.notEqual(body.querySelector('.vcs-sidebar'), null)
+    assert.doesNotMatch(textOf(body.querySelector('.vcs-content')), /working copy/u, 'Step leaves the vanished working copy')
+    assert.match(textOf(body.querySelector('.vcs-content')), /git history/u)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /git history/u)
   })
 })
@@ -5937,14 +5903,14 @@ test('the overview gear opens repository management with an empty drawer and ref
     }
     harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
     await harness.settle()
-    const trigger = q('.vcs-repo-button')
-    assert.equal(trigger.attributes.get('aria-label'), 'top.noRepository')
-    assert.ok(!trigger.props.disabled)
-    harness.keyClick(trigger)
+    assert.equal(textOf(q('.vcs-repo-title')), 'top.noRepository')
+    const crumb = crumbOf(document.body, 'repos')
+    assert.ok(!crumb.props.disabled, 'an empty scope still unfolds Repositories')
+    harness.keyClick(crumb)
     await harness.settle()
-    assert.equal(q('.vcs-root').attributes.get('data-overview-drawer'), 'true')
+    assert.notEqual(q('.vcs-repos-column'), null)
     assert.equal(document.activeElement, gear(), 'an empty overview lands at the management entry')
-    assert.equal(q('.vcs-overview-title').querySelector('.vcs-overview-manage'), gear())
+    assert.equal(q('.vcs-repos-column').querySelector('.vcs-column-head').querySelector('.vcs-overview-manage'), gear())
     assert.equal(gear().attributes.get('aria-label'), 'repositoryConfig.manage')
     assert.equal(gear().attributes.get('title'), 'repositoryConfig.manage')
     assert.equal(scans.length, 0, 'opening the overview does not scan')
@@ -6063,7 +6029,7 @@ test('the overview gear opens repository management with an empty drawer and ref
       scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
     })
     assert.equal(dialog(), null)
-    assert.equal(textOf(trigger), 'repo')
+    assert.equal(textOf(q('.vcs-repo-title')), 'repo')
     assert.equal(document.activeElement, gear())
     assert.equal(requests.filter(path => path === '/api/vcs.repositories').length, 2)
 
@@ -6127,9 +6093,9 @@ test('repository management offers the load limit, keeps a hand-written count, a
     const limit = () => q('[id="vcs-repository-config-limit"]')
     harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
     await harness.settle()
-    harness.keyClick(q('.vcs-repo-button'))
+    harness.keyClick(crumbOf(document.body, 'repos'))
     await harness.settle()
-    assert.match(textOf(q('.vcs-overview-scope')), /^overview\.scopeUnlisted\./u)
+    assert.match(textOf(q('.vcs-column-meta')), /^overview\.countUnlisted\./u)
     assert.match(textOf(q('.vcs-overview-unlisted')), /overview\.unlisted.*overview\.unlistedRepositoryLimit/u)
 
     harness.keyClick(q('.vcs-overview-unlisted'))
@@ -6185,7 +6151,7 @@ test('RepoAtelier leaves repository configuration read-only when the Host report
     harness.mount(react.createElement(RepoAtelier, { scopeId: 'invalid-config', t }))
     await harness.settle()
     assert.equal(textOf(body.querySelector('[role="alert"]')), 'error.repositoryConfigInvalid')
-    harness.keyClick(body.querySelector('.vcs-repo-button'))
+    harness.keyClick(crumbOf(body, 'repos'))
     await harness.settle()
     harness.keyClick(body.querySelector('.vcs-overview-manage'))
     await harness.settle()
@@ -6661,7 +6627,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 test('overview opens the stash itself; row menu and Apply/Branch dialogs keep their keyboard and check state', async () => {
   await withHarness({ width: 1600 }, async harness => {
   const scopeId = 'stash-panel'
-  let stored = JSON.stringify({ repo: tileAlpha, overview: true })
+  let stored = JSON.stringify({ repo: tileAlpha, reposFolded: false })
   Object.defineProperty(globalThis, 'sessionStorage', {
     value: { getItem: () => stored, setItem: (_key, value) => { stored = value } }, configurable: true,
   })
@@ -6795,7 +6761,7 @@ test('the overview pins All repositories through filtering and hands off the act
   const first = activityCommit(tileAlpha, tileMain, 'alpha at midnight', 1_700_000_003)
   const older = activityCommit(tileBeta, tileTopic, 'beta previous day', first.time - 86_400)
   await withGitPanel([alpha, beta], {
-    width: 1450, panelState: { tiled: false, overview: true },
+    width: 1450, panelState: { reposFolded: false, historyFolded: false },
     activity: () => ({ entries: [first, older], next: null, failures: [] }),
   }, async ({ harness, body, discovery, persisted, reads, writes }) => {
     const q = selector => body.querySelector(selector)
@@ -6814,8 +6780,8 @@ test('the overview pins All repositories through filtering and hands off the act
     await harness.settle()
     const timeline = () => q('.vcs-timeline[data-scope="all"]')
     assert.ok(timeline())
-    assert.equal(textOf(q('.vcs-repo-button')), 'all.title')
-    assert.match(q('.vcs-repo-button').attributes.get('title'), /all.count/)
+    assert.equal(textOf(q('.vcs-repo-title')), 'all.title')
+    assert.match(q('.vcs-repo-title').attributes.get('title'), /all.count/)
     assert.equal(q('.vcs-worktree-button'), null)
     assert.equal(q('.vcs-branch-button'), null)
     assert.equal(q('.vcs-activity-read-only').attributes.get('title'), 'all.readOnly')
@@ -6882,7 +6848,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
   }
   const details = []
   await withGitPanel([alpha, beta], {
-    width: 1450, panelState: { tiled: false, overview: true, ref: 'HEAD' }, stashes: new Map([[tileBeta, [saved]]]),
+    width: 1450, panelState: { reposFolded: false, historyFolded: false, ref: 'HEAD' }, stashes: new Map([[tileBeta, [saved]]]),
     activity: params => params.has('until') ? activityResponses.older : activityResponses.first,
     read({ pathname, searchParams }) {
       if (pathname === '/api/vcs.commit') {

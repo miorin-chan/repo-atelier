@@ -52,7 +52,8 @@ interface ActivityTimelineProps {
   onOpen: (row: ActivityStop) => void
   onReveal: (entry: ActivityEntry, keyboard: boolean) => void
   onToggle: (eventKey: string, returnToEvent: boolean) => void
-  singleColumn: boolean
+  /** Whether a click opens the detail, because it is not on show beside the timeline. */
+  openOnClick: boolean
   control: { current: TimelineControl | null }
   t: Translate
   locale?: string
@@ -95,7 +96,7 @@ function rowLabel(row: ActivityStop, repo: string, subject: string, t: Translate
 }
 
 export function ActivityTimeline({
-  model, entries, repositories, selectedRow, onSelect, onOpen, onReveal, onToggle, singleColumn, control, t, locale,
+  model, entries, repositories, selectedRow, onSelect, onOpen, onReveal, onToggle, openOnClick, control, t, locale,
   loading, loadingMore, error, failures, hasMore, capped, onLoadMore, onRetry, initialScrollTop, onScrollOffset, scrollRequest,
 }: ActivityTimelineProps) {
   const { rows, rowIndex, selectable } = model
@@ -211,8 +212,8 @@ export function ActivityTimeline({
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true })
           setCursor(null)
-          // One column reads like the repository timeline: a click opens the detail.
-          if (singleColumn) onOpen(row)
+          // Without the detail beside it, the timeline reads like the repository timeline: a click opens the detail.
+          if (openOnClick) onOpen(row)
           else onSelect(row)
         }}
         onDoubleClick={() => { onReveal(entry, false) }}

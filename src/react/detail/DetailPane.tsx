@@ -22,7 +22,7 @@ import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlur
 import { messageBody } from '../history/commits.js'
 import { worktreeSummary } from '../history/timeline-model.js'
 import {
-  BackIcon, BranchIcon, Button, CheckIcon, CompareSplitIcon, CopyIcon, CursorInViewIcon, FoldIcon, IconButton,
+  BranchIcon, Button, CheckIcon, CompareSplitIcon, CopyIcon, CursorInViewIcon, FoldIcon, IconButton,
   LineStat, NowrapIcon, RefBadge, StagingLayoutIcon, StashIcon, UntrackedStat, WholeFileIcon, WorkingCopyBadge, WrapIcon,
 } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
@@ -42,6 +42,8 @@ import { parentDir, revealPath } from './browse.js'
 import type { BrowseAnchor, BrowseState, FileVersion } from './browse.js'
 import type { FileEntry } from './tree.js'
 import { DisplayMenu } from './DisplayMenu.jsx'
+import { Crumbs } from '../ColumnHeader.jsx'
+import type { Crumb } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion } from './ChangeTree.js'
 import type { DetailView, ReadingAnchor } from '../state.js'
 import type { LineRange } from '../diff/context.js'
@@ -370,8 +372,10 @@ export interface DetailPaneProps {
   onBrowseAnchor?: (anchor: BrowseAnchor | null) => void
   mergeStaging?: boolean
   onToggleStageLayout?: (mergeStaging: boolean, anchor: ReadingAnchor | null, folds: Record<string, boolean>) => void
-  singleColumn: boolean
-  onBack: () => void
+  /** The crumbs of the columns folded to the left of this one. */
+  crumbs?: readonly Crumb[]
+  /** The host's trailing control while this is the rightmost column on show. */
+  trailing?: ReactNode
   onLeaveNav: () => void
   onSelectCommit: (sha: string) => void
   isLoaded: (sha: string) => boolean
@@ -415,7 +419,7 @@ export function DetailPane({
   cursorInView, onToggleCursorInView,
   wholeFile = false, onToggleWholeFile, wholeFiles, onSetFileWhole, mergeStaging = true, onToggleStageLayout,
   detailView = 'changes', onSetDetailView, browse, onBrowse, onBrowseAnchor,
-  singleColumn, onBack, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
+  crumbs = [], trailing = null, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
   onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
@@ -774,8 +778,8 @@ export function DetailPane({
         switchView()
       }}
     >
-      <div className="vcs-detail-toolbar" data-stage-tools={stageHistory !== undefined ? '' : undefined}>
-        {singleColumn ? <IconButton label={t('detail.back')} onClick={onBack}><BackIcon /></IconButton> : null}
+      <div className="vcs-detail-toolbar vcs-column-head" data-column="step" data-stage-tools={stageHistory !== undefined ? '' : undefined}>
+        <Crumbs crumbs={crumbs} t={t} />
         {toolbarStart}
         {isWorktree ? (
           <>
@@ -987,6 +991,7 @@ export function DetailPane({
           )}
         </span>
         )}
+        {trailing}
       </div>
       {stageHistory !== undefined && (summaryCounts?.untracked ?? 0) > 0 ? (
         <div className="vcs-detail-stat vcs-detail-stat-narrow">{worktreeStat}</div>

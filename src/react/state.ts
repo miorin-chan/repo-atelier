@@ -15,6 +15,7 @@ import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from './diff/c
 import type { LineRange } from './diff/context.js'
 import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './history/activity-model.js'
 import { stashSha } from './stash.js'
+import { COLUMN_MIN } from './columns.js'
 
 /** Prefix that keeps this plugin's keys apart from any other tab state. */
 const KEY_PREFIX = 'vcs:'
@@ -42,12 +43,12 @@ export const WORKING_COPY = '@'
 /** Ref modes a persisted range may name; the active backend narrows this list. */
 export const REFS: readonly string[] = ['HEAD', '@', 'all']
 
-/** Sidebar width bounds, in CSS pixels. */
-export const SIDEBAR_MIN = 280
+/** History column width bounds, in CSS pixels. */
+export const SIDEBAR_MIN = COLUMN_MIN.history
 export const SIDEBAR_MAX = 480
 
-/** Overview column width bounds and default, in CSS pixels. */
-export const OVERVIEW_MIN = 320
+/** Repositories column width bounds and default, in CSS pixels. */
+export const OVERVIEW_MIN = COLUMN_MIN.repos
 export const OVERVIEW_MAX = 600
 export const OVERVIEW_WIDTH = 400
 
@@ -114,9 +115,9 @@ export interface PanelState {
   browse: BrowseState
   /** Whether staged and unstaged rows merge into one tree. */
   mergeStaging: boolean
-  /** Whether the timeline sits beside the changes. */
-  twoColumns: boolean
-  /** The timeline width, in CSS pixels. */
+  /** Whether the user folded the History column. */
+  historyFolded: boolean
+  /** The History column width, in CSS pixels. */
   sidebarWidth: number
   /** The timeline's vertical scroll offset. */
   timelineScroll: number
@@ -125,14 +126,10 @@ export interface PanelState {
   activityEntry: string | null
   activityExpanded: string[]
   activityScroll: number
-  /** Whether the overview is open, or null before discovery sets its default. */
-  overview: boolean | null
-  /** The overview column width, in CSS pixels. */
+  /** Whether the user folded the Repositories column, or null before discovery sets its default. */
+  reposFolded: boolean | null
+  /** The Repositories column width while another column takes the rest, in CSS pixels. */
   overviewWidth: number
-  /** Whether the repositories are tiled as columns. */
-  tiled: boolean
-  /** Whether the overview was open when tiling started, so leaving restores it. */
-  overviewBeforeTile: boolean
   /** The tiled column order. */
   tileOrder: TileOrder
   /** Quiet repositories whose spine the user opened into a column. */
@@ -172,7 +169,7 @@ export function defaultState(): PanelState {
     detailView: 'changes',
     browse: EMPTY_BROWSE,
     mergeStaging: true,
-    twoColumns: true,
+    historyFolded: false,
     sidebarWidth: 320,
     timelineScroll: 0,
     timelineScope: 'repository',
@@ -180,10 +177,8 @@ export function defaultState(): PanelState {
     activityEntry: null,
     activityExpanded: [],
     activityScroll: 0,
-    overview: null,
+    reposFolded: null,
     overviewWidth: OVERVIEW_WIDTH,
-    tiled: false,
-    overviewBeforeTile: false,
     tileOrder: 'attention',
     tileExpanded: [],
   }
@@ -286,12 +281,12 @@ export function sanitizeState(raw: unknown): PanelState {
   state.wholeFile = stored.wholeFile === true
   if (stored.detailView === 'files') state.detailView = 'files'
   state.browse = sanitizeBrowse(stored.browse)
-  // Line wrap, the cursor kept in view, merged staging, and two columns are the
-  // defaults; only an explicit `false` turns them off.
+  // Line wrap, the cursor kept in view, and merged staging are the defaults;
+  // only an explicit `false` turns them off.
   state.wrap = stored.wrap !== false
   state.cursorInView = stored.cursorInView !== false
   state.mergeStaging = stored.mergeStaging !== false
-  state.twoColumns = stored.twoColumns !== false
+  state.historyFolded = stored.historyFolded === true
   if (typeof stored.sidebarWidth === 'number' && Number.isFinite(stored.sidebarWidth)) {
     state.sidebarWidth = clamp(Math.round(stored.sidebarWidth), SIDEBAR_MIN, SIDEBAR_MAX)
   }
@@ -307,19 +302,31 @@ export function sanitizeState(raw: unknown): PanelState {
   if (typeof stored.activityScroll === 'number' && Number.isFinite(stored.activityScroll) && stored.activityScroll >= 0) {
     state.activityScroll = stored.activityScroll
   }
-  if (typeof stored.overview === 'boolean') state.overview = stored.overview
+  if (typeof stored.reposFolded === 'boolean') state.reposFolded = stored.reposFolded
   if (typeof stored.overviewWidth === 'number' && Number.isFinite(stored.overviewWidth)) {
     state.overviewWidth = clamp(Math.round(stored.overviewWidth), OVERVIEW_MIN, OVERVIEW_MAX)
   }
-  state.tiled = stored.tiled === true
-  state.overviewBeforeTile = stored.overviewBeforeTile === true
   if (stored.tileOrder === 'directory') state.tileOrder = 'directory'
   return state
 }
 
-/** Let the first successful repository listing set the layout if none was restored or chosen. */
-export function resolveOverviewDefault(state: PanelState, repositoryCount: number): PanelState {
-  return state.overview === null ? { ...state, overview: !state.tiled && repositoryCount > 1 } : state
+/** Let the first successful repository listing open Repositories when there are several, if nothing was restored or chosen. */
+export function resolveReposDefault(state: PanelState, repositoryCount: number): PanelState {
+  return state.reposFolded === null ? { ...state, reposFolded: repositoryCount < 2 } : state
+}
+
+/**
+ * Whether the repositories are tiled: Repositories stays open while History is
+ * folded, so Repositories takes History's width and lays its repositories out
+ * as columns.
+ */
+export function isTiled(state: Pick<PanelState, 'reposFolded' | 'historyFolded'>): boolean {
+  return state.reposFolded === false && state.historyFolded
+}
+
+/** The fold patch that tiles the repositories or returns them to the list. */
+export function tilePatch(on: boolean): Partial<Pick<PanelState, 'reposFolded' | 'historyFolded'>> {
+  return on ? { reposFolded: false, historyFolded: true } : { historyFolded: false }
 }
 
 /** A single repository has no cross-repository scope to select. */

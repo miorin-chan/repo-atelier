@@ -25,7 +25,7 @@ interface Reading {
 export type ActivityReading = Map<string, Reading>
 
 type ActivityDetailProps = Pick<DetailPaneProps,
-  'api' | 'split' | 'wrap' | 'onToggleSplit' | 'onToggleWrap' | 'wholeFile' | 'onToggleWholeFile' | 'singleColumn' | 'onBack' | 'onLeaveNav'
+  'api' | 'split' | 'wrap' | 'onToggleSplit' | 'onToggleWrap' | 'wholeFile' | 'onToggleWholeFile' | 'crumbs' | 'trailing' | 'onLeaveNav'
   | 'cursorInView' | 'onToggleCursorInView'
   | 'onSelectCommit' | 'isLoaded' | 'onSettled' | 'revision' | 'cache' | 'detailCache' | 'control' | 't' | 'locale'> & {
   row: ActivityStop

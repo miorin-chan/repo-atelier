@@ -1,7 +1,8 @@
 /**
- * The panel header, left to right: the repository toggle, the worktree menu,
- * working-state facts with sync and branch switching, the panel's message,
- * then the repository tiling, column layout, and refresh buttons.
+ * The History column's header, left to right: the crumbs of folded columns,
+ * the repository the history belongs to, the worktree menu, working-state
+ * facts with sync and branch switching, and the panel's message; then the
+ * refresh and fold buttons.
  *
  * A backend with a separate working tree shows its branch; when it can sync,
  * the ahead/behind counts sit on the sync button beside the branch, so the
@@ -24,9 +25,11 @@ import type {
 import type { ApiFailure } from './api.js'
 import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
 import {
-  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, OverviewIcon, PlusIcon, RefreshIcon,
-  RefBadge, SyncButton, TileIcon, TimelineBesideIcon, Turning, WorkingCopyBadge,
+  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
+  RefBadge, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
+import { ColumnHeader, FoldButton } from './ColumnHeader.jsx'
+import type { Crumb } from './ColumnHeader.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import { writeReason } from './overview/directActions.js'
@@ -699,20 +702,18 @@ function WorktreePicker({
 }
 
 /**
- * Render the header bar. `refreshing` is a refresh the refresh button
- * started; `syncing` covers a sync and the refresh it starts afterwards, so
- * one icon turns from the click until the counts it settles are back;
- * `switching` is a branch switch, `branchBusy` one of the other branch
- * actions in flight, `tagBusy` one of the tag actions, and `commitBusy` one
- * of the commit actions. `twoColumns` is the user's layout preference and
- * `twoColumnsFit` whether the panel is wide enough to honor it; the toggle
- * keeps showing the preference and its tooltip says when the width overrides it.
+ * The History header's inputs. `refreshing` is a refresh the refresh button
+ * started; `activeWrite` names the write in flight, so a sync keeps its icon
+ * turning from the click until the counts it settles are back, and a branch
+ * switch or branch action shows on the branch control.
  */
-export interface TopBarProps {
-  /** Optional host-supplied control placed before the repository button (normal and tiled). */
-  headerLeading?: ReactNode
-  /** Optional host-supplied control placed at the trailing edge of the top-bar actions (normal and tiled). */
-  headerTrailing?: ReactNode
+export interface HistoryHeaderProps {
+  /** The folded columns to the left of History. */
+  crumbs?: readonly Crumb[]
+  /** The host's trailing control while History is the rightmost column on show. */
+  trailing?: ReactNode
+  /** Fold History into a crumb of the next column. */
+  onFold: () => void
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -729,7 +730,6 @@ export interface TopBarProps {
   repoBusy?: boolean
   activeWrite?: RepoWrite | null
   sessionPath?: string | null
-  revalidating?: boolean
   onSync: () => void
   onSyncMenu?: (point: MenuPoint, element: HTMLElement) => void
   branches?: readonly BranchChoice[]
@@ -741,50 +741,26 @@ export interface TopBarProps {
   onBranchActions?: BranchActionHandler
   onRestoreFocus?: () => void
   notice?: Notice | null
-  twoColumns?: boolean
-  twoColumnsFit?: boolean
-  onTwoColumns?: (next: boolean) => void
-  /** Whether the repository button has opened the overview column. */
-  overviewOpen?: boolean
-  onOverview: () => void
   /** Repository count when looking at the read-only aggregate timeline. */
   allRepositoryCount?: number | null
-  /**
-   * Whether the repositories are tiled. With `onTile`, the repository button carries a tile half
-   * while stacked; while tiled, the repository button alone leaves the tiled layout.
-   */
-  tiled?: boolean
-  onTile?: () => void
-  /** While tiled, the state buttons that replace the worktree, branch, and sync controls. */
-  tileControls?: ReactNode
   t: Translate
   locale?: string
 }
 
-/** Render the panel header. */
-export function TopBar({
-  headerLeading = null,
-  headerTrailing = null,
+/** Render the History column's header. */
+export function HistoryHeader({
+  crumbs = [],
+  trailing = null,
+  onFold,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
-  revalidating = false, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
+  onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
-  onRestoreFocus = () => {}, notice,
-  twoColumns = true, twoColumnsFit = true, onTwoColumns = () => {}, overviewOpen = false, onOverview, tiled = false,
-  onTile, tileControls = null, allRepositoryCount = null, t, locale,
-}: TopBarProps) {
-  // Work on data already on screen shows as one thin bar under the header,
-  // whether the user asked for it (refresh, sync, switch, a branch, tag, or
-  // commit action) or the panel did (a refresh on becoming visible); the
-  // content stays put.
+  onRestoreFocus = () => {}, notice, allRepositoryCount = null, t, locale,
+}: HistoryHeaderProps) {
   const syncing = activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch'
   const switching = activeWrite?.domain === 'switch'
   const branchBusy = activeWrite?.domain === 'branch'
-  const busy = refreshing || revalidating || activeWrite !== null
-  const columnsAction = t(twoColumnsFit
-    ? (twoColumns ? 'top.twoColumnsOff' : 'top.twoColumnsOn')
-    : (twoColumns ? 'top.twoColumnsNarrowOff' : 'top.twoColumnsNarrowOn'))
-  const constrainedColumnsTitle = twoColumnsFit ? undefined : `${columnsAction} ${t('top.twoColumnsNarrow')}`
   const branch = status?.branch
   const workingCopy = status?.workingCopy
   const showsWorkingCopy = capabilities?.workingCopy === 'commit'
@@ -817,56 +793,18 @@ export function TopBar({
   const all = allRepositoryCount !== null
   const repositoryName = all ? t('all.title') : repository?.name ?? t('top.noRepository')
   const relativePath = repository == null ? '.' : sessionRelativePath(cwd, repository.path)
-  const overviewTitle = t(overviewOpen ? 'overview.hide' : 'overview.show')
-  // The overview lists the repositories down one column and tiling spreads the
-  // same list across columns, so both entries form one split button. Tiled, the
-  // repository half already folds the columns back into the overview.
-  const tileHalf = onTile !== undefined && !tiled
-  const repositoryButton = (
-    <div className={tileHalf ? 'vcs-picker-wrap vcs-repo-split' : 'vcs-picker-wrap'}>
-      <Tooltip
-        label={all ? formatPlural(t, 'all.count', allRepositoryCount, locale)
-          : relativePath === '.' ? overviewTitle : `${relativePath}\n${overviewTitle}`}
-        side="bottom"
-        delayMs={250}
-        maxWidth={360}
-      >
-        <button
-          type="button"
-          className="vcs-picker-button vcs-repo-button vcs-overview-toggle"
-          aria-pressed={overviewOpen}
-          aria-label={all || repository == null ? repositoryName : t('top.repositoryLabel', { name: repositoryName })}
-          onMouseDown={event => { event.stopPropagation() }}
-          onClick={event => { event.stopPropagation(); onOverview() }}
-        >
-          <OverviewIcon open={overviewOpen} />
-          <span className="vcs-picker-label">{repositoryName}</span>
-        </button>
-      </Tooltip>
-      {tileHalf ? (
-        <IconButton label={t('tile.toggle')} title={t('tile.on')} onClick={onTile} className="vcs-tile-button" tooltipSide="bottom">
-          <TileIcon />
-        </IconButton>
-      ) : null}
-    </div>
+  const repositoryTitle = (
+    <Tooltip
+      label={all ? formatPlural(t, 'all.count', allRepositoryCount, locale) : relativePath === '.' ? undefined : relativePath}
+      side="bottom"
+      delayMs={250}
+      maxWidth={360}
+    >
+      <span className="vcs-column-title vcs-repo-title">{repositoryName}</span>
+    </Tooltip>
   )
   const headerActions = (
-    <div key="actions" className="vcs-topbar-actions">
-      {tiled ? null : (
-        <IconButton
-          label={t('top.twoColumns')}
-          pressed={twoColumns}
-          title={constrainedColumnsTitle ?? columnsAction}
-          description={constrainedColumnsTitle}
-          onClick={() => { onTwoColumns(!twoColumns) }}
-          className="vcs-columns-toggle"
-          tooltipSide="bottom"
-          tooltipAlign="end"
-          tooltipMaxWidth={320}
-        >
-          <TimelineBesideIcon beside={twoColumns && twoColumnsFit} />
-        </IconButton>
-      )}
+    <>
       <IconButton
         label={t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')}
         title={refreshing ? t('top.refreshing') : undefined}
@@ -877,8 +815,8 @@ export function TopBar({
       >
         <Turning turning={refreshing}><RefreshIcon /></Turning>
       </IconButton>
-      {headerTrailing}
-    </div>
+      <FoldButton column="history" onFold={onFold} t={t} />
+    </>
   )
   const noticeContent = (
     <>
@@ -896,21 +834,9 @@ export function TopBar({
       )}
     </>
   )
-  if (tiled) {
-    return (
-      <div className="vcs-topbar" data-tiled="true">
-        {headerLeading}
-        {repositoryButton}
-        {tileControls}
-        {headerActions}
-        <ProgressLine busy={busy} label={t('top.refreshing')} />
-      </div>
-    )
-  }
-  return (
-    <div className="vcs-topbar">
-      {headerLeading}
-      {repositoryButton}
+  const subject = (
+    <>
+      {repositoryTitle}
       {!all && worktrees.length > 0 ? (
         <WorktreePicker
           key={repository?.path}
@@ -1001,48 +927,7 @@ export function TopBar({
         </Tooltip>
       ) : null}
       {noticeContent}
-      {headerActions}
-      <ProgressLine
-        busy={busy}
-        label={activeWrite !== null ? t(writeReason(activeWrite)) : t('top.refreshing')}
-      />
-    </div>
+    </>
   )
-}
-
-/** Milliseconds the progress line takes to fade out; matches `.vcs-progress` in `styles.css`. */
-const PROGRESS_FADE = 240
-
-/** Whether work is running and what to announce for it. */
-interface ProgressLineProps {
-  busy: boolean
-  label: string
-}
-
-/**
- * The thin sweep along the header's bottom edge. It stays mounted, so it
- * fades out from wherever its fade-in had got to instead of vanishing
- * mid-sweep; the sweep itself only runs while busy and during the fade.
- */
-function ProgressLine({ busy, label }: ProgressLineProps) {
-  // Set once work starts; cleared when the fade-out after it has finished.
-  const [sweeping, setSweeping] = useState(busy)
-  useEffect(() => {
-    if (busy) {
-      setSweeping(true)
-      return undefined
-    }
-    const timer = setTimeout(() => { setSweeping(false) }, PROGRESS_FADE)
-    return () => { clearTimeout(timer) }
-  }, [busy])
-  return (
-    <span
-      className="vcs-progress"
-      role="status"
-      data-busy={busy ? 'true' : undefined}
-      data-sweeping={busy || sweeping ? 'true' : undefined}
-    >
-      {busy ? <span className="vcs-sr-only">{label}</span> : null}
-    </span>
-  )
+  return <ColumnHeader column="history" crumbs={crumbs} subject={subject} actions={headerActions} trailing={trailing} t={t} />
 }
