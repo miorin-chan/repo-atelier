@@ -10,6 +10,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Translate } from '../translate.js'
+import { Tooltip } from '../primitives.js'
 import { useFloatingMenu } from '../useFloatingMenu.js'
 import { CheckIcon, DisplayOptionsIcon } from '../ui.jsx'
 
@@ -49,38 +50,39 @@ export function DisplayMenu({ options, t }: DisplayMenuProps) {
   const label = t('detail.display')
   return (
     <span className="vcs-display-menu">
-      <button
-        type="button"
-        ref={triggerRef}
-        className="vcs-icon-button vcs-diff-tool"
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        title={label}
-        onClick={() => { setOpen(value => !value) }}
-      >
-        <DisplayOptionsIcon />
-      </button>
+      <Tooltip label={label} side="bottom" align="end" disabled={open} delayMs={250}>
+        <button
+          type="button"
+          ref={triggerRef}
+          className="vcs-icon-button vcs-diff-tool"
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          onClick={() => { setOpen(value => !value) }}
+        >
+          <DisplayOptionsIcon />
+        </button>
+      </Tooltip>
       {open ? (
         <div ref={menuRef} className="vcs-display-popup" role="menu" aria-label={label} onKeyDown={onKeyDown} onBlur={event => {
           if (event.relatedTarget !== triggerRef.current) onBlur(event)
         }}>
           {options.map(option => (
-            <button
-              key={option.id}
-              type="button"
-              className="vcs-menu-item"
-              role="menuitemcheckbox"
-              tabIndex={-1}
-              aria-checked={option.checked}
-              aria-description={option.description}
-              title={option.description}
-              data-display-option={option.id}
-              onClick={option.onToggle}
-            >
-              <span className="vcs-menu-item-name">{option.label}</span>
-              {option.checked ? <CheckIcon /> : null}
-            </button>
+            <Tooltip key={option.id} label={option.description} side="left" delayMs={300} maxWidth={300}>
+              <button
+                type="button"
+                className="vcs-menu-item"
+                role="menuitemcheckbox"
+                tabIndex={-1}
+                aria-checked={option.checked}
+                aria-description={option.description}
+                data-display-option={option.id}
+                onClick={option.onToggle}
+              >
+                <span className="vcs-menu-item-name">{option.label}</span>
+                {option.checked ? <CheckIcon /> : null}
+              </button>
+            </Tooltip>
           ))}
         </div>
       ) : null}

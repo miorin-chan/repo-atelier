@@ -9,11 +9,11 @@
  * the working tree changes.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Translate } from '../translate.js'
 import type { Api, ContentTarget, DiffTarget, FileContent } from '../api.js'
 import { formatCount, formatPlural, shortSha } from '../format.js'
-import { Button, languageForPath, useCodeHighlighter } from '../primitives.js'
+import { Button, hasHostTooltip, languageForPath, useCodeHighlighter, useDelegatedTooltip } from '../primitives.js'
 import type { HighlightSpan } from '../primitives.js'
 import { mergeDiffs } from '../diff/merge.js'
 import { isValidDiff } from '../diff/FileDiff.js'
@@ -157,6 +157,11 @@ export function FileText({
   )
   const marks = useMemo(() => changeMarks(diff?.hunks ?? []), [diff])
 
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+  const readyText = state.status === 'ready' && state.content.kind === 'text' && lines.length > 0
+  useDelegatedTooltip(bodyRef, 'data-vcs-tip', 250, readyText)
+  const hostTooltip = hasHostTooltip()
+
   useEffect(() => {
     if (shown > 0) onRendered?.(path, shown)
   }, [onRendered, path, shown])
@@ -192,6 +197,7 @@ export function FileText({
     const changed = allChanged || marks.changed.has(line)
     const deleted = marks.deletedBefore.has(line)
     const lineSpans = spans?.[at]
+    const markLabel = changed || deleted ? t(changed ? 'browse.showChange' : 'browse.showDeletion') : undefined
     rows.push(
       <div
         key={line}
@@ -207,8 +213,9 @@ export function FileText({
             type="button"
             className="vcs-file-mark"
             tabIndex={-1}
-            aria-label={t(changed ? 'browse.showChange' : 'browse.showDeletion')}
-            title={t(changed ? 'browse.showChange' : 'browse.showDeletion')}
+            aria-label={markLabel}
+            title={hostTooltip ? undefined : markLabel}
+            data-vcs-tip={hostTooltip ? markLabel : undefined}
             onClick={onShowChange === undefined ? undefined : () => { onShowChange(path, line) }}
           />
         ) : <span className="vcs-file-mark" aria-hidden="true" />}
@@ -222,7 +229,7 @@ export function FileText({
   const deletedAtEnd = marks.deletedBefore.has(lines.length + 1) && shown === lines.length
   return (
     <div className="vcs-diff-root">
-      <div className="vcs-diff-body vcs-file-body" data-review-view="unified" data-review-wrap={wrap || undefined}>
+      <div ref={bodyRef} className="vcs-diff-body vcs-file-body" data-review-view="unified" data-review-wrap={wrap || undefined}>
         {rows}
         {deletedAtEnd ? <div className="vcs-file-line" data-file-deleted="" data-file-line-end=""><span className="vcs-diff-number" /><span className="vcs-file-mark" /></div> : null}
         {shown < lines.length ? (

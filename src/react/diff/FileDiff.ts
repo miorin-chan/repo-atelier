@@ -27,7 +27,7 @@ import type { Translate } from '../translate.js'
 import { formatCount, formatPlural } from '../format.js'
 import { findAncestor } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { Button, languageForPath, useCodeHighlighter } from '../primitives.js'
+import { Button, hasHostTooltip, languageForPath, Tooltip, useCodeHighlighter, useDelegatedTooltip } from '../primitives.js'
 import type { CodeHighlighter, HighlightSpan } from '../primitives.js'
 import { CONTEXT_STEP, diffGaps, knownLineCount, layoutGaps, pieceActions, wholeFileRanges } from './context.js'
 import type { Gap, GapPiece, LineRange } from './context.js'
@@ -778,6 +778,8 @@ function TextDiff({
   const rootRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const onHorizontalScroll = useHorizontalScrollFlag()
+  useDelegatedTooltip(bodyRef)
+  const hostTooltip = hasHostTooltip()
   const [selection, setSelection] = useState<DiffSelection | null>(null) // { mode: 'gutter' | 'text', side, keys: string[], top: number }
   const dragRef = useRef<GutterDrag | null>(null)
   const gutterReleaseRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -1006,23 +1008,25 @@ function TextDiff({
       enabled: boolean,
       run?: () => Promise<boolean>,
     ) => {
-      buttons.push(h('button', {
-        key: direction,
-        type: 'button',
-        className: 'vcs-diff-hunk-btn',
-        tabIndex: -1,
-        'data-stage-hunk': position,
-        'data-stage-direction': direction,
-        'aria-label': label,
-        'aria-disabled': !enabled ? 'true' : undefined,
-        title: label,
-        onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
-        onKeyDown: (event: ReactKeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() },
-        onClick: (event: ReactMouseEvent) => {
-          event.stopPropagation()
-          if (enabled) void run?.()
-        },
-      }, text))
+      buttons.push(h(
+        Tooltip,
+        { key: direction, label, side: 'top', delayMs: 250, maxWidth: 320 },
+        h('button', {
+          type: 'button',
+          className: 'vcs-diff-hunk-btn',
+          tabIndex: -1,
+          'data-stage-hunk': position,
+          'data-stage-direction': direction,
+          'aria-label': label,
+          'aria-disabled': !enabled ? 'true' : undefined,
+          onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
+          onKeyDown: (event: ReactKeyboardEvent) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation() },
+          onClick: (event: ReactMouseEvent) => {
+            event.stopPropagation()
+            if (enabled) void run?.()
+          },
+        }, text),
+      ))
     }
     if (spec.hasStage) {
       pushHunkButton(
@@ -1378,7 +1382,8 @@ function TextDiff({
       'data-stage-direction': direction,
       'aria-label': target.label,
       'aria-disabled': disabled || undefined,
-      title: target.label,
+      title: hostTooltip ? undefined : target.label,
+      'data-vcs-tip': hostTooltip ? target.label : undefined,
       onClick: (event: ReactMouseEvent<HTMLButtonElement>) => { handleLineButtonClick(event, target, seq, side) },
     }, lineStageGlyph(direction)))
   }
@@ -1399,23 +1404,26 @@ function TextDiff({
       if (targets.length === 0) return
       const source = sourceFor(targets[0].origin.side)
       const disabled = !canApply(source)
-      buttons.push(h(Button, {
-        key: direction,
-        variant: direction === 'stage' ? 'primary' : 'outline',
-        size: 'sm',
-        className: 'vcs-diff-selection-btn',
-        'data-stage-selection': direction,
-        'aria-disabled': disabled || undefined,
-        onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
-        onClick: (event: ReactMouseEvent) => {
-          event.stopPropagation()
-          if (disabled) return
-          const payload = targets.map(({ origin }): LineRef => ({ hunk: origin.hunk, line: origin.line }))
-          const hunkPosition = targets[0].hunkPosition
-          clearSelection()
-          void applyChanges(source, payload, { hunk: hunkPosition, restoreTo: 'line' })
-        },
-      }, t(key, { count: formatCount(targets.length, locale) })))
+      buttons.push(h(
+        Tooltip,
+        { key: direction, shortcutKeys: [direction === 'stage' ? 's' : 'u'], side: 'top', delayMs: 250 },
+        h(Button, {
+          variant: direction === 'stage' ? 'primary' : 'outline',
+          size: 'sm',
+          className: 'vcs-diff-selection-btn',
+          'data-stage-selection': direction,
+          'aria-disabled': disabled || undefined,
+          onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
+          onClick: (event: ReactMouseEvent) => {
+            event.stopPropagation()
+            if (disabled) return
+            const payload = targets.map(({ origin }): LineRef => ({ hunk: origin.hunk, line: origin.line }))
+            const hunkPosition = targets[0].hunkPosition
+            clearSelection()
+            void applyChanges(source, payload, { hunk: hunkPosition, restoreTo: 'line' })
+          },
+        }, t(key, { count: formatCount(targets.length, locale) })),
+      ))
     }
     pushSelectionButton('stage', toStage, 'stage.stageSelected')
     pushSelectionButton('unstage', toUnstage, 'stage.unstageSelected')
@@ -1469,17 +1477,19 @@ function TextDiff({
     if (contextFull) return h('span', { className: 'vcs-diff-gap-reason', 'data-gap-blocked': 'capped' }, t('context.capped'))
     const count = piece.end - piece.start + 1
     const actions = pieceActions(piece, contextTotal)
-    const button = (action: 'up' | 'down' | 'all', range: LineRange, text: string, label: string) => h('button', {
-      key: action,
-      type: 'button',
-      className: 'vcs-diff-gap-btn',
-      tabIndex: -1,
-      'data-gap-action': action,
-      'aria-label': label,
-      title: label,
-      onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
-      onClick: () => { context.onExpand(range, gaps) },
-    }, text)
+    const button = (action: 'up' | 'down' | 'all', range: LineRange, text: string, label: string) => h(
+      Tooltip,
+      { key: action, label, side: 'top', delayMs: 250 },
+      h('button', {
+        type: 'button',
+        className: 'vcs-diff-gap-btn',
+        tabIndex: -1,
+        'data-gap-action': action,
+        'aria-label': label,
+        onMouseDown: (event: ReactMouseEvent) => { event.preventDefault() },
+        onClick: () => { context.onExpand(range, gaps) },
+      }, text),
+    )
     const step = (key: string) => formatPlural(t, key, CONTEXT_STEP, locale)
     return h('span', { className: 'vcs-diff-gap-actions' },
       actions.up === undefined ? null : button('up', actions.up, '↑', step('context.expandUp')),

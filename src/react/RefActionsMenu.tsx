@@ -22,6 +22,7 @@ import { stashActionMeta } from './stash.js'
 import { syncActionMeta } from './sync.js'
 import type { SyncActionMeta } from './sync.js'
 import type { RefMenuTarget } from './useRepoActions.js'
+import { Tooltip } from './primitives.js'
 import { useFloatingMenu } from './useFloatingMenu.js'
 import { RefBadge } from './ui.jsx'
 
@@ -181,9 +182,13 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           ? <RefBadge reference={{ kind: 'stash', name: target.stash.selector }} />
           : <span className="vcs-ref-ops-name">{target.name}</span>}
         {target.kind === 'stash' ? (
-          <span className="vcs-ref-ops-detail" title={target.stash.message || t('stash.untitled')}>{target.stash.message || t('stash.untitled')}</span>
+          <Tooltip label={target.stash.message || t('stash.untitled')} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+            <span className="vcs-ref-ops-detail">{target.stash.message || t('stash.untitled')}</span>
+          </Tooltip>
         ) : (target.kind === 'commit' || target.kind === 'worktree' || target.kind === 'sync') && target.detail ? (
-          <span className="vcs-ref-ops-detail" title={target.detail}>{target.detail}</span>
+          <Tooltip label={target.detail} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+            <span className="vcs-ref-ops-detail">{target.detail}</span>
+          </Tooltip>
         ) : null}
         {target.kind === 'branch' && target.current ? <span className="vcs-ref-ops-current">{t('branch.current')}</span> : null}
         {target.kind === 'remote' ? <span className="vcs-ref-ops-remote">{t('branch.remoteTag')}</span> : null}
@@ -200,21 +205,28 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         return (
           <div key={action}>
             {separated ? <div className="vcs-ref-ops-sep" role="separator" /> : null}
-            <button
-              type="button"
-              role="menuitem"
-              className={`vcs-menu-item vcs-ref-ops-item${destructive ? ' vcs-ref-ops-danger' : ''}`}
-              data-ops-item=""
-              aria-disabled={disabled ? 'true' : undefined}
-              aria-description={target.kind === 'worktree' || target.kind === 'sync' ? disabledReason : undefined}
-              title={disabledReason ?? label}
-              onClick={() => { if (!disabled) onChoose(action) }}
+            <Tooltip
+              label={disabledReason ?? label}
+              side="right"
+              delayMs={disabledReason === undefined ? 350 : 200}
+              onlyWhenClipped={disabledReason === undefined}
+              maxWidth={320}
             >
-              <span className="vcs-menu-item-name">{label}</span>
-              {target.kind === 'worktree' && disabledReason !== undefined ? (
-                <span className="vcs-worktree-action-reason" aria-hidden="true">{disabledReason}</span>
-              ) : null}
-            </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={`vcs-menu-item vcs-ref-ops-item${destructive ? ' vcs-ref-ops-danger' : ''}`}
+                data-ops-item=""
+                aria-disabled={disabled ? 'true' : undefined}
+                aria-description={target.kind === 'worktree' || target.kind === 'sync' ? disabledReason : undefined}
+                onClick={() => { if (!disabled) onChoose(action) }}
+              >
+                <span className="vcs-menu-item-name">{label}</span>
+                {target.kind === 'worktree' && disabledReason !== undefined ? (
+                  <span className="vcs-worktree-action-reason" aria-hidden="true">{disabledReason}</span>
+                ) : null}
+              </button>
+            </Tooltip>
           </div>
         )
       })}

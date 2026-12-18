@@ -293,9 +293,22 @@ export function createHarness({ width = 1000 } = {}) {
     return { type, key, ref, props }
   }
 
+  function cloneElement(element, extraProps, ...restChildren) {
+    const source = extraProps ?? {}
+    const props = { ...element.props, ...source }
+    const key = source.key !== undefined ? source.key : element.key
+    const ref = source.ref !== undefined ? source.ref : element.ref
+    delete props.key
+    delete props.ref
+    if (restChildren.length === 1) props.children = restChildren[0]
+    else if (restChildren.length > 1) props.children = restChildren
+    return { type: element.type, key, ref, props }
+  }
+
   const react = {
     Fragment,
     createElement,
+    cloneElement,
     memo(component) {
       return { $$typeof: MEMO, type: component }
     },

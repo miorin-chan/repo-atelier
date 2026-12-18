@@ -7,6 +7,7 @@ import type { DetailPaneProps } from '../detail/DetailPane.jsx'
 import type { ReadingAnchor } from '../state.js'
 import { withContext } from '../diff/context.js'
 import type { LineRange } from '../diff/context.js'
+import { Tooltip } from '../primitives.js'
 import { Button, OpenRepositoryIcon } from '../ui.jsx'
 import { ActivityRepositoryName } from './ActivityTimeline.jsx'
 import type { ActivityRepository } from './ActivityTimeline.jsx'
@@ -80,10 +81,12 @@ export function ActivityDetail({ row, repository, memory, onReveal, onToggleWhol
       backgroundDiffRevision={undefined}
       stageDisabled
       toolbarStart={(
-        <Button className="vcs-activity-open" title={title} aria-label={title} onClick={() => { onReveal(entry, false) }}>
-          <ActivityRepositoryName repo={repository} />
-          <OpenRepositoryIcon />
-        </Button>
+        <Tooltip label={title} side="bottom" delayMs={250}>
+          <Button className="vcs-activity-open" aria-label={title} onClick={() => { onReveal(entry, false) }}>
+            <ActivityRepositoryName repo={repository} />
+            <OpenRepositoryIcon />
+          </Button>
+        </Tooltip>
       )}
     />
   )

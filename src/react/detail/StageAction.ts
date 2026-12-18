@@ -1,4 +1,5 @@
 import { createElement as h } from 'react'
+import { Tooltip } from '../primitives.js'
 import type { StageDirection } from './stage.js'
 
 /** Props of the staging command in one row's gutter. */
@@ -17,22 +18,25 @@ export interface StageActionProps {
  * file keeps a half-filled mark there until then.
  */
 export function StageAction({ direction, partial = false, disabled, label, onRun, className = '' }: StageActionProps) {
-  return h('button', {
-    type: 'button',
-    className: `vcs-stage-action ${className}`,
-    'data-stage-direction': direction,
-    'data-partial': partial ? '' : undefined,
-    'aria-label': label,
-    'aria-disabled': disabled || undefined,
-    title: label,
-    tabIndex: -1,
-    onClick: event => {
-      event.stopPropagation()
-      if (disabled) return
-      void onRun()
+  return h(
+    Tooltip,
+    { label, side: 'right', delayMs: 300, maxWidth: 320 },
+    h('button', {
+      type: 'button',
+      className: `vcs-stage-action ${className}`,
+      'data-stage-direction': direction,
+      'data-partial': partial ? '' : undefined,
+      'aria-label': label,
+      'aria-disabled': disabled || undefined,
+      tabIndex: -1,
+      onClick: event => {
+        event.stopPropagation()
+        if (disabled) return
+        void onRun()
+      },
     },
-  },
-  partial ? h('span', { className: 'vcs-stage-partial', 'aria-hidden': 'true' }) : null,
-  h('svg', { className: 'vcs-stage-icon', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
-    h('path', { d: direction === 'stage' ? 'M8 3.5v9M3.5 8h9' : 'M3.5 8h9', strokeWidth: 1.5, strokeLinecap: 'round' })))
+    partial ? h('span', { className: 'vcs-stage-partial', 'aria-hidden': 'true' }) : null,
+    h('svg', { className: 'vcs-stage-icon', viewBox: '0 0 16 16', fill: 'none', stroke: 'currentColor', 'aria-hidden': 'true' },
+      h('path', { d: direction === 'stage' ? 'M8 3.5v9M3.5 8h9' : 'M3.5 8h9', strokeWidth: 1.5, strokeLinecap: 'round' }))),
+  )
 }

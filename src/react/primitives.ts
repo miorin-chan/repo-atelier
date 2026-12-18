@@ -12,6 +12,7 @@
  */
 
 import {
+  cloneElement,
   createElement as h,
   forwardRef,
   useCallback,
@@ -26,8 +27,10 @@ import type {
   ForwardRefExoticComponent,
   InputHTMLAttributes,
   KeyboardEvent as ReactKeyboardEvent,
+  ReactElement,
   ReactNode,
   RefAttributes,
+  RefObject,
 } from 'react'
 
 /** Visual family of one button. */
@@ -57,6 +60,37 @@ export interface SegmentedControlOption<Value extends string> {
 /** What one state dot shows. */
 export type StateDotState = 'done' | 'warning' | 'ongoing' | 'error' | 'idle'
 
+/** Preferred placement side for a tooltip bubble. */
+export type TooltipSide = 'top' | 'bottom' | 'left' | 'right'
+
+/** Props of the host-backed `Tooltip` primitive. */
+export interface PrimitiveTooltipProps {
+  /** Tooltip text; omitting or passing an empty string suppresses the bubble unless `shortcutKeys` are given. */
+  label?: string | undefined
+  /** Optional shortcut keycap labels rendered alongside the text by a host tooltip. */
+  shortcutKeys?: readonly string[] | undefined
+  /** Preferred placement side (default `'bottom'`). */
+  side?: TooltipSide | undefined
+  /** Horizontal anchor-edge alignment for `'top'`/`'bottom'` bubbles. */
+  align?: 'center' | 'end' | undefined
+  /** Hover delay in milliseconds (default `250`). */
+  delayMs?: number | undefined
+  /** Keyboard focus delay in milliseconds (default `150`). */
+  focusDelayMs?: number | undefined
+  /** Anchor-to-bubble gap in pixels. */
+  gap?: number | undefined
+  /** Suppress the bubble (e.g. while an anchored menu is open) without remounting the anchor. */
+  disabled?: boolean | undefined
+  /** Render the bubble under `document.body` to escape clipping containers and stacking contexts (default `true`). */
+  portal?: boolean | undefined
+  /** Maximum bubble width in pixels. */
+  maxWidth?: number | undefined
+  /** Show only when the anchor or a descendant overflows horizontally. */
+  onlyWhenClipped?: boolean | undefined
+  /** Single DOM-ref-accepting anchor element (`forwardRef` primitive or intrinsic HTML element). */
+  children?: ReactElement | undefined
+}
+
 /** The primitives a host may provide; each member is optional and checked before use. */
 export interface AtelierPrimitives {
   Button?: unknown
@@ -64,6 +98,7 @@ export interface AtelierPrimitives {
   SegmentedControl?: unknown
   Checkbox?: unknown
   StateDot?: unknown
+  Tooltip?: unknown
   IconSearchOutlineRegular?: unknown
   languageForPath?: (path: string) => string | undefined
   useCodeHighlighter?: (language: string | undefined) => CodeHighlighter
@@ -337,6 +372,226 @@ export function SearchIcon({ size = 14, className }: { size?: number; className?
     h('circle', { cx: '7', cy: '7', r: '4.5', stroke: 'currentColor', strokeWidth: '1.3' }),
     h('path', { d: 'm10.5 10.5 3.2 3.2', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }),
   )
+}
+
+/** Whether the active host provides a styled `Tooltip` primitive. */
+export function hasHostTooltip(): boolean {
+  return isComponent(resolvePrimitives()?.Tooltip)
+}
+
+interface HostTooltipProps {
+  label: string
+  shortcutKeys?: readonly string[] | undefined
+  side?: TooltipSide | undefined
+  align?: 'center' | 'end' | undefined
+  delayMs?: number | undefined
+  focusDelayMs?: number | undefined
+  gap?: number | undefined
+  disabled?: boolean | undefined
+  portal?: boolean | undefined
+  maxWidth?: number | undefined
+  onlyWhenClipped?: boolean | undefined
+  children?: ReactElement | undefined
+}
+
+/**
+ * Host `Tooltip` with a native HTML `title` fallback.
+ *
+ * When the host provides a `Tooltip` component, the bubble renders via that
+ * primitive with no native `title` attribute (preventing duplicate browser
+ * tooltips) and keeps the element tree shape stable across `disabled` or
+ * empty-label transitions so focus and CSS transitions are preserved. When no
+ * host `Tooltip` is provided, the text falls back to a native `title` attribute
+ * on `children`.
+ */
+export function Tooltip({
+  label,
+  shortcutKeys,
+  side = 'bottom',
+  align,
+  delayMs = 250,
+  focusDelayMs = 150,
+  gap,
+  disabled = false,
+  portal = true,
+  maxWidth,
+  onlyWhenClipped,
+  children,
+}: PrimitiveTooltipProps): ReactElement | null {
+  if (children === undefined) return null
+  const RuntimeTooltip = resolvePrimitives()?.Tooltip
+  if (isComponent(RuntimeTooltip)) {
+    const Component = RuntimeTooltip as ComponentType<HostTooltipProps>
+    const hasContent = (label !== undefined && label !== '') || (shortcutKeys !== undefined && shortcutKeys.length > 0)
+    return h(
+      Component,
+      {
+        label: label ?? '',
+        shortcutKeys,
+        side,
+        align,
+        delayMs,
+        focusDelayMs,
+        gap,
+        disabled: disabled || !hasContent,
+        portal,
+        maxWidth,
+        onlyWhenClipped,
+      },
+      children,
+    )
+  }
+  if (!label) return children
+  return cloneElement(children as ReactElement<Record<string, unknown>>, { title: label })
+}
+
+const DELEGATED_MARGIN = 12
+const DELEGATED_GAP = 8
+
+/**
+ * Attach one delegated body-portaled tooltip to a high-cardinality container
+ * (such as a multi-thousand-line diff) without allocating a React `Tooltip`
+ * fiber per row. Active only when the host provides a styled `Tooltip`; in
+ * fallback mode elements retain their native `title` attribute instead.
+ */
+export function useDelegatedTooltip(
+  containerRef: RefObject<HTMLElement | null>,
+  attribute = 'data-vcs-tip',
+  delayMs = 250,
+  enabled = true,
+): void {
+  const active = enabled && hasHostTooltip()
+  useEffect(() => {
+    if (!active || typeof document === 'undefined' || typeof window === 'undefined') return undefined
+    const container = containerRef.current
+    if (container === null || typeof container.addEventListener !== 'function') return undefined
+
+    let anchor: HTMLElement | null = null
+    let bubble: HTMLSpanElement | null = null
+    let timer: ReturnType<typeof setTimeout> | null = null
+
+    const cancel = () => {
+      if (timer !== null) {
+        clearTimeout(timer)
+        timer = null
+      }
+    }
+
+    const hide = () => {
+      cancel()
+      anchor = null
+      if (bubble !== null) {
+        bubble.remove()
+        bubble = null
+      }
+    }
+
+    const position = (target: HTMLElement, el: HTMLSpanElement) => {
+      const rect = target.getBoundingClientRect()
+      const tipRect = el.getBoundingClientRect()
+      const vw = window.innerWidth
+      const vh = window.innerHeight
+      let side: 'top' | 'bottom' = 'top'
+      let top = rect.top - DELEGATED_GAP - tipRect.height
+      if (top < DELEGATED_MARGIN) {
+        side = 'bottom'
+        top = rect.bottom + DELEGATED_GAP
+      }
+      top = Math.max(DELEGATED_MARGIN, Math.min(top, vh - DELEGATED_MARGIN - tipRect.height))
+      const rawLeft = rect.left + rect.width / 2 - tipRect.width / 2
+      const left = Math.max(DELEGATED_MARGIN, Math.min(rawLeft, vw - DELEGATED_MARGIN - tipRect.width))
+      el.dataset.side = side
+      el.style.left = `${Math.round(left)}px`
+      el.style.top = `${Math.round(top)}px`
+      el.style.visibility = 'visible'
+    }
+
+    const show = (target: HTMLElement, text: string) => {
+      if (!target.isConnected) {
+        hide()
+        return
+      }
+      if (bubble === null) {
+        bubble = document.createElement('span')
+        bubble.className = 'vcs-delegated-tooltip'
+        bubble.setAttribute('role', 'tooltip')
+        document.body.appendChild(bubble)
+      }
+      bubble.style.visibility = 'hidden'
+      bubble.textContent = text
+      position(target, bubble)
+    }
+
+    const schedule = (target: HTMLElement, text: string, delay: number) => {
+      cancel()
+      anchor = target
+      if (delay <= 0) {
+        show(target, text)
+        return
+      }
+      timer = setTimeout(() => {
+        timer = null
+        if (anchor === target) show(target, text)
+      }, delay)
+    }
+
+    const findAnchor = (node: EventTarget | null): HTMLElement | null => {
+      if (!(node instanceof Element)) return null
+      const match = node.closest(`[${attribute}]`)
+      return match instanceof HTMLElement && container.contains(match) ? match : null
+    }
+
+    const onPointerOver = (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return
+      if (event.pointerType === 'mouse' && typeof window.matchMedia === 'function'
+        && !window.matchMedia('(any-hover: hover)').matches) return
+      const target = findAnchor(event.target)
+      if (target === null) {
+        if (anchor !== null) hide()
+        return
+      }
+      if (target === anchor) return
+      const text = target.getAttribute(attribute)
+      if (!text) {
+        hide()
+        return
+      }
+      schedule(target, text, delayMs)
+    }
+
+    const onPointerOut = (event: PointerEvent) => {
+      if (anchor === null) return
+      const next = findAnchor(event.relatedTarget)
+      if (next === anchor) return
+      hide()
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') hide()
+    }
+
+    const onScrollOrResize = () => {
+      if (anchor !== null) hide()
+    }
+
+    container.addEventListener('pointerover', onPointerOver)
+    container.addEventListener('pointerout', onPointerOut)
+    container.addEventListener('pointerdown', hide)
+    container.addEventListener('click', hide)
+    container.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onScrollOrResize, true)
+    window.addEventListener('resize', onScrollOrResize)
+    return () => {
+      hide()
+      container.removeEventListener('pointerover', onPointerOver)
+      container.removeEventListener('pointerout', onPointerOut)
+      container.removeEventListener('pointerdown', hide)
+      container.removeEventListener('click', hide)
+      container.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onScrollOrResize, true)
+      window.removeEventListener('resize', onScrollOrResize)
+    }
+  }, [active, attribute, containerRef, delayMs])
 }
 
 /** Map a filename to the host's code-highlighting language id, or `undefined` in fallback mode. */

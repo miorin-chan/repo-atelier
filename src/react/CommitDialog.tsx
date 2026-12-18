@@ -15,6 +15,7 @@ import type { Translate } from './translate.js'
 import type { ApiFailure } from './api.js'
 import type { DialogConfirmValues, CommitDialogRequest } from './useRepoActions.js'
 import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
+import { Tooltip } from './primitives.js'
 import { COMMIT_BUSY_KEYS } from './commit.js'
 import { validNewBranchName } from './branch.js'
 
@@ -103,10 +104,12 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
       onSubmit={submit}
     >
       {typeof request.subject === 'string' && request.subject !== '' ? (
-        <p className="vcs-dialog-commit" title={request.subject}>
-          <code>{request.shortSha}</code>
-          <span>{request.subject}</span>
-        </p>
+        <Tooltip label={request.subject} side="top" delayMs={350} onlyWhenClipped maxWidth={420}>
+          <p className="vcs-dialog-commit">
+            <code>{request.shortSha}</code>
+            <span>{request.subject}</span>
+          </p>
+        </Tooltip>
       ) : null}
       <p className="vcs-dialog-text">
         {t(copy.text, { sha: request.shortSha, current: request.current ?? '' })}

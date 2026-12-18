@@ -30,6 +30,7 @@ import {
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import { writeReason } from './overview/directActions.js'
+import { Tooltip, type TooltipSide } from './primitives.js'
 import { useFloatingMenu } from './useFloatingMenu.js'
 import { workingCopyLabel, worktreeRefLabel } from './worktrees.js'
 
@@ -115,19 +116,19 @@ function RangeSwitch<Value extends string>({ range, t }: { range: HeaderRange<Va
   return (
     <div className="vcs-picker-range" role="group" aria-label={label}>
       {options.map(option => (
-        <button
-          key={option.value}
-          type="button"
-          role="menuitemradio"
-          className="vcs-range-option"
-          tabIndex={-1}
-          aria-checked={option.value === value}
-          title={t(option.title)}
-          onClick={() => { if (option.value !== value) onChange(option.value) }}
-          onKeyDown={moveSegment}
-        >
-          {t(option.label)}
-        </button>
+        <Tooltip key={option.value} label={t(option.title)} side="bottom" delayMs={250} maxWidth={300}>
+          <button
+            type="button"
+            role="menuitemradio"
+            className="vcs-range-option"
+            tabIndex={-1}
+            aria-checked={option.value === value}
+            onClick={() => { if (option.value !== value) onChange(option.value) }}
+            onKeyDown={moveSegment}
+          >
+            {t(option.label)}
+          </button>
+        </Tooltip>
       ))}
     </div>
   )
@@ -147,21 +148,22 @@ interface PickerActionProps extends Omit<ComponentPropsWithoutRef<'button'>, 'ch
 /** An icon action in a picker header row. */
 function PickerAction({ label, icon, text, unavailable, buttonRef, className, ...buttonProps }: PickerActionProps) {
   return (
-    <button
-      {...buttonProps}
-      ref={buttonRef}
-      type="button"
-      role="menuitem"
-      className={className ? `vcs-menu-item vcs-picker-action ${className}` : 'vcs-menu-item vcs-picker-action'}
-      tabIndex={-1}
-      aria-label={label}
-      aria-disabled={unavailable === undefined ? undefined : true}
-      aria-description={unavailable}
-      title={unavailable === undefined ? label : `${label} · ${unavailable}`}
-    >
-      {icon}
-      {text === undefined ? null : <span className="vcs-picker-action-text" aria-hidden="true">{text}</span>}
-    </button>
+    <Tooltip label={unavailable === undefined ? label : `${label} · ${unavailable}`} side="bottom" delayMs={250} maxWidth={320}>
+      <button
+        {...buttonProps}
+        ref={buttonRef}
+        type="button"
+        role="menuitem"
+        className={className ? `vcs-menu-item vcs-picker-action ${className}` : 'vcs-menu-item vcs-picker-action'}
+        tabIndex={-1}
+        aria-label={label}
+        aria-disabled={unavailable === undefined ? undefined : true}
+        aria-description={unavailable}
+      >
+        {icon}
+        {text === undefined ? null : <span className="vcs-picker-action-text" aria-hidden="true">{text}</span>}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -284,45 +286,46 @@ function BranchSwitcher({
 
   return (
     <div className="vcs-picker-wrap" onBlur={onWrapBlur}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="vcs-picker-button vcs-branch-button"
-        aria-haspopup="menu"
-        aria-expanded={open ? 'true' : undefined}
-        aria-label={buttonLabel}
-        title={buttonTitle}
-        data-filtered={filtered ? '' : undefined}
-        aria-busy={switching || busy ? 'true' : undefined}
-        onClick={event => { toggle(event, false) }}
-        onContextMenu={event => {
-          if (!canOps || currentName === null) return
-          event.preventDefault()
-          openActions({ kind: 'branch', name: currentName, current: true }, event, null)
-        }}
-        onKeyDown={event => {
-          if (isContextMenuKey(event)) {
+      <Tooltip label={buttonTitle} side="bottom" disabled={open} delayMs={250} maxWidth={340}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className="vcs-picker-button vcs-branch-button"
+          aria-haspopup="menu"
+          aria-expanded={open ? 'true' : undefined}
+          aria-label={buttonLabel}
+          data-filtered={filtered ? '' : undefined}
+          aria-busy={switching || busy ? 'true' : undefined}
+          onClick={event => { toggle(event, false) }}
+          onContextMenu={event => {
+            if (!canOps || currentName === null) return
             event.preventDefault()
-            if (currentName !== null && triggerRef.current !== null) {
-              openActions(
-                { kind: 'branch', name: currentName, current: true },
-                anchorMenuPoint(triggerRef.current),
-                triggerRef.current,
-              )
+            openActions({ kind: 'branch', name: currentName, current: true }, event, null)
+          }}
+          onKeyDown={event => {
+            if (isContextMenuKey(event)) {
+              event.preventDefault()
+              if (currentName !== null && triggerRef.current !== null) {
+                openActions(
+                  { kind: 'branch', name: currentName, current: true },
+                  anchorMenuPoint(triggerRef.current),
+                  triggerRef.current,
+                )
+              }
+              return
             }
-            return
-          }
-          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-          event.preventDefault()
-          if (!open) toggle(undefined, true)
-        }}
-      >
-        <Turning turning={switching || busy}><BranchIcon /></Turning>
-        <span className="vcs-branch-name">{branchText}</span>
-        {syncable ? null : <AheadBehind ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0} />}
-        {filtered ? <FilterIcon /> : null}
-        <Chevron open={open} />
-      </button>
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            if (!open) toggle(undefined, true)
+          }}
+        >
+          <Turning turning={switching || busy}><BranchIcon /></Turning>
+          <span className="vcs-branch-name">{branchText}</span>
+          {syncable ? null : <AheadBehind ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0} />}
+          {filtered ? <FilterIcon /> : null}
+          <Chevron open={open} />
+        </button>
+      </Tooltip>
       {open && position !== null ? (
         <div
           ref={menuRef}
@@ -359,6 +362,7 @@ function BranchSwitcher({
                 data-branch-item=""
                 data-branch-current={entry.current ? 'true' : undefined}
                 title={entry.name}
+                tooltipOnlyWhenClipped
                 onClick={event => {
                   const switched = !entry.current
                   if (switched) onSwitch(entry.name)
@@ -445,26 +449,27 @@ function HeaderPicker({
 
   return (
     <div className="vcs-picker-wrap" onBlur={onBlur}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`vcs-picker-button vcs-${kind}-button`}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-label={buttonLabel}
-        title={title}
-        data-filtered={filtered ? '' : undefined}
-        onClick={() => { if (open) close(true); else showMenu() }}
-        onKeyDown={event => {
-          if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
-          event.preventDefault()
-          showMenu()
-        }}
-      >
-        <span className="vcs-picker-label">{summary}</span>
-        {indicator}
-        <Chevron open={open} />
-      </button>
+      <Tooltip label={title} side="bottom" disabled={open} delayMs={250} maxWidth={320}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={`vcs-picker-button vcs-${kind}-button`}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-label={buttonLabel}
+          data-filtered={filtered ? '' : undefined}
+          onClick={() => { if (open) close(true); else showMenu() }}
+          onKeyDown={event => {
+            if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+            event.preventDefault()
+            showMenu()
+          }}
+        >
+          <span className="vcs-picker-label">{summary}</span>
+          {indicator}
+          <Chevron open={open} />
+        </button>
+      </Tooltip>
       {open ? (
         <div
           ref={menuRef}
@@ -495,24 +500,40 @@ interface PickerItemProps extends ComponentPropsWithoutRef<'button'> {
   checked: boolean
   detail?: string | null
   badge?: string
+  tooltipSide?: TooltipSide
+  tooltipDelayMs?: number
+  tooltipMaxWidth?: number
+  tooltipOnlyWhenClipped?: boolean
 }
 
 /** Compact selectable row shared by the branch and worktree menus. */
-function PickerItem({ checked, detail, badge, className, children, role = 'menuitemradio', ...buttonProps }: PickerItemProps) {
+function PickerItem({
+  checked, detail, badge, className, children, role = 'menuitemradio', title,
+  tooltipSide = 'right', tooltipDelayMs = 400, tooltipMaxWidth = 360, tooltipOnlyWhenClipped = false,
+  ...buttonProps
+}: PickerItemProps) {
   return (
-    <button
-      {...buttonProps}
-      type="button"
-      role={role}
-      className={className ? `vcs-menu-item ${className}` : 'vcs-menu-item'}
-      tabIndex={-1}
-      aria-checked={checked}
+    <Tooltip
+      label={title}
+      side={tooltipSide}
+      delayMs={tooltipDelayMs}
+      maxWidth={tooltipMaxWidth}
+      onlyWhenClipped={tooltipOnlyWhenClipped}
     >
-      <span className="vcs-menu-item-name">{children}</span>
-      {detail ? <span className="vcs-picker-item-detail">{detail}</span> : null}
-      {badge ? <span className="vcs-picker-item-badge">{badge}</span> : null}
-      {checked ? <CheckIcon /> : null}
-    </button>
+      <button
+        {...buttonProps}
+        type="button"
+        role={role}
+        className={className ? `vcs-menu-item ${className}` : 'vcs-menu-item'}
+        tabIndex={-1}
+        aria-checked={checked}
+      >
+        <span className="vcs-menu-item-name">{children}</span>
+        {detail ? <span className="vcs-picker-item-detail">{detail}</span> : null}
+        {badge ? <span className="vcs-picker-item-badge">{badge}</span> : null}
+        {checked ? <CheckIcon /> : null}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -625,24 +646,25 @@ function WorktreePicker({
                 >
                   {name}
                 </PickerItem>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="vcs-menu-item vcs-worktree-icon-action"
-                  tabIndex={-1}
-                  aria-haspopup="menu"
-                  aria-label={actionsLabel}
-                  aria-keyshortcuts="Shift+F10 ArrowRight"
-                  onKeyDown={event => {
-                    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
-                    event.currentTarget.parentElement?.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus()
-                    if (event.key === 'ArrowLeft') event.preventDefault()
-                  }}
-                  title={actionsLabel}
-                  onClick={event => { openActions(event.currentTarget) }}
-                >
-                  <MoreIcon />
-                </button>
+                <Tooltip label={actionsLabel} side="right" delayMs={250}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="vcs-menu-item vcs-worktree-icon-action"
+                    tabIndex={-1}
+                    aria-haspopup="menu"
+                    aria-label={actionsLabel}
+                    aria-keyshortcuts="Shift+F10 ArrowRight"
+                    onKeyDown={event => {
+                      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+                      event.currentTarget.parentElement?.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus()
+                      if (event.key === 'ArrowLeft') event.preventDefault()
+                    }}
+                    onClick={event => { openActions(event.currentTarget) }}
+                  >
+                    <MoreIcon />
+                  </button>
+                </Tooltip>
               </div>
             )
           })}
@@ -661,7 +683,7 @@ function WorktreePicker({
       label={label}
       summary={summary}
       buttonLabel={filtered && currentRange !== undefined ? `${summary} · ${t(currentRange.label)}` : undefined}
-      title={currentRange === undefined ? undefined : t(currentRange.title)}
+      title={currentRange === undefined ? label : t(currentRange.title)}
       onMenuKeyDown={(event, close) => {
         if (event.key !== '+') return
         event.preventDefault()
@@ -802,21 +824,27 @@ export function TopBar({
   const tileHalf = onTile !== undefined && !tiled
   const repositoryButton = (
     <div className={tileHalf ? 'vcs-picker-wrap vcs-repo-split' : 'vcs-picker-wrap'}>
-      <button
-        type="button"
-        className="vcs-picker-button vcs-repo-button vcs-overview-toggle"
-        aria-pressed={overviewOpen}
-        aria-label={all || repository == null ? repositoryName : t('top.repositoryLabel', { name: repositoryName })}
-        title={all ? formatPlural(t, 'all.count', allRepositoryCount, locale)
+      <Tooltip
+        label={all ? formatPlural(t, 'all.count', allRepositoryCount, locale)
           : relativePath === '.' ? overviewTitle : `${relativePath}\n${overviewTitle}`}
-        onMouseDown={event => { event.stopPropagation() }}
-        onClick={event => { event.stopPropagation(); onOverview() }}
+        side="bottom"
+        delayMs={250}
+        maxWidth={360}
       >
-        <OverviewIcon open={overviewOpen} />
-        <span className="vcs-picker-label">{repositoryName}</span>
-      </button>
+        <button
+          type="button"
+          className="vcs-picker-button vcs-repo-button vcs-overview-toggle"
+          aria-pressed={overviewOpen}
+          aria-label={all || repository == null ? repositoryName : t('top.repositoryLabel', { name: repositoryName })}
+          onMouseDown={event => { event.stopPropagation() }}
+          onClick={event => { event.stopPropagation(); onOverview() }}
+        >
+          <OverviewIcon open={overviewOpen} />
+          <span className="vcs-picker-label">{repositoryName}</span>
+        </button>
+      </Tooltip>
       {tileHalf ? (
-        <IconButton label={t('tile.toggle')} title={t('tile.on')} onClick={onTile} className="vcs-tile-button">
+        <IconButton label={t('tile.toggle')} title={t('tile.on')} onClick={onTile} className="vcs-tile-button" tooltipSide="bottom">
           <TileIcon />
         </IconButton>
       ) : null}
@@ -832,6 +860,9 @@ export function TopBar({
           description={constrainedColumnsTitle}
           onClick={() => { onTwoColumns(!twoColumns) }}
           className="vcs-columns-toggle"
+          tooltipSide="bottom"
+          tooltipAlign="end"
+          tooltipMaxWidth={320}
         >
           <TimelineBesideIcon beside={twoColumns && twoColumnsFit} />
         </IconButton>
@@ -841,6 +872,8 @@ export function TopBar({
         title={refreshing ? t('top.refreshing') : undefined}
         onClick={() => { onRefresh() }}
         busy={refreshing}
+        tooltipSide="bottom"
+        tooltipAlign="end"
       >
         <Turning turning={refreshing}><RefreshIcon /></Turning>
       </IconButton>
@@ -851,14 +884,15 @@ export function TopBar({
     <>
       <span className="vcs-sr-only" role="status">{notice?.tone === 'info' ? notice.text : ''}</span>
       {notice == null ? null : (
-        <p
-          className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
-          aria-hidden={notice.tone === 'info' ? true : undefined}
-          role={notice.tone === 'error' ? 'alert' : undefined}
-          title={notice.text}
-        >
-          {notice.text}
-        </p>
+        <Tooltip label={notice.text} side="bottom" delayMs={350} onlyWhenClipped maxWidth={420}>
+          <p
+            className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
+            aria-hidden={notice.tone === 'info' ? true : undefined}
+            role={notice.tone === 'error' ? 'alert' : undefined}
+          >
+            {notice.text}
+          </p>
+        </Tooltip>
       )}
     </>
   )
@@ -899,17 +933,22 @@ export function TopBar({
       ) : null}
       {all ? null : showsWorkingCopy ? (
         workingCopy === null || workingCopy === undefined ? null : (
-          <span className="vcs-working-copy" title={t('top.workingCopyTitle')}>
-            <WorkingCopyBadge labels={[activeWorkspace === undefined ? '@' : workingCopyLabel(activeWorkspace, worktrees.length > 1)]}
-              title={t('top.workingCopyTitle')} />
-            {typeof workingCopy.changeId === 'string' && workingCopy.changeId !== ''
-              ? <code className="vcs-working-change">{shortChangeId(workingCopy.changeId)}</code>
-              : null}
-            {workingCopy.refs.slice(0, HEADER_REFS).map(reference => (
-              <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} />
-            ))}
-            {workingCopy.conflict === true ? <span className="vcs-conflict-badge">{t('status.conflict')}</span> : null}
-          </span>
+          <Tooltip label={t('top.workingCopyTitle')} side="bottom" delayMs={300}>
+            <span className="vcs-working-copy">
+              <WorkingCopyBadge
+                labels={[activeWorkspace === undefined ? '@' : workingCopyLabel(activeWorkspace, worktrees.length > 1)]}
+                title={t('top.workingCopyTitle')}
+                tooltipSide="bottom"
+              />
+              {typeof workingCopy.changeId === 'string' && workingCopy.changeId !== ''
+                ? <code className="vcs-working-change">{shortChangeId(workingCopy.changeId)}</code>
+                : null}
+              {workingCopy.refs.slice(0, HEADER_REFS).map(reference => (
+                <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} tooltipSide="bottom" />
+              ))}
+              {workingCopy.conflict === true ? <span className="vcs-conflict-badge">{t('status.conflict')}</span> : null}
+            </span>
+          </Tooltip>
         )
       ) : branchText === '' ? null : branchSwitchable ? (
         <BranchSwitcher
@@ -935,11 +974,13 @@ export function TopBar({
           locale={locale}
         />
       ) : (
-        <span className="vcs-branch" title={branch?.upstream ?? undefined}>
-          <BranchIcon />
-          <span className="vcs-branch-name">{branchText}</span>
-          {syncable ? null : <AheadBehind ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0} />}
-        </span>
+        <Tooltip label={branch?.upstream ?? undefined} side="bottom" delayMs={300}>
+          <span className="vcs-branch">
+            <BranchIcon />
+            <span className="vcs-branch-name">{branchText}</span>
+            {syncable ? null : <AheadBehind ahead={branch?.ahead ?? 0} behind={branch?.behind ?? 0} />}
+          </span>
+        </Tooltip>
       )}
       {!all && syncable ? (
         <SyncButton
@@ -954,7 +995,11 @@ export function TopBar({
           locale={locale}
         />
       ) : null}
-      {all ? <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')} title={t('all.readOnly')}><LockIcon /></span> : null}
+      {all ? (
+        <Tooltip label={t('all.readOnly')} side="bottom" delayMs={250}>
+          <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')}><LockIcon /></span>
+        </Tooltip>
+      ) : null}
       {noticeContent}
       {headerActions}
       <ProgressLine

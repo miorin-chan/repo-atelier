@@ -9,7 +9,7 @@ import { failureOf } from './api.js'
 import { validNewBranchName } from './branch.js'
 import { Dialog, DialogTextInput } from './Dialog.jsx'
 import { formatPlural, shortSha } from './format.js'
-import { Checkbox } from './primitives.js'
+import { Checkbox, Tooltip } from './primitives.js'
 import { STASH_BLOCK_COPY, stashCheckView } from './stash.js'
 import { Button, CheckIcon, LineStat, RefBadge } from './ui.jsx'
 import type { StashDialogRequest } from './useRepoActions.js'
@@ -33,7 +33,11 @@ function CheckResult({ view, t, locale }: { view: ReturnType<typeof stashCheckVi
       </div>
       {block !== null && block.paths.length > 0 ? (
         <ul className="vcs-stash-paths">
-          {block.paths.slice(0, VISIBLE_PATHS).map(path => <li key={path} title={path}>{path}</li>)}
+          {block.paths.slice(0, VISIBLE_PATHS).map(path => (
+            <Tooltip key={path} label={path} side="top" delayMs={350} onlyWhenClipped maxWidth={420}>
+              <li>{path}</li>
+            </Tooltip>
+          ))}
           {block.paths.length > VISIBLE_PATHS ? (
             <li className="vcs-stash-more-paths">
               {formatPlural(t, 'stash.morePaths', block.paths.length - VISIBLE_PATHS, locale)}
@@ -151,7 +155,9 @@ export function StashDialog({
       {kind === 'push' ? (
         <>
           <p className="vcs-dialog-commit">
-            <span title={detached}>{detached}</span>
+            <Tooltip label={detached} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+              <span>{detached}</span>
+            </Tooltip>
             <span>{formatPlural(t, 'detail.fileCount', toSave, locale)}</span>
             <LineStat added={added} deleted={request.summary.deleted} locale={locale} />
           </p>
@@ -173,12 +179,14 @@ export function StashDialog({
         </>
       ) : (
         <>
-          <p className="vcs-dialog-commit" title={request.stash.message}>
-            <RefBadge reference={{ kind: 'stash', name: request.stash.selector }} />
-            <span>{request.stash.message || t('stash.untitled')}</span>
-            {kind === 'drop' && detail !== undefined
-              ? <span>{formatPlural(t, 'detail.fileCount', detail.files.length, locale)}</span> : null}
-          </p>
+          <Tooltip label={request.stash.message || undefined} side="top" delayMs={350} onlyWhenClipped maxWidth={420}>
+            <p className="vcs-dialog-commit">
+              <RefBadge reference={{ kind: 'stash', name: request.stash.selector }} />
+              <span>{request.stash.message || t('stash.untitled')}</span>
+              {kind === 'drop' && detail !== undefined
+                ? <span>{formatPlural(t, 'detail.fileCount', detail.files.length, locale)}</span> : null}
+            </p>
+          </Tooltip>
           {kind === 'apply' ? (
             <>
               <p className="vcs-dialog-text">{t('stash.applyTarget', { branch: detached })}</p>

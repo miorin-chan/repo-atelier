@@ -30,6 +30,7 @@ import type {
 import { diffGaps, expandRange, knownLineCount, lastHunkLine, rangeLines, sameContent, textLines, wholeFileRanges } from '../diff/context.js'
 import type { Gap, LineRange } from '../diff/context.js'
 import { mergeDiffs } from '../diff/merge.js'
+import { Tooltip } from '../primitives.js'
 import { formatPlural, lineCounts, splitPath, statusKey } from '../format.js'
 import {
   BACK, changeStep, DOWN, findAncestor, FORWARD, hasAttr, hasClass, isDiscreteActionButton, isEditableTarget,
@@ -2560,28 +2561,29 @@ export function ChangeTree({
       <div key={row.key} className="vcs-tree-dir" style={levelStyle(row)}>
         <div className="vcs-tree-head vcs-tree-dir-head-wrap">
           {renderGutter(row, staging)}
-          <button
-            type="button"
-            className="vcs-tree-row vcs-tree-dir-head"
-            aria-expanded={row.expanded}
-            aria-controls={bodyId}
-            aria-current={readingKey === row.key ? 'location' : undefined}
-            aria-keyshortcuts={stageKeys(staging)}
-            title={row.path}
-            {...rowProps(row)}
-            onClick={() => { activateRow(row, row.expanded) }}
-          >
-            <Chevron open={row.expanded} />
-            {row.loadable
-              ? (
-                <>
-                  <span className="vcs-status vcs-status-untracked" aria-hidden="true">U</span>
-                  <span className="vcs-sr-only">{t('status.untracked')}</span>
-                </>
-              )
-              : null}
-            <span className="vcs-tree-dir-name">{row.name}</span>
-          </button>
+          <Tooltip label={row.path} side="top" delayMs={450} onlyWhenClipped={row.path === row.name} maxWidth={400}>
+            <button
+              type="button"
+              className="vcs-tree-row vcs-tree-dir-head"
+              aria-expanded={row.expanded}
+              aria-controls={bodyId}
+              aria-current={readingKey === row.key ? 'location' : undefined}
+              aria-keyshortcuts={stageKeys(staging)}
+              {...rowProps(row)}
+              onClick={() => { activateRow(row, row.expanded) }}
+            >
+              <Chevron open={row.expanded} />
+              {row.loadable
+                ? (
+                  <>
+                    <span className="vcs-status vcs-status-untracked" aria-hidden="true">U</span>
+                    <span className="vcs-sr-only">{t('status.untracked')}</span>
+                  </>
+                )
+                : null}
+              <span className="vcs-tree-dir-name">{row.name}</span>
+            </button>
+          </Tooltip>
         </div>
         <div className="vcs-tree-dir-body" id={bodyId}>{children}</div>
       </div>
@@ -2610,28 +2612,35 @@ export function ChangeTree({
         <div className="vcs-tree-head vcs-tree-file-head-wrap" data-open={expanded ? 'true' : undefined}>
           {renderGutter(row, staging)}
           <div className="vcs-card-head">
-            <button
-              type="button"
-              className="vcs-tree-row vcs-tree-file-head"
-              aria-expanded={expanded}
-              aria-controls={bodyId}
-              aria-current={readingKey === row.key ? 'location' : undefined}
-              aria-keyshortcuts={stageKeys(staging)}
-              title={row.entry.origPath === undefined ? row.path : `${row.entry.origPath} → ${row.path}`}
-              {...rowProps(row)}
-              onClick={() => { activateRow(row, expanded) }}
+            <Tooltip
+              label={row.entry.origPath === undefined ? row.path : `${row.entry.origPath} → ${row.path}`}
+              side="top"
+              delayMs={450}
+              onlyWhenClipped={row.entry.origPath === undefined && row.path === row.name}
+              maxWidth={420}
             >
-              <span className={`vcs-status ${statusClass}`} aria-hidden="true">{row.entry.status}</span>
-              <span className="vcs-sr-only">{t(statusKey(row.entry.status, row.entry.untracked === true))}</span>
-              <span className="vcs-tree-file-name">
-                {row.entry.origPath === undefined
-                  ? null
-                  : <span className="vcs-dim">{splitPath(row.entry.origPath).base} →</span>}
-                <strong>{row.name}</strong>
-                {expanded && parts.dir !== '' ? <span className="vcs-tree-parent vcs-dim">{parts.dir}</span> : null}
-              </span>
-              {fileStat(row.entry)}
-            </button>
+              <button
+                type="button"
+                className="vcs-tree-row vcs-tree-file-head"
+                aria-expanded={expanded}
+                aria-controls={bodyId}
+                aria-current={readingKey === row.key ? 'location' : undefined}
+                aria-keyshortcuts={stageKeys(staging)}
+                {...rowProps(row)}
+                onClick={() => { activateRow(row, expanded) }}
+              >
+                <span className={`vcs-status ${statusClass}`} aria-hidden="true">{row.entry.status}</span>
+                <span className="vcs-sr-only">{t(statusKey(row.entry.status, row.entry.untracked === true))}</span>
+                <span className="vcs-tree-file-name">
+                  {row.entry.origPath === undefined
+                    ? null
+                    : <span className="vcs-dim">{splitPath(row.entry.origPath).base} →</span>}
+                  <strong>{row.name}</strong>
+                  {expanded && parts.dir !== '' ? <span className="vcs-tree-parent vcs-dim">{parts.dir}</span> : null}
+                </span>
+                {fileStat(row.entry)}
+              </button>
+            </Tooltip>
             {expanded && onSetFileWhole !== undefined && wholeExtra[row.key] !== undefined ? (
               <IconButton
                 className="vcs-card-tool"
@@ -2639,6 +2648,8 @@ export function ChangeTree({
                 pressed={wholeOf(row.key)}
                 title={t(wholeOf(row.key) ? 'diff.fileWholeOff' : 'diff.fileWholeOn')}
                 description={wholeLimited.has(row.key) ? t('context.wholeStream') : undefined}
+                tooltipSide="top"
+                tooltipAlign="end"
                 onClick={() => { preserveLine(() => { onSetFileWhole(row.key, !wholeOf(row.key)) }) }}
               >
                 <WholeFileIcon whole={wholeOf(row.key) && !wholeLimited.has(row.key)} />

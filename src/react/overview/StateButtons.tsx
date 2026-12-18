@@ -5,7 +5,7 @@
 
 import type { Translate } from '../translate.js'
 
-import { SegmentedControl } from '../primitives.js'
+import { SegmentedControl, Tooltip } from '../primitives.js'
 import type { TileOrder } from '../state.js'
 import type { FilterId } from './model.js'
 import { FILTERS } from './model.js'
@@ -33,23 +33,29 @@ export function StateButtons({ counts, filter, index, total, order, onStep, onOr
           const label = t(FILTER_KEYS[id])
           const active = filter === id
           return (
-            <button
+            <Tooltip
               key={id}
-              type="button"
-              className="vcs-state-chip"
-              data-state={id}
-              aria-pressed={active}
-              aria-disabled={count === 0 || undefined}
-              data-zero={count === 0 || undefined}
-              title={count === 0 ? t('tile.none', { state: label }) : t('tile.next', { state: label })}
-              onClick={event => { if (count > 0) onStep(id, event.shiftKey ? -1 : 1) }}
+              label={count === 0 ? t('tile.none', { state: label }) : t('tile.next', { state: label })}
+              side="bottom"
+              delayMs={250}
+              maxWidth={320}
             >
-              <span className="vcs-state-dot" aria-hidden="true" />
-              {label}
-              <b>{count}</b>
-              {active && total > 0 ? <span className="vcs-state-position">{index + 1}/{total}</span> : null}
-              <kbd aria-hidden="true">{position + 1}</kbd>
-            </button>
+              <button
+                type="button"
+                className="vcs-state-chip"
+                data-state={id}
+                aria-pressed={active}
+                aria-disabled={count === 0 || undefined}
+                data-zero={count === 0 || undefined}
+                onClick={event => { if (count > 0) onStep(id, event.shiftKey ? -1 : 1) }}
+              >
+                <span className="vcs-state-dot" aria-hidden="true" />
+                {label}
+                <b>{count}</b>
+                {active && total > 0 ? <span className="vcs-state-position">{index + 1}/{total}</span> : null}
+                <kbd aria-hidden="true">{position + 1}</kbd>
+              </button>
+            </Tooltip>
           )
         })}
       </div>

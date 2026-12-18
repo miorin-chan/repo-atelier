@@ -28,7 +28,7 @@ import {
 import type { RefActivation, RefView } from '../ui.jsx'
 import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
 import { isEditableTarget, unmodified } from '../keys.js'
-import { SegmentedControl } from '../primitives.js'
+import { hasHostTooltip, SegmentedControl, Tooltip } from '../primitives.js'
 import { buildNodeRows, summarizeEntries } from './tree.js'
 import type { DirRow, GroupRow, NavRow, UntrackedChild } from './tree.js'
 import {
@@ -85,28 +85,29 @@ function StageHistoryButton({ action, entry, busy, onAction, t, locale }: StageH
   }
   return (
     <span className="vcs-stage-history-control">
-      <button
-        type="button"
-        className="vcs-icon-button vcs-stage-history-button"
-        data-stage-history={action}
-        aria-label={label}
-        aria-description={title}
-        aria-disabled={busy || !available ? true : undefined}
-        title={title}
-        onClick={busy || !available ? undefined : event => {
-          event.stopPropagation()
-          event.currentTarget.focus({ preventScroll: true })
-          void onAction(action, entry.id)
-        }}
-      >
-        <svg className="vcs-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          <path
-            d={STAGE_HISTORY_PATHS[action]}
-            stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"
-          />
-        </svg>
-      </button>
-      <span className="vcs-stage-history-preview" aria-hidden="true">{title}</span>
+      <Tooltip label={title} side="bottom" align="end" delayMs={250} maxWidth={340}>
+        <button
+          type="button"
+          className="vcs-icon-button vcs-stage-history-button"
+          data-stage-history={action}
+          aria-label={label}
+          aria-description={title}
+          aria-disabled={busy || !available ? true : undefined}
+          onClick={busy || !available ? undefined : event => {
+            event.stopPropagation()
+            event.currentTarget.focus({ preventScroll: true })
+            void onAction(action, entry.id)
+          }}
+        >
+          <svg className="vcs-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d={STAGE_HISTORY_PATHS[action]}
+              stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"
+            />
+          </svg>
+        </button>
+      </Tooltip>
+      {hasHostTooltip() ? null : <span className="vcs-stage-history-preview" aria-hidden="true">{title}</span>}
     </span>
   )
 }
@@ -130,10 +131,12 @@ function ShaButton({ sha, t }: ShaButtonProps) {
     navigator.clipboard.writeText(sha).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
   }
   return (
-    <Button variant="ghost" className="vcs-sha-button" onClick={copy} title={t(copied ? 'status.copied' : 'commit.copySha')} aria-label={t('commit.copySha')}>
-      <code>{shortSha(sha)}</code>
-      {copied ? <CheckIcon /> : <CopyIcon />}
-    </Button>
+    <Tooltip label={t(copied ? 'status.copied' : 'commit.copySha')} side="bottom" delayMs={250}>
+      <Button variant="ghost" className="vcs-sha-button" onClick={copy} aria-label={t('commit.copySha')}>
+        <code>{shortSha(sha)}</code>
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </Button>
+    </Tooltip>
   )
 }
 
@@ -161,11 +164,16 @@ interface CommitHeaderProps {
 
 function ParentLink({ sha, isLoaded, onSelectCommit, t }: Pick<CommitHeaderProps, 'isLoaded' | 'onSelectCommit' | 't'> & { sha: string }) {
   return isLoaded(sha) ? (
-    <button type="button" className="vcs-parent vcs-parent-link"
-      title={t('commit.showParent', { sha: shortSha(sha) })} onClick={() => { onSelectCommit(sha) }}>
-      <code>{shortSha(sha)}</code>
-    </button>
-  ) : <code className="vcs-parent" title={sha}>{shortSha(sha)}</code>
+    <Tooltip label={t('commit.showParent', { sha: shortSha(sha) })} side="top" delayMs={250}>
+      <button type="button" className="vcs-parent vcs-parent-link" onClick={() => { onSelectCommit(sha) }}>
+        <code>{shortSha(sha)}</code>
+      </button>
+    </Tooltip>
+  ) : (
+    <Tooltip label={sha} side="top" delayMs={300}>
+      <code className="vcs-parent">{shortSha(sha)}</code>
+    </Tooltip>
+  )
 }
 
 /** The commit header block: subject, people, parents, and message body. */
@@ -239,9 +247,11 @@ function StashHeader({ reading, entry, onSelectCommit, isLoaded, onRetry, t, loc
       {stash === null ? null : (
         <p className="vcs-stash-meta">
           <span>{t('stash.madeOn', { branch: stash.branch ?? t('stash.detached') })}</span>
-          <time title={formatDateTime(stash.time * 1_000, locale)} dateTime={new Date(stash.time * 1_000).toISOString()}>
-            {formatDateTime(stash.time * 1_000, locale)} · {formatCommitTime(stash.time * 1_000, Date.now(), locale)}
-          </time>
+          <Tooltip label={formatDateTime(stash.time * 1_000, locale)} side="top" delayMs={350}>
+            <time dateTime={new Date(stash.time * 1_000).toISOString()}>
+              {formatDateTime(stash.time * 1_000, locale)} · {formatCommitTime(stash.time * 1_000, Date.now(), locale)}
+            </time>
+          </Tooltip>
           <span>{t('stash.baseLink')} <ParentLink sha={stash.base} isLoaded={isLoaded} onSelectCommit={onSelectCommit} t={t} /></span>
         </p>
       )}
@@ -508,6 +518,8 @@ export function DetailPane({
       title={t(cursorInView ? 'diff.cursorInViewOff' : 'diff.cursorInViewOn')}
       onClick={() => { onToggleCursorInView(!cursorInView) }}
       className="vcs-diff-tool"
+      tooltipSide="bottom"
+      tooltipAlign="end"
     >
       <CursorInViewIcon inView={cursorInView} />
     </IconButton>
@@ -767,7 +779,9 @@ export function DetailPane({
         {toolbarStart}
         {isWorktree ? (
           <>
-            <strong className="vcs-detail-title" title={worktree?.path}>{worktree?.label}</strong>
+            <Tooltip label={worktree?.path} side="bottom" delayMs={350} maxWidth={400}>
+              <strong className="vcs-detail-title">{worktree?.label}</strong>
+            </Tooltip>
             {status?.branch?.name ? <span className="vcs-detail-branch vcs-dim"><BranchIcon /><span className="vcs-detail-branch-name">{status.branch.name}</span></span> : null}
             {worktreeStat === null ? null : <span className="vcs-detail-stat">{worktreeStat}</span>}
           </>
@@ -775,6 +789,7 @@ export function DetailPane({
           <>
             {stashSource === null ? null : (
               <RefBadge reference={{ kind: 'stash', name: stashSource.selector }}
+                tooltipSide="bottom"
                 onRefActivate={onStashActions === undefined ? undefined : (_, event, target) => {
                   event.preventDefault()
                   event.stopPropagation()
@@ -787,10 +802,12 @@ export function DetailPane({
           </>
         ) : (
           <>
-            <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
+            <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} tooltipSide="bottom" />
             <ShaButton sha={commit?.sha ?? summary?.sha ?? node} t={t} />
             {typeof commit?.changeId === 'string' && commit.changeId !== '' ? (
-              <code className="vcs-detail-change" title={t('commit.changeId')}>{shortChangeId(commit.changeId)}</code>
+              <Tooltip label={t('commit.changeId')} side="bottom" delayMs={300}>
+                <code className="vcs-detail-change">{shortChangeId(commit.changeId)}</code>
+              </Tooltip>
             ) : null}
             {displayedRefs.length === 0 ? null : (
               <span className="vcs-detail-refs">
@@ -799,6 +816,7 @@ export function DetailPane({
                     key={`${reference.kind}:${reference.name}`}
                     reference={reference}
                     onRefActivate={onRefActions}
+                    tooltipSide="bottom"
                   />
                 ))}
               </span>
@@ -818,6 +836,9 @@ export function DetailPane({
                 description={saveStashReason === undefined ? undefined : t(saveStashReason)}
                 ariaDisabled={saveStashReason !== undefined}
                 onClick={event => { onSaveStash(event.currentTarget) }}
+                tooltipSide="bottom"
+                tooltipAlign="end"
+                tooltipMaxWidth={320}
               >
                 <StashIcon />
               </IconButton>
@@ -836,18 +857,20 @@ export function DetailPane({
           </span>
         ) : null}
         {canBrowse ? (
-          <span className="vcs-detail-view" title={t('detail.viewHint')}>
-            <SegmentedControl<DetailView>
-              id="vcs-detail-view"
-              value={view}
-              label={t('detail.view')}
-              options={[
-                { value: 'changes', label: t('detail.viewChanges') },
-                { value: 'files', label: t('detail.viewFiles') },
-              ]}
-              onChange={next => { if (next !== view) switchView() }}
-            />
-          </span>
+          <Tooltip label={t('detail.viewHint')} side="bottom" delayMs={250}>
+            <span className="vcs-detail-view">
+              <SegmentedControl<DetailView>
+                id="vcs-detail-view"
+                value={view}
+                label={t('detail.view')}
+                options={[
+                  { value: 'changes', label: t('detail.viewChanges') },
+                  { value: 'files', label: t('detail.viewFiles') },
+                ]}
+                onChange={next => { if (next !== view) switchView() }}
+              />
+            </span>
+          </Tooltip>
         ) : null}
         {view === 'files' ? (
           <span className="vcs-diff-tools">
@@ -857,6 +880,8 @@ export function DetailPane({
               ariaDisabled={browse!.files.length === 0}
               onClick={() => { if (browse!.files.length > 0) fileControl.current?.collapseFiles() }}
               className="vcs-diff-tool"
+              tooltipSide="bottom"
+              tooltipAlign="end"
             >
               <FoldIcon expanded />
             </IconButton>
@@ -866,6 +891,8 @@ export function DetailPane({
               title={wrap ? t('diff.unwrap') : t('diff.wrap')}
               onClick={() => { onToggleWrap(!wrap) }}
               className="vcs-diff-tool"
+              tooltipSide="bottom"
+              tooltipAlign="end"
             >
               {wrap ? <WrapIcon /> : <NowrapIcon />}
             </IconButton>
@@ -880,6 +907,8 @@ export function DetailPane({
               pressed={merged}
               onClick={toggleStageLayout}
               className="vcs-diff-tool vcs-stage-layout"
+              tooltipSide="bottom"
+              tooltipAlign="end"
             >
               <StagingLayoutIcon merged={merged} />
             </IconButton>
@@ -889,6 +918,8 @@ export function DetailPane({
             title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
             onClick={toggleAll}
             className="vcs-diff-tool"
+            tooltipSide="bottom"
+            tooltipAlign="end"
           >
             <FoldIcon expanded={someUnfolded} />
           </IconButton>
@@ -923,6 +954,8 @@ export function DetailPane({
                   title={t(wholeFile ? 'diff.wholeOff' : 'diff.wholeOn')}
                   onClick={toggleWholeFile}
                   className="vcs-diff-tool vcs-diff-whole"
+                  tooltipSide="bottom"
+                  tooltipAlign="end"
                 >
                   <WholeFileIcon whole={wholeFile} />
                 </IconButton>
@@ -933,6 +966,8 @@ export function DetailPane({
                 title={t(split ? 'diff.unified' : 'diff.split')}
                 onClick={() => { onToggleSplit(!split) }}
                 className="vcs-diff-tool vcs-diff-split"
+                tooltipSide="bottom"
+                tooltipAlign="end"
               >
                 <CompareSplitIcon split={showSplit} />
               </IconButton>
@@ -942,6 +977,8 @@ export function DetailPane({
                 title={wrap ? t('diff.unwrap') : t('diff.wrap')}
                 onClick={() => { onToggleWrap(!wrap) }}
                 className="vcs-diff-tool"
+                tooltipSide="bottom"
+                tooltipAlign="end"
               >
                 {wrap ? <WrapIcon /> : <NowrapIcon />}
               </IconButton>

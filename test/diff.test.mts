@@ -21,6 +21,15 @@ export function createElement(type, props, ...children) {
   else if (children.length > 1) next.children = children
   return { type, key: source.key, props: next }
 }
+export function cloneElement(element, props, ...children) {
+  const source = props ?? {}
+  const next = { ...element.props, ...source }
+  const key = source.key !== undefined ? source.key : element.key
+  delete next.key
+  if (children.length === 1) next.children = children[0]
+  else if (children.length > 1) next.children = children
+  return { type: element.type, key, props: next }
+}
 export const Fragment = Symbol('Fragment')
 export function forwardRef(render) {
   return { $$typeof: Symbol('forwardRef'), render }

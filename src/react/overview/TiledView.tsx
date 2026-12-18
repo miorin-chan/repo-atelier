@@ -16,6 +16,7 @@ import { COMMIT_ACTION_META } from '../commit.js'
 import { formatCount, formatPlural } from '../format.js'
 import { isContextMenuKey } from '../keys.js'
 import { resolveColor } from '../history/layout.js'
+import { Tooltip } from '../primitives.js'
 import { Button, MoreIcon, OpenRepositoryIcon, SyncButton } from '../ui.jsx'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import { repositorySync, tileDirectActions, writeReason } from './directActions.js'
@@ -141,29 +142,30 @@ function PointerChip({ pointer, focused, hit, onFocus, onActions, t, locale }: {
 }) {
   const metric = LOUD_STATES.has(pointer.state) || pointer.state === 'merged' ? headlineText(pointer, t, locale) : null
   return (
-    <button
-      type="button"
-      className="vcs-pointer-chip"
-      data-state={pointer.state}
-      data-kind={pointer.kind}
-      data-loud={LOUD_STATES.has(pointer.state) || undefined}
-      data-focused={focused || undefined}
-      data-hit={hit || undefined}
-      data-pointer-id={pointer.id}
-      tabIndex={focused ? 0 : -1}
-      title={`${pointer.display} · ${t(STATE_KEYS[pointer.state])}`}
-      onClick={() => { onFocus(pointer.id) }}
-      onContextMenu={event => {
-        event.preventDefault()
-        onFocus(pointer.id)
-        onActions(pointer, event, event.currentTarget)
-      }}
-    >
-      <KindGlyph kind={pointer.kind} />
-      <span className="vcs-pointer-chip-name">{pointer.display}</span>
-      {pointer.levelRemotes.length > 0 ? <span className="vcs-pointer-chip-shadow">≡ {pointer.levelRemotes.join(', ')}</span> : null}
-      {metric === null ? null : <em>{metric}</em>}
-    </button>
+    <Tooltip label={`${pointer.display} · ${t(STATE_KEYS[pointer.state])}`} side="top" delayMs={400} maxWidth={340}>
+      <button
+        type="button"
+        className="vcs-pointer-chip"
+        data-state={pointer.state}
+        data-kind={pointer.kind}
+        data-loud={LOUD_STATES.has(pointer.state) || undefined}
+        data-focused={focused || undefined}
+        data-hit={hit || undefined}
+        data-pointer-id={pointer.id}
+        tabIndex={focused ? 0 : -1}
+        onClick={() => { onFocus(pointer.id) }}
+        onContextMenu={event => {
+          event.preventDefault()
+          onFocus(pointer.id)
+          onActions(pointer, event, event.currentTarget)
+        }}
+      >
+        <KindGlyph kind={pointer.kind} />
+        <span className="vcs-pointer-chip-name">{pointer.display}</span>
+        {pointer.levelRemotes.length > 0 ? <span className="vcs-pointer-chip-shadow">≡ {pointer.levelRemotes.join(', ')}</span> : null}
+        {metric === null ? null : <em>{metric}</em>}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -209,7 +211,9 @@ function ColumnHead({
   return (
     <header className="vcs-tile-head" tabIndex={-1}>
       <div className="vcs-tile-title">
-        <h3 title={column.entry.path}>{column.entry.name}</h3>
+        <Tooltip label={column.entry.path} side="bottom" delayMs={350} maxWidth={400}>
+          <h3>{column.entry.name}</h3>
+        </Tooltip>
         {sync === null || view === null ? null : (
           <SyncButton
             className="vcs-overview-sync vcs-tile-sync"
@@ -235,13 +239,17 @@ function ColumnHead({
           />
         )}
         {quiet ? (
-          <button type="button" className="vcs-icon-button" aria-label={t('tile.collapse')} title={t('tile.collapse')} onClick={onCollapse}>
-            <svg className="vcs-icon" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M8 2 4 6l4 4" stroke="currentColor" strokeWidth="1.4" /></svg>
-          </button>
+          <Tooltip label={t('tile.collapse')} side="bottom" delayMs={250}>
+            <button type="button" className="vcs-icon-button" aria-label={t('tile.collapse')} onClick={onCollapse}>
+              <svg className="vcs-icon" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M8 2 4 6l4 4" stroke="currentColor" strokeWidth="1.4" /></svg>
+            </button>
+          </Tooltip>
         ) : null}
-        <button type="button" className="vcs-icon-button" aria-label={t('tile.openTimeline')} title={t('tile.openTimeline')} onClick={onOpen}>
-          <OpenRepositoryIcon />
-        </button>
+        <Tooltip label={t('tile.openTimeline')} side="bottom" delayMs={250}>
+          <button type="button" className="vcs-icon-button" aria-label={t('tile.openTimeline')} onClick={onOpen}>
+            <OpenRepositoryIcon />
+          </button>
+        </Tooltip>
       </div>
       <div className="vcs-tile-meta">
         {main === null ? null : (
@@ -270,14 +278,15 @@ function ColumnHead({
         </div>
       )}
       {notice !== undefined && (notice.domain === 'sync' || notice.domain === 'fetch') ? (
-        <span
-          className="vcs-overview-sync-note vcs-tile-sync-note"
-          data-tone={notice.tone}
-          role={suppressNoticeRole ? undefined : notice.tone === 'info' ? 'status' : 'alert'}
-          title={notice.text}
-        >
-          {notice.text}
-        </span>
+        <Tooltip label={notice.text} side="bottom" delayMs={350} onlyWhenClipped maxWidth={360}>
+          <span
+            className="vcs-overview-sync-note vcs-tile-sync-note"
+            data-tone={notice.tone}
+            role={suppressNoticeRole ? undefined : notice.tone === 'info' ? 'status' : 'alert'}
+          >
+            {notice.text}
+          </span>
+        </Tooltip>
       ) : null}
     </header>
   )
@@ -324,7 +333,11 @@ function ColumnBody({ column, focus, filter, cwd, onFocus, onActions, t, locale 
             {step === undefined ? null : <LaneCell step={step} width={skeleton?.width ?? 1} dot={dot} />}
             <div className="vcs-tile-chips">
               {pointers.map(chip)}
-              {tags === '' ? null : <span className="vcs-tile-tags" title={row.tags.join(', ')}>◆ {tags}</span>}
+              {tags === '' ? null : (
+                <Tooltip label={row.tags.join(', ')} side="top" delayMs={300} maxWidth={320}>
+                  <span className="vcs-tile-tags">◆ {tags}</span>
+                </Tooltip>
+              )}
               {pointers.length === 0 && row.tags.length === 0 ? <span className="vcs-tile-gap">{t('tile.forkPoint', { sha: row.sha.slice(0, 7) })}</span> : null}
               {pointers.map(info)}
               {row.between > 0 ? <span className="vcs-tile-gap">{formatPlural(t, 'tile.folded', row.between, locale)}</span> : null}
@@ -408,36 +421,38 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
                 behind: formatCount(pointer.track?.behind ?? 0, locale),
               })}\n${t('top.syncHint')}` : label)
           return (
-            <Button
-              key={action.kind}
-              variant="outline"
-              size="sm"
-              className={`vcs-tile-direct-action${action.domain === 'stash' && action.kind === 'drop' ? ' vcs-button-danger' : ''}`}
-              data-tile-action={action.kind}
-              title={title}
-              aria-disabled={reason === undefined ? undefined : true}
-              aria-description={reason}
-              onClick={event => { if (reason === undefined) onDirectAction(action, event.currentTarget) }}
-              onContextMenu={!isSync ? undefined : event => {
-                event.preventDefault()
-                event.stopPropagation()
-                onSyncMenu(event.currentTarget, event)
-              }}
-              onKeyDown={!isSync ? undefined : event => {
-                if (!isContextMenuKey(event)) return
-                event.preventDefault()
-                event.stopPropagation()
-                const rect = event.currentTarget.getBoundingClientRect()
-                onSyncMenu(event.currentTarget, { clientX: rect.left + 12, clientY: rect.top - 4 })
-              }}
-            >
-              <span>{label}</span>
-            </Button>
+            <Tooltip key={action.kind} label={title} side="top" delayMs={250} maxWidth={360}>
+              <Button
+                variant="outline"
+                size="sm"
+                className={`vcs-tile-direct-action${action.domain === 'stash' && action.kind === 'drop' ? ' vcs-button-danger' : ''}`}
+                data-tile-action={action.kind}
+                aria-disabled={reason === undefined ? undefined : true}
+                aria-description={reason}
+                onClick={event => { if (reason === undefined) onDirectAction(action, event.currentTarget) }}
+                onContextMenu={!isSync ? undefined : event => {
+                  event.preventDefault()
+                  event.stopPropagation()
+                  onSyncMenu(event.currentTarget, event)
+                }}
+                onKeyDown={!isSync ? undefined : event => {
+                  if (!isContextMenuKey(event)) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  onSyncMenu(event.currentTarget, { clientX: rect.left + 12, clientY: rect.top - 4 })
+                }}
+              >
+                <span>{label}</span>
+              </Button>
+            </Tooltip>
           )
         })}
         {hasActions ? (
-          <Button variant="outline" size="sm" className="vcs-button-icon" icon={<MoreIcon />} aria-haspopup="menu"
-            aria-label={t('tile.actions')} title={t('tile.actions')} onClick={event => { onActions(event.currentTarget) }} />
+          <Tooltip label={t('tile.actions')} side="top" delayMs={250}>
+            <Button variant="outline" size="sm" className="vcs-button-icon" icon={<MoreIcon />} aria-haspopup="menu"
+              aria-label={t('tile.actions')} onClick={event => { onActions(event.currentTarget) }} />
+          </Tooltip>
         ) : null}
         <Button variant="primary" size="sm" onClick={onOpen}>
           {t('tile.openTimeline')} <kbd aria-hidden="true">↵</kbd>
@@ -567,21 +582,27 @@ export function TiledView({
           const path = column.entry.path
           if (quiet && !expanded.includes(path)) {
             return (
-              <button
+              <Tooltip
                 key={path}
-                type="button"
-                className="vcs-tile-column vcs-tile-spine"
-                data-spine=""
-                data-repository={path}
-                data-remote={column.view?.remotes.length === 0 ? undefined : ''}
-                title={column.view?.remotes.length === 0
+                label={column.view?.remotes.length === 0
                   ? t('tile.expandSpineLocal', { name: column.entry.name })
                   : t('tile.expandSpine', { name: column.entry.name })}
-                onClick={() => { onExpand(path) }}
+                side="right"
+                delayMs={350}
+                maxWidth={320}
               >
-                <span className="vcs-tile-spine-mark" aria-hidden="true" />
-                <span className="vcs-tile-spine-name">{column.entry.name}</span>
-              </button>
+                <button
+                  type="button"
+                  className="vcs-tile-column vcs-tile-spine"
+                  data-spine=""
+                  data-repository={path}
+                  data-remote={column.view?.remotes.length === 0 ? undefined : ''}
+                  onClick={() => { onExpand(path) }}
+                >
+                  <span className="vcs-tile-spine-mark" aria-hidden="true" />
+                  <span className="vcs-tile-spine-name">{column.entry.name}</span>
+                </button>
+              </Tooltip>
             )
           }
           const hit = filter !== null && (column.view?.list.some(pointer => matchesFilter(pointer, filter)) ?? false)
@@ -618,17 +639,18 @@ export function TiledView({
         })}
         {/* The columns end where discovery stopped, as a spine that opens the discovery rules. */}
         {unlisted !== null ? (
-          <button
-            type="button"
-            className="vcs-tile-column vcs-tile-spine vcs-tile-unlisted"
-            title={t(UNLISTED_HINT_KEYS[unlisted])}
-            onClick={event => {
-              const button = event.currentTarget
-              onManageRepositories(() => { button.focus({ preventScroll: true }) })
-            }}
-          >
-            <span className="vcs-tile-spine-name">{t('overview.unlisted')}</span>
-          </button>
+          <Tooltip label={t(UNLISTED_HINT_KEYS[unlisted])} side="top" delayMs={300} maxWidth={360}>
+            <button
+              type="button"
+              className="vcs-tile-column vcs-tile-spine vcs-tile-unlisted"
+              onClick={event => {
+                const button = event.currentTarget
+                onManageRepositories(() => { button.focus({ preventScroll: true }) })
+              }}
+            >
+              <span className="vcs-tile-spine-name">{t('overview.unlisted')}</span>
+            </button>
+          </Tooltip>
         ) : null}
       </div>
       {focusedView !== null || notice !== undefined ? (
@@ -667,11 +689,12 @@ export function TiledView({
             />
           ) : null}
           {notice === undefined ? null : (
-            <p
-              className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
-              role={notice.tone === 'info' ? 'status' : 'alert'}
-              title={notice.text}
-            >{notice.text}</p>
+            <Tooltip label={notice.text} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+              <p
+                className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
+                role={notice.tone === 'info' ? 'status' : 'alert'}
+              >{notice.text}</p>
+            </Tooltip>
           )}
         </div>
       ) : null}

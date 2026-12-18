@@ -34,6 +34,33 @@ test('no function component receives the reserved ref prop (React 18 drops it)',
   assert.deepEqual(offenders, [])
 })
 
+test('Tooltip wraps only DOM-ref-accepting anchors and no raw HTML title attributes leak in src/react', () => {
+  const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput'])
+  const files = []
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else if (/\.(ts|tsx)$/u.test(entry.name) && !entry.name.endsWith('.d.ts')) files.push(path)
+    }
+  }
+  walk(new URL('../src/react', import.meta.url).pathname)
+  const badTooltipChildren = []
+  const rawHtmlTitles = []
+  for (const path of files) {
+    const source = readFileSync(path, 'utf8')
+    for (const match of source.matchAll(/<Tooltip\b(?:[^>"']|"[^"]*"|'[^']*')*>\s*<([A-Z][A-Za-z0-9_]*)\b/gsu)) {
+      if (!FORWARD_REF_COMPONENTS.has(match[1])) badTooltipChildren.push(`${path}: <Tooltip><${match[1]}>`)
+    }
+    for (const match of source.matchAll(/<([a-z][a-z0-9]*)\b[^>]*?\stitle=/gsu)) {
+      if (path.endsWith('/FileText.tsx') && source.includes('title={hostTooltip ? undefined :')) continue
+      rawHtmlTitles.push(`${path}: <${match[1]} title=...>`)
+    }
+  }
+  assert.deepEqual(badTooltipChildren, [])
+  assert.deepEqual(rawHtmlTitles, [])
+})
+
 test('selection styles target the classes and attributes the components set', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = read('styles.css')

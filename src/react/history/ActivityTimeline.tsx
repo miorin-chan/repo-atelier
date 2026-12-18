@@ -5,8 +5,9 @@ import type { CSSProperties } from 'react'
 import type { Translate } from '../translate.js'
 import type { ActivityEntry, ActivityFailure } from '../../core/activity.js'
 import type { RepositoryInfo } from '../api.js'
-import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortSha } from '../format.js'
+import { errorMessage, formatCount, formatDateTime, formatPlural, sessionRelativePath, shortSha } from '../format.js'
 import { findAncestor } from '../keys.js'
+import { Tooltip } from '../primitives.js'
 import { TimelineSkeleton } from '../skeleton.jsx'
 import { Button, Chevron, RefBadge, RefBadgeList } from '../ui.jsx'
 import { ACTIVITY_GUTTER, activityLayout } from './activity-layout.js'
@@ -32,11 +33,13 @@ export function activityRepositories(repositories: readonly RepositoryInfo[], cw
 
 export function ActivityRepositoryName({ repo }: { repo: ActivityRepository }) {
   return (
-    <span className="vcs-activity-repo" title={repo.relativePath}
-      style={{ '--vcs-activity-color': resolveColor(repo.color) } as CSSProperties}>
-      <span className="vcs-activity-repo-dot" aria-hidden="true" />
-      <span className="vcs-activity-repo-name">{repo.name}</span>
-    </span>
+    <Tooltip label={repo.relativePath} side="top" delayMs={350} maxWidth={380}>
+      <span className="vcs-activity-repo"
+        style={{ '--vcs-activity-color': resolveColor(repo.color) } as CSSProperties}>
+        <span className="vcs-activity-repo-dot" aria-hidden="true" />
+        <span className="vcs-activity-repo-name">{repo.name}</span>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -170,29 +173,35 @@ export function ActivityTimeline({
     const subject = entry.kind === 'stash' ? entry.stash.message || t('stash.untitled') : entry.commit.subject || t('commit.noDescription')
     const repoLabel = repo === undefined ? name : <ActivityRepositoryName repo={repo} />
     const expandable = row.kind === 'burst' || row.kind === 'batch' ? row : null
+    const toggleLabel = expandable === null ? undefined : (
+      expandable.kind === 'burst'
+        ? formatPlural(t, expandable.expanded ? 'all.hideEarlier' : 'all.showEarlier', expandable.earlier, locale)
+        : formatPlural(t, expandable.expanded ? 'all.hideRepositories' : 'all.showRepositories', expandable.repos.length, locale)
+    )
     const toggle = expandable === null ? null : (
-      <button
-        type="button" className="vcs-activity-toggle" tabIndex={-1}
-        aria-expanded={expandable.expanded}
-        aria-label={expandable.kind === 'burst'
-          ? formatPlural(t, expandable.expanded ? 'all.hideEarlier' : 'all.showEarlier', expandable.earlier, locale)
-          : formatPlural(t, expandable.expanded ? 'all.hideRepositories' : 'all.showRepositories', expandable.repos.length, locale)}
-        onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
-        onClick={event => {
-          event.stopPropagation()
-          setCursor({ key: row.key, selection: selectedKey })
-          findAncestor(event.currentTarget, navigation.scrollRef.current, node => node.dataset?.timelineIndex !== undefined)
-            ?.focus?.({ preventScroll: true })
-          onToggle(expandable.event, false)
-        }}
-        onDoubleClick={event => { event.stopPropagation() }}
-      >
-        <Chevron open={expandable.expanded} />
-        {expandable.kind === 'burst' ? formatCount(expandable.earlier, locale) : formatPlural(t, 'all.count', expandable.repos.length, locale)}
-      </button>
+      <Tooltip label={toggleLabel} side="top" delayMs={250}>
+        <button
+          type="button" className="vcs-activity-toggle" tabIndex={-1}
+          aria-expanded={expandable.expanded}
+          aria-label={toggleLabel}
+          onMouseDown={event => { if (event.button === 0) event.preventDefault() }}
+          onClick={event => {
+            event.stopPropagation()
+            setCursor({ key: row.key, selection: selectedKey })
+            findAncestor(event.currentTarget, navigation.scrollRef.current, node => node.dataset?.timelineIndex !== undefined)
+              ?.focus?.({ preventScroll: true })
+            onToggle(expandable.event, false)
+          }}
+          onDoubleClick={event => { event.stopPropagation() }}
+        >
+          <Chevron open={expandable.expanded} />
+          {expandable.kind === 'burst' ? formatCount(expandable.earlier, locale) : formatPlural(t, 'all.count', expandable.repos.length, locale)}
+        </button>
+      </Tooltip>
     )
     const from = clockText(clock, row.kind === 'burst' ? row.from : entry.time)
     const to = clockText(clock, entry.time)
+    const fullTime = formatDateTime(entry.time * 1_000, locale)
     return (
       <div
         key={row.key} className="vcs-timeline-row vcs-activity-row" data-kind={row.kind} role="button"
@@ -208,26 +217,36 @@ export function ActivityTimeline({
         }}
         onDoubleClick={() => { onReveal(entry, false) }}
       >
-        <span className="vcs-timeline-title" title={row.kind === 'member' ? undefined : subject}>
-          {row.kind === 'member' ? repoLabel : subject}
-        </span>
+        <Tooltip label={row.kind === 'member' ? undefined : subject} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
+          <span className="vcs-timeline-title">
+            {row.kind === 'member' ? repoLabel : subject}
+          </span>
+        </Tooltip>
         <span className="vcs-timeline-meta">
           {row.kind === 'single' || row.kind === 'burst' ? repoLabel : null}
           {toggle}
           {row.kind === 'batch' ? (
-            <span className="vcs-activity-names" title={row.repos.map(repositoryName).join(separator)}>{row.repos.map(repositoryName).join(separator)}</span>
+            <Tooltip label={row.repos.map(repositoryName).join(separator)} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+              <span className="vcs-activity-names">{row.repos.map(repositoryName).join(separator)}</span>
+            </Tooltip>
           ) : entry.kind === 'stash' ? (
             <>
               <RefBadge reference={{ kind: 'stash', name: entry.stash.selector }} />
               <span className="vcs-timeline-author">{entry.stash.branch ?? t('stash.detached')}</span>
-              <span className="vcs-timeline-time">{to}</span>
+              <Tooltip label={fullTime} side="top" delayMs={350}>
+                <span className="vcs-timeline-time">{to}</span>
+              </Tooltip>
             </>
           ) : (
             <>
               <RefBadgeList refs={entry.commit.refs} limit={ROW_REFS} separator={separator} t={t} />
-              <code className="vcs-timeline-sha" title={entry.commit.sha}>{shortSha(entry.commit.sha)}</code>
+              <Tooltip label={entry.commit.sha} side="top" delayMs={300}>
+                <code className="vcs-timeline-sha">{shortSha(entry.commit.sha)}</code>
+              </Tooltip>
               {severalAuthors ? <span className="vcs-timeline-author">{entry.commit.author}</span> : null}
-              <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>
+              <Tooltip label={fullTime} side="top" delayMs={350}>
+                <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>
+              </Tooltip>
             </>
           )}
         </span>

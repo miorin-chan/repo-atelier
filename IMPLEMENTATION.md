@@ -38,8 +38,13 @@
 
 - **请求客户端。** `createApi(scope, { base, fetchImpl, EventSourceImpl, clientId })` 发出下文路由表的请求；
   非浏览器宿主（如编辑器 webview）可用消息通道实现 `fetch` 与 `EventSource`。
-- **原语。** `provideAtelierPrimitives(primitives)` 在面板渲染前装入宿主的控件、搜索图标、
-  `languageForPath` 与 `useCodeHighlighter`；缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现。
+- **原语。** `provideAtelierPrimitives(primitives)` 在面板渲染前装入宿主的控件（含 `Tooltip`）、
+  搜索图标、`languageForPath` 与 `useCodeHighlighter`；
+  缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现（`Tooltip` 缺失时退回锚点原生 `title` 属性）。
+  宿主的 `Tooltip` 存在时，所有按钮、菜单触发器、徽章与行项统一走 `portal: true` 的宿主气泡并省略原生 `title` 避
+  免双重提示（下拉菜单打开期间经 `disabled` 抑制触发器气泡；暂存撤销/重做隐藏旧版 `.vcs-stage-history-preview`）；
+  差异行与全文改动标记等数千行级槽位改用 `useDelegatedTooltip` 单个委托的 `document.body` 气泡，
+  避免每行分配 React 节点并逃逸 `.vcs-tree` 的 `container-type: inline-size` 裁剪。
 - **主题。** 样式源码只写 `--atelier-*` token，且仅包含面板本体样式（不包含特定宿主的入口样式）。
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
@@ -1159,9 +1164,10 @@ CSS 类名统一使用 `vcs-` 前缀。
 ## 复用与来源
 
 - **宿主基础控件与主题**：`src/react/primitives.ts` 使用宿主经 `provideAtelierPrimitives` 装入的控件（`Button`、
-  `Input`、`SegmentedControl`、`Checkbox`、`StateDot`、`IconSearchOutlineRegular`、`languageForPath`、
-  `useCodeHighlighter`；DSH 插件装入 `@deepseek-ai/dsh-client-ui-primitives`），用于仓库管理弹窗、共享操作弹窗、
-  全景/平铺控件与 diff 视图，并在缺少对应成员时退回至 `[data-vcs-fallback]` 的 `--atelier-*` token 样式实现。
+  `Input`、`SegmentedControl`、`Checkbox`、`StateDot`、`Tooltip`、`IconSearchOutlineRegular`、
+  `languageForPath`、`useCodeHighlighter`；DSH 插件装入 `@deepseek-ai/dsh-client-ui-primitives`），
+  用于顶部栏、详情工具栏、仓库管理弹窗、共享操作弹窗、全景/平铺控件、时间线、文件树与 diff 视图，
+  并在缺少对应成员时退回至 `[data-vcs-fallback]` 的 `--atelier-*` token 样式实现（`Tooltip` 退回原生 `title`）。
 - **diff 与语法高亮**：源码内嵌并适配 DSH 的 `FileDiff`（`src/react/diff/`）以承接本地 `VcsHunk` 与行级暂存交互，
   字号/行高对齐宿主 `FileDiff.module.css`（`--atelier-font-markdown-code-block`，
   DSH 中解析为 `--dsw-` 前缀，11px/22px，`detail.ts` 中 `LINE_HEIGHT = 22`），

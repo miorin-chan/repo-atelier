@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { Tooltip } from '../primitives.js'
 import { useFloatingMenu } from '../useFloatingMenu.js'
 import { MoreIcon } from '../ui.jsx'
 import type { Translate } from '../translate.js'
@@ -28,22 +29,23 @@ export function FileStageMenu({ path, disabled, onUnstage, t }: FileStageMenuPro
   const label = `${t('stage.fileActions')} · ${path}`
   return (
     <span className="vcs-file-stage-menu">
-      <button
-        type="button"
-        ref={triggerRef}
-        className="vcs-icon-button"
-        aria-label={label}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-disabled={disabled || undefined}
-        title={label}
-        onClick={event => {
-          event.stopPropagation()
-          if (!disabled) setOpen(value => !value)
-        }}
-      >
-        <MoreIcon />
-      </button>
+      <Tooltip label={label} side="top" align="end" disabled={open} delayMs={250} maxWidth={320}>
+        <button
+          type="button"
+          ref={triggerRef}
+          className="vcs-icon-button"
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-disabled={disabled || undefined}
+          onClick={event => {
+            event.stopPropagation()
+            if (!disabled) setOpen(value => !value)
+          }}
+        >
+          <MoreIcon />
+        </button>
+      </Tooltip>
       {open ? (
         <span ref={menuRef} className="vcs-file-stage-popup" role="menu" aria-label={label} onKeyDown={onKeyDown} onBlur={event => {
           if (event.relatedTarget !== triggerRef.current) onBlur(event)

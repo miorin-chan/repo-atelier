@@ -16,7 +16,7 @@ import type { Translate } from '../translate.js'
 import type { Api, DiffTarget, TreeListing } from '../api.js'
 import { formatCount, formatPlural, shortSha, statusKey } from '../format.js'
 import { BACK, DOWN, FORWARD, UP, changeStep, findAncestor, hasAttr, isEditableTarget, movement, pageStep, rowStep, unmodified } from '../keys.js'
-import { Input, SearchIcon } from '../primitives.js'
+import { Input, SearchIcon, Tooltip } from '../primitives.js'
 import { Chevron, CheckIcon, CopyIcon, IconButton, LineStat } from '../ui.jsx'
 import {
   BROWSE_DIRS_MAX, BROWSE_FILES_MAX, ancestorDirs, browseKey, browseRows, changedDirCounts, compareBase, mapLine, parentDir,
@@ -756,24 +756,33 @@ export function FileView({
         return (
           <div key={row.key} className="vcs-tree-dir" style={levelStyle(row.depth)} data-browse-missing={row.missing ? '' : undefined}>
             <div className="vcs-tree-head">
-              <button
-                type="button"
-                className="vcs-tree-row vcs-tree-dir-head"
-                aria-expanded={row.expanded}
-                title={row.missing ? t('browse.notInVersion') : row.path}
-                {...rowProps(row)}
-                onClick={() => { if (!row.missing) toggle(row, !row.expanded) }}
+              <Tooltip
+                label={row.missing ? t('browse.notInVersion') : row.path}
+                side="top"
+                delayMs={450}
+                onlyWhenClipped={!row.missing && row.path === row.name}
+                maxWidth={400}
               >
-                <Chevron open={row.expanded} />
-                <span className="vcs-tree-dir-name">{row.name}</span>
-                <span className="vcs-tree-spacer" />
-                {row.missing ? <span className="vcs-tree-stat vcs-dim">{t('browse.notInVersion')}</span> : null}
-                {row.changed > 0 ? (
-                  <span className="vcs-tree-stat vcs-browse-count" title={formatPlural(t, 'browse.changedBelow', row.changed, locale)}>
-                    • {formatCount(row.changed, locale)}
-                  </span>
-                ) : null}
-              </button>
+                <button
+                  type="button"
+                  className="vcs-tree-row vcs-tree-dir-head"
+                  aria-expanded={row.expanded}
+                  {...rowProps(row)}
+                  onClick={() => { if (!row.missing) toggle(row, !row.expanded) }}
+                >
+                  <Chevron open={row.expanded} />
+                  <span className="vcs-tree-dir-name">{row.name}</span>
+                  <span className="vcs-tree-spacer" />
+                  {row.missing ? <span className="vcs-tree-stat vcs-dim">{t('browse.notInVersion')}</span> : null}
+                  {row.changed > 0 ? (
+                    <Tooltip label={formatPlural(t, 'browse.changedBelow', row.changed, locale)} side="top" delayMs={300}>
+                      <span className="vcs-tree-stat vcs-browse-count">
+                        • {formatCount(row.changed, locale)}
+                      </span>
+                    </Tooltip>
+                  ) : null}
+                </button>
+              </Tooltip>
             </div>
           </div>
         )
@@ -793,35 +802,44 @@ export function FileView({
           >
             <div className="vcs-tree-head vcs-tree-file-head-wrap" data-open={row.expanded ? 'true' : undefined}>
               <div className="vcs-card-head">
-                <button
-                  type="button"
-                  className="vcs-tree-row vcs-tree-file-head"
-                  aria-expanded={special || row.missing ? undefined : row.expanded}
-                  title={row.missing ? t('browse.notInVersion') : row.path}
-                  {...rowProps(row)}
-                  onClick={() => { if (!row.missing) toggle(row, !row.expanded) }}
+                <Tooltip
+                  label={row.missing ? t('browse.notInVersion') : row.path}
+                  side="top"
+                  delayMs={450}
+                  onlyWhenClipped={!row.missing && row.path === row.name}
+                  maxWidth={400}
                 >
-                  <span className={`vcs-status ${statusClass}`} aria-hidden="true">{letter}</span>
-                  {change === undefined ? null : <span className="vcs-sr-only">{t(statusKey(change.status, change.untracked === true))}</span>}
-                  <span className="vcs-tree-file-name">
-                    <strong>{row.name}</strong>
-                    {row.entry?.type === 'symlink' ? <span className="vcs-dim"> {t('browse.linkMark')}</span> : null}
-                    {row.entry?.type === 'submodule' ? (
-                      <span className="vcs-dim"> {row.entry.commit === undefined ? t('browse.submodule') : t('browse.submoduleAt', { commit: shortSha(row.entry.commit) })}</span>
+                  <button
+                    type="button"
+                    className="vcs-tree-row vcs-tree-file-head"
+                    aria-expanded={special || row.missing ? undefined : row.expanded}
+                    {...rowProps(row)}
+                    onClick={() => { if (!row.missing) toggle(row, !row.expanded) }}
+                  >
+                    <span className={`vcs-status ${statusClass}`} aria-hidden="true">{letter}</span>
+                    {change === undefined ? null : <span className="vcs-sr-only">{t(statusKey(change.status, change.untracked === true))}</span>}
+                    <span className="vcs-tree-file-name">
+                      <strong>{row.name}</strong>
+                      {row.entry?.type === 'symlink' ? <span className="vcs-dim"> {t('browse.linkMark')}</span> : null}
+                      {row.entry?.type === 'submodule' ? (
+                        <span className="vcs-dim"> {row.entry.commit === undefined ? t('browse.submodule') : t('browse.submoduleAt', { commit: shortSha(row.entry.commit) })}</span>
+                      ) : null}
+                      {row.entry?.conflict === true ? <span className="vcs-browse-conflict"> {t('browse.conflict')}</span> : null}
+                    </span>
+                    <span className="vcs-tree-spacer" />
+                    {row.missing ? <span className="vcs-tree-stat vcs-dim">{t('browse.notInVersion')}</span> : null}
+                    {change !== undefined && change.untracked !== true && change.binary !== true ? (
+                      <span className="vcs-tree-stat"><LineStat added={change.added ?? 0} deleted={change.deleted ?? 0} locale={locale} /></span>
                     ) : null}
-                    {row.entry?.conflict === true ? <span className="vcs-browse-conflict"> {t('browse.conflict')}</span> : null}
-                  </span>
-                  <span className="vcs-tree-spacer" />
-                  {row.missing ? <span className="vcs-tree-stat vcs-dim">{t('browse.notInVersion')}</span> : null}
-                  {change !== undefined && change.untracked !== true && change.binary !== true ? (
-                    <span className="vcs-tree-stat"><LineStat added={change.added ?? 0} deleted={change.deleted ?? 0} locale={locale} /></span>
-                  ) : null}
-                </button>
+                  </button>
+                </Tooltip>
                 {row.expanded ? (
                   <IconButton
                     className="vcs-card-tool"
                     label={t('browse.copy')}
                     title={t(copied === row.path ? 'status.copied' : 'browse.copy')}
+                    tooltipSide="top"
+                    tooltipAlign="end"
                     onClick={() => { copyText(row.path) }}
                   >
                     {copied === row.path ? <CheckIcon /> : <CopyIcon />}

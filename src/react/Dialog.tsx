@@ -14,7 +14,7 @@ import type { Translate } from './translate.js'
 
 import type { ApiFailure } from './api.js'
 import { errorMessage } from './format.js'
-import { Input, StateDot } from './primitives.js'
+import { Input, StateDot, Tooltip } from './primitives.js'
 import { Button, Chevron } from './ui.jsx'
 
 /** Elements a Tab press may land on inside the dialog. */
@@ -149,11 +149,13 @@ export function Dialog({
 
 /** Styled select control with its trailing chevron inside a dialog. */
 export function DialogSelect({
-  selectRef, className = '', children, ...props
+  selectRef, className = '', title, children, ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & { selectRef?: Ref<HTMLSelectElement> }) {
   return (
     <span className="vcs-dialog-select">
-      <select ref={selectRef} className={className ? `vcs-dialog-input ${className}` : 'vcs-dialog-input'} {...props}>{children}</select>
+      <Tooltip label={title} side="top" delayMs={350} maxWidth={360}>
+        <select ref={selectRef} className={className ? `vcs-dialog-input ${className}` : 'vcs-dialog-input'} {...props}>{children}</select>
+      </Tooltip>
       <span className="vcs-dialog-select-caret" aria-hidden="true"><Chevron open /></span>
     </span>
   )

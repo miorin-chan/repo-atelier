@@ -15,7 +15,12 @@ import type { VcsRef } from '../core/protocol.js'
 
 import { formatCount } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
-import { Button as PrimitiveButton, type PrimitiveButtonProps } from './primitives.js'
+import {
+  Button as PrimitiveButton,
+  Tooltip,
+  type PrimitiveButtonProps,
+  type TooltipSide,
+} from './primitives.js'
 import { motionAt, PERIOD, REDUCED_PERIOD, segmentEasing, startTurning, stopTurning } from './turning.js'
 import type { Motion } from './turning.js'
 import { tokenVar } from './theme.js'
@@ -47,10 +52,12 @@ export function UntrackedStat({ added = 0, t, locale }: { added?: number | null;
     ? t('changes.untrackedLinesUnavailable')
     : t('changes.untrackedLines', { count: formatted })
   return (
-    <span className="vcs-dim vcs-untracked-stat" title={label}>
-      <span aria-hidden="true">+{formatted}</span>
-      <span className="vcs-sr-only">{label}</span>
-    </span>
+    <Tooltip label={label} side="top" delayMs={300}>
+      <span className="vcs-dim vcs-untracked-stat">
+        <span aria-hidden="true">+{formatted}</span>
+        <span className="vcs-sr-only">{label}</span>
+      </span>
+    </Tooltip>
   )
 }
 
@@ -75,6 +82,18 @@ export interface IconButtonProps {
   /** Extra explanation for assistive technology. */
   description?: string
   className?: string
+  /** Preferred tooltip placement side (default `'bottom'`). */
+  tooltipSide?: TooltipSide
+  /** Horizontal alignment for top/bottom tooltips. */
+  tooltipAlign?: 'center' | 'end'
+  /** Hover delay override for the tooltip. */
+  tooltipDelayMs?: number
+  /** Suppress the tooltip (for example while a menu anchored to the button is open). */
+  tooltipDisabled?: boolean
+  /** Maximum tooltip bubble width in pixels. */
+  tooltipMaxWidth?: number
+  /** Optional shortcut keycap labels displayed alongside the tooltip text. */
+  shortcutKeys?: readonly string[]
 }
 
 /** The turning state of one icon. */
@@ -118,6 +137,8 @@ export interface RefBadgeProps {
   onRefContextMenu?: (reference: RefView, event: RefActivation) => void
   /** Open the menu from a click, handing the caller the pointer origin. */
   onRefActivate?: (reference: RefView, point: RefActivation, target: HTMLElement) => void
+  /** Preferred tooltip placement side (default `'top'`). */
+  tooltipSide?: TooltipSide
 }
 
 /** The cancellation hooks an action receives alongside the pointer origin. */
@@ -130,6 +151,10 @@ interface RefCancellation {
 export interface WorkingCopyBadgeProps {
   labels: readonly string[]
   title: string
+  /** Preferred tooltip placement side (default `'top'`). */
+  tooltipSide?: TooltipSide
+  /** Suppress the badge's own tooltip when an outer container already provides it. */
+  tooltipDisabled?: boolean
 }
 
 /** A text button backed by DSH's `Button` primitive (`outline`/`sm` by default). */
@@ -158,23 +183,50 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
  * button ignores clicks while its work runs but keeps focus and full contrast
  * (`aria-disabled` rather than `disabled`).
  */
-export function IconButton({ label, children, onClick, disabled = false, tabIndex, ariaDisabled = false, busy = false, title, pressed, description, className = '' }: IconButtonProps) {
+export function IconButton({
+  label,
+  children,
+  onClick,
+  disabled = false,
+  tabIndex,
+  ariaDisabled = false,
+  busy = false,
+  title,
+  pressed,
+  description,
+  className = '',
+  tooltipSide = 'bottom',
+  tooltipAlign,
+  tooltipDelayMs,
+  tooltipDisabled = false,
+  tooltipMaxWidth,
+  shortcutKeys,
+}: IconButtonProps) {
   return (
-    <button
-      type="button"
-      className={`vcs-icon-button ${className}`.trim()}
-      aria-label={label}
-      tabIndex={tabIndex}
-      aria-pressed={pressed}
-      aria-description={description}
-      aria-busy={busy ? 'true' : undefined}
-      aria-disabled={busy || ariaDisabled ? 'true' : undefined}
-      title={title ?? label}
-      onClick={busy || ariaDisabled ? undefined : onClick}
-      disabled={disabled}
+    <Tooltip
+      label={title ?? label}
+      shortcutKeys={shortcutKeys}
+      side={tooltipSide}
+      align={tooltipAlign}
+      delayMs={tooltipDelayMs}
+      disabled={tooltipDisabled}
+      maxWidth={tooltipMaxWidth}
     >
-      {children}
-    </button>
+      <button
+        type="button"
+        className={`vcs-icon-button ${className}`.trim()}
+        aria-label={label}
+        tabIndex={tabIndex}
+        aria-pressed={pressed}
+        aria-description={description}
+        aria-busy={busy ? 'true' : undefined}
+        aria-disabled={busy || ariaDisabled ? 'true' : undefined}
+        onClick={busy || ariaDisabled ? undefined : onClick}
+        disabled={disabled}
+      >
+        {children}
+      </button>
+    </Tooltip>
   )
 }
 
@@ -268,7 +320,7 @@ export function Turning({ turning, restEvery = 360, children }: TurningProps) {
  * The prop is `reference`, not `ref`: this client runs on React 18, where
  * `ref` is reserved and never reaches a function component's props.
  */
-export function RefBadge({ reference, onRefContextMenu, onRefActivate }: RefBadgeProps) {
+export function RefBadge({ reference, onRefContextMenu, onRefActivate, tooltipSide = 'top' }: RefBadgeProps) {
   const current = reference.current === true
   const remote = reference.kind === 'remote'
     && typeof reference.remote === 'string' && typeof reference.branch === 'string'
@@ -288,37 +340,39 @@ export function RefBadge({ reference, onRefContextMenu, onRefActivate }: RefBadg
       }, target)
     }
     return (
-      <button
-        type="button"
-        className={`vcs-ref vcs-ref-button vcs-ref-${tone}`}
-        title={title}
-        data-kind={dataKind}
-        aria-haspopup="menu"
-        data-ref-actions="true"
-        onClick={event => { openFrom(event.currentTarget, event) }}
-        onContextMenu={event => { onRefActivate(reference, event, event.currentTarget) }}
-        onKeyDown={event => {
-          if (!isContextMenuKey(event)) return
-          openFrom(event.currentTarget, event)
-        }}
-      >
-        {reference.name}
-      </button>
+      <Tooltip label={title} side={tooltipSide} delayMs={300} maxWidth={320}>
+        <button
+          type="button"
+          className={`vcs-ref vcs-ref-button vcs-ref-${tone}`}
+          data-kind={dataKind}
+          aria-haspopup="menu"
+          data-ref-actions="true"
+          onClick={event => { openFrom(event.currentTarget, event) }}
+          onContextMenu={event => { onRefActivate(reference, event, event.currentTarget) }}
+          onKeyDown={event => {
+            if (!isContextMenuKey(event)) return
+            openFrom(event.currentTarget, event)
+          }}
+        >
+          {reference.name}
+        </button>
+      </Tooltip>
     )
   }
 
   return (
-    <span
-      className={`vcs-ref vcs-ref-${tone}`}
-      title={title}
-      data-kind={dataKind}
-      data-ref-actions={contextOnly ? 'true' : undefined}
-      onContextMenu={contextOnly
-        ? event => { onRefContextMenu(reference, event) }
-        : undefined}
-    >
-      {reference.name}
-    </span>
+    <Tooltip label={title} side={tooltipSide} delayMs={350} maxWidth={320}>
+      <span
+        className={`vcs-ref vcs-ref-${tone}`}
+        data-kind={dataKind}
+        data-ref-actions={contextOnly ? 'true' : undefined}
+        onContextMenu={contextOnly
+          ? event => { onRefContextMenu(reference, event) }
+          : undefined}
+      >
+        {reference.name}
+      </span>
+    </Tooltip>
   )
 }
 
@@ -338,12 +392,16 @@ export function RefBadgeList({
         <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} onRefContextMenu={onRefContextMenu} />
       ))}
       {refs.length > limit ? (
-        <span
-          className="vcs-ref vcs-ref-more"
-          title={t('timeline.moreRefs', { refs: refs.slice(limit).map(reference => reference.name).join(separator) })}
+        <Tooltip
+          label={t('timeline.moreRefs', { refs: refs.slice(limit).map(reference => reference.name).join(separator) })}
+          side="top"
+          delayMs={250}
+          maxWidth={320}
         >
-          +{refs.length - limit}
-        </span>
+          <span className="vcs-ref vcs-ref-more">
+            +{refs.length - limit}
+          </span>
+        </Tooltip>
       ) : null}
     </>
   )
@@ -400,13 +458,15 @@ export function PaneResizer({
 }
 
 /** A working-copy commit may be shared by more than one checked workspace. */
-export function WorkingCopyBadge({ labels, title }: WorkingCopyBadgeProps) {
+export function WorkingCopyBadge({ labels, title, tooltipSide = 'top', tooltipDisabled = false }: WorkingCopyBadgeProps) {
   if (labels.length === 0) return null
   return (
-    <span className="vcs-working-badge" title={`${title}: ${labels.join(', ')}`}>
-      <span className="vcs-working-badge-label">{labels[0]}</span>
-      {labels.length > 1 ? <span>+{labels.length - 1}</span> : null}
-    </span>
+    <Tooltip label={`${title}: ${labels.join(', ')}`} side={tooltipSide} delayMs={300} disabled={tooltipDisabled}>
+      <span className="vcs-working-badge">
+        <span className="vcs-working-badge-label">{labels[0]}</span>
+        {labels.length > 1 ? <span>+{labels.length - 1}</span> : null}
+      </span>
+    </Tooltip>
   )
 }
 
@@ -468,6 +528,8 @@ export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all:
   tabIndex?: number
   t: Translate
   locale?: string
+  tooltipSide?: TooltipSide
+  tooltipAlign?: 'center' | 'end'
 }
 
 /**
@@ -480,7 +542,10 @@ export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all:
  * its context menu for fetch, pull, pull-rebase, or push.
  */
 export function SyncButton(props: SyncButtonProps) {
-  const { ahead, behind, syncing, busyLabel, blocked, onSync, onMenu, className, tabIndex, t, locale } = props
+  const {
+    ahead, behind, syncing, busyLabel, blocked, onSync, onMenu, className, tabIndex, t, locale,
+    tooltipSide = 'bottom', tooltipAlign,
+  } = props
   const available = props.all || props.upstream !== null
   const counts = { ahead: formatCount(ahead, locale), behind: formatCount(behind, locale) }
   const label = props.all ? t('all.sync', counts) : props.upstream === null ? t('top.syncNoUpstream')
@@ -490,32 +555,33 @@ export function SyncButton(props: SyncButtonProps) {
     ? (busyLabel ?? t('top.syncing'))
     : blocked ?? (available ? `${label}\n${t('top.syncHint')}` : onMenu !== undefined ? `${label}\n${t('top.syncMenuHint')}` : label)
   return (
-    <button
-      type="button"
-      className={className === undefined ? 'vcs-sync' : `vcs-sync ${className}`}
-      tabIndex={tabIndex}
-      aria-label={label}
-      aria-disabled={inert ? 'true' : undefined}
-      aria-busy={syncing ? 'true' : undefined}
-      aria-description={syncing ? undefined : blocked}
-      title={title}
-      onClick={() => { if (!inert) onSync() }}
-      onContextMenu={onMenu === undefined ? undefined : event => {
-        event.preventDefault()
-        event.stopPropagation()
-        onMenu(event, event.currentTarget)
-      }}
-      onKeyDown={onMenu === undefined ? undefined : event => {
-        if (!isContextMenuKey(event)) return
-        event.preventDefault()
-        event.stopPropagation()
-        onMenu(anchorMenuPoint(event.currentTarget), event.currentTarget)
-      }}
-    >
-      {/* The icon itself turns while the sync runs; the bar under the header announces it. */}
-      <Turning turning={syncing} restEvery={180}><SyncIcon /></Turning>
-      <AheadBehind ahead={ahead} behind={behind} />
-    </button>
+    <Tooltip label={title} side={tooltipSide} align={tooltipAlign} delayMs={250} maxWidth={360}>
+      <button
+        type="button"
+        className={className === undefined ? 'vcs-sync' : `vcs-sync ${className}`}
+        tabIndex={tabIndex}
+        aria-label={label}
+        aria-disabled={inert ? 'true' : undefined}
+        aria-busy={syncing ? 'true' : undefined}
+        aria-description={syncing ? undefined : blocked}
+        onClick={() => { if (!inert) onSync() }}
+        onContextMenu={onMenu === undefined ? undefined : event => {
+          event.preventDefault()
+          event.stopPropagation()
+          onMenu(event, event.currentTarget)
+        }}
+        onKeyDown={onMenu === undefined ? undefined : event => {
+          if (!isContextMenuKey(event)) return
+          event.preventDefault()
+          event.stopPropagation()
+          onMenu(anchorMenuPoint(event.currentTarget), event.currentTarget)
+        }}
+      >
+        {/* The icon itself turns while the sync runs; the bar under the header announces it. */}
+        <Turning turning={syncing} restEvery={180}><SyncIcon /></Turning>
+        <AheadBehind ahead={ahead} behind={behind} />
+      </button>
+    </Tooltip>
   )
 }
 

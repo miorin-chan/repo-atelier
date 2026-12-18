@@ -12,7 +12,7 @@ import type { Translate } from '../translate.js'
 
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
-import { SearchIcon } from '../primitives.js'
+import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
 import { AllRepositoriesIcon, Chevron, IconButton, PaneResizer, SettingsIcon, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
@@ -467,9 +467,11 @@ export function OverviewPane({
   const turnTag = (path: string) => {
     const count = turnCounts.get(path)
     return count === undefined ? null : (
-      <span className="vcs-overview-tag" title={t('turn.graphFilter')}>
-        {formatPlural(t, 'turn.filesChanged', count, locale)}
-      </span>
+      <Tooltip label={t('turn.graphFilter')} side="top" delayMs={300}>
+        <span className="vcs-overview-tag">
+          {formatPlural(t, 'turn.filesChanged', count, locale)}
+        </span>
+      </Tooltip>
     )
   }
 
@@ -535,14 +537,15 @@ export function OverviewPane({
     if (notice?.domain !== 'sync' && notice?.domain !== 'fetch') return null
     const announce = path !== currentRepo
     return (
-      <span
-        className="vcs-overview-sync-note"
-        data-tone={notice.tone}
-        role={announce ? notice.tone === 'info' ? 'status' : 'alert' : undefined}
-        title={notice.text}
-      >
-        {notice.text}
-      </span>
+      <Tooltip label={notice.text} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+        <span
+          className="vcs-overview-sync-note"
+          data-tone={notice.tone}
+          role={announce ? notice.tone === 'info' ? 'status' : 'alert' : undefined}
+        >
+          {notice.text}
+        </span>
+      </Tooltip>
     )
   }
 
@@ -582,65 +585,72 @@ export function OverviewPane({
           pulled: formatCount(batchSyncResult.pulled, locale),
         })
   const allRow = allRepositories === null ? null : (
-    <div
-      key={ALL_ROW.key} className="vcs-overview-repo vcs-overview-all"
-      role="treeitem" aria-level={1} aria-current={allRepositories.active || undefined}
-      data-overview-key={ALL_ROW.key} data-all-repositories="" tabIndex={activeKey === ALL_ROW.key ? 0 : -1}
-      title={t('all.hint')}
-      onClick={event => {
-        if (onRepoControl(event.target, event.currentTarget)) return
-        focusRow(ALL_ROW.key)
-        onSelectAll(false)
-      }}
-    >
-      <AllRepositoriesIcon />
-      <span className="vcs-overview-repo-name">{t('all.title')}</span>
-      <span className="vcs-overview-repo-meta">
-        {formatPlural(t, 'all.count', allRepositories.count, locale)}
-        {currentTag(allRepositories.active)}
-        <SyncButton
-          all
-          className="vcs-overview-sync"
-          tabIndex={activeKey === ALL_ROW.key ? 0 : -1}
-          ahead={batchTargets.ahead}
-          behind={batchTargets.behind}
-          syncing={batchSyncing}
-          busyLabel={batchBusyLabel}
-          blocked={batchBlocked}
-          onSync={() => {
-            setCursor(ALL_ROW.key)
-            onBatchSync(batchTargets.paths, allRepositories.count)
-          }}
-          onMenu={point => {
-            setCursor(ALL_ROW.key)
-            onBatchSyncMenu({
-              scope: 'all',
-              total: allRepositories.count,
-              fetchPaths: batchFetchTargets,
-              syncPaths: batchTargets.paths,
-              pendingFetch: pending.some(entry => entry.vcs === 'git'),
-              pendingSync: pending.some(entry => entry.capabilities.sync),
-            }, point, () => {
-              const row = elementWithData(listRef.current, 'data-overview-key', ALL_ROW.key)
-              const button = row?.querySelector<HTMLElement>('.vcs-sync')
-              if (button != null) button.focus({ preventScroll: true })
-              else if (!focusRow(ALL_ROW.key)) focusDefault()
-            })
-          }}
-          t={t}
-          locale={locale}
-        />
-      </span>
-      <span
-        className="vcs-overview-sync-note vcs-overview-batch-note"
-        role="status"
-        data-tone={!batchSyncing && batchSyncResult?.failed.length ? 'error' : undefined}
-        title={batchNote === null ? undefined : [batchNote, batchCommits, ...(batchSyncResult?.failed ?? [])].filter(Boolean).join('\n')}
+    <Tooltip key={ALL_ROW.key} label={t('all.hint')} side="right" delayMs={400} maxWidth={320}>
+      <div
+        className="vcs-overview-repo vcs-overview-all"
+        role="treeitem" aria-level={1} aria-current={allRepositories.active || undefined}
+        data-overview-key={ALL_ROW.key} data-all-repositories="" tabIndex={activeKey === ALL_ROW.key ? 0 : -1}
+        onClick={event => {
+          if (onRepoControl(event.target, event.currentTarget)) return
+          focusRow(ALL_ROW.key)
+          onSelectAll(false)
+        }}
       >
-        {batchNote}
-        {batchCommits === null ? null : <><br />{batchCommits}</>}
-      </span>
-    </div>
+        <AllRepositoriesIcon />
+        <span className="vcs-overview-repo-name">{t('all.title')}</span>
+        <span className="vcs-overview-repo-meta">
+          {formatPlural(t, 'all.count', allRepositories.count, locale)}
+          {currentTag(allRepositories.active)}
+          <SyncButton
+            all
+            className="vcs-overview-sync"
+            tabIndex={activeKey === ALL_ROW.key ? 0 : -1}
+            ahead={batchTargets.ahead}
+            behind={batchTargets.behind}
+            syncing={batchSyncing}
+            busyLabel={batchBusyLabel}
+            blocked={batchBlocked}
+            onSync={() => {
+              setCursor(ALL_ROW.key)
+              onBatchSync(batchTargets.paths, allRepositories.count)
+            }}
+            onMenu={point => {
+              setCursor(ALL_ROW.key)
+              onBatchSyncMenu({
+                scope: 'all',
+                total: allRepositories.count,
+                fetchPaths: batchFetchTargets,
+                syncPaths: batchTargets.paths,
+                pendingFetch: pending.some(entry => entry.vcs === 'git'),
+                pendingSync: pending.some(entry => entry.capabilities.sync),
+              }, point, () => {
+                const row = elementWithData(listRef.current, 'data-overview-key', ALL_ROW.key)
+                const button = row?.querySelector<HTMLElement>('.vcs-sync')
+                if (button != null) button.focus({ preventScroll: true })
+                else if (!focusRow(ALL_ROW.key)) focusDefault()
+              })
+            }}
+            t={t}
+            locale={locale}
+          />
+        </span>
+        <Tooltip
+          label={batchNote === null ? undefined : [batchNote, batchCommits, ...(batchSyncResult?.failed ?? [])].filter(Boolean).join('\n')}
+          side="right"
+          delayMs={350}
+          maxWidth={360}
+        >
+          <span
+            className="vcs-overview-sync-note vcs-overview-batch-note"
+            role="status"
+            data-tone={!batchSyncing && batchSyncResult?.failed.length ? 'error' : undefined}
+          >
+            {batchNote}
+            {batchCommits === null ? null : <><br />{batchCommits}</>}
+          </span>
+        </Tooltip>
+      </div>
+    </Tooltip>
   )
 
   const repositoryRow = ({ path, name }: Pick<RepositoryInfo, 'path' | 'name'>, summary: RepositorySummary) => {
@@ -668,35 +678,48 @@ export function OverviewPane({
         data-failed={summary.status === 'failed' || undefined}
         onClick={onRowClick(path)}
       >
-        {turnFilter ? null : <button
-          type="button"
-          className="vcs-overview-twist"
-          tabIndex={-1}
-          disabled={view === null}
-          aria-label={t(open ? 'overview.collapse' : 'overview.expand')}
-          onClick={event => {
-            event.stopPropagation()
-            if (view !== null) toggleRepository(path)
-          }}
-        >
-          <Chevron open={open} />
-        </button>}
-        <span className="vcs-overview-repo-name" title={relativePath}>
-          {directory === '' ? null : <span className="vcs-overview-dir">{directory}</span>}
-          {relativePath === '.' ? name : relativePath.slice(slash + 1)}
-        </span>
+        {turnFilter ? null : (
+          <Tooltip label={t(open ? 'overview.collapse' : 'overview.expand')} side="right" delayMs={300}>
+            <button
+              type="button"
+              className="vcs-overview-twist"
+              tabIndex={-1}
+              disabled={view === null}
+              aria-label={t(open ? 'overview.collapse' : 'overview.expand')}
+              onClick={event => {
+                event.stopPropagation()
+                if (view !== null) toggleRepository(path)
+              }}
+            >
+              <Chevron open={open} />
+            </button>
+          </Tooltip>
+        )}
+        <Tooltip label={relativePath} side="right" delayMs={400} onlyWhenClipped={relativePath === '.' || !relativePath.includes('/')} maxWidth={360}>
+          <span className="vcs-overview-repo-name">
+            {directory === '' ? null : <span className="vcs-overview-dir">{directory}</span>}
+            {relativePath === '.' ? name : relativePath.slice(slash + 1)}
+          </span>
+        </Tooltip>
         <span className="vcs-overview-repo-meta">
           {currentTag(path === currentRepo)}
           {turnTag(path)}
           {!turnFilter && view !== null && fetch !== null ? (
             <>
               {view.remotes.length > 1 ? <span className="vcs-overview-tag">{formatPlural(t, 'overview.remotes', view.remotes.length, locale)}</span> : null}
-              {view.checkouts.length > 1 ? <span className="vcs-overview-tag" title={formatPlural(t, 'overview.checkouts', view.checkouts.length, locale)}>⌂{view.checkouts.length}</span> : null}
+              {view.checkouts.length > 1 ? (
+                <Tooltip label={formatPlural(t, 'overview.checkouts', view.checkouts.length, locale)} side="top" delayMs={300}>
+                  <span className="vcs-overview-tag">⌂{view.checkouts.length}</span>
+                </Tooltip>
+              ) : null}
               <span data-stale={fetch.stale || undefined}>{fetch.text}</span>
               {syncControl(view)}
             </>
-          ) : error !== null ? <span className="vcs-overview-error" title={error}>{error}</span>
-            : turnFilter ? null : <span className="vcs-skeleton" aria-hidden="true"><Bar width="50px" /></span>}
+          ) : error !== null ? (
+            <Tooltip label={error} side="top" delayMs={300} onlyWhenClipped maxWidth={360}>
+              <span className="vcs-overview-error">{error}</span>
+            </Tooltip>
+          ) : turnFilter ? null : <span className="vcs-skeleton" aria-hidden="true"><Bar width="50px" /></span>}
         </span>
         {!turnFilter && view !== null && view.drift.length > 0 ? (
           <span className="vcs-overview-drift">
@@ -714,37 +737,37 @@ export function OverviewPane({
   const pointerRow = (view: RepositoryView, pointer: PointerView) => {
     const facts = pointerFacts(pointer, view, cwd, t, locale)
     return (
-      <div
-        key={pointer.id}
-        className="vcs-overview-pointer"
-        role="treeitem"
-        aria-level={2}
-        aria-current={pointer.id === selected || undefined}
-        tabIndex={activeKey === pointer.id ? 0 : -1}
-        data-overview-key={pointer.id}
-        data-pointer-id={pointer.id}
-        data-state={pointer.state}
-        data-kind={pointer.kind}
-        data-faded={narrowed && !pointerOn(pointer) ? '' : undefined}
-        title={`${pointer.display} · ${t(STATE_KEYS[pointer.state])}`}
-        onClick={() => {
-          setCursor(pointer.id)
-          onSelectPointer(pointer, false)
-        }}
-        onContextMenu={event => {
-          event.preventDefault()
-          setCursor(pointer.id)
-          onPointerActions(pointer, event, event.currentTarget)
-        }}
-      >
-        <KindGlyph kind={pointer.kind} />
-        <span className="vcs-overview-pointer-name">{pointer.display}</span>
-        <Gauge pointer={pointer} />
-        <span className="vcs-overview-metric" data-quiet={['synced', 'foreign', 'merged', 'shadow'].includes(pointer.state) || undefined}>
-          {headlineText(pointer, t, locale)}
-        </span>
-        <span className="vcs-overview-facts">{facts.join(' · ')}</span>
-      </div>
+      <Tooltip key={pointer.id} label={`${pointer.display} · ${t(STATE_KEYS[pointer.state])}`} side="right" delayMs={400} maxWidth={360}>
+        <div
+          className="vcs-overview-pointer"
+          role="treeitem"
+          aria-level={2}
+          aria-current={pointer.id === selected || undefined}
+          tabIndex={activeKey === pointer.id ? 0 : -1}
+          data-overview-key={pointer.id}
+          data-pointer-id={pointer.id}
+          data-state={pointer.state}
+          data-kind={pointer.kind}
+          data-faded={narrowed && !pointerOn(pointer) ? '' : undefined}
+          onClick={() => {
+            setCursor(pointer.id)
+            onSelectPointer(pointer, false)
+          }}
+          onContextMenu={event => {
+            event.preventDefault()
+            setCursor(pointer.id)
+            onPointerActions(pointer, event, event.currentTarget)
+          }}
+        >
+          <KindGlyph kind={pointer.kind} />
+          <span className="vcs-overview-pointer-name">{pointer.display}</span>
+          <Gauge pointer={pointer} />
+          <span className="vcs-overview-metric" data-quiet={['synced', 'foreign', 'merged', 'shadow'].includes(pointer.state) || undefined}>
+            {headlineText(pointer, t, locale)}
+          </span>
+          <span className="vcs-overview-facts">{facts.join(' · ')}</span>
+        </div>
+      </Tooltip>
     )
   }
 
@@ -768,7 +791,15 @@ export function OverviewPane({
         onClick={onRowClick(view.path)}
       >
         <span className="vcs-overview-quiet-name">
-          <span className="vcs-overview-repo-name">{view.relativePath === '.' ? view.name : view.relativePath.split('/').at(-1)}</span>
+          <Tooltip
+            label={view.relativePath}
+            side="right"
+            delayMs={400}
+            onlyWhenClipped={view.relativePath === '.' || !view.relativePath.includes('/')}
+            maxWidth={360}
+          >
+            <span className="vcs-overview-repo-name">{view.relativePath === '.' ? view.name : view.relativePath.split('/').at(-1)}</span>
+          </Tooltip>
           {currentTag(view.path === currentRepo)}
           {turnTag(view.path)}
         </span>
@@ -795,10 +826,14 @@ export function OverviewPane({
       <div className="vcs-overview-head">
         <div className="vcs-overview-title" ref={titleRef}>
           <h2>{t('overview.title')}</h2>
-          <span className="vcs-overview-scope" title={cwd ?? undefined}>{scopeText}</span>
+          <Tooltip label={cwd ?? undefined} side="bottom" delayMs={350} maxWidth={400}>
+            <span className="vcs-overview-scope">{scopeText}</span>
+          </Tooltip>
           <IconButton
             className="vcs-overview-manage"
             label={t('repositoryConfig.manage')}
+            tooltipSide="bottom"
+            tooltipAlign="end"
             onClick={event => {
               const gear = event.currentTarget
               onManageRepositories(() => { gear.focus({ preventScroll: true }) })
@@ -834,28 +869,31 @@ export function OverviewPane({
         </label>
         <div className="vcs-overview-chips" role="group" aria-label={t('overview.filters')}>
           {turnGraphs.length === 0 ? null : (
-            <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}
-              onClick={() => { setQuery(''); onTurnFilter?.(!turnFilter) }}>
-              {t('turn.graphFilter')} <b>{turnGraphs.length}</b>
-            </button>
+            <Tooltip label={t('turn.graphFilter')} side="bottom" delayMs={350}>
+              <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}
+                onClick={() => { setQuery(''); onTurnFilter?.(!turnFilter) }}>
+                {t('turn.graphFilter')} <b>{turnGraphs.length}</b>
+              </button>
+            </Tooltip>
           )}
           {FILTERS.map(id => (
-            <button
-              key={id}
-              type="button"
-              className="vcs-state-chip"
-              data-state={id}
-              aria-pressed={!turnFilter && filter === id}
-              data-zero={counts[id] === 0 || undefined}
-              onClick={() => {
-                if (turnFilter) onTurnFilter?.(false)
-                setFilter(previous => !turnFilter && previous === id ? null : id)
-              }}
-            >
-              <span className="vcs-state-dot" aria-hidden="true" />
-              {t(FILTER_KEYS[id])}
-              <b>{counts[id]}</b>
-            </button>
+            <Tooltip key={id} label={`${t('overview.filters')}: ${t(FILTER_KEYS[id])} (${formatCount(counts[id], locale)})`} side="bottom" delayMs={350}>
+              <button
+                type="button"
+                className="vcs-state-chip"
+                data-state={id}
+                aria-pressed={!turnFilter && filter === id}
+                data-zero={counts[id] === 0 || undefined}
+                onClick={() => {
+                  if (turnFilter) onTurnFilter?.(false)
+                  setFilter(previous => !turnFilter && previous === id ? null : id)
+                }}
+              >
+                <span className="vcs-state-dot" aria-hidden="true" />
+                {t(FILTER_KEYS[id])}
+                <b>{counts[id]}</b>
+              </button>
+            </Tooltip>
           ))}
         </div>
       </div>

@@ -20,7 +20,8 @@ import { DEFAULT_ROW_HEIGHT } from './layout.js'
 import { hasSeveralAuthors } from './commits.js'
 import { worktreeSummary } from './timeline-model.js'
 import type { TimelineRow, WorktreeStatus } from './timeline-model.js'
-import { errorMessage, formatCommitTime, formatCount, formatPlural, shortChangeId, shortSha } from '../format.js'
+import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlural, shortChangeId, shortSha } from '../format.js'
+import { Tooltip } from '../primitives.js'
 import { anchorMenuPoint, findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { ElementLike } from '../keys.js'
 import { LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
@@ -193,13 +194,15 @@ export function Timeline({
       const { status: treeStatus, statusState } = worktree
       const clean = treeStatus !== null && (treeStatus.total ?? 0) === 0
       return (
-        <button key={worktree.id} className="vcs-timeline-row vcs-worktree-row" title={worktree.path} data-clean={clean ? 'true' : undefined} {...common}>
-          <span className="vcs-timeline-title">{worktree.label}</span>
-          <span className="vcs-timeline-meta">
-            {worktree.refLabel === null ? null : <span className="vcs-worktree-ref">{worktree.refLabel}</span>}
-            <WorktreeMeta status={treeStatus} statusState={statusState} t={t} locale={locale} />
-          </span>
-        </button>
+        <Tooltip key={worktree.id} label={worktree.path} side="right" delayMs={450} maxWidth={400}>
+          <button className="vcs-timeline-row vcs-worktree-row" data-clean={clean ? 'true' : undefined} {...common}>
+            <span className="vcs-timeline-title">{worktree.label}</span>
+            <span className="vcs-timeline-meta">
+              {worktree.refLabel === null ? null : <span className="vcs-worktree-ref">{worktree.refLabel}</span>}
+              <WorktreeMeta status={treeStatus} statusState={statusState} t={t} locale={locale} />
+            </span>
+          </button>
+        </Tooltip>
       )
     }
     if (row.kind === 'stash') {
@@ -214,11 +217,15 @@ export function Timeline({
           {...common}
           {...(onStashActions === undefined ? {} : rowActions((point, anchor) => { onStashActions(stash, point, anchor) }))}
         >
-          <span className="vcs-timeline-title" title={message}>{message}</span>
+          <Tooltip label={message} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
+            <span className="vcs-timeline-title">{message}</span>
+          </Tooltip>
           <span className="vcs-timeline-meta">
             <RefBadge reference={{ kind: 'stash', name: stash.selector }} />
             <span className="vcs-timeline-author">{stash.branch ?? t('stash.detached')}</span>
-            <span className="vcs-timeline-time">{formatCommitTime(stash.time * 1_000, now, locale)}</span>
+            <Tooltip label={formatDateTime(stash.time * 1_000, locale)} side="top" delayMs={350}>
+              <span className="vcs-timeline-time">{formatCommitTime(stash.time * 1_000, now, locale)}</span>
+            </Tooltip>
           </span>
         </button>
       )
@@ -233,46 +240,56 @@ export function Timeline({
       : shortSha(commit.sha)
     const subject = commit.subject === '' ? t('commit.noDescription') : commit.subject
     return (
-      <button
+      <Tooltip
         key={commit.sha}
-        className={`vcs-timeline-row${copies.length > 0 ? ' vcs-working-copy-row' : ''}`}
-        title={[copyLabels.join(', '), commit.changeId ?? shortSha(commit.sha), subject].filter(Boolean).join('  ')}
-        {...common}
-        {...(onCommitActions === undefined ? {} : rowActions((point, anchor) => { onCommitActions(commit, point, anchor) }))}
+        label={[copyLabels.join(', '), commit.changeId ?? shortSha(commit.sha), subject].filter(Boolean).join('  ')}
+        side="right"
+        delayMs={450}
+        maxWidth={400}
       >
-        <span className="vcs-timeline-title">{subject}</span>
-        <span className="vcs-timeline-meta">
-          <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
-          <RefBadgeList
-            refs={commit.refs}
-            limit={ROW_REFS}
-            t={t}
-            onRefContextMenu={onRefActions === undefined
-              ? undefined
-              : (target, event) => {
-                // The badge hands back the cancellation face of the React
-                // event; the menu anchor still needs the element it fired on.
-                const menuEvent = event as RefMenuEvent
-                onRefActions(
-                  target,
-                  event,
-                  findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
-                    ?? menuEvent.currentTarget,
-                )
-              }}
-          />
-          <code className="vcs-timeline-sha" title={commit.sha}>{shortId}</code>
-          {workingSummary !== undefined && workingSummary.changed > 0 ? (
-            <>
-              <span>{formatPlural(t, 'timeline.changes', workingSummary.changed, locale)}</span>
-              <LineStat added={workingSummary.added} deleted={workingSummary.deleted} locale={locale} />
-            </>
-          ) : null}
-          {copies.some(copy => copy.statusState === 'error') ? <span className="vcs-timeline-error">{t('changes.error')}</span> : null}
-          {showAuthor ? <span className="vcs-timeline-author">{commit.author}</span> : null}
-          <span className="vcs-timeline-time">{formatCommitTime(commit.authorTime, now, locale)}</span>
-        </span>
-      </button>
+        <button
+          className={`vcs-timeline-row${copies.length > 0 ? ' vcs-working-copy-row' : ''}`}
+          {...common}
+          {...(onCommitActions === undefined ? {} : rowActions((point, anchor) => { onCommitActions(commit, point, anchor) }))}
+        >
+          <span className="vcs-timeline-title">{subject}</span>
+          <span className="vcs-timeline-meta">
+            <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
+            <RefBadgeList
+              refs={commit.refs}
+              limit={ROW_REFS}
+              t={t}
+              onRefContextMenu={onRefActions === undefined
+                ? undefined
+                : (target, event) => {
+                  // The badge hands back the cancellation face of the React
+                  // event; the menu anchor still needs the element it fired on.
+                  const menuEvent = event as RefMenuEvent
+                  onRefActions(
+                    target,
+                    event,
+                    findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
+                      ?? menuEvent.currentTarget,
+                  )
+                }}
+            />
+            <Tooltip label={commit.sha} side="top" delayMs={300}>
+              <code className="vcs-timeline-sha">{shortId}</code>
+            </Tooltip>
+            {workingSummary !== undefined && workingSummary.changed > 0 ? (
+              <>
+                <span>{formatPlural(t, 'timeline.changes', workingSummary.changed, locale)}</span>
+                <LineStat added={workingSummary.added} deleted={workingSummary.deleted} locale={locale} />
+              </>
+            ) : null}
+            {copies.some(copy => copy.statusState === 'error') ? <span className="vcs-timeline-error">{t('changes.error')}</span> : null}
+            {showAuthor ? <span className="vcs-timeline-author">{commit.author}</span> : null}
+            <Tooltip label={formatDateTime(commit.authorTime, locale)} side="top" delayMs={350}>
+              <span className="vcs-timeline-time">{formatCommitTime(commit.authorTime, now, locale)}</span>
+            </Tooltip>
+          </span>
+        </button>
+      </Tooltip>
     )
   }
 

@@ -4227,6 +4227,29 @@ button.vcs-file-mark:hover::after {
   overflow: hidden;
 }
 
+/* Body-portaled tooltip for high-cardinality diff-line gutter controls. */
+.vcs-delegated-tooltip {
+  position: fixed;
+  z-index: 1100;
+  width: max-content;
+  box-sizing: border-box;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 3px 7px;
+  border-radius: var(--atelier-radius-sm, 6px);
+  background: var(--atelier-alias-tooltip-bg, var(--atelier-alias-bg-layer-2));
+  color: var(--atelier-alias-tooltip-label, var(--atelier-alias-label-primary));
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  animation: vcs-tooltip-in 150ms ease-in-out;
+}
+
+@keyframes vcs-tooltip-in {
+  from { opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .vcs-root,
   .vcs-overview,
@@ -4236,7 +4259,8 @@ button.vcs-file-mark:hover::after {
   }
 
   .vcs-skeleton-shape,
-  .vcs-overview .vcs-skeleton {
+  .vcs-overview .vcs-skeleton,
+  .vcs-delegated-tooltip {
     animation: none;
   }
 

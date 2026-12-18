@@ -22,7 +22,7 @@ import type {
 } from './api.js'
 import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { errorMessage, formatCount, formatPlural } from './format.js'
-import { SegmentedControl, StateDot } from './primitives.js'
+import { SegmentedControl, StateDot, Tooltip } from './primitives.js'
 import { Button, Chevron, PlusIcon, RemoveIcon } from './ui.jsx'
 
 /** The kind of discovery rule the dialog adds. */
@@ -135,8 +135,10 @@ function ConfigEntries({ title, entries, disabled, onRemove, t }: ConfigEntriesP
           return (
             <li key={entry.path}>
               <div><code>{entry.path}</code>{entry.available ? null : <small className="vcs-repository-unavailable">{t('repositoryConfig.unavailable')}</small>}</div>
-              <Button variant="ghost" size="sm" className="vcs-button-icon" disabled={disabled} icon={<RemoveIcon />}
-                aria-label={label} title={label} onClick={() => onRemove(entry.path)} />
+              <Tooltip label={label} side="top" delayMs={250}>
+                <Button variant="ghost" size="sm" className="vcs-button-icon" disabled={disabled} icon={<RemoveIcon />}
+                  aria-label={label} onClick={() => onRemove(entry.path)} />
+              </Tooltip>
             </li>
           )
         })}
@@ -179,21 +181,23 @@ function RepositorySources({ cwd, repositories, truncation, backends, disabled, 
           // the dialog names it the default one.
           const sources: readonly RepositorySource[] = repository.sources ?? [{ kind: 'default' }]
           return (
-            <li key={repository.path} title={repository.path}>
-              <div>
-                <code>{repository.name}</code>
-                {relativePath === repository.name ? null : <small>{relativePath}</small>}
-                {sources.map(source => (
-                  <small key={`${source.kind}:${source.path ?? ''}`}>
-                    {source.kind === 'directory' ? t('repositoryConfig.sourceDirectory', { path: source.path })
-                      : source.kind === 'repository' ? t('repositoryConfig.sourceRepository', { path: source.path })
-                        : t('repositoryConfig.sourceDefault')}
-                  </small>
-                ))}
-              </div>
-              <BackendChoice cwd={cwd} repository={repository} backends={backends} disabled={disabled}
-                onChange={onChange} t={t} />
-            </li>
+            <Tooltip key={repository.path} label={repository.path} side="top" delayMs={350} maxWidth={420}>
+              <li>
+                <div>
+                  <code>{repository.name}</code>
+                  {relativePath === repository.name ? null : <small>{relativePath}</small>}
+                  {sources.map(source => (
+                    <small key={`${source.kind}:${source.path ?? ''}`}>
+                      {source.kind === 'directory' ? t('repositoryConfig.sourceDirectory', { path: source.path })
+                        : source.kind === 'repository' ? t('repositoryConfig.sourceRepository', { path: source.path })
+                          : t('repositoryConfig.sourceDefault')}
+                    </small>
+                  ))}
+                </div>
+                <BackendChoice cwd={cwd} repository={repository} backends={backends} disabled={disabled}
+                  onChange={onChange} t={t} />
+              </li>
+            </Tooltip>
           )
         })}
       </ul>
@@ -457,10 +461,12 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
       </h3>
       {/* The folder name is the part that tells sessions apart, so a long path loses its start. */}
       {cwd ? (
-        <p className="vcs-dialog-text vcs-repository-scope" title={cwd}>
-          <span>{t('repositoryConfig.scopeLabel')}</span>
-          <span className="vcs-repository-scope-path"><bdi>{cwd}</bdi></span>
-        </p>
+        <Tooltip label={cwd} side="top" delayMs={350} onlyWhenClipped maxWidth={420}>
+          <p className="vcs-dialog-text vcs-repository-scope">
+            <span>{t('repositoryConfig.scopeLabel')}</span>
+            <span className="vcs-repository-scope-path"><bdi>{cwd}</bdi></span>
+          </p>
+        </Tooltip>
       ) : null}
       <div className="vcs-repository-body">
         {config === null && loadError === null ? (
@@ -523,8 +529,10 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
               <Button variant="outline" size="sm" aria-disabled={!canPreview} onClick={checkPath}>
                 {t('repositoryConfig.preview')}
               </Button>
-              <Button variant="outline" size="sm" className="vcs-button-icon" disabled={!canAdd} icon={<PlusIcon />}
-                aria-label={t('repositoryConfig.add')} title={t('repositoryConfig.add')} onClick={add} />
+              <Tooltip label={t('repositoryConfig.add')} side="top" delayMs={250}>
+                <Button variant="outline" size="sm" className="vcs-button-icon" disabled={!canAdd} icon={<PlusIcon />}
+                  aria-label={t('repositoryConfig.add')} onClick={add} />
+              </Tooltip>
             </div>
             {ruleLimitReached ? <p className="vcs-dialog-text">{t('repositoryConfig.ruleLimit', { limit: REPOSITORY_CONFIG_PATH_MAX })}</p> : null}
             {duplicate ? <p className="vcs-dialog-text">{t('repositoryConfig.duplicate')}</p> : null}
@@ -585,14 +593,16 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
                 return (
                   <li key={root.path}>
                     <code>{root.path}</code>
-                    <Button variant="ghost" size="sm" className="vcs-button-icon" disabled={!editing || scanCapacity < 1}
-                      icon={<PlusIcon />}
-                      ref={button => {
-                        if (button === null) scanAddButtons.current.delete(root.path)
-                        else scanAddButtons.current.set(root.path, button)
-                      }}
-                      aria-label={label} title={label}
-                      onClick={() => { addScanned([root.path]) }} />
+                    <Tooltip label={label} side="top" delayMs={250}>
+                      <Button variant="ghost" size="sm" className="vcs-button-icon" disabled={!editing || scanCapacity < 1}
+                        icon={<PlusIcon />}
+                        ref={button => {
+                          if (button === null) scanAddButtons.current.delete(root.path)
+                          else scanAddButtons.current.set(root.path, button)
+                        }}
+                        aria-label={label}
+                        onClick={() => { addScanned([root.path]) }} />
+                    </Tooltip>
                   </li>
                 )
               })}
