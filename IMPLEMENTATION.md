@@ -896,7 +896,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 会话状态保存在 `sessionStorage` 的 `vcs:<scopeId>`，包含 `repo`、`worktrees`、`node`、
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
 `wholeFiles`（行键到文件自己的整文件选择）、`anchor`（`{ key, offset }`）、
-`detailView`（树的范围：`changes` 即「已改动」，`files` 即「全部文件」，默认 `changes`）、
+`detailView`（树的范围：`changes` 即「改动」，`files` 即「全部文件」，默认 `changes`）、
 `browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`split`、`wrap`、
 `cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
 `mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
@@ -994,9 +994,9 @@ CSS 类名统一使用 `vcs-` 前缀。
   因此展开不改动行本身的几何，卡片头框只在行下方绘制，不参与布局；
   变更树窄于 640 px（`SPLIT_MIN_WIDTH`）时将 `FileDiff` 的 `split` 置为 `false` 单栏渲染。
   这一步栏头部只外露全部收起；暂存分组、整文件、左右对比、
-  自动换行与光标留在视口始终是 `DisplayMenu`（「View」）的复选项（`menuitemcheckbox`，
+  自动换行与光标留在视口始终是 `DisplayMenu`（「显示」）的复选项（`menuitemcheckbox`，
   `data-display-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
-  整文件由「View」菜单的默认值 `wholeFile` 与卡片头按钮写入的 `wholeFiles[key]` 决定，菜单切换清空各文件的选择。
+  整文件由「显示」菜单的默认值 `wholeFile` 与卡片头按钮写入的 `wholeFiles[key]` 决定，菜单切换清空各文件的选择。
   `FileBody` 把整文件会补上的上下文行数报给 `ChangeTree`（`wholeFileRanges` 先保留读者展开的区间，
   再按从小到大补整段空隙，不超过单文件上限），`wholeStreamLimits` 按阅读顺序累计打开文件的改动行与这些行数，
   超过 20,000 行的文件只显示 hunk 并带 `context.wholeStream` 说明；这一预算对所有打开的文件生效，
@@ -1044,9 +1044,9 @@ CSS 类名统一使用 `vcs-` 前缀。
   滚动或点击 hunk 与无选区 diff 正文时同步光标、焦点与吸顶阅读位置；横向滚动保持 `overflow-x: auto` 零跳动，
   通过默认透明滑块与 `:hover` / `data-h-scrolling` 仅在悬停或横滚时显露滚动条。
   键盘匹配排除 `AltGraph`，保证需要 AltGr 输入括号的键盘布局可用。
-- **树的范围**：`detail/TreeScope.tsx` 在节点信息之后画「已改动 N ⇄ 全部文件」的单选对（`.vcs-tree-scope-choices`，
+- **树的范围**：`detail/TreeScope.tsx` 在节点信息之后画「改动 N ⇄ 全部文件」的单选对（`.vcs-tree-scope-choices`，
   `role=radiogroup`，`←`/`→` 切换），`JumpField` 作为它的子元素并排；
-  整行 `.vcs-tree-scope-row` 是 `ChangeTree` 的 `before`，随树滚动。 `capabilities.browse` 为假时只有「已改动」。
+  整行 `.vcs-tree-scope-row` 是 `ChangeTree` 的 `before`，随树滚动。 `capabilities.browse` 为假时只有「改动」。
   `detailView` 为 `files` 时，`DetailPane` 用 `detail/listings.ts` 的 `useListings` 读目录：
   `neededListings(rows, group)` 给出根目录与展开着的未改动目录，`request` 排进最多 4 个并发的 `vcs.tree` 读取，
   进行中的读取按版本记在 ref 里，换版本时全部中止；提交与贮藏的应答按仓库、版本与目录进 LRU 缓存。
@@ -1067,11 +1067,11 @@ CSS 类名统一使用 `vcs-` 前缀。
     切到 `files` 并 `focusRow('tree|<path>')`。 `focusRow` 等行出现再聚焦，至多 `REVEAL_WAIT_MS`。
     光标跟着行键走（`cursorRowKey`），所以行表变化时光标不跳到别的行。
 - **文件的读法**：
-  `detail/ReadingToggle.tsx` 在改动文件的卡片头画「Diff ⇄ Source」（`.vcs-reading-option[data-reading]`）。
-  `TreeSource` 给出版本、新鲜度、每个条目的 diff 目标与读 Source 的路径集；读法保存在 `DetailPane` 的 `sourceChoice`，
-  键是 `[repo, version.scope, version.rev]`，换节点时清空。 `hasSource` 排除删除的文件与目录，未改动的行总是读 Source。
+  `detail/ReadingToggle.tsx` 在改动文件的卡片头画「差异 ⇄ 源码」（`.vcs-reading-option[data-reading]`）。
+  `TreeSource` 给出版本、新鲜度、每个条目的 diff 目标与读「源码」的路径集；读法保存在 `DetailPane` 的 `sourceChoice`，
+  键是 `[repo, version.scope, version.rev]`，换节点时清空。 `hasSource` 排除删除的文件与目录，未改动的行总是读「源码」。
   版本由节点决定：工作区节点读 `worktree`，贮藏读 `stash`，其余读 `commit` 与完整提交 ID。
-  - Source 卡片：`FileText` 读全文（贮藏先读 `stash`，没有再读 `stash-untracked`），每段 5,000 行；
+  - 源码卡片：`FileText` 读全文（贮藏先读 `stash`，没有再读 `stash-untracked`），每段 5,000 行；
     `stops` 为真时每一行带 `data-diff-stop="line"`、`data-diff-line="source"` 与 `data-diff-new`，所以光标、
     翻页、光标留在视口与焦点规则和 diff 行相同；没有 hunk header，`[` / `]` 跳过它。
     `changeMarks` 由节点对该文件的 diff 给出改写的行与删除的位置；新增与未跟踪文件不读 diff，整篇标为新增。
@@ -1079,7 +1079,7 @@ CSS 类名统一使用 `vcs-` 前缀。
     工作区还带后台修订号，所以保存后两边都会重读。 卡片头的复制按钮复制 `onText` 报告的全文。
   - 切换：`f` 由 `DetailPane` 交给 `ChangeTree` 的 `toggleReading`，输入框里不生效；
     卡片头的单选对走同一条 `turnReading`。
-    它取光标所在文件与行的新一侧行号（Diff 的 `data-diff-new` 或空隙起点，Source 的行号），收起的文件先展开，
+    它取光标所在文件与行的新一侧行号（「差异」的 `data-diff-new` 或空隙起点，「源码」的行号），收起的文件先展开，
     切换后由 `revealRef` 等到对应的行画出（至多 `REVEAL_WAIT_MS`），落在不晚于该行的最近一条已画出的行上。
   - 「在预览中打开」尚未实现：插件可用的 DSH 包里没有文档化的会话文件地址，见 `TODO.md`。
 - **提交菜单的新工作树**：`commitActions` 在 `worktree` 为真（Git、`worktreeCreate`）时追加 `checkout-worktree`，
