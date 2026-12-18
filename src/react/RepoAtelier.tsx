@@ -285,9 +285,9 @@ export interface RepoAtelierProps {
   focusRequest?: number
   presentation?: PanelPresentation
   turnGraph?: TurnGraphNavigation
-  /** Optional host-supplied control rendered at the leading edge of the top bar. */
+  /** Optional host-supplied control that stands as the Repositories header's subject. */
   headerLeading?: ReactNode
-  /** Optional host-supplied control rendered at the trailing edge of the top-bar actions. */
+  /** Optional host-supplied control at the end of the rightmost column's header. */
   headerTrailing?: ReactNode
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }

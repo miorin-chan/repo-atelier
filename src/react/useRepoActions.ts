@@ -51,8 +51,9 @@ export interface RepoWrite {
 }
 
 /**
- * A result notice in the top bar or tiled action bar. A worktree path stays
- * below the header; a sync outcome also shows under its overview row.
+ * A result notice under the History header, or in a tile's column header for
+ * another repository. A worktree path stays below the header; a sync outcome
+ * also shows under its repository row.
  */
 export interface Notice {
   tone: 'error' | 'info'

@@ -3,8 +3,9 @@
 English | [中文](README.zh.md)
 
 A version control panel for **Git** and **Jujutsu** that any host can embed.
-One timeline shows working changes and history with a lane graph, one change tree reads every step's diffs
-and full files, and an overview with tiles shows the branches, worktrees, and stashes across many repositories.
+Three columns read left to right: a Repositories column (which tiles into side-by-side repositories) shows the branches,
+worktrees, and stashes across many repositories, a History column shows working changes and history with a lane graph,
+and a Step column's change tree reads each step's diffs, its sources, and every other file at that version.
 The Node engine reads and writes repositories through narrow host ports, so the same panel runs
 in the DeepSeek Harness sidebar today and can back a cross-project panel or an editor extension next.
 

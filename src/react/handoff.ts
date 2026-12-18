@@ -4,7 +4,7 @@
  * workbench).
  *
  * A handoff transfers what the user is reading — repository, selected checkout
- * paths, timeline node, history range, detail view, file-view state, diff
+ * paths, timeline node, history range, tree scope, the paths open under All files, diff
  * expansions, scroll anchors, aggregate activity selection, and optionally the
  * tiled layout — while letting each surface keep its own layout geometry
  * (which columns it folded, their widths, and display toggles).
