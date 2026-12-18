@@ -1254,6 +1254,8 @@ select.vcs-dialog-input {
   box-sizing: border-box;
   min-width: 0;
   min-height: 0;
+  /* A column paints inside its own width; clip, not hidden, keeps sticky rows and hanging popups working. */
+  overflow: clip;
 }
 
 .vcs-column[data-flex] {

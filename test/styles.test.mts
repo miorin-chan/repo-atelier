@@ -165,6 +165,8 @@ test('every column header has one height and lets its subject yield width before
   // The Step header is the detail toolbar, so it takes the same rule rather than its own height.
   assert.match(read('detail/DetailPane.tsx'), /className="vcs-detail-toolbar vcs-column-head"/u)
   assert.doesNotMatch(css, /\.vcs-detail-toolbar \{[^}]*height:/u)
+  // A column never paints past its width, so an overflowing header cannot scroll the panel sideways.
+  assert.match(css, /\.vcs-column \{[^}]*overflow: clip;/u)
   // The old top bar and the overview drawer are gone.
   assert.doesNotMatch(css, /\.vcs-topbar|data-overview|data-single-column/u)
 })
