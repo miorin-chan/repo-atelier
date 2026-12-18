@@ -1,5 +1,5 @@
 /**
- * One file's full text at one version, as the file view's card shows it.
+ * One file's full text at one version, as a source card in the change tree shows it.
  *
  * The card reads the text itself and, for a file the node changed, the node's
  * comparison of it, from which it marks the lines the node added or rewrote

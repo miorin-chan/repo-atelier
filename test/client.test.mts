@@ -14,7 +14,7 @@ import { tagActionMeta, tagActions } from '../dist/react/tag.js'
 import { stashActionMeta, stashActions, stashCheckView, stashNode, stashSaveReason } from '../dist/react/stash.js'
 import { commitActionMeta, commitActions } from '../dist/react/commit.js'
 import {
-  buildNodeRows, buildRows, dirKey, isRowKey, rowBodyId, sectionKey, summarizeEntries,
+  buildNodeRows, buildRows, dirKey, isRowKey, neededListings, rowBodyId, sectionKey, summarizeEntries, UNCHANGED_GROUP,
 } from '../dist/react/detail/tree.js'
 import {
   FOLD_LINES, SPLIT_MIN_WIDTH, STREAM_BUDGET, allFileFolds, budgetFolds, changedLines, revisionGroups, wholeStreamLimits,
@@ -91,23 +91,20 @@ test('sanitizeState keeps the cursor in view unless an explicit false turns it o
   for (const cursorInView of [true, undefined, null, 0, 'false']) assert.equal(sanitizeState({ cursorInView }).cursorInView, true)
 })
 
-test('sanitizeState keeps the detail view and the file view paths, and rejects the rest', () => {
-  const anchor = { path: 'src/a.js', line: 12, version: { scope: 'commit', rev: 'a'.repeat(40), root: '/repo' } }
-  const kept = sanitizeState({
-    detailView: 'files',
-    browse: { dirs: ['src/'], files: ['src/a.js'], cursor: 'src/a.js', anchor },
-  })
+test('sanitizeState keeps the tree scope and the open unchanged paths, and rejects the rest', () => {
+  const kept = sanitizeState({ detailView: 'files', browse: { dirs: ['src/'], files: ['src/a.js'] } })
   assert.equal(kept.detailView, 'files')
-  assert.deepEqual(kept.browse, { dirs: ['src/'], files: ['src/a.js'], cursor: 'src/a.js', anchor })
+  assert.deepEqual(kept.browse, { dirs: ['src/'], files: ['src/a.js'] })
   assert.equal(sanitizeState({}).detailView, 'changes', 'a new Session reads changes')
+  // A stored cursor or reading line from the retired file view is dropped.
+  assert.deepEqual(sanitizeState({ browse: { dirs: [], files: [], cursor: 'src/a.js', anchor: { path: 'src/a.js', line: 3 } } }).browse,
+    { dirs: [], files: [] })
 
-  // Rejected: other views, and paths that climb, are absolute, or confuse files with directories.
+  // Rejected: other scopes, and paths that climb, are absolute, or confuse files with directories.
   for (const detailView of ['tree', 'FILES', 1, null]) assert.equal(sanitizeState({ detailView }).detailView, 'changes')
-  const rejected = sanitizeState({
-    browse: { dirs: ['src', '../up/', '/abs/'], files: ['src/', 'a/../b.js'], cursor: '', anchor: { ...anchor, line: 0 } },
-  })
-  assert.deepEqual(rejected.browse, { dirs: [], files: [], cursor: null, anchor: null })
-  assert.deepEqual(sanitizeState({ browse: 'src' }).browse, { dirs: [], files: [], cursor: null, anchor: null })
+  const rejected = sanitizeState({ browse: { dirs: ['src', '../up/', '/abs/'], files: ['src/', 'a/../b.js'] } })
+  assert.deepEqual(rejected.browse, { dirs: [], files: [] })
+  assert.deepEqual(sanitizeState({ browse: 'src' }).browse, { dirs: [], files: [] })
 })
 
 test('sanitizeState ignores old repository filters and groups without changing the current selection', () => {
@@ -1884,4 +1881,44 @@ test('api.activity sends only the session and optional time-page parameters', as
     ['/api/vcs.activity', ['scopeId', 'activity session'], ['limit', '200']],
     ['/api/vcs.activity', ['scopeId', 'activity session'], ['until', '0'], ['limit', '200']],
   ])
+})
+
+test('All files lists unchanged paths into one group beside its changes, each directory as its listing arrives', () => {
+  const entry = (path, name, type) => ({ name, path, type })
+  const listings = new Map([
+    ['', [entry('docs/guide/', 'docs/guide', 'dir'), entry('src/', 'src', 'dir'), entry('README.md', 'README.md', 'file')]],
+    ['src/', [entry('src/deep/', 'deep', 'dir'), entry('src/a.js', 'a.js', 'file'), entry('src/b.js', 'b.js', 'file')]],
+  ])
+  const groups = [{ id: 'commit', entries: [{ path: 'src/a.js', status: 'M', added: 1, deleted: 1 }, { path: 'src/gone.js', status: 'D' }] }]
+  const listed = open => ({ group: 'commit', listings, open: new Set(open) })
+  const shape = rows => rows.map(row => [row.kind, row.key, row.depth, row.kind === 'dir' ? row.expanded : undefined])
+  const rows = buildNodeRows(groups, { listed: listed([]) })
+  assert.deepEqual(shape(rows), [
+    ['dir', `${UNCHANGED_GROUP}|docs/guide`, 0, false],
+    ['dir', 'commit|src', 0, true],
+    ['dir', `${UNCHANGED_GROUP}|src/deep`, 1, false],
+    ['file', 'commit|src/a.js', 1, undefined],
+    ['file', `${UNCHANGED_GROUP}|src/b.js`, 1, undefined],
+    ['file', 'commit|src/gone.js', 1, undefined],
+    ['file', `${UNCHANGED_GROUP}|README.md`, 0, undefined],
+  ], 'changed and deleted rows keep their place; the Host chain reads as one row')
+  assert.equal(rows.find(row => row.key === `${UNCHANGED_GROUP}|docs/guide`).name, 'docs/guide')
+  assert.equal(rows.find(row => row.key === `${UNCHANGED_GROUP}|src/b.js`).entry.unchanged, true)
+  assert.deepEqual(rows.find(row => row.key === 'commit|src').entries.map(item => item.path), ['src/a.js', 'src/gone.js'],
+    'staging a directory never reaches its unchanged files')
+  assert.deepEqual(neededListings(rows, 'commit'), ['', 'src/'])
+
+  // An open unchanged directory waits on its listing, and asks for it.
+  const opened = buildNodeRows(groups, { listed: listed(['docs/guide/']) })
+  assert.deepEqual(shape(opened).slice(0, 2), [['dir', `${UNCHANGED_GROUP}|docs/guide`, 0, true], ['loading', `${UNCHANGED_GROUP}|docs/guide`, 1, undefined]])
+  assert.deepEqual(neededListings(opened, 'commit'), ['', 'docs/guide/', 'src/'])
+
+  // A version with no changes lists its files alone.
+  assert.deepEqual(shape(buildNodeRows([], { listed: { group: 'commit', listings: new Map([['', [entry('a.txt', 'a.txt', 'file')]]]), open: new Set() } })),
+    [['file', `${UNCHANGED_GROUP}|a.txt`, 0, undefined]])
+
+  // Rejected: listings for another group leave this group's rows alone, and Changed scope folds chains as before.
+  const other = buildNodeRows(groups, { listed: { group: 'merged', listings, open: new Set() } })
+  assert.deepEqual(other.filter(row => row.group === 'commit').map(row => row.key), ['commit|src', 'commit|src/a.js', 'commit|src/gone.js'])
+  assert.deepEqual(shape(buildNodeRows(groups)).map(([, key]) => key), ['commit|src', 'commit|src/a.js', 'commit|src/gone.js'])
 })

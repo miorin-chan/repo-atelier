@@ -312,7 +312,7 @@ export function jjPrefixPattern(dir: string): string {
   return `root:"${dir.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"')}"`
 }
 
-/** One tree entry for the file view: path, type, executable bit, and conflict state. */
+/** One tree entry for "All files": path, type, executable bit, and conflict state. */
 export const JJ_TREE_TEMPLATE = [
   'json({',
   '"path" => self.path(),',

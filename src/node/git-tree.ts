@@ -1,5 +1,5 @@
 /**
- * Git's file trees for the file view: one directory's children and a search
+ * Git's file trees for "All files": one directory's children and a search
  * over every path, at a commit, at a stash, or in a working tree.
  *
  * A commit reads its tree object with `ls-tree`, whose path arguments list

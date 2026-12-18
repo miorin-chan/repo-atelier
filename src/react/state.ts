@@ -74,7 +74,7 @@ export interface ReadingAnchor {
   offset: number
 }
 
-/** The two readings of one node: what changed, or what the files were. */
+/** The tree's two scopes: the files the step changed, or every file of its version. */
 export type DetailView = 'changes' | 'files'
 
 /** What the panel remembers per Session. */
@@ -109,9 +109,9 @@ export interface PanelState {
   cursorInView: boolean
   /** Whether open files show their whole text rather than only their changes. */
   wholeFile: boolean
-  /** Which reading the detail shows: the node's changes, or its files. */
+  /** The tree's scope: the files the step changed, or every file of its version. */
   detailView: DetailView
-  /** The file view's open paths and reading position, kept across nodes of the repository. */
+  /** The unchanged paths "All files" has open, kept across nodes of the repository. */
   browse: BrowseState
   /** Whether staged and unstaged rows merge into one tree. */
   mergeStaging: boolean

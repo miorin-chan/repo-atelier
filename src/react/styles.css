@@ -2395,41 +2395,18 @@ select.vcs-dialog-input {
   padding: 4px 8px;
 }
 
-/* File view ------------------------------------------------------------------ */
-
-/* The file view has no group rows: the first sticky slot holds the search box. */
-.vcs-browse {
-  --vcs-browse-search-height: 40px;
-}
-
-.vcs-browse-search {
-  position: sticky;
-  top: 0;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  height: var(--vcs-browse-search-height);
-  padding: 4px 8px;
-  background: var(--atelier-alias-bg-base);
-}
-
-.vcs-browse-search-field {
+/* Jump to file: a path search beside the scope; its matches drop below it. */
+.vcs-jump {
   position: relative;
   flex: 1 1 auto;
   min-width: 0;
 }
 
-.vcs-browse .vcs-tree-file-head-wrap {
-  top: var(--vcs-browse-search-height);
-}
-
-.vcs-browse-results {
+.vcs-jump-results {
   position: absolute;
   z-index: 4;
   inset-inline: 0;
-  top: calc(100% - 2px);
+  top: calc(100% + 2px);
   box-sizing: border-box;
   max-height: min(360px, 60cqh);
   padding: 4px;
@@ -2439,7 +2416,7 @@ select.vcs-dialog-input {
   box-shadow: var(--atelier-elevation-prominent);
 }
 
-.vcs-browse-match {
+.vcs-jump-match {
   display: flex;
   align-items: baseline;
   gap: 8px;
@@ -2453,35 +2430,32 @@ select.vcs-dialog-input {
   cursor: pointer;
 }
 
-.vcs-browse-match > span {
+.vcs-jump-match > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.vcs-browse-match[data-active],
-.vcs-browse-match:hover {
+.vcs-jump-match[data-active],
+.vcs-jump-match:hover {
   background: var(--atelier-alias-interactive-bg-hover);
 }
 
-/* A path the version lacks keeps its place, dimmed, until a version has it again. */
-[data-browse-missing] > .vcs-tree-head {
-  opacity: 0.5;
+/* The scope row opens matches over the tree below it. */
+.vcs-tree-scope-row:has(.vcs-jump-results) {
+  position: relative;
+  z-index: 5;
 }
 
-.vcs-browse-count {
-  color: var(--atelier-alias-label-secondary);
-  font-variant-numeric: tabular-nums;
-}
-
-.vcs-browse-note {
-  gap: 8px;
-  font-size: 12px;
+/* Source ----------------------------------------------------------------------
+   "All files" lists the paths the step left as they were, dimmed beside its changes. */
+.vcs-tree-file[data-unchanged] > .vcs-tree-head .vcs-tree-row,
+.vcs-tree-dir[data-unchanged] > .vcs-tree-head .vcs-tree-row {
   color: var(--atelier-alias-label-secondary);
 }
 
-.vcs-browse-conflict {
-  color: var(--atelier-alias-state-danger-primary, var(--atelier-alias-file-diff-deleted-marker));
+.vcs-tree-file[data-unchanged] > .vcs-tree-head strong {
+  font-weight: 400;
 }
 
 .vcs-file-status {

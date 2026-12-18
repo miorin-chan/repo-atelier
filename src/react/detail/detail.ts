@@ -124,7 +124,7 @@ export function diffTargets(group: string, entry: FileEntry, rev: string | null)
   })
 }
 
-/** Comparison answers the change and file views keep for one panel. */
+/** Comparison answers the diffs and sources of one panel keep. */
 export const DIFF_CACHE_LIMIT = 300
 
 /**

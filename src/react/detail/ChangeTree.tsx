@@ -238,11 +238,15 @@ export interface ChangeTreeControl {
   preserveLine(callback: () => void): void
   /**
    * The path being read and the new-side line at the reading position, for
-   * the file view to open at; a directory's path ends in `/`.
+   * the other reading to open at; a directory's path ends in `/`.
    */
   readingLine(): { path: string, line: number | null } | null
   /** Turn the file under the cursor between its diff and its source, keeping the line; false when it has no source. */
   toggleReading(): boolean
+  /** Run a change of the rows, keeping the cursor row where it is on screen. */
+  preserveRow(callback: () => void): void
+  /** Put the cursor on one row and focus it, once the row is drawn. */
+  focusRow(key: string): void
 }
 
 /** How long a requested line is looked for while its file's comparison loads. */
@@ -770,8 +774,6 @@ export interface ChangeTreeProps {
   backgroundDiffRevision: number | undefined
   cache: Map<string, DiffFetchResult>
   initialAnchor: ReadingAnchor | null
-  /** A new-side line of one open file to scroll to once its comparison draws. */
-  revealLine?: { key: string, line: number } | null
   onReading: (anchor: ReadingAnchor | null) => void
   onToggleRow: (row: NavRow, expanded: boolean) => void
   onBulkFold: (mode: BulkFoldMode) => void
@@ -789,7 +791,7 @@ export interface ChangeTreeProps {
 /** Render the change tree of one node. */
 export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, context, onSetContext, canReadContent = false,
-  wholeFile = false, wholeFiles, onSetFileWhole, source, split, wrap, cursorInView = true, revision, backgroundDiffRevision, cache, initialAnchor, revealLine = null, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
+  wholeFile = false, wholeFiles, onSetFileWhole, source, split, wrap, cursorInView = true, revision, backgroundDiffRevision, cache, initialAnchor, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
   partiallyStaged, stageDisabled, onInteractionChange, t, locale,
 }: ChangeTreeProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -882,7 +884,7 @@ export function ChangeTree({
   }, [])
   const wholeOf = useCallback((key: string) => wholeFiles?.[key] ?? wholeFile, [wholeFile, wholeFiles])
   const readsSource = useCallback(
-    (row: FileRow) => source !== undefined && hasSource(row.entry) && source.paths.has(row.entry.path),
+    (row: FileRow) => source !== undefined && hasSource(row.entry) && (row.entry.unchanged === true || source.paths.has(row.entry.path)),
     [source],
   )
   // A source draws after its read; the tree draws again so a waiting line can be revealed.
@@ -1334,6 +1336,17 @@ export function ChangeTree({
     if (index + 1 < navRows.length) return { row: index + 1, stop: -1 }
     return { row: index, stop }
   }, [flowTop, hunkAtLine, navRows, openStops])
+
+  // The cursor follows its row when rows arrive above it, as "All files" lists a directory.
+  const cursorRowKey = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const key = cursorRowKey.current
+    const index = key === null ? undefined : navIndexByKey.get(key)
+    if (index !== undefined && index !== cursorRef.current.row) setCursorAt(index, cursorRef.current.stop)
+  }, [navIndexByKey, setCursorAt])
+  useLayoutEffect(() => {
+    cursorRowKey.current = navRows[cursorRef.current.row]?.key ?? null
+  })
 
   // The cursor stays inside the rendered rows and their loaded hunks.
   useLayoutEffect(() => {
@@ -2257,9 +2270,25 @@ export function ChangeTree({
     callback()
   }, [grouped])
 
+  // A row asked for from outside, such as a jumped-to path, takes the cursor once its listing draws it.
+  const pendingRowFocus = useRef<{ key: string, until: number } | null>(null)
+  useLayoutEffect(() => {
+    const pending = pendingRowFocus.current
+    if (pending === null) return
+    if (Date.now() > pending.until) {
+      pendingRowFocus.current = null
+      return
+    }
+    const index = navIndexByKey.get(pending.key)
+    if (index === undefined || !rowEls.current.has(pending.key)) return
+    pendingRowFocus.current = null
+    lastInputRef.current = 'keyboard'
+    focusStop(index, -1, 'align')
+  })
+
   // Scroll a requested line under the sticky heads once its file has drawn:
   // the line itself, or the nearest drawn line above it.
-  const revealRef = useRef(revealLine === null ? null : { ...revealLine, until: Date.now() + REVEAL_WAIT_MS })
+  const revealRef = useRef<{ key: string, line: number, until: number } | null>(null)
   useLayoutEffect(() => {
     const pending = revealRef.current
     if (pending === null) return
@@ -2358,9 +2387,14 @@ export function ChangeTree({
         preserve(() => { onBulkFold(mode) })
       },
       preserveLine,
+      preserveRow: preserve,
+      focusRow(key: string) {
+        pendingRowFocus.current = { key, until: Date.now() + REVEAL_WAIT_MS }
+        setSourceDrawn(value => value + 1)
+      },
       toggleReading() {
         const row = navRows[cursorRef.current.row]
-        if (row?.kind !== 'file' || source === undefined || !hasSource(row.entry)) return false
+        if (row?.kind !== 'file' || source === undefined || !hasSource(row.entry) || row.entry.unchanged === true) return false
         const reading = this.readingLine()
         const line = reading?.path === row.path && !isRowFolded(row) ? reading.line : null
         turnReadingRef.current(row, !readsSource(row), line)
@@ -2415,7 +2449,7 @@ export function ChangeTree({
    * its head while the body changes and then on the line it was reading.
    */
   const turnReading = (row: FileRow, toSource: boolean, line: number | null) => {
-    if (source === undefined || !hasSource(row.entry)) return
+    if (source === undefined || !hasSource(row.entry) || row.entry.unchanged === true) return
     const index = navIndexByKey.get(row.key)
     if (index !== undefined) setCursorAt(index)
     focusRowElement(row.key)
@@ -2463,6 +2497,8 @@ export function ChangeTree({
    */
   const rowStaging = (row: NavRow): RowStaging | null => {
     if (!gutter) return null
+    // An unchanged path has nothing to stage.
+    if ((row.kind === 'file' && row.entry.unchanged === true) || (row.kind === 'dir' && row.unchanged === true)) return null
     const merged = row.group === 'merged'
     if (row.kind === 'file') {
       const targets = diffTargets(row.group, row.entry, rev)
@@ -2616,7 +2652,7 @@ export function ChangeTree({
     const bodyId = rowBodyId(row.key)
     const staging = rowStaging(row)
     return (
-      <div key={row.key} className="vcs-tree-dir" style={levelStyle(row)}>
+      <div key={row.key} className="vcs-tree-dir" data-unchanged={row.unchanged === true ? '' : undefined} style={levelStyle(row)}>
         <div className="vcs-tree-head vcs-tree-dir-head-wrap">
           {renderGutter(row, staging)}
           <Tooltip label={row.path} side="top" delayMs={450} onlyWhenClipped={row.path === row.name} maxWidth={400}>
@@ -2659,6 +2695,7 @@ export function ChangeTree({
     const stage = onStage === undefined ? undefined
       : (target: StageRequest, meta?: StageMeta) => runStage(row, target, row.group === 'merged' ? undefined : counterpartKey(row.key), meta)
     const asSource = readsSource(row)
+    const unchanged = row.entry.unchanged === true
     // The reading line of this card, when the reading position is in it.
     const cardLine = () => {
       const reading = control.current?.readingLine() ?? null
@@ -2670,6 +2707,7 @@ export function ChangeTree({
         className="vcs-tree-file"
         data-file-key={row.key}
         data-open={expanded ? 'true' : undefined}
+        data-unchanged={unchanged ? '' : undefined}
         style={levelStyle(row)}
         ref={bindSection(row.key)}
       >
@@ -2694,7 +2732,7 @@ export function ChangeTree({
                 onClick={() => { activateRow(row, expanded) }}
               >
                 <span className={`vcs-status ${statusClass}`} aria-hidden="true">{row.entry.status}</span>
-                <span className="vcs-sr-only">{t(statusKey(row.entry.status, row.entry.untracked === true))}</span>
+                <span className="vcs-sr-only">{unchanged ? t('tree.unchanged') : t(statusKey(row.entry.status, row.entry.untracked === true))}</span>
                 <span className="vcs-tree-file-name">
                   {row.entry.origPath === undefined
                     ? null
@@ -2705,7 +2743,7 @@ export function ChangeTree({
                 {fileStat(row.entry)}
               </button>
             </Tooltip>
-            {expanded && source !== undefined && hasSource(row.entry) ? (
+            {expanded && source !== undefined && hasSource(row.entry) && !unchanged ? (
               <ReadingToggle
                 reading={asSource ? 'source' : 'diff'}
                 onChoose={reading => { turnReading(row, reading === 'source', cardLine()) }}

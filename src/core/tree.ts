@@ -1,7 +1,7 @@
 /**
  * One version's file tree, as `vcs.tree` and `vcs.tree-search` answer it.
  *
- * The file view reads a repository one directory at a time: opening a
+ * "All files" reads a repository one directory at a time: opening a
  * directory lists its direct children, so even a tree of many thousands of
  * files costs one level per click. A directory whose only child is another
  * directory folds into one row (`src/client/detail`), the way the change tree

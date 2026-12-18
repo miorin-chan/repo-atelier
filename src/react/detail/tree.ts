@@ -6,7 +6,13 @@
  * commit has one. A working-tree group draws a group row above its tree; a
  * commit draws its files directly. Every row is addressed by one key, so the
  * renderer, the keyboard and the reading anchor walk the same list.
+ *
+ * "All files" adds the version's unchanged paths to one group's tree as
+ * their listings arrive, dimmed, under keys of their own group: an unchanged
+ * path keeps its open state by path while the node changes around it.
  */
+
+import type { TreeEntry } from '../../core/tree.js'
 
 /**
  * One file entry as the tree sees it: the Host's status or commit entry, plus
@@ -26,6 +32,8 @@ export interface FileEntry {
   conflict?: boolean
   partiallyStaged?: boolean
   sources?: Record<string, FileEntry>
+  /** A file of the version the node left as it was, listed by "All files". */
+  unchanged?: boolean
 }
 
 /** One direct child of an untracked directory, as `vcs.untracked` lists it. */
@@ -49,6 +57,19 @@ export interface TreeState {
   collapsed?: Record<string, boolean>
   dirChildren?: Record<string, readonly UntrackedChild[]>
   loadingDirs?: Record<string, boolean>
+  /** "All files": the version's listings, each directory's by its path with a trailing slash. */
+  listed?: ListedTree
+}
+
+/**
+ * What "All files" adds to one group's tree: the unchanged paths of the
+ * listings read so far, and which unchanged directories are open, by path.
+ */
+export interface ListedTree {
+  group: string
+  listings: ReadonlyMap<string, readonly TreeEntry[]>
+  /** Open unchanged directories, each with its trailing slash. */
+  open: ReadonlySet<string>
 }
 
 /** One file row, which is also the header of its comparison. */
@@ -73,6 +94,8 @@ export interface DirRow {
   loadable: boolean
   expanded: boolean
   entries: readonly FileEntry[]
+  /** A directory with no change below it, listed by "All files". */
+  unchanged?: boolean
 }
 
 /** The placeholder row of a directory whose children are loading. */
@@ -117,6 +140,10 @@ interface DirNode {
   loadable: boolean
   children: Map<string, TreeNode>
   entry?: FileEntry
+  /** Listed by "All files" with no change below it. */
+  unchanged?: boolean
+  /** A directory the Host folded into a chain: its one child is known without its listing. */
+  chained?: boolean
 }
 
 /** One file node of the built tree. */
@@ -130,7 +157,10 @@ interface FileNode {
 type TreeNode = DirNode | FileNode
 
 /** Keys of rows the current layouts can persist. */
-const ROW_KEY = /^(?:staged|unstaged|merged|merged-dir|commit|stash|stash-dir|stash-untracked)\|/u
+const ROW_KEY = /^(?:staged|unstaged|merged|merged-dir|commit|stash|stash-dir|stash-untracked|tree)\|/u
+
+/** The key group of the rows "All files" adds: unchanged paths keep their state by path. */
+export const UNCHANGED_GROUP = 'tree'
 
 /**
  * The key of one tree row: a group key, a directory path without a trailing
@@ -263,7 +293,59 @@ function buildTree(group: string, entries: readonly FileEntry[], state: TreeStat
       }, path)
     }
   }
+  if (state.listed?.group === group) {
+    // Parents first, so a listing finds the directory its parent's listing made.
+    const paths = [...state.listed.listings.keys()].sort((a, b) => a.length - b.length)
+    for (const path of paths) {
+      const node = path === '' ? root : findDir(root, path)
+      if (node === undefined) continue
+      for (const entry of state.listed.listings.get(path) ?? []) insertListed(node, path, entry)
+    }
+  }
   return root
+}
+
+/** The directory node at one path with its trailing slash, if the tree has it. */
+function findDir(root: DirNode, path: string): DirNode | undefined {
+  let node: DirNode | undefined = root
+  for (const segment of segmentsOf(path)) {
+    const next: TreeNode | undefined = node.children.get(`${segment}/`)
+    if (next === undefined || next.type !== 'dir') return undefined
+    node = next
+  }
+  return node
+}
+
+/**
+ * Add one listed path below the directory it was listed in, unless the
+ * node's changes already put it there. A folded chain makes a directory at
+ * each step, each known to hold just the next.
+ */
+function insertListed(node: DirNode, listingPath: string, entry: TreeEntry): void {
+  const segments = segmentsOf(entry.path.startsWith(listingPath) ? entry.path.slice(listingPath.length) : entry.name)
+  if (segments.length === 0) return
+  const dir = entry.type === 'dir'
+  const steps = dir ? segments.length : segments.length - 1
+  let parent = listingPath.replace(/\/+$/u, '')
+  for (let index = 0; index < steps; index += 1) {
+    const name = segments[index]
+    const path = parent === '' ? name : `${parent}/${name}`
+    const existing = node.children.get(`${name}/`)
+    if (existing !== undefined && existing.type === 'dir') {
+      node = existing
+    } else {
+      const created = makeDir(name, path, false)
+      created.unchanged = true
+      created.chained = index < steps - 1
+      node.children.set(`${name}/`, created)
+      node = created
+    }
+    parent = path
+  }
+  if (dir) return
+  const name = segments[segments.length - 1]
+  if (node.children.has(name)) return
+  node.children.set(name, { type: 'file', name, path: entry.path, entry: { path: entry.path, status: '', unchanged: true } })
 }
 
 /**
@@ -276,7 +358,22 @@ function entriesBelow(node: DirNode): FileEntry[] {
     const path = node.entry?.path ?? `${node.path}/`
     return [node.entry ?? { path, directory: true, status: 'U', untracked: true }]
   }
-  return [...node.children.values()].flatMap(child => (child.type === 'file' ? [child.entry] : entriesBelow(child)))
+  return [...node.children.values()].flatMap(child => (
+    child.type === 'file' ? (child.entry.unchanged === true ? [] : [child.entry])
+      : child.unchanged === true ? [] : entriesBelow(child)))
+}
+
+/** An unchanged directory's row: a folded Host chain reads as one row, and nothing else compresses. */
+function listedChainOf(child: DirNode): { node: DirNode; name: string } {
+  let node = child
+  const names = [child.name]
+  while (node.chained === true && node.children.size === 1) {
+    const only = node.children.values().next().value
+    if (only === undefined || only.type !== 'dir') break
+    names.push(only.name)
+    node = only
+  }
+  return { node, name: names.join('/') }
 }
 
 /**
@@ -299,12 +396,16 @@ function chainOf(child: DirNode): { node: DirNode; name: string } {
 /** Flatten a directory node into visible rows. */
 function flatten(node: DirNode, depth: number, group: string, state: TreeState, rows: TreeRow[]): void {
   const children = [...node.children.values()].sort(compareNodes)
+  // With every file listed, a changed chain would fold differently as its listings arrive, so none folds.
+  const listed = state.listed?.group === group
   for (const child of children) {
     if (child.type === 'file') {
+      const keyGroup = child.entry.unchanged === true ? UNCHANGED_GROUP
+        : group === 'stash' && child.entry.untracked === true ? 'stash-untracked' : group
       rows.push({
         kind: 'file',
         group,
-        key: sectionKey(group === 'stash' && child.entry.untracked === true ? 'stash-untracked' : group, child.entry.path),
+        key: sectionKey(keyGroup, child.entry.path),
         depth,
         name: child.name,
         path: child.entry.path,
@@ -312,7 +413,20 @@ function flatten(node: DirNode, depth: number, group: string, state: TreeState, 
       })
       continue
     }
-    const { node: last, name } = chainOf(child)
+    if (child.unchanged === true) {
+      const { node: last, name } = listedChainOf(child)
+      const key = dirKey(UNCHANGED_GROUP, last.path)
+      const expanded = state.listed?.open.has(`${last.path}/`) === true
+      rows.push({ kind: 'dir', group, key, depth, name, path: `${last.path}/`, loadable: false, expanded, entries: [], unchanged: true })
+      if (!expanded) continue
+      if (state.listed?.listings.has(`${last.path}/`) !== true) {
+        rows.push({ kind: 'loading', group, key, depth: depth + 1 })
+        continue
+      }
+      flatten(last, depth + 1, group, state, rows)
+      continue
+    }
+    const { node: last, name } = listed ? { node: child, name: child.name } : chainOf(child)
     const directoryGroup = group === 'stash' ? 'stash-dir' : group === 'merged' ? (last.loadable ? 'unstaged' : 'merged-dir') : group
     const key = dirKey(directoryGroup, last.path)
     const expanded = last.loadable
@@ -378,11 +492,22 @@ export function buildRows(
   return rows
 }
 
-/** Flat, visible rows of one node across all its groups. */
+/** Flat, visible rows of one node across all its groups; "All files" lists a version with no changes too. */
 export function buildNodeRows(groups: readonly RowGroup[], state: TreeState = {}): TreeRow[] {
   const rows: TreeRow[] = []
   for (const group of groups) {
     rows.push(...buildRows(group.id, group.entries, state, group))
   }
+  const listed = state.listed
+  if (listed !== undefined && !groups.some(group => group.id === listed.group)) rows.push(...buildRows(listed.group, [], state))
   return rows
+}
+
+/**
+ * The listings "All files" needs for these rows: the root and every open
+ * directory of the listed group, except an untracked one, whose children
+ * come from Git's own listing.
+ */
+export function neededListings(rows: readonly TreeRow[], group: string): string[] {
+  return ['', ...rows.flatMap(row => (row.kind === 'dir' && row.group === group && row.expanded && !row.loadable ? [row.path] : []))]
 }
