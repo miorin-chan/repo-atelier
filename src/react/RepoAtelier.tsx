@@ -26,6 +26,7 @@ import {
 import type { DetailView, PanelState, ReadingAnchor } from './state.js'
 import { EMPTY_BROWSE } from './detail/browse.js'
 import type { BrowseState } from './detail/browse.js'
+import type { FollowState } from './detail/follow.js'
 import { withContext } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import type { DirRow, GroupRow, UntrackedChild } from './detail/tree.js'
@@ -2040,6 +2041,7 @@ export function RepoAtelier({
   }, [persistSoon])
 
   const onBrowse = useCallback((browse: BrowseState) => { update({ browse }) }, [update])
+  const onFollow = useCallback((follow: FollowState | null) => { update({ follow }) }, [update])
 
   /** Change the tree's scope: the step's changed files, or all files of its version. */
   const setDetailView = useCallback((detailView: DetailView) => { update({ detailView }) }, [update])
@@ -2678,6 +2680,8 @@ export function RepoAtelier({
         onSetDetailView={setDetailView}
         browse={state.browse}
         onBrowse={onBrowse}
+        follow={state.follow}
+        onFollow={onFollow}
         mergeStaging={state.mergeStaging}
         onToggleStageLayout={(mergeStaging, anchor, folds) => {
           anchorRef.current = anchor

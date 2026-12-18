@@ -37,7 +37,7 @@ import {
   isNavigationStop, isOverlayOrMenuTarget, movement, pageStep, rowStep, unmodified, UP,
 } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { CheckIcon, Chevron, CopyIcon, IconButton, LineStat, UntrackedStat, WholeFileIcon } from '../ui.jsx'
+import { CheckIcon, Chevron, CopyIcon, IconButton, LineStat, PinIcon, UntrackedStat, WholeFileIcon } from '../ui.jsx'
 import { Bar, barWidth } from '../skeleton.jsx'
 import {
   DIFF_CACHE_LIMIT, MAX_PARALLEL, changedLines, diffCacheKey, diffTargets, estimateHeight, isFolded, rememberLru, rowAt, wholeStreamLimits,
@@ -247,6 +247,8 @@ export interface ChangeTreeControl {
   preserveRow(callback: () => void): void
   /** Put the cursor on one row and focus it, once the row is drawn. */
   focusRow(key: string): void
+  /** The file row under the cursor, or null on a group or directory row. */
+  cursorFile(): FileRow | null
 }
 
 /** How long a requested line is looked for while its file's comparison loads. */
@@ -766,6 +768,10 @@ export interface ChangeTreeProps {
    * comparisons that mark its lines, and the paths that read as source.
    */
   source?: TreeSource
+  /** The path followed along the timeline, whose cards are open on every node. */
+  followed?: string | null
+  /** Follow a file, or stop following it; absent where the panel offers no following. */
+  onFollow?: (row: FileRow) => void
   split: boolean
   wrap: boolean
   /** Whether a scroll moves the cursor when it would leave the view; otherwise the cursor stays put. */
@@ -791,7 +797,7 @@ export interface ChangeTreeProps {
 /** Render the change tree of one node. */
 export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, context, onSetContext, canReadContent = false,
-  wholeFile = false, wholeFiles, onSetFileWhole, source, split, wrap, cursorInView = true, revision, backgroundDiffRevision, cache, initialAnchor, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
+  wholeFile = false, wholeFiles, onSetFileWhole, source, followed = null, onFollow, split, wrap, cursorInView = true, revision, backgroundDiffRevision, cache, initialAnchor, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
   partiallyStaged, stageDisabled, onInteractionChange, t, locale,
 }: ChangeTreeProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -2407,6 +2413,10 @@ export function ChangeTree({
         pendingRowFocus.current = { key, until: Date.now() + REVEAL_WAIT_MS }
         setSourceDrawn(value => value + 1)
       },
+      cursorFile() {
+        const row = navRows[cursorRef.current.row]
+        return row?.kind === 'file' && row.entry.directory !== true ? row : null
+      },
       toggleReading() {
         const row = navRows[cursorRef.current.row]
         if (row?.kind !== 'file' || source === undefined || !hasSource(row.entry) || row.entry.unchanged === true) return false
@@ -2789,6 +2799,25 @@ export function ChangeTree({
                 onClick={() => { preserveLine(() => { onSetFileWhole(row.key, !wholeOf(row.key)) }) }}
               >
                 <WholeFileIcon whole={wholeOf(row.key) && !wholeLimited.has(row.key)} />
+              </IconButton>
+            ) : null}
+            {expanded && onFollow !== undefined && row.entry.directory !== true ? (
+              <IconButton
+                className="vcs-card-tool vcs-follow-pin"
+                label={t('follow.pin')}
+                pressed={followed === row.path}
+                title={t(followed === row.path ? 'follow.stopHint' : 'follow.startHint')}
+                tooltipSide="top"
+                tooltipAlign="end"
+                tooltipMaxWidth={320}
+                onClick={() => {
+                  const index = navIndexByKey.get(row.key)
+                  if (index !== undefined) setCursorAt(index)
+                  focusRowElement(row.key)
+                  onFollow(row)
+                }}
+              >
+                <PinIcon />
               </IconButton>
             ) : null}
             {staging?.merged && staging.mixed && staging.stagedWrite !== undefined ? (

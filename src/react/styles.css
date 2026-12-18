@@ -2220,8 +2220,14 @@ select.vcs-dialog-input {
   margin-inline-end: calc(var(--vcs-pill-end) + 4px);
 }
 
-.vcs-card-tool:has(+ .vcs-file-stage-menu) {
+.vcs-card-tool:has(+ .vcs-file-stage-menu),
+.vcs-card-tool:has(+ .vcs-card-tool) {
   margin-inline-end: 2px;
+}
+
+/* The pin of the followed file stays lit on every node it opens on. */
+.vcs-follow-pin[aria-pressed='true'] {
+  color: var(--atelier-alias-brand-primary);
 }
 
 .vcs-card-tool .vcs-icon {
@@ -2393,6 +2399,59 @@ select.vcs-dialog-input {
   box-sizing: border-box;
   height: 40px;
   padding: 4px 8px;
+}
+
+/* The followed file, named beside the scope so the follow stays in sight while its card is away. */
+.vcs-follow-chip {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 45%;
+  height: 28px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-brand-primary);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-follow-chip-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 2px 0 8px;
+  border: 0;
+  border-radius: inherit;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vcs-follow-chip-name > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-follow-chip .vcs-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.vcs-follow-chip .vcs-follow-chip-stop {
+  width: 24px;
+  height: 24px;
+  color: inherit;
+}
+
+.vcs-follow-chip .vcs-follow-chip-stop .vcs-icon {
+  width: 10px;
+  height: 10px;
 }
 
 /* Jump to file: a path search beside the scope; its matches drop below it. */

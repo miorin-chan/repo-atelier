@@ -633,6 +633,15 @@ export function CopyIcon() {
   )
 }
 
+/** Pushpin glyph: a file kept open as the timeline moves. */
+export function PinIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5.5 2.5h5M6.5 2.5v3.4L4.5 9.5h7l-2-3.6V2.5M8 9.5v4" />
+    </Icon>
+  )
+}
+
 /** A page of text lines for the whole file, or two changed lines with the unchanged run between them hidden. */
 export function WholeFileIcon({ whole }: { whole?: boolean }) {
   return (

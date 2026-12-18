@@ -29,13 +29,16 @@ import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
 import { isEditableTarget, unmodified } from '../keys.js'
 import { hasHostTooltip, Tooltip } from '../primitives.js'
 import { buildNodeRows, neededListings, sectionKey, summarizeEntries, UNCHANGED_GROUP } from './tree.js'
-import type { DirRow, GroupRow, ListedTree, NavRow, UntrackedChild } from './tree.js'
+import type { DirRow, FileRow, FollowedPath, GroupRow, ListedTree, NavRow, UntrackedChild } from './tree.js'
 import {
   SPLIT_MIN_WIDTH, allFileFolds, budgetFolds, commitSummary, comparisonBase, diffTargets,
   expandedFileFolds, hasUnfoldedFile, isFolded, mergedWorktreeGroups, rememberLru, revisionGroups, streamSections, worktreeGroups,
 } from './detail.js'
 import { ChangeTree } from './ChangeTree.jsx'
-import { BROWSE_DIRS_MAX, BROWSE_FILES_MAX, revealPath, withPaths } from './browse.js'
+import { ancestorDirs, BROWSE_DIRS_MAX, BROWSE_FILES_MAX, revealPath, withPaths } from './browse.js'
+import { followKey } from './follow.js'
+import type { FollowState } from './follow.js'
+import { FollowChip } from './FollowChip.jsx'
 import type { BrowseState, FileVersion } from './browse.js'
 import { useListings } from './listings.js'
 import { JumpField } from './JumpField.jsx'
@@ -368,6 +371,9 @@ export interface DetailPaneProps {
   /** The unchanged paths "All files" has open, by path. */
   browse?: BrowseState
   onBrowse?: (next: BrowseState) => void
+  /** The file followed along the timeline; absent where the panel offers no following. */
+  follow?: FollowState | null
+  onFollow?: (follow: FollowState | null) => void
   mergeStaging?: boolean
   onToggleStageLayout?: (mergeStaging: boolean, anchor: ReadingAnchor | null, folds: Record<string, boolean>) => void
   /** The crumbs of the columns folded to the left of this one. */
@@ -416,7 +422,7 @@ export function DetailPane({
   folds, onToggleFold, onSetFolds, context, onSetContext, split, wrap, onToggleSplit, onToggleWrap,
   cursorInView, onToggleCursorInView,
   wholeFile = false, onToggleWholeFile, wholeFiles, onSetFileWhole, mergeStaging = true, onToggleStageLayout,
-  detailView = 'changes', onSetDetailView, browse, onBrowse,
+  detailView = 'changes', onSetDetailView, browse, onBrowse, follow = null, onFollow,
   crumbs = [], trailing = null, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
@@ -511,6 +517,16 @@ export function DetailPane({
   const { listings, request: requestListings } = useListings(api, repo, version, freshness)
   const openDirs = useMemo(() => new Set(browse?.dirs ?? []), [browse?.dirs])
   const openFiles = useMemo(() => new Set(browse?.files ?? []), [browse?.files])
+  // A followed file is open on every node; where the node left it alone it joins the tree as an
+  // unchanged row, which reads the version's source, so following needs a repository that reads sources.
+  const canFollow = canBrowse && onFollow !== undefined
+  const followPath = canFollow ? follow?.path ?? null : null
+  const filesKnown = isWorktree ? status !== null : reading.detail !== null
+  const followed = useMemo<FollowedPath | undefined>(() => (
+    followPath === null || !filesKnown || allSections.some(section => section.entry.path === followPath)
+      ? undefined
+      : { group: listedGroup, path: followPath, open: openDirs }
+  ), [allSections, filesKnown, followPath, listedGroup, openDirs])
   const listed = useMemo<ListedTree | undefined>(() => {
     if (!allFiles) return undefined
     const ready = new Map<string, readonly TreeEntry[]>()
@@ -521,22 +537,28 @@ export function DetailPane({
     return { group: listedGroup, listings: ready, open: openDirs }
   }, [allFiles, listedGroup, listings, openDirs])
   const rows = useMemo(
-    () => buildNodeRows(groups, { ...rowExpansion, dirChildren, loadingDirs, listed }),
-    [dirChildren, groups, listed, loadingDirs, rowExpansion],
+    () => buildNodeRows(groups, { ...rowExpansion, dirChildren, loadingDirs, listed, followed }),
+    [dirChildren, followed, groups, listed, loadingDirs, rowExpansion],
+  )
+  const followedCards = useMemo(
+    () => (followPath === null ? [] : rows.filter((row): row is FileRow => row.kind === 'file' && row.path === followPath)),
+    [followPath, rows],
   )
   const listingsNeeded = allFiles ? JSON.stringify(neededListings(rows, listedGroup)) : '[]'
   useEffect(() => { requestListings(JSON.parse(listingsNeeded) as string[]) }, [listingsNeeded, requestListings])
-  // An unchanged file is open by path; a changed one by the node's folds.
+  // An unchanged file is open by path, a changed one by the node's folds, and the followed file on every node.
   const treeFolds = useMemo(() => {
-    if (!allFiles || openFiles.size === 0) return folds
+    const unchanged = allFiles ? [...openFiles] : []
+    if (unchanged.length === 0 && followedCards.length === 0) return folds
     const next = { ...folds }
-    for (const path of openFiles) next[sectionKey(UNCHANGED_GROUP, path)] = false
+    for (const path of unchanged) next[sectionKey(UNCHANGED_GROUP, path)] = false
+    for (const card of followedCards) next[card.key] = false
     return next
-  }, [allFiles, folds, openFiles])
+  }, [allFiles, folds, followedCards, openFiles])
   const someUnfolded = useMemo(
-    () => hasUnfoldedFile(allSections, folds)
+    () => hasUnfoldedFile(allSections, folds) || followedCards.length > 0
       || (allFiles && rows.some(row => row.kind === 'file' && row.entry.unchanged === true && openFiles.has(row.path))),
-    [allFiles, allSections, folds, openFiles, rows],
+    [allFiles, allSections, folds, followedCards, openFiles, rows],
   )
   const splitFits = width === 0 || width >= SPLIT_MIN_WIDTH
   const showSplit = split && splitFits
@@ -547,6 +569,8 @@ export function DetailPane({
 
   /** Collapse or expand one row: file folds, group and directory expansion. */
   const toggleRow = useCallback((row: NavRow, nextExpanded: boolean) => {
+    // Collapsing the followed file stops following it: a followed file is always open.
+    if (!nextExpanded && row.kind === 'file' && row.path === followPath) onFollow?.(null)
     if (browse !== undefined && onBrowse !== undefined
       && ((row.kind === 'file' && row.entry.unchanged === true) || (row.kind === 'dir' && row.unchanged === true))) {
       const dir = row.kind === 'dir'
@@ -560,14 +584,15 @@ export function DetailPane({
       return
     }
     onToggleDir(row)
-  }, [browse, onBrowse, onToggleDir, onToggleFold])
+  }, [browse, followPath, onBrowse, onFollow, onToggleDir, onToggleFold])
 
   /** Collapse every file of the node, or expand every file the budget allows. */
   const bulkFold = useCallback((mode: BulkFoldMode) => {
     onSetFolds(mode === 'collapse' ? allFileFolds(allSections) : expandedFileFolds(allSections, budget))
-    // Collapsing closes the unchanged files too; expanding opens only changes.
+    // Collapsing closes the unchanged files and the followed one too; expanding opens only changes.
     if (mode === 'collapse' && browse !== undefined && browse.files.length > 0) onBrowse?.({ ...browse, files: [] })
-  }, [allSections, browse, budget, onBrowse, onSetFolds])
+    if (mode === 'collapse' && followPath !== null) onFollow?.(null)
+  }, [allSections, browse, budget, followPath, onBrowse, onFollow, onSetFolds])
 
   const toggleAll = () => {
     const mode = someUnfolded ? 'collapse' : 'expand'
@@ -620,21 +645,67 @@ export function DetailPane({
   const sourceNode = JSON.stringify([repo, version.scope, version.rev])
   const [sourceChoice, setSourceChoice] = useState<{ node: string, paths: ReadonlySet<string> }>({ node: '', paths: NO_PATHS })
   const sourcePaths = sourceChoice.node === sourceNode ? sourceChoice.paths : NO_PATHS
+  const setNodeSource = useCallback((path: string, on: boolean) => {
+    setSourceChoice(previous => {
+      const paths = new Set(previous.node === sourceNode ? previous.paths : NO_PATHS)
+      if (on) paths.add(path)
+      else paths.delete(path)
+      return { node: sourceNode, paths }
+    })
+  }, [sourceNode])
+  // The followed file reads the way the follow remembers; choosing its reading changes the follow.
+  const followReading = followPath === null ? null : follow?.reading ?? 'diff'
+  const readPaths = useMemo(() => {
+    if (followPath === null) return sourcePaths
+    const paths = new Set(sourcePaths)
+    if (followReading === 'source') paths.add(followPath)
+    else paths.delete(followPath)
+    return paths
+  }, [followPath, followReading, sourcePaths])
   const treeSource = useMemo<TreeSource | undefined>(() => (canSource ? {
     version,
     freshness: version.scope === 'worktree' ? JSON.stringify([changeSource.revision, changeSource.worktreeRevision]) : '',
     targets: browseTargets,
     changes: changeSource,
-    paths: sourcePaths,
+    paths: readPaths,
     onSet: (path, on) => {
-      setSourceChoice(previous => {
-        const paths = new Set(previous.node === sourceNode ? previous.paths : NO_PATHS)
-        if (on) paths.add(path)
-        else paths.delete(path)
-        return { node: sourceNode, paths }
-      })
+      if (path === followPath && follow !== null) onFollow?.({ ...follow, reading: on ? 'source' : 'diff' })
+      else setNodeSource(path, on)
     },
-  } : undefined), [browseTargets, canSource, changeSource, sourceNode, sourcePaths, version])
+  } : undefined), [browseTargets, canSource, changeSource, follow, followPath, onFollow, readPaths, setNodeSource, version])
+
+  /**
+   * Follow a file along the timeline, or stop following it. Stopping leaves
+   * its cards open, and reading as they did, on this node.
+   */
+  const toggleFollow = (row: FileRow) => {
+    if (!canFollow || row.entry.directory === true) return
+    if (followPath !== null) setNodeSource(followPath, followReading === 'source')
+    if (row.path !== followPath) {
+      const asSource = row.entry.unchanged === true || (row.entry.status !== 'D' && sourcePaths.has(row.path))
+      onFollow({ path: row.path, reading: asSource ? 'source' : 'diff', anchor: null })
+      return
+    }
+    const changed = followedCards.filter(card => card.entry.unchanged !== true)
+    if (changed.some(card => isFolded(card.key, folds))) {
+      onSetFolds({ ...folds, ...Object.fromEntries(changed.map(card => [card.key, false])) })
+    }
+    if (allFiles && browse !== undefined && followedCards.some(card => card.entry.unchanged === true)) {
+      onBrowse({ ...browse, files: withPaths(browse.files, [row.path], BROWSE_FILES_MAX) })
+    }
+    onFollow(null)
+  }
+  /** `p` follows the file under the cursor, or stops following it. */
+  const followFromKey = useRef<() => boolean>(() => false)
+  followFromKey.current = () => {
+    const row = treeControl.current?.cursorFile() ?? null
+    if (!canFollow || row === null) return false
+    toggleFollow(row)
+    return true
+  }
+  const isFollowKey = (event: ReactKeyboardEvent<HTMLElement>) => (
+    event.key === 'p' && unmodified(event) && !event.shiftKey && !event.defaultPrevented && !isEditableTarget(event.target)
+  )
 
   const canSourceRef = useRef(canSource)
   canSourceRef.current = canSource
@@ -659,13 +730,18 @@ export function DetailPane({
     else treeControl.current.preserveRow(change)
   }
 
+  /** Open the changed directories above a path that are collapsed now. */
+  const openChangedAncestors = (path: string) => {
+    for (const row of rows) {
+      if (row.kind === 'dir' && !row.expanded && !row.unchanged && path.startsWith(row.path)) onToggleDir(row)
+    }
+  }
+
   /** Open a found path in the tree: a change where it is, an unchanged file in "All files". */
   const jumpTo = (path: string) => {
     const matches = allSections.filter(section => section.entry.path === path)
     const section = matches.find(entry => entry.group !== 'staged') ?? matches[0]
-    for (const row of rows) {
-      if (row.kind === 'dir' && !row.expanded && !row.unchanged && path.startsWith(row.path)) onToggleDir(row)
-    }
+    openChangedAncestors(path)
     if (section !== undefined) {
       if (isFolded(section.key, folds)) onToggleFold(section.key, false)
       treeControl.current?.focusRow(section.key)
@@ -675,6 +751,22 @@ export function DetailPane({
     onBrowse(revealPath(browse, path, true))
     if (view !== 'files') onSetDetailView('files')
     treeControl.current?.focusRow(sectionKey(UNCHANGED_GROUP, path))
+  }
+
+  /** Return to the followed file: open the directories above it and put the cursor on its card. */
+  const jumpToFollowed = () => {
+    if (followPath === null) return
+    openChangedAncestors(followPath)
+    if (browse !== undefined && ancestorDirs(followPath).some(dir => !browse.dirs.includes(dir))) {
+      onBrowse?.(revealPath(browse, followPath, false))
+    }
+    const key = followKey(rows, followPath)
+    if (key !== null) treeControl.current?.focusRow(key)
+  }
+  const stopFollowing = () => {
+    const card = followedCards[0]
+    if (card !== undefined) toggleFollow(card)
+    else onFollow?.(null)
   }
 
   const settled = isWorktree
@@ -691,6 +783,10 @@ export function DetailPane({
       },
       handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
         if (isViewKey(event) && readingKey()) {
+          event.preventDefault()
+          return true
+        }
+        if (isFollowKey(event) && followFromKey.current()) {
           event.preventDefault()
           return true
         }
@@ -793,6 +889,7 @@ export function DetailPane({
       t={t}
       locale={locale}
     >
+      {followPath === null ? null : <FollowChip path={followPath} onJump={jumpToFollowed} onStop={stopFollowing} t={t} />}
       <JumpField
         api={api}
         repo={repo}
@@ -812,6 +909,7 @@ export function DetailPane({
       ref={rootRef}
       onKeyDown={event => {
         if (isViewKey(event) && readingKey()) event.preventDefault()
+        else if (isFollowKey(event) && followFromKey.current()) event.preventDefault()
         else if (isJumpKey(event)) {
           event.preventDefault()
           jumpRef.current?.focus()
@@ -955,6 +1053,8 @@ export function DetailPane({
         wholeFiles={wholeFiles}
         onSetFileWhole={canWhole ? onSetFileWhole : undefined}
         source={treeSource}
+        followed={followPath}
+        onFollow={canFollow ? toggleFollow : undefined}
         split={showSplit}
         wrap={wrap}
         cursorInView={cursorInView}
