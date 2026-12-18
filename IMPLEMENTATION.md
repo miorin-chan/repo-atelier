@@ -821,7 +821,7 @@ type TurnSummary = {
 | 手动扫描：未登记仓库的列举深度 / 列举次数 / 仓库数 | 6 层 / 20,000 / 50 | Host `overview.js` |
 | 贮藏列表（全景、历史首页与全部仓库）/ 检查及冲突路径 / 存放说明 | 200 条 / 50 条 / 1,000 字符 | Host `stash.js` / `stash-ops.js` / `handlers.js` |
 | 栏的最小宽度：仓库 / 历史 / 这一步；分隔线 | 280 / 300 / 440px；5px | Client `columns.ts` |
-| 仓库栏宽度 / 历史栏宽度；平铺请求的区域宽度 | 280–600px（默认 400）/ 300–480px（默认 320）；900px | Client `state.ts`、`RepoAtelier` |
+| 仓库栏宽度 / 历史栏宽度；平铺请求全屏的宽度阈值 | 280–600px（默认 400）/ 300–480px（默认 320）；窄于 900px | Client `state.ts`、`RepoAtelier` |
 | 平铺每列历史 / 并发读取 | 300 个提交 / 4 | Client `useTileHistories` |
 | 仓库发现标记检查 / 配置文件 / 每组配置路径与后端偏好 | 1,000 项 / 64 KiB / 50 项 | Host `repositories.js` / `repository-config.js` |
 | 工作树状态读取并发 / 一次历史请求的工作树数 | Git 4、Jujutsu 1 / 51 | Client `RepoAtelier` / Host `log` |
@@ -1172,7 +1172,8 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 布局：仓库栏是 `columnLayout` 的第一栏，折叠时不渲染。 平铺时（`isTiled`）历史栏折叠，
 仓库栏以 `widen` 拿到余下的宽度，正文换成 `TiledView`，列出全部已发现的仓库；平铺区域的横向滚动条隐藏，
-由底边的缩略导轨代替（按住可拖动）。 平铺先请求宿主把区域放宽到 900px（`TILE_ROOM`），仍不够时请求全屏呈现。
+由底边的缩略导轨代替（按住可拖动）。 平铺时面板窄于 900px（`TILE_ROOM`）就经 `presentation.toggleFullscreen` 请求全屏，
+退出时只归还自己请求过的全屏；浮动窗格或已全屏时不请求。
 `reposOrder` 同时决定仓库栏各分组内的行序与列序：「按关注」把需要关注的列排在前面、窄条排在最后；
 「按目录」始终按发现顺序排列。
 
