@@ -814,6 +814,9 @@ export function DetailPane({
   }, [ancestors, arriving, browse, cardKey, filesKnown, followed, followPath, jumping, onBrowse, onToggleDir, openDirs, rows])
 
   const stopFollowing = () => {
+    // The close button is about to disappear. Keep the keyboard at the
+    // current reading position without scrolling back to the followed card.
+    treeControl.current?.restoreFocus()
     const card = followedCards[0]
     if (card !== undefined) toggleFollow(card)
     else onFollow?.(null)
@@ -965,7 +968,23 @@ export function DetailPane({
           ? t('commit.baseMerge', { sha: shortSha(comparison.parent!) })
           : t('commit.baseParent', { sha: shortSha(comparison.parent!) })
 
-  // The scope picks what the tree lists, so it heads the tree in both readings.
+  // Measure the scope with the tree's existing scroll and resize reports, so
+  // the one chip also returns to its row after a handoff or a layout change.
+  const [scopeAway, setScopeAway] = useState(false)
+  const scopeRef = useRef<HTMLDivElement | null>(null)
+  const reportFollowReading = useCallback((position: ReadingAnchor | null) => {
+    const row = scopeRef.current
+    const tree = row?.parentElement
+    if (row !== null && tree != null) {
+      const top = row.offsetTop - tree.scrollTop
+      const visible = Math.min(top + row.offsetHeight, tree.clientHeight) - Math.max(top, 0)
+      setScopeAway(visible < row.offsetHeight * 0.75)
+    }
+    onReading(position)
+  }, [onReading])
+  const chip = followPath === null ? null : (
+    <FollowChip path={followPath} onJump={() => { setJump(followPath) }} onStop={stopFollowing} t={t} />
+  )
   const scopeRow = canBrowse ? (
     <TreeScope
       scope={view}
@@ -974,7 +993,7 @@ export function DetailPane({
       t={t}
       locale={locale}
     >
-      {followPath === null ? null : <FollowChip path={followPath} onJump={() => { setJump(followPath) }} onStop={stopFollowing} t={t} />}
+      {scopeAway ? null : chip}
       <JumpField
         api={api}
         repo={repo}
@@ -1004,7 +1023,8 @@ export function DetailPane({
         }
       }}
     >
-      <div className="vcs-detail-toolbar vcs-column-head" data-column="step" data-stage-tools={stageHistory !== undefined ? '' : undefined}>
+      <div className="vcs-detail-toolbar vcs-column-head" data-column="step" data-stage-tools={stageHistory !== undefined ? '' : undefined}
+        data-following={followPath === null ? undefined : ''}>
         <Crumbs crumbs={crumbs} t={t} />
         {toolbarStart}
         {isWorktree ? (
@@ -1055,6 +1075,7 @@ export function DetailPane({
             {baseText === null ? null : <span className="vcs-detail-base vcs-dim">{baseText}</span>}
           </>
         )}
+        {scopeAway ? chip : null}
         <span className="vcs-detail-spacer" />
         {stageHistory !== undefined ? (
           <span className="vcs-diff-tools">
@@ -1153,7 +1174,7 @@ export function DetailPane({
         backgroundDiffRevision={backgroundDiffRevision}
         cache={cache}
         initialAnchor={initialAnchor}
-        onReading={onReading}
+        onReading={followPath === null ? onReading : reportFollowReading}
         onToggleRow={toggleRow}
         onBulkFold={bulkFold}
         onLeave={onLeaveNav}
@@ -1162,7 +1183,10 @@ export function DetailPane({
         onStage={isWorktree ? onStage : undefined}
         stageDisabled={stageDisabled}
         onInteractionChange={onInteractionChange}
-        before={scopeRow === null ? before : <>{before}<div className="vcs-tree-scope-row">{scopeRow}</div></>}
+        before={scopeRow === null ? before : <>
+          {before}
+          <div ref={scopeRef} className="vcs-tree-scope-row" data-following={followPath === null ? undefined : ''}>{scopeRow}</div>
+        </>}
         t={t}
         locale={locale}
       />

@@ -325,7 +325,7 @@ export function RepoAtelier({
   // actual node change requests a new comparison, even if Step is folded away.
   const [arrival, setArrival] = useState<{ node: string | null, follow: FollowState } | null>(null)
   const finishArrival = useCallback(() => { setArrival(null) }, [])
-  const [handoff, setHandoff] = useState(0)
+  const handoff = useRef(0)
   const timelineScrollRef = useRef(state.timelineScroll)
   const activityScrollRef = useRef(state.activityScroll)
   const [activityScrollRequest, setActivityScrollRequest] = useState(0)
@@ -836,6 +836,28 @@ export function RepoAtelier({
     resetActionsUi()
   }, [abortBranches, clearBranches, resetActionsUi, resetDirectories])
 
+  /** A repository can be left through the list or through a handoff from another view. */
+  const rememberRepository = useCallback((current: PanelState) => {
+    if (current.repo === null) return
+    const resume = historyResumeRef.current
+    repositoryScrollRef.current.set(current.repo, current.timelineScroll)
+    perRepoRef.current.set(current.repo, {
+      node: current.node,
+      nodeChosen: current.nodeChosen,
+      worktrees: current.worktrees,
+      dirs: current.dirs,
+      collapsed: current.collapsed,
+      ref: current.ref,
+      anchor: current.anchor,
+      folds: current.folds,
+      context: current.context,
+      wholeFiles: current.wholeFiles,
+      browse: current.browse,
+      follow: current.follow,
+      historyLength: resume?.repo === current.repo && resume.ref === current.ref ? resume.length : loadedHistoryLength.current,
+    })
+  }, [])
+
   /** Remember one repository's selection and restore the next one's. */
   const switchRepo = useCallback((entry: RepositoryInfo | null, node?: string) => {
     const nextRepo = entry?.path ?? null
@@ -843,25 +865,7 @@ export function RepoAtelier({
     pendingDetailFocusRef.current = false
     navZoneRef.current = 'timeline'
     const current = stateRef.current
-    if (current.repo !== null && current.repo !== nextRepo) {
-      const resume = historyResumeRef.current
-      repositoryScrollRef.current.set(current.repo, timelineScrollRef.current)
-      perRepoRef.current.set(current.repo, {
-        node: current.node,
-        nodeChosen: current.nodeChosen,
-        worktrees: current.worktrees,
-        dirs: current.dirs,
-        collapsed: current.collapsed,
-        ref: current.ref,
-        anchor: anchorRef.current,
-        folds: current.folds,
-        context: current.context,
-        wholeFiles: current.wholeFiles,
-        browse: current.browse,
-        follow: liveFollow(),
-        historyLength: resume?.repo === current.repo && resume.ref === current.ref ? resume.length : loadedHistoryLength.current,
-      })
-    }
+    if (current.repo !== nextRepo) rememberRepository(persisted())
     const saved = nextRepo === null ? undefined : perRepoRef.current.get(nextRepo)
     const reading = node === undefined || node === saved?.node ? saved : undefined
     const ranges = Array.isArray(nextCapabilities?.ranges) ? nextCapabilities.ranges : null
@@ -894,7 +898,7 @@ export function RepoAtelier({
       follow,
       ref,
     })
-  }, [clearRepoReadState, liveFollow, selectDiscoveredWorktrees, setNotice, update])
+  }, [clearRepoReadState, persisted, rememberRepository, selectDiscoveredWorktrees, setNotice, update])
 
   /** Change only the timeline within the current repository. */
   const toggleCheckedWorktree = (path: string) => {
@@ -1270,6 +1274,7 @@ export function RepoAtelier({
     const repoChanged = current.repo !== next.repo
     const nodeChanged = current.node !== next.node
     if (repoChanged) {
+      rememberRepository(current)
       clearRepoReadState()
       if (!isTiled(next)) setNotice(null, next.repo)
     } else if (nodeChanged) {
@@ -1281,8 +1286,10 @@ export function RepoAtelier({
     pendingRevealRef.current = pendingRevealNode(snapshot)
     cancelTurnNavigation()
     // A warm handoff can name the same node but a different reading position.
+    // Change the key with the snapshot. A separate render would restore the
+    // previous node's cursor before the new snapshot reached the tree.
     setArrival(null)
-    setHandoff(value => value + 1)
+    handoff.current += 1
     setState(next)
     saveState(scopeId, next)
     const discovered = repositoriesRef.current
@@ -1295,7 +1302,7 @@ export function RepoAtelier({
     }
     pendingReadyFocusRef.current = true
   }), [
-    cancelTurnNavigation, clearRepoReadState, persisted, refreshInBackground,
+    cancelTurnNavigation, clearRepoReadState, persisted, refreshInBackground, rememberRepository,
     resetDirectories, scopeId, setNotice,
   ])
 
@@ -2678,7 +2685,7 @@ export function RepoAtelier({
       </>
     ) : (
       <DetailPane
-        key={`${state.repo}|${state.node}|${handoff}`}
+        key={`${state.repo}|${state.node}|${handoff.current}`}
         api={detailApi}
         repo={detailRoot as string}
         node={detailNode}

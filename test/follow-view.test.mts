@@ -19,7 +19,7 @@ const FILES = {
   [OLD]: [{ path: 'README.md', status: 'M', added: 1, deleted: 1 }],
 }
 
-/** A clean working tree on two commits, served by a fake Host that records its reads. */
+/** A working tree on two commits, served by a fake Host that records its reads. */
 function twoCommits(capabilities = GIT_CAPABILITIES, fixture = {}) {
   const reads = { file: [], compare: [], diff: [] }
   const json = body => ({ ok: true, status: 200, async json() { return body } })
@@ -27,12 +27,15 @@ function twoCommits(capabilities = GIT_CAPABILITIES, fixture = {}) {
     const query = new URL(url, 'http://127.0.0.1')
     const rev = query.searchParams.get('rev')
     const path = query.searchParams.get('path')
+    const repo = query.searchParams.get('repo') ?? '/repo'
     switch (query.pathname) {
       case '/api/vcs.repositories':
-        return json({ cwd: '/repo', truncated: false, repositories: [{ path: '/repo', name: 'repo', enclosing: true, vcs: 'git', capabilities }] })
+        return json({ cwd: '/repo', truncated: false, repositories: (fixture.repos ?? ['/repo']).map(root => ({
+          path: root, name: root.slice(1), enclosing: root === '/repo', vcs: 'git', capabilities,
+        })) })
       case '/api/vcs.status':
         return json({
-          repo: { path: '/repo', name: 'repo' }, vcs: 'git', capabilities,
+          repo: { path: repo, name: repo.slice(1) }, vcs: 'git', capabilities,
           branch: { name: 'main', oid: NEW, detached: false, unborn: false, upstream: null, ahead: 0, behind: 0 },
           groups: fixture.groups ?? { staged: [], unstaged: [], untracked: [] }, total: fixture.total ?? 0, truncated: false,
         })
@@ -50,10 +53,12 @@ function twoCommits(capabilities = GIT_CAPABILITIES, fixture = {}) {
       }
       case '/api/vcs.tree':
         return json({ kind: 'dir', path: path ?? '', total: fixture.list?.length ?? 0, truncated: false, entries: fixture.list ?? [] })
-      case '/api/vcs.file':
+      case '/api/vcs.file': {
         reads.file.push([rev, path])
         if (fixture.missing?.includes(rev)) return json({ kind: 'missing', path })
-        return json({ kind: 'text', path, text: fixture.text ?? 'one\ntwo\nthree\n', lines: 3, oid: 'f'.repeat(40) })
+        const text = fixture.text ?? 'one\ntwo\nthree\n'
+        return json({ kind: 'text', path, text, lines: text.trimEnd().split('\n').length, oid: 'f'.repeat(40) })
+      }
       case '/api/vcs.compare':
         reads.compare.push([query.searchParams.get('baseRev'), rev, path])
         return json(await fixture.compare?.(rev, options.signal) ?? { kind: 'text', path, hunks: [] })
@@ -71,11 +76,13 @@ function twoCommits(capabilities = GIT_CAPABILITIES, fixture = {}) {
 
 async function mountPanel(harness, fetchImpl, scopeId) {
   globalThis.fetch = fetchImpl
-  const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
-  const { clearListingCache } = await loadClientModule('src/react/detail/listings.ts', harness)
-  clearListingCache()
+  // Import the public entry once so the panel and the handoff share their registry.
+  // Its error boundary needs Component at definition time, but is not mounted here.
+  harness.react.Component = class {}
+  const { RepoAtelier, handoffReadingState } = await loadClientModule('src/react/index.ts', harness)
   harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', focusRequest: 1 }))
   await arrive(harness)
+  return handoffReadingState
 }
 
 /** Let reads arrive, and bring every card into view. */
@@ -234,6 +241,78 @@ test('separate staging opens both real cards, maps into unstaged and never lists
   }
 })
 
+test('a comparison landing inside a collapsed trailing gap keeps it closed and puts the cursor on the gap', async () => {
+  await withHarness({ width: 1200 }, async harness => {
+    const { select, enter, body } = await readSecondLine(harness, {
+      files: { [OLD]: FILES[NEW].slice(0, 1) },
+      text: 'first\ntwo\nthree\nfour\nfive\nsix\n',
+      compare: () => ({ kind: 'text', hunks: [{ oldStart: 0, newStart: 1, lines: ['+a', '+b', '+c', '+d'] }] }),
+      diff: rev => ({ kind: 'text', path: 'a.js', before: true, after: true, newOid: 'f'.repeat(40), hunks: rev === OLD
+        ? [{ oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: ['-one', '+first', ' two', ' three', ' four'] }]
+        : [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' first', '-old', '+two'] }] }),
+    })
+    await select(2)
+    const gap = await enter()
+    assert.equal(gap.getAttribute('data-gap-start'), '5')
+    assert.equal(gap.getAttribute('data-gap-end'), '6')
+    assert.equal(body.querySelector('[data-diff-new="5"]'), null)
+  })
+})
+
+test('switching repositories keeps independent follows, even on identical commits', async () => {
+  await withHarness({ width: 1350 }, async harness => {
+    const { body, reads } = await readSecondLine(harness, { repos: ['/repo', '/other'] })
+    const switchTo = async repo => {
+      harness.mouseClick(body.querySelector(`[data-overview-key="repo:${repo}"]`))
+      await arrive(harness)
+    }
+    const chip = () => body.querySelector('.vcs-follow-chip')
+    assert.match(textOf(chip()), /a\.js/u)
+    await switchTo('/other')
+    assert.equal(chip(), null)
+    harness.mouseClick(body.querySelector('[data-row-key="commit|src/b.js"]'))
+    await arrive(harness)
+    harness.mouseClick(body.querySelector('.vcs-follow-pin'))
+    await arrive(harness)
+    assert.match(textOf(chip()), /b\.js/u)
+    await switchTo('/repo')
+    assert.match(textOf(chip()), /a\.js/u)
+    await switchTo('/other')
+    assert.match(textOf(chip()), /b\.js/u)
+    assert.deepEqual(reads.compare, [])
+  })
+})
+
+test('a warm handoff restores the same node and retains the repository it replaces', async () => {
+  await withHarness({ width: 1350 }, async harness => {
+    const storage = fakeStorage()
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
+    const { fetchImpl, reads } = twoCommits(GIT_CAPABILITIES, { repos: ['/repo', '/other'] })
+    const handoff = await mountPanel(harness, fetchImpl, 'destination')
+    const body = harness.document.body
+    for (const [repo, path, line] of [['/repo', 'a.js', 2], ['/repo', 'a.js', 3], ['/other', 'src/b.js', 1]]) {
+      storage.setItem('vcs:source', JSON.stringify({
+        repo, node: NEW, nodeChosen: true, anchor: { key: `commit|${path}`, offset: 10 },
+        follow: { path, reading: 'source', anchor: { line, version: { root: repo, rev: NEW, scope: 'commit' } } },
+      }))
+      assert.equal(handoff('source', 'destination', {}, storage), true)
+      await arrive(harness)
+      assert.ok(textOf(body.querySelector('.vcs-follow-chip')).includes(path.split('/').at(-1)))
+      const selected = body.querySelectorAll('.vcs-timeline-row').find(row => String(row.getAttribute('aria-current')) === 'true')
+      selected.focus()
+      harness.keyDown(selected, 'ArrowRight')
+      await harness.settle()
+      const active = harness.document.activeElement
+      assert.equal(active.getAttribute('data-file-line'), String(line), `${repo} ${path} ${line}: ${active.getAttribute('class')} ${active.dataset.rowKey}`)
+      harness.keyDown(harness.document.activeElement, 'Escape')
+    }
+    harness.mouseClick(body.querySelector('[data-overview-key="repo:/repo"]'))
+    await arrive(harness)
+    assert.match(textOf(body.querySelector('.vcs-follow-chip')), /a\.js/u)
+    assert.deepEqual(reads.compare, [])
+  })
+})
+
 test('comparison failure clamps the old line to the actual last line of a shorter source', async () => {
   await withHarness({ width: 1200 }, async harness => {
     const { select, enter } = await readSecondLine(harness, { text: 'last\n', compare: () => ({ kind: 'binary' }) })
@@ -276,6 +355,23 @@ test('a followed file stays open and keeps its reading on every node, until the 
     assert.equal(card('tree|a.js').querySelectorAll('[data-file-line]').length, 3)
     assert.equal(open('commit|README.md'), false, 'the node\'s own changes still start folded')
     assert.ok(chip() !== null)
+    const tree = body.querySelector('.vcs-tree')
+    const scope = tree.querySelector('.vcs-tree-scope-row')
+    scope.offsetHeight = 40
+    const scrollTo = async offset => {
+      tree.scrollTop = offset
+      tree.props.onScroll({ currentTarget: tree })
+      await harness.settle()
+    }
+    await scrollTo(100)
+    assert.equal(body.querySelectorAll('.vcs-follow-chip').length, 1)
+    assert.ok(body.querySelector('.vcs-detail-toolbar').contains(chip()))
+    harness.mouseClick(chip().querySelector('.vcs-follow-chip-name'))
+    await arrive(harness)
+    assert.equal(harness.document.activeElement.dataset.rowKey, 'tree|a.js')
+    await scrollTo(0)
+    assert.ok(scope.contains(chip()))
+    assert.equal(body.querySelectorAll('.vcs-follow-chip').length, 1)
 
     // Back on a node that changed it, it is the changed row, open in its remembered reading.
     await select('theme')

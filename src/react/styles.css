@@ -2226,7 +2226,7 @@ select.vcs-dialog-input {
 }
 
 /* The pin of the followed file stays lit on every node it opens on. */
-.vcs-follow-pin[aria-pressed='true'] {
+.vcs-icon-button.vcs-follow-pin[aria-pressed='true'] {
   color: var(--atelier-alias-brand-primary);
 }
 
@@ -2444,6 +2444,7 @@ select.vcs-dialog-input {
 }
 
 .vcs-follow-chip .vcs-follow-chip-stop {
+  flex: none;
   width: 24px;
   height: 24px;
   color: inherit;
@@ -2452,6 +2453,79 @@ select.vcs-dialog-input {
 .vcs-follow-chip .vcs-follow-chip-stop .vcs-icon {
   width: 10px;
   height: 10px;
+}
+
+/* Retain the same height when the chip moves between the row and the toolbar. */
+@container vcs-detail (max-width: 500px) {
+  .vcs-tree-scope-row[data-following] {
+    height: 74px;
+  }
+
+  .vcs-tree-scope-row[data-following] .vcs-tree-scope {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+
+  .vcs-tree-scope .vcs-follow-chip {
+    max-width: 100%;
+    justify-self: start;
+  }
+
+  .vcs-tree-scope-row[data-following] .vcs-jump {
+    grid-column: 1 / -1;
+  }
+}
+
+.vcs-detail-toolbar .vcs-follow-chip {
+  min-width: 56px;
+}
+
+.vcs-detail-toolbar[data-following] .vcs-crumbs,
+.vcs-detail-toolbar[data-following] .vcs-crumb,
+.vcs-detail-toolbar[data-following] .vcs-working-badge {
+  flex-shrink: 1;
+}
+
+.vcs-detail-toolbar[data-following] .vcs-crumbs {
+  min-width: 56px;
+}
+
+.vcs-detail-toolbar[data-following] .vcs-crumb {
+  min-width: 26px;
+}
+
+@container vcs-detail (max-width: 600px) {
+  .vcs-detail-toolbar[data-following] {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+
+  .vcs-detail-toolbar[data-following] .vcs-crumb {
+    padding-inline: 3px;
+  }
+
+  .vcs-detail-toolbar:has(.vcs-follow-chip) :is(.vcs-detail-base, .vcs-detail-stat, .vcs-detail-refs) {
+    display: none;
+  }
+}
+
+@container vcs-detail (max-width: 460px) {
+  .vcs-detail-toolbar[data-following] {
+    gap: 2px;
+    padding-inline: 4px;
+  }
+
+  .vcs-detail-toolbar[data-following] .vcs-sha-button {
+    padding-inline: 3px;
+  }
+
+  /* Jujutsu also shows the full change id in the commit details. */
+  .vcs-detail-toolbar[data-following] .vcs-detail-change,
+  .vcs-detail-toolbar[data-following] .vcs-detail-stat > .vcs-dim,
+  .vcs-detail-toolbar:has(.vcs-follow-chip) :is(.vcs-detail-title, .vcs-detail-branch) {
+    display: none;
+  }
 }
 
 /* Jump to file: a path search beside the scope; its matches drop below it. */

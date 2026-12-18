@@ -265,13 +265,13 @@ interface CardTarget {
 }
 
 /** A line names its new side, and a folded gap names its first hidden line. */
-function stopLine(stop: DiffStop | undefined): number | null {
-  if (stop === undefined) return null
-  const number = Number(stop.element.getAttribute('data-diff-new') ?? stop.element.getAttribute('data-gap-start'))
+function stopLine(element: HTMLElement | undefined): number | null {
+  if (element === undefined) return null
+  const number = Number(element.getAttribute('data-diff-new') ?? element.getAttribute('data-gap-start'))
   return Number.isSafeInteger(number) && number > 0 ? number : null
 }
 
-/** How long a requested line is looked for while its file's comparison loads. */
+/** How long a path search can wait for the row's directory listing. */
 const REVEAL_WAIT_MS = 4000
 
 /** The diff line under the reading position, held across a change of the context around it. */
@@ -932,6 +932,12 @@ export function ChangeTree({
   const target = followTarget ?? turnTarget ?? resume
   const [drawnTarget, setDrawnTarget] = useState<CardTarget | null>(null)
   const onTargetDrawn = useCallback(() => { setDrawnTarget(target) }, [target])
+  // A new gesture supersedes a pending reading switch or a slow restore.
+  // Otherwise, reopening a card later could still pull the cursor back.
+  const cancelPending = turnTarget === null && resume === null ? undefined : () => {
+    setTurnTarget(null)
+    setResume(null)
+  }
   // A source card's head copies the text it shows.
   const [sourceTexts, setSourceTexts] = useState(() => new Map<string, string>())
   const onSourceText = useCallback((key: string, text: string | null) => {
@@ -1190,17 +1196,17 @@ export function ChangeTree({
    * headers, lines, and gap rows. A side-by-side comparison draws each stop in
    * both columns; the left one stands for its row.
    */
-  const diffStops = useCallback((key: string): DiffStop[] => {
+  const stopElements = useCallback((key: string): HTMLElement[] => {
     const body = bodyEls.current.get(key)
     if (body === undefined) return []
-    const stops: DiffStop[] = []
-    for (const element of body.querySelectorAll<HTMLElement>('[data-diff-stop]')) {
-      const right = findAncestor(element, body, node => hasClass(node, 'vcs-diff-column') && node.dataset?.diffSide === 'right')
-      if (right !== null) continue
-      stops.push({ top: flowTop(element), element, kind: stopKind(element) })
-    }
-    return stops
-  }, [flowTop])
+    const elements = [...body.querySelectorAll<HTMLElement>('[data-diff-stop]')]
+    return !split || wrap ? elements : elements.filter(element => (
+      findAncestor(element, body, node => hasClass(node, 'vcs-diff-column') && node.dataset?.diffSide === 'right') === null
+    ))
+  }, [split, wrap])
+  const diffStops = useCallback((key: string): DiffStop[] => (
+    stopElements(key).map(element => ({ top: flowTop(element), element, kind: stopKind(element) }))
+  ), [flowTop, stopElements])
 
   /** The stop an element is or sits in, inside one file's comparison; a right-column cell maps to its row. */
   const stopIndexOf = useCallback((key: string, element: unknown): number => {
@@ -2368,7 +2374,7 @@ export function ChangeTree({
     const index = navIndexByKey.get(target.key)
     const head = rowEls.current.get(target.key)
     if (root === null || index === undefined || head === undefined) return
-    const stops = target.line === null ? [] : diffStops(target.key)
+    const stops = target.line === null ? [] : stopElements(target.key)
     let stop = -1
     if (target.line !== null) {
       for (const [at, candidate] of stops.entries()) {
@@ -2384,13 +2390,13 @@ export function ChangeTree({
       root.scrollTop = flowTop(head) + resume.offset
       setResume(null)
     } else if (stop >= 0) {
-      root.scrollTop = Math.max(0, stops[stop].top - alignmentTop(navRows[index]) - ROW_HEIGHT)
+      root.scrollTop = Math.max(0, flowTop(stops[stop]) - alignmentTop(navRows[index]) - ROW_HEIGHT)
     } else alignRow(index)
     setCursorAt(index, stop)
     lastInputRef.current = 'keyboard'
     const active = root.ownerDocument.activeElement
     if (active === root || active === head || (target === followTarget && root.contains(active) && isNavigationStop(active, root))) {
-      const destination = stops[stop]?.element ?? head
+      const destination = stops[stop] ?? head
       destination.focus({ preventScroll: true })
     }
     report()
@@ -2446,8 +2452,7 @@ export function ChangeTree({
           const box = element.getBoundingClientRect()
           return box.bottom > y && box.top < bottom
         })
-      const number = Number(line?.getAttribute('data-diff-new') ?? line?.getAttribute('data-gap-start'))
-      return Number.isSafeInteger(number) && number > 0 ? number : null
+      return stopLine(line)
     }
     /** The line the reader reads: just below the sticky heads. */
     const readingTop = (root: HTMLElement) => root.getBoundingClientRect().top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
@@ -2494,7 +2499,7 @@ export function ChangeTree({
         const row = navRows[navIndexByKey.get(key)!]
         if (row.kind !== 'file' || !hasSource(row.entry) || isRowFolded(row)) return null
         if (navRows[cursorRef.current.row] === row && cursorRef.current.stop >= 0) {
-          const line = stopLine(diffStops(key)[cursorRef.current.stop])
+          const line = stopLine(stopElements(key)[cursorRef.current.stop])
           if (line !== null) return line
         }
         const root = scrollRef.current
@@ -2517,7 +2522,7 @@ export function ChangeTree({
         // A cursor on a line or gap row names its line exactly.
         const cursorRow = navRows[cursorRef.current.row]
         if (cursorRow?.kind === 'file' && cursorRef.current.stop >= 0 && !isRowFolded(cursorRow)) {
-          const line = stopLine(diffStops(cursorRow.key)[cursorRef.current.stop])
+          const line = stopLine(stopElements(cursorRow.key)[cursorRef.current.stop])
           if (line !== null) return { path: cursorRow.path, line }
         }
         const root = scrollRef.current
@@ -2538,7 +2543,7 @@ export function ChangeTree({
       },
     }
     return () => { control.current = null }
-  }, [control, diffStops, focusStop, grouped, isRowFolded, navIndexByKey, navRows, onBulkFold, preserve, preserveLine, readsSource, report, restoreFocus, runKeyDown, source])
+  }, [control, focusStop, grouped, isRowFolded, navIndexByKey, navRows, onBulkFold, preserve, preserveLine, readsSource, report, restoreFocus, runKeyDown, source, stopElements])
 
   /** The click handler every row shares: move the cursor, focus it, and flip the row. */
   const activateRow = (row: NavRow, expanded: boolean) => {
@@ -2937,38 +2942,38 @@ export function ChangeTree({
               />
             ) : null
           ) : (
-          <FileBody
-            fileKey={row.key}
-            onRendered={target?.key === row.key ? onTargetDrawn : undefined}
-            group={row.group}
-            entry={row.entry}
-            repo={repo}
-            rev={rev}
-            near={everyNear || near.get(row.key) === true}
-            folded={!expanded}
-            foldReason={foldReason}
-            request={request}
-            revision={revision}
-            backgroundDiffRevision={backgroundDiffRevision}
-            interacting={activeFiles.has(row.key)}
-            onInteractionChange={backgroundDiffRevision === undefined ? undefined : reportInteraction}
-            split={split}
-            wrap={wrap}
-            onStage={stage}
-            stageDisabled={stageDisabled}
-            onRegisterHunks={registerHunks}
-            onRegisterSelectionClear={registerSelectionClear}
-            onRegisterLines={registerLines}
-            onLineRange={onLineRange}
-            requestContent={canReadContent ? requestContent : undefined}
-            contextRanges={context?.[row.key]}
-            onSetContext={onSetContext === undefined ? undefined : setFileContext}
-            whole={wholeOf(row.key) && !wholeLimited.has(row.key)}
-            wholeLimited={wholeLimited.has(row.key)}
-            onReportWhole={onSetFileWhole === undefined ? undefined : reportWhole}
-            t={t}
-            locale={locale}
-          />
+            <FileBody
+              fileKey={row.key}
+              onRendered={target?.key === row.key ? onTargetDrawn : undefined}
+              group={row.group}
+              entry={row.entry}
+              repo={repo}
+              rev={rev}
+              near={everyNear || near.get(row.key) === true}
+              folded={!expanded}
+              foldReason={foldReason}
+              request={request}
+              revision={revision}
+              backgroundDiffRevision={backgroundDiffRevision}
+              interacting={activeFiles.has(row.key)}
+              onInteractionChange={backgroundDiffRevision === undefined ? undefined : reportInteraction}
+              split={split}
+              wrap={wrap}
+              onStage={stage}
+              stageDisabled={stageDisabled}
+              onRegisterHunks={registerHunks}
+              onRegisterSelectionClear={registerSelectionClear}
+              onRegisterLines={registerLines}
+              onLineRange={onLineRange}
+              requestContent={canReadContent ? requestContent : undefined}
+              contextRanges={context?.[row.key]}
+              onSetContext={onSetContext === undefined ? undefined : setFileContext}
+              whole={wholeOf(row.key) && !wholeLimited.has(row.key)}
+              wholeLimited={wholeLimited.has(row.key)}
+              onReportWhole={onSetFileWhole === undefined ? undefined : reportWhole}
+              t={t}
+              locale={locale}
+            />
           )}
         </div>
       </section>
@@ -3017,6 +3022,9 @@ export function ChangeTree({
       tabIndex={-1}
       aria-label={t('tree.label')}
       data-zone="tree"
+      onPointerDownCapture={cancelPending}
+      onKeyDownCapture={cancelPending}
+      onWheelCapture={cancelPending}
       onClick={onTreeClick}
       onKeyDown={onKeyDown}
       onScroll={onScroll}
