@@ -846,6 +846,15 @@ export function FilterIcon() {
   )
 }
 
+/** Three shortening bars: the order of a list. */
+export function OrderIcon() {
+  return (
+    <Icon>
+      <path d="M3 4.5h10M3 8h7M3 11.5h4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </Icon>
+  )
+}
+
 /** Arrow used for ahead/behind counts. */
 export function Arrow({ up = false }: { up?: boolean }) {
   return (

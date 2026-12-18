@@ -12,7 +12,7 @@ import type { KeyboardEvent, MouseEvent as ReactMouseEvent, Ref } from 'react'
 import type { Translate } from '../translate.js'
 
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
-import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
+import { errorMessage, formatCommitTime, formatPlural } from '../format.js'
 import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
 import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
@@ -22,12 +22,14 @@ import type { OverviewData } from './useOverview.js'
 import type { FilterId, OverviewRepository, PointerView, RepositoryView } from './model.js'
 import { repositorySync, writeReason } from './directActions.js'
 import {
-  byAttention, checkoutLabel, elementWithData, FILTERS, filterCounts, gauge, headline, matchesFilter, matchesSearch, relativeTo,
+  byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter, matchesSearch, relativeTo,
 } from './model.js'
-import { FILTER_KEYS, STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
+import { STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
 import type { TurnRepository } from '../../core/protocol.js'
 import { repositoryRects } from './motion.js'
+import { StateChips } from './StateChips.jsx'
+import type { ReposOrder } from '../state.js'
 
 /** Calls the panel makes into the column. */
 export interface OverviewControl {
@@ -43,6 +45,8 @@ export interface OverviewControl {
 
 export interface OverviewPaneProps {
   data: OverviewData
+  /** The column's order, within each section of the list. */
+  order: ReposOrder
   repositories: readonly RepositoryInfo[]
   /** The bound that stopped discovery, so some repositories are not in `repositories`. */
   unlisted: DiscoveryTruncation | null
@@ -233,7 +237,7 @@ function PendingPointers() {
 }
 
 export function OverviewPane({
-  data, repositories, unlisted, views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
+  data, order, repositories, unlisted, views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
   allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu,
   control, t, locale,
   turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
@@ -269,7 +273,10 @@ export function OverviewPane({
   const repositoryOn = (view: RepositoryView) => (filter === null || view.list.some(pointer => matchesFilter(pointer, filter)))
     && (query === '' || view.list.some(pointer => matchesSearch(pointer, query, cwd)) || view.relativePath.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   const narrowed = filter !== null || query !== ''
-  const listed = registered.filter(repositoryOn).sort(byAttention)
+  const discoveryIndex = new Map(repositories.map((entry, index) => [entry.path, index]))
+  const byDiscovery = (first: RepositoryView, second: RepositoryView) =>
+    (discoveryIndex.get(first.path) ?? 0) - (discoveryIndex.get(second.path) ?? 0)
+  const listed = registered.filter(repositoryOn).sort(order === 'attention' ? byAttention : byDiscovery)
   const loud = listed.filter(view => !view.quiet || narrowed)
   const quiet = listed.filter(view => view.quiet && !narrowed)
   const currentKey = allRepositories?.active ? ALL_ROW.key : currentRepo === null ? null : repoKey(currentRepo)
@@ -748,8 +755,17 @@ export function OverviewPane({
           />
           <kbd aria-hidden="true">/</kbd>
         </label>
-        <div className="vcs-overview-chips" role="group" aria-label={t('overview.filters')}>
-          {turnGraphs.length === 0 ? null : (
+        <StateChips
+          counts={counts}
+          active={turnFilter ? null : filter}
+          mode={{
+            kind: 'filter',
+            onToggle: id => {
+              if (turnFilter) onTurnFilter?.(false)
+              setFilter(previous => !turnFilter && previous === id ? null : id)
+            },
+          }}
+          leading={turnGraphs.length === 0 ? null : (
             <Tooltip label={t('turn.graphFilter')} side="bottom" delayMs={350}>
               <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}
                 onClick={() => { setQuery(''); onTurnFilter?.(!turnFilter) }}>
@@ -757,26 +773,9 @@ export function OverviewPane({
               </button>
             </Tooltip>
           )}
-          {FILTERS.map(id => (
-            <Tooltip key={id} label={`${t('overview.filters')}: ${t(FILTER_KEYS[id])} (${formatCount(counts[id], locale)})`} side="bottom" delayMs={350}>
-              <button
-                type="button"
-                className="vcs-state-chip"
-                data-state={id}
-                aria-pressed={!turnFilter && filter === id}
-                data-zero={counts[id] === 0 || undefined}
-                onClick={() => {
-                  if (turnFilter) onTurnFilter?.(false)
-                  setFilter(previous => !turnFilter && previous === id ? null : id)
-                }}
-              >
-                <span className="vcs-state-dot" aria-hidden="true" />
-                {t(FILTER_KEYS[id])}
-                <b>{counts[id]}</b>
-              </button>
-            </Tooltip>
-          ))}
-        </div>
+          t={t}
+          locale={locale}
+        />
       </div>
       <div
         className="vcs-overview-list"

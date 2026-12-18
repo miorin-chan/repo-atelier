@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   buildSkeleton, columnOrder, filterCounts, gauge, headline, matchesSearch, pointerTarget, relativeTo, repositoryView,
-  stepIndex, tileOrder, traversal,
+  stepIndex, orderTiles, traversal,
 } from '../dist/react/overview/model.js'
 import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
 import { createApi } from '../dist/react/api.js'
@@ -276,8 +276,8 @@ test('traversal walks columns left to right and each column top to bottom, wrapp
   }) as never, '/w')
   const views = new Map([quiet, first].map(view => [view.path, view]))
   const entries = [{ path: '/w/a-quiet' }, { path: '/w/unread' }, { path: '/w/repo' }]
-  assert.deepEqual(tileOrder(entries, views, 'directory').map(entry => entry.path), ['/w/a-quiet', '/w/unread', '/w/repo'])
-  assert.deepEqual(tileOrder(entries, views, 'attention').map(entry => entry.path), ['/w/repo', '/w/unread', '/w/a-quiet'])
+  assert.deepEqual(orderTiles(entries, views, 'directory').map(entry => entry.path), ['/w/a-quiet', '/w/unread', '/w/repo'])
+  assert.deepEqual(orderTiles(entries, views, 'attention').map(entry => entry.path), ['/w/repo', '/w/unread', '/w/a-quiet'])
 })
 
 test('a pointer opens its working tree when unsaved, a stash its own node, anything else its commit', () => {
@@ -326,21 +326,21 @@ test('tiling is Repositories open while History is folded', () => {
 
 test('panel state keeps the column folds and tile settings, clamping and dropping bad values', () => {
   const state = sanitizeState({
-    reposFolded: false, historyFolded: true, overviewWidth: 9999, tileOrder: 'directory', tileExpanded: ['/a', '/a', 3],
+    reposFolded: false, historyFolded: true, overviewWidth: 9999, reposOrder: 'directory', tileExpanded: ['/a', '/a', 3],
   })
   assert.equal(state.reposFolded, false)
   assert.equal(state.historyFolded, true)
   assert.equal(state.overviewWidth, OVERVIEW_MAX)
-  assert.equal(state.tileOrder, 'directory')
+  assert.equal(state.reposOrder, 'directory')
   assert.deepEqual(state.tileExpanded, ['/a'])
-  const rejected = sanitizeState({ reposFolded: 'yes', historyFolded: 1, overviewWidth: 10, tileOrder: 'random', tileExpanded: 'x' })
+  const rejected = sanitizeState({ reposFolded: 'yes', historyFolded: 1, overviewWidth: 10, reposOrder: 'random', tileExpanded: 'x' })
   assert.equal(rejected.reposFolded, null)
   assert.equal(rejected.historyFolded, false)
   assert.equal(rejected.overviewWidth, OVERVIEW_MIN)
-  assert.equal(rejected.tileOrder, 'attention')
+  assert.equal(rejected.reposOrder, 'attention')
   assert.deepEqual(rejected.tileExpanded, [])
   assert.equal(loadState('none', undefined).overviewWidth, 400)
-  assert.equal(sanitizeState({}).tileOrder, 'attention')
+  assert.equal(sanitizeState({}).reposOrder, 'attention')
 })
 
 test('panel commands reach the Session they name, and wait for a panel that has not mounted', () => {

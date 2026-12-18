@@ -68,7 +68,7 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
     overviewWidth: 320,
     split: false,
     wrap: false,
-    tileOrder: 'directory' as const,
+    reposOrder: 'directory' as const,
     tileExpanded: ['/ws/beta'],
   }
 
@@ -100,7 +100,7 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
   assert.equal(isTiled(ascended), true)
   assert.equal(ascended.reposFolded, false)
   assert.equal(ascended.historyFolded, true)
-  assert.equal(ascended.tileOrder, 'directory')
+  assert.equal(ascended.reposOrder, 'directory')
   assert.deepEqual(ascended.tileExpanded, ['/ws/beta'])
   // Destination surface geometry & display toggles stay intact.
   assert.equal(ascended.sidebarWidth, 420)
@@ -123,6 +123,8 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
   assert.equal(descended.historyFolded, false)
   assert.equal(descended.sidebarWidth, 300)
   assert.equal(descended.overviewWidth, 320)
+  assert.equal(descended.reposOrder, 'attention', 'the order travels with the list too')
+  assert.deepEqual(descended.tileExpanded, ['/ws/beta'], 'opened spines stay with the surface that leaves its tiles')
 
   // A destination outside the tiles keeps its own folds when the source is not tiled either.
   const kept = applyReadingSnapshot({ ...workbench, historyFolded: true }, extractReadingSnapshot({ ...sidebar, historyFolded: false }))

@@ -52,8 +52,8 @@ export const OVERVIEW_MIN = COLUMN_MIN.repos
 export const OVERVIEW_MAX = 600
 export const OVERVIEW_WIDTH = 400
 
-/** How the tiled columns are ordered. */
-export type TileOrder = 'directory' | 'attention'
+/** How the Repositories column orders its repositories, as rows and as tiles. */
+export type ReposOrder = 'directory' | 'attention'
 export type TimelineScope = 'repository' | 'all'
 
 const ACTIVITY_EXPANDED_MAX = 200
@@ -130,8 +130,8 @@ export interface PanelState {
   reposFolded: boolean | null
   /** The Repositories column width while another column takes the rest, in CSS pixels. */
   overviewWidth: number
-  /** The tiled column order. */
-  tileOrder: TileOrder
+  /** The Repositories column's order. */
+  reposOrder: ReposOrder
   /** Quiet repositories whose spine the user opened into a column. */
   tileExpanded: string[]
 }
@@ -179,7 +179,7 @@ export function defaultState(): PanelState {
     activityScroll: 0,
     reposFolded: null,
     overviewWidth: OVERVIEW_WIDTH,
-    tileOrder: 'attention',
+    reposOrder: 'attention',
     tileExpanded: [],
   }
 }
@@ -306,7 +306,7 @@ export function sanitizeState(raw: unknown): PanelState {
   if (typeof stored.overviewWidth === 'number' && Number.isFinite(stored.overviewWidth)) {
     state.overviewWidth = clamp(Math.round(stored.overviewWidth), OVERVIEW_MIN, OVERVIEW_MAX)
   }
-  if (stored.tileOrder === 'directory') state.tileOrder = 'directory'
+  if (stored.reposOrder === 'directory') state.reposOrder = 'directory'
   return state
 }
 

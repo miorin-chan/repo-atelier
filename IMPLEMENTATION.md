@@ -895,7 +895,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 `wrap`、`wholeFile`（默认 `false`）、`mergeStaging`、`twoColumns`（`wrap`、`mergeStaging`、
 `twoColumns` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`、`timelineScroll`，
 以及全景与平铺的 `overview`、`overviewWidth`（320–600，默认 400）、`tiled`、`overviewBeforeTile`、
-`tileOrder`（默认 `attention`，保留已保存的 `directory`）与展开的窄条 `tileExpanded`。
+`reposOrder`（默认 `attention`，保留已保存的 `directory`）与展开的窄条 `tileExpanded`。
 全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
 活动展开集 `activityExpanded` 与时间线滚动偏移 `activityScroll`。 发现结果少于两个仓库时回到单个仓库。
 切换仓库时，`perRepoRef` 在内存按仓库保留勾选、选中节点、历史范围、详情锚点与展开状态；
@@ -1113,7 +1113,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 数据由两个 hook 读取：`useOverview` 在全景或平铺显示时读一次 `vcs.overview` 流，逐行合并，
 `done` 时丢弃本轮未报告的仓库；当前仓库的后台刷新信号在 400ms 防抖后只重读这一个仓库，
 整轮读取期间到达的信号在读完后补读。
-`useTileHistories` 在平铺时每次按发现顺序读 4 个仓库的历史首页，列序由 `tileOrder` 另行决定。
+`useTileHistories` 在平铺时每次按发现顺序读 4 个仓库的历史首页，列序由 `reposOrder` 另行决定。
 单仓库手动刷新时，两者等待 Jujutsu 的勾选工作区快照完成再读。
 
 `OverviewPane` 以发现列表为切换入口：读取中的仓库按发现顺序显示指针行的轮廓，

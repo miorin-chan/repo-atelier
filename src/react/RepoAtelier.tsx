@@ -86,7 +86,7 @@ import {
 import type { FilterId, PointerView } from './overview/model.js'
 import {
   FILTERS,
-  buildSkeleton, columnOrder, filterCounts, pointerTarget, repositoryView, selectedPointerId, stashPointerTarget, stepIndex, tileOrder, traversal,
+  buildSkeleton, columnOrder, filterCounts, pointerTarget, repositoryView, selectedPointerId, stashPointerTarget, stepIndex, orderTiles, traversal,
 } from './overview/model.js'
 import { tileDirectActions, writeReason } from './overview/directActions.js'
 import type { TileDirectAction } from './overview/directActions.js'
@@ -97,7 +97,7 @@ import { ReposHeader, scopeName } from './overview/ReposHeader.jsx'
 import type { OverviewControl } from './overview/OverviewPane.jsx'
 import { TiledView } from './overview/TiledView.jsx'
 import type { TileColumn, TiledControl } from './overview/TiledView.jsx'
-import { StateButtons } from './overview/StateButtons.jsx'
+import { StateChips } from './overview/StateChips.jsx'
 import { clearMotionGhosts, copyTiles, enterTiles, fadeOutInPlace, leaveTiles, reducedMotion, slideIn } from './overview/motion.js'
 import type { LeavingTile } from './overview/motion.js'
 import { buildTabTitleSnapshot } from './tab-title.js'
@@ -970,14 +970,14 @@ export function RepoAtelier({
     }
     return result
   }, [tileHistories, viewByPath])
-  const tileColumns = useMemo<TileColumn[]>(() => tileOrder(
-    repositories.list, viewByPath, state.tileOrder,
+  const tileColumns = useMemo<TileColumn[]>(() => orderTiles(
+    repositories.list, viewByPath, state.reposOrder,
   ).map(entry => ({
     entry,
     view: viewByPath.get(entry.path) ?? null,
     skeleton: skeletons.get(entry.path) ?? null,
     history: historyOf(tileHistories, entry.path),
-  })), [repositories.list, skeletons, state.tileOrder, tileHistories, viewByPath])
+  })), [repositories.list, skeletons, state.reposOrder, tileHistories, viewByPath])
   const tileCounts = useMemo(
     () => filterCounts(tileColumns.flatMap(column => column.view === null ? [] : [column.view])),
     [tileColumns],
@@ -2480,18 +2480,8 @@ export function RepoAtelier({
             t,
             locale,
           }}
-          tileControls={tiled ? (
-            <StateButtons
-              counts={tileCounts}
-              filter={tileTraversal.filter}
-              index={tileTraversal.index}
-              total={tileHits.length}
-              order={state.tileOrder}
-              onStep={stepTraversal}
-              onOrder={tileOrder => { update({ tileOrder }) }}
-              t={t}
-            />
-          ) : null}
+          order={state.reposOrder}
+          onOrder={reposOrder => { update({ reposOrder }) }}
           trailing={trailingOf('repos')}
           t={t}
           locale={locale}
@@ -2499,6 +2489,16 @@ export function RepoAtelier({
       </div>
       {tiled && repositories.status === 'ready' && state.repo !== null ? (
         <div className="vcs-main-tiled">
+          {/* The same chips as the list's filters; here they step through the tiles' pointers. */}
+          <div className="vcs-overview-head">
+            <StateChips
+              counts={tileCounts}
+              active={tileTraversal.filter}
+              mode={{ kind: 'step', index: tileTraversal.index, total: tileHits.length, onStep: stepTraversal }}
+              t={t}
+              locale={locale}
+            />
+          </div>
           <TiledView
             columns={tileColumns}
             overviewData={overviewData}
@@ -2532,6 +2532,7 @@ export function RepoAtelier({
             rootRef.current?.querySelector<HTMLElement>('.vcs-overview-manage')?.focus({ preventScroll: true })
           }}
           data={overviewData}
+          order={state.reposOrder}
           repositories={repositories.list}
           unlisted={repositories.truncation}
           views={overviewViews}

@@ -15,7 +15,7 @@ import type { LineRange } from './diff/context.js'
 import {
   isTiled, loadState, sanitizeState, saveState, tilePatch, WORKING_COPY, WORKTREE, worktreePath,
 } from './state.js'
-import type { DetailView, PanelState, ReadingAnchor, TileOrder, TimelineScope } from './state.js'
+import type { DetailView, PanelState, ReadingAnchor, ReposOrder, TimelineScope } from './state.js'
 
 /** The reading-content slice of {@link PanelState} carried across two views. */
 export interface ReadingSnapshot {
@@ -39,7 +39,7 @@ export interface ReadingSnapshot {
   activityExpanded: string[]
   activityScroll: number
   tiled: boolean
-  tileOrder: TileOrder
+  reposOrder: ReposOrder
   tileExpanded: string[]
 }
 
@@ -89,7 +89,7 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     activityExpanded: clean.activityExpanded,
     activityScroll: clean.activityScroll,
     tiled: isTiled(clean),
-    tileOrder: clean.tileOrder,
+    reposOrder: clean.reposOrder,
     tileExpanded: clean.tileExpanded,
   }
 }
@@ -148,8 +148,10 @@ export function applyReadingSnapshot(
     activityEntry: snapshot.activityEntry,
     activityExpanded: snapshot.activityExpanded,
     activityScroll: snapshot.activityScroll,
+    // The order is the Repositories column's, in the list and the tiles alike.
+    reposOrder: snapshot.reposOrder,
     ...folds,
-    ...(nextTiled ? { tileOrder: snapshot.tileOrder, tileExpanded: snapshot.tileExpanded } : {}),
+    ...(nextTiled ? { tileExpanded: snapshot.tileExpanded } : {}),
   })
 }
 

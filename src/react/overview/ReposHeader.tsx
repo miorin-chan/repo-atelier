@@ -1,8 +1,8 @@
 /**
  * The Repositories column's header: the scope the repositories were
  * discovered in (or the host's own scope control), how many there are, and
- * the last sync of all of them; then that sync, tiling, repository
- * management, and folding.
+ * the last sync of all of them; then that sync, the column's order, tiling,
+ * repository management, and folding.
  *
  * Tiling folds History beside this column, so the same button tiles the
  * repositories and returns them to the list.
@@ -16,6 +16,8 @@ import { formatCommitTime, formatPlural } from '../format.js'
 import { Tooltip } from '../primitives.js'
 import { IconButton, SettingsIcon, TileIcon } from '../ui.jsx'
 import { ColumnHeader, FoldButton } from '../ColumnHeader.jsx'
+import type { ReposOrder } from '../state.js'
+import { OrderMenu } from './OrderMenu.jsx'
 import { BatchSyncButton, BatchSyncNote, type BatchSyncProps } from './BatchSyncButton.jsx'
 import type { RepositoryView } from './model.js'
 
@@ -32,8 +34,8 @@ export interface ReposHeaderProps {
   onManageRepositories: (restoreFocus: () => void) => void
   /** The sync of every listed repository, when there is more than one. */
   batchSync?: BatchSyncProps | null
-  /** While tiled, the controls that step through the tiles by state. */
-  tileControls?: ReactNode
+  order: ReposOrder
+  onOrder: (order: ReposOrder) => void
   /** The host's trailing control while Repositories is the only column on show. */
   trailing?: ReactNode
   t: Translate
@@ -48,7 +50,7 @@ export function scopeName(cwd: string | null | undefined): string {
 /** Render the Repositories column's header. */
 export function ReposHeader({
   leading = null, cwd, repositories, unlisted, views, tiled, onTile, onFold, onManageRepositories, batchSync = null,
-  tileControls = null, trailing = null, t, locale,
+  order, onOrder, trailing = null, t, locale,
 }: ReposHeaderProps) {
   const discovered = new Set(repositories.map(entry => entry.path))
   const registered = views.filter(view => view.registered && discovered.has(view.path))
@@ -69,12 +71,12 @@ export function ReposHeader({
         <span className="vcs-column-meta">{count}</span>
       </Tooltip>
       {batchSync === null ? null : <BatchSyncNote {...batchSync} />}
-      {tileControls}
     </>
   )
   const actions = (
     <>
       {batchSync === null ? null : <BatchSyncButton {...batchSync} />}
+      <OrderMenu order={order} onOrder={onOrder} t={t} />
       <IconButton
         label={t('tile.toggle')}
         title={t(tiled ? 'tile.off' : 'tile.on')}

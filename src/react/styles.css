@@ -3319,18 +3319,11 @@ button.vcs-file-mark:hover::after {
   font-size: 10px;
 }
 
-.vcs-overview-chips,
-.vcs-state-buttons {
+/* One row of state chips for the list's filters and the tiles' traversal; it wraps rather than scrolls. */
+.vcs-state-chips {
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-}
-
-.vcs-state-buttons {
-  flex-wrap: nowrap;
-  min-width: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
 }
 
 .vcs-state-chip {
@@ -4147,18 +4140,6 @@ button.vcs-file-mark:hover::after {
   border: 1px solid var(--atelier-alias-label-secondary);
   border-radius: 3px;
   pointer-events: none;
-}
-
-/* Keep SegmentedControl root padding untouched so its sliding indicator width matches the tabs. */
-.vcs-tile-order {
-  flex: none;
-}
-
-.vcs-tile-order > button[role='tab'] {
-  height: 20px;
-  padding: 0 8px;
-  font-size: 11px;
-  line-height: 16px;
 }
 
 .vcs-motion-ghost {

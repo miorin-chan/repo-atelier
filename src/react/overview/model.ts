@@ -508,7 +508,7 @@ export function selectedPointerId(view: RepositoryView | undefined, node: string
 }
 
 /** Tiled columns in discovery order, or ranked by attention with quiet columns last. */
-export function tileOrder<T extends { path: string }>(
+export function orderTiles<T extends { path: string }>(
   entries: readonly T[],
   views: ReadonlyMap<string, RepositoryView>,
   order: 'directory' | 'attention',

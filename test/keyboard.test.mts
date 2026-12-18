@@ -2437,19 +2437,38 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
 test('tiling shows all discovered repositories, defaults to attention, and restores a saved directory order', async () => {
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
-  for (const tileOrder of [undefined, 'directory']) {
-    await withGitPanel([alpha, beta], { panelState: { tileOrder } }, async ({ harness, body, columns, persisted }) => {
+  for (const reposOrder of [undefined, 'directory']) {
+    await withGitPanel([alpha, beta], { panelState: { reposOrder } }, async ({ harness, body, columns, persisted }) => {
       const directory = [tileAlpha, tileBeta]
       const attention = [...directory].reverse()
-      const orderButtons = body.querySelector('.vcs-tile-order').querySelectorAll('[role="tab"]')
-      assert.deepEqual(orderButtons.map(textOf), ['tile.orderAttention', 'tile.orderDirectory'])
-      assert.deepEqual(columns(), tileOrder === 'directory' ? directory : attention)
-      assert.equal(persisted().tileOrder, tileOrder ?? 'attention')
-      assert.deepEqual(orderButtons.map(button => button.attributes.get('aria-selected')), tileOrder === 'directory'
+      // The order is a menu in the Repositories header; the tiles' chips sit under the header, all seven.
+      const trigger = body.querySelector('.vcs-order-button')
+      assert.equal(trigger.attributes.get('aria-haspopup'), 'menu')
+      assert.equal(body.querySelector('.vcs-column-head[data-column="repos"]').querySelector('.vcs-state-chip'), null)
+      assert.equal(body.querySelector('.vcs-main-tiled').querySelectorAll('.vcs-state-chip').length, 7)
+      assert.deepEqual(columns(), reposOrder === 'directory' ? directory : attention)
+      assert.equal(persisted().reposOrder, reposOrder ?? 'attention')
+      harness.mouseClick(trigger)
+      await harness.settle()
+      const items = body.querySelector('.vcs-order-menu').querySelectorAll('[role="menuitemradio"]')
+      assert.deepEqual(items.map(textOf), ['overview.orderAttention', 'overview.orderDirectory'])
+      assert.deepEqual(items.map(item => item.attributes.get('aria-checked')), reposOrder === 'directory'
         ? ['false', 'true'] : ['true', 'false'])
-      harness.mouseClick(orderButtons[tileOrder === 'directory' ? 0 : 1])
-      assert.deepEqual(columns(), tileOrder === 'directory' ? attention : directory)
-      assert.equal(persisted().tileOrder, tileOrder === 'directory' ? 'attention' : 'directory')
+      assert.equal(harness.document.activeElement, items[reposOrder === 'directory' ? 1 : 0], 'the menu opens on the current order')
+      harness.mouseClick(items[reposOrder === 'directory' ? 0 : 1])
+      await harness.settle()
+      assert.equal(body.querySelector('.vcs-order-menu'), null)
+      assert.equal(harness.document.activeElement, trigger, 'choosing an order returns to the menu button')
+      assert.deepEqual(columns(), reposOrder === 'directory' ? attention : directory)
+      assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
+      // Escape leaves the order as it is and returns to the button.
+      harness.keyDown(trigger, 'ArrowDown')
+      await harness.settle()
+      harness.keyDown(harness.document.activeElement, 'Escape')
+      await harness.settle()
+      assert.equal(body.querySelector('.vcs-order-menu'), null)
+      assert.equal(harness.document.activeElement, trigger)
+      assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
 
       // The tiles fold History; Step names it in a crumb, and the tile button stays pressed.
       assert.equal(shownColumns(body), 'repos step')
@@ -2463,6 +2482,21 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.equal(persisted().reposFolded, false, 'leaving the tiles keeps Repositories open as a list')
       assert.equal(shownColumns(body), 'history step', 'at this width the list folds behind History')
       assert.ok(body.querySelector('.vcs-sidebar').contains(harness.document.activeElement), 'unfolding History reads it')
+    })
+  }
+})
+
+test('the list orders rows by the same order as the tiles and leaves out states with nothing in them', async () => {
+  const alpha = tileRepo(tileAlpha, [tilePointer('side', tileTopic, { ahead: 1, unique: 1 })])
+  const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
+  for (const reposOrder of ['attention', 'directory']) {
+    await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: false, historyFolded: false, reposOrder } }, async ({ body }) => {
+      const rows = body.querySelector('.vcs-overview-list').querySelectorAll('[data-repository]').map(row => row.dataset.repository)
+      assert.deepEqual(rows, reposOrder === 'directory' ? [tileAlpha, tileBeta] : [tileBeta, tileAlpha])
+      const chips = body.querySelector('.vcs-overview').querySelectorAll('.vcs-state-chip')
+      assert.ok(chips.length < 7, 'a state with no pointer has no chip in the list')
+      assert.ok(chips.every(chip => chip.attributes.get('data-zero') === undefined))
+      assert.ok(chips.every(chip => chip.querySelector('kbd') === null), 'number keys belong to the tiles')
     })
   }
 })
@@ -2945,22 +2979,27 @@ test('ReposHeader names the scope and acts on Repositories: tiling, management, 
       onTile: () => { calls.push('tile') },
       onFold: () => { calls.push('fold') },
       onManageRepositories: () => { calls.push('manage') },
+      order: 'attention',
+      onOrder: order => { calls.push(`order:${order}`) },
       t,
       ...props,
     }))
     const body = harness.document.body
     const head = () => body.querySelector('.vcs-column-head')
+    // The order menu sits in a wrapper with the menu it opens; the other actions are buttons.
     const actions = () => head().querySelector('.vcs-column-actions').children
+      .map(child => child.classList.contains('vcs-picker-wrap') ? child.querySelector('.vcs-order-button') : child)
     render()
     assert.equal(head().dataset.column, 'repos')
     assert.equal(textOf(head().querySelector('.vcs-column-title')), 'project')
     assert.equal(head().querySelector('.vcs-column-title').attributes.get('title'), '/work/project')
     assert.match(textOf(head().querySelector('.vcs-column-meta')), /^all\.count\.other.*"count":"2"/u)
-    assert.deepEqual(actions().map(button => button.attributes.get('aria-label')), ['tile.toggle', 'repositoryConfig.manage', 'column.foldRepos'])
+    assert.deepEqual(actions().map(button => button.attributes.get('aria-label')),
+      ['overview.order', 'tile.toggle', 'repositoryConfig.manage', 'column.foldRepos'])
     const tile = head().querySelector('.vcs-tile-button')
     assert.equal(tile.attributes.get('aria-pressed'), 'false')
     assert.equal(tile.attributes.get('title'), 'tile.on')
-    for (const button of actions()) harness.mouseClick(button)
+    for (const button of actions().slice(1)) harness.mouseClick(button)
     assert.deepEqual(calls, ['tile', 'manage', 'fold'])
     assert.equal(head().querySelector('.vcs-crumb'), null, 'nothing folds to the left of Repositories')
 
