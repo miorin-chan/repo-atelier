@@ -11,6 +11,8 @@
 import { isRowKey } from './detail/tree.js'
 import { EMPTY_BROWSE, sanitizeBrowse } from './detail/browse.js'
 import type { BrowseState } from './detail/browse.js'
+import { sanitizeFollow } from './detail/follow.js'
+import type { FollowState } from './detail/follow.js'
 import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './history/activity-model.js'
@@ -113,6 +115,8 @@ export interface PanelState {
   detailView: DetailView
   /** The unchanged paths "All files" has open, kept across nodes of the repository. */
   browse: BrowseState
+  /** The file followed along the timeline, kept per repository across nodes. */
+  follow: FollowState | null
   /** Whether staged and unstaged rows merge into one tree. */
   mergeStaging: boolean
   /** Whether the user folded the History column. */
@@ -168,6 +172,7 @@ export function defaultState(): PanelState {
     wholeFile: false,
     detailView: 'changes',
     browse: EMPTY_BROWSE,
+    follow: null,
     mergeStaging: true,
     historyFolded: false,
     sidebarWidth: 320,
@@ -281,6 +286,7 @@ export function sanitizeState(raw: unknown): PanelState {
   state.wholeFile = stored.wholeFile === true
   if (stored.detailView === 'files') state.detailView = 'files'
   state.browse = sanitizeBrowse(stored.browse)
+  state.follow = sanitizeFollow(stored.follow)
   // Line wrap, the cursor kept in view, and merged staging are the defaults;
   // only an explicit `false` turns them off.
   state.wrap = stored.wrap !== false
@@ -359,7 +365,7 @@ export function preferredNode(
  *
  * Reading position, fold choices, expanded context, and whole-file choices describe one node's diff stream, and
  * commit-group folders belong to one commit, so they reset with the node.
- * Working-tree folders persist across nodes.
+ * Working-tree folders and the followed file persist across nodes.
  */
 export function nodePatch(state: PanelState, node: string, chosen: boolean): Partial<PanelState> {
   if (state.node === node) return chosen === state.nodeChosen ? {} : { nodeChosen: chosen }

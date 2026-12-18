@@ -4,13 +4,14 @@
  * workbench).
  *
  * A handoff transfers what the user is reading — repository, selected checkout
- * paths, timeline node, history range, tree scope, the paths open under All files, diff
+ * paths, timeline node, history range, tree scope, the paths open under All files, the followed file, diff
  * expansions, scroll anchors, aggregate activity selection, and optionally the
  * tiled layout — while letting each surface keep its own layout geometry
  * (which columns it folded, their widths, and display toggles).
  */
 
 import type { BrowseState } from './detail/browse.js'
+import type { FollowState } from './detail/follow.js'
 import type { LineRange } from './diff/context.js'
 import {
   isTiled, loadState, sanitizeState, saveState, tilePatch, WORKING_COPY, WORKTREE, worktreePath,
@@ -32,6 +33,7 @@ export interface ReadingSnapshot {
   anchor: ReadingAnchor | null
   detailView: DetailView
   browse: BrowseState
+  follow: FollowState | null
   timelineScroll: number
   timelineScope: TimelineScope
   activitySelected: string | null
@@ -82,6 +84,7 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     anchor: clean.anchor,
     detailView: clean.detailView,
     browse: clean.browse,
+    follow: clean.follow,
     timelineScroll: clean.timelineScroll,
     timelineScope: clean.timelineScope,
     activitySelected: clean.activitySelected,
@@ -142,6 +145,7 @@ export function applyReadingSnapshot(
     anchor: snapshot.anchor,
     detailView: snapshot.detailView,
     browse: snapshot.browse,
+    follow: snapshot.follow,
     timelineScroll: snapshot.timelineScroll,
     timelineScope: snapshot.timelineScope,
     activitySelected: snapshot.activitySelected,

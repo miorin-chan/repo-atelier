@@ -177,7 +177,7 @@ interface Revisions {
 }
 
 /** The selection and detail reading position remembered during a repository switch. */
-type PerRepoSelection = Pick<PanelState, 'node' | 'nodeChosen' | 'worktrees' | 'dirs' | 'collapsed' | 'ref' | 'anchor' | 'folds' | 'context' | 'wholeFiles' | 'browse'> & {
+type PerRepoSelection = Pick<PanelState, 'node' | 'nodeChosen' | 'worktrees' | 'dirs' | 'collapsed' | 'ref' | 'anchor' | 'folds' | 'context' | 'wholeFiles' | 'browse' | 'follow'> & {
   historyLength: number
 }
 
@@ -831,6 +831,7 @@ export function RepoAtelier({
         context: current.context,
         wholeFiles: current.wholeFiles,
         browse: current.browse,
+        follow: current.follow,
         historyLength: resume?.repo === current.repo && resume.ref === current.ref ? resume.length : loadedHistoryLength.current,
       })
     }
@@ -846,8 +847,9 @@ export function RepoAtelier({
     clearRepoReadState()
     if (!isTiled(current)) setNotice(null, nextRepo)
     anchorRef.current = reading?.anchor ?? null
-    // The open unchanged paths belong to the repository, whichever node opens.
+    // The open unchanged paths and the followed file belong to the repository, whichever node opens.
     const browse = saved?.browse ?? EMPTY_BROWSE
+    const follow = saved?.follow ?? null
     timelineScrollRef.current = node === undefined && nextRepo !== null ? repositoryScrollRef.current.get(nextRepo) ?? 0 : 0
     update({
       repo: nextRepo,
@@ -861,6 +863,7 @@ export function RepoAtelier({
       wholeFiles: reading?.wholeFiles ?? {},
       anchor: anchorRef.current,
       browse,
+      follow,
       ref,
     })
   }, [clearRepoReadState, selectDiscoveredWorktrees, setNotice, update])

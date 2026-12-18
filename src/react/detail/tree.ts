@@ -9,7 +9,8 @@
  *
  * "All files" adds the version's unchanged paths to one group's tree as
  * their listings arrive, dimmed, under keys of their own group: an unchanged
- * path keeps its open state by path while the node changes around it.
+ * path keeps its open state by path while the node changes around it. A
+ * followed path the node left alone joins the same way in either scope.
  */
 
 import type { TreeEntry } from '../../core/tree.js'
@@ -59,6 +60,16 @@ export interface TreeState {
   loadingDirs?: Record<string, boolean>
   /** "All files": the version's listings, each directory's by its path with a trailing slash. */
   listed?: ListedTree
+  /** The followed path, drawn as an unchanged row when the node did not change it. */
+  followed?: FollowedPath
+}
+
+/** A followed path the node left alone, and the group whose tree it joins. */
+export interface FollowedPath {
+  group: string
+  path: string
+  /** Open unchanged directories, each with its trailing slash: the same by-path state "All files" keeps. */
+  open: ReadonlySet<string>
 }
 
 /**
@@ -302,7 +313,37 @@ function buildTree(group: string, entries: readonly FileEntry[], state: TreeStat
       for (const entry of state.listed.listings.get(path) ?? []) insertListed(node, path, entry)
     }
   }
+  if (state.followed?.group === group) insertFollowed(root, state.followed.path)
   return root
+}
+
+/**
+ * Add the followed path as an unchanged file, with any directory above it the
+ * tree lacks, unless the tree already draws it. Nothing joins a directory Git
+ * reported whole: its own listing names what it holds.
+ */
+function insertFollowed(root: DirNode, path: string): void {
+  const segments = segmentsOf(path)
+  if (segments.length === 0) return
+  let node = root
+  let parent = ''
+  for (const name of segments.slice(0, -1)) {
+    const full = parent === '' ? name : `${parent}/${name}`
+    const existing = node.children.get(`${name}/`)
+    if (existing !== undefined && existing.type === 'dir') {
+      if (existing.loadable) return
+      node = existing
+    } else {
+      const created = makeDir(name, full, false)
+      created.unchanged = true
+      node.children.set(`${name}/`, created)
+      node = created
+    }
+    parent = full
+  }
+  const name = segments[segments.length - 1]
+  if (node.children.has(name)) return
+  node.children.set(name, { type: 'file', name, path, entry: { path, status: '', unchanged: true } })
 }
 
 /** The directory node at one path with its trailing slash, if the tree has it. */
@@ -416,10 +457,13 @@ function flatten(node: DirNode, depth: number, group: string, state: TreeState, 
     if (child.unchanged === true) {
       const { node: last, name } = listedChainOf(child)
       const key = dirKey(UNCHANGED_GROUP, last.path)
-      const expanded = state.listed?.open.has(`${last.path}/`) === true
+      // Unchanged directories open by path, in "All files" and on a followed path's way alike.
+      const open = listed ? state.listed?.open : state.followed?.group === group ? state.followed.open : undefined
+      const expanded = open?.has(`${last.path}/`) === true
       rows.push({ kind: 'dir', group, key, depth, name, path: `${last.path}/`, loadable: false, expanded, entries: [], unchanged: true })
       if (!expanded) continue
-      if (state.listed?.listings.has(`${last.path}/`) !== true) {
+      // Without "All files" the directory holds only the followed path, which needs no listing.
+      if (listed && state.listed?.listings.has(`${last.path}/`) !== true) {
         rows.push({ kind: 'loading', group, key, depth: depth + 1 })
         continue
       }
@@ -492,14 +536,18 @@ export function buildRows(
   return rows
 }
 
-/** Flat, visible rows of one node across all its groups; "All files" lists a version with no changes too. */
+/**
+ * Flat, visible rows of one node across all its groups; "All files" and a
+ * followed path draw a version with no changes too.
+ */
 export function buildNodeRows(groups: readonly RowGroup[], state: TreeState = {}): TreeRow[] {
   const rows: TreeRow[] = []
   for (const group of groups) {
     rows.push(...buildRows(group.id, group.entries, state, group))
   }
-  const listed = state.listed
-  if (listed !== undefined && !groups.some(group => group.id === listed.group)) rows.push(...buildRows(listed.group, [], state))
+  const extra = [...new Set([state.listed?.group, state.followed?.group])]
+    .filter((id): id is string => id !== undefined && !groups.some(group => group.id === id))
+  for (const id of extra) rows.push(...buildRows(id, [], state))
   return rows
 }
 
