@@ -2308,16 +2308,59 @@ select.vcs-dialog-input {
   top: var(--vcs-row-height);
 }
 
-/* File view ------------------------------------------------------------------
-   The detail switch reads one node two ways; its panels add no box of their own. */
-.vcs-detail-view {
-  display: inline-flex;
-  flex: none;
+/* Tree scope -----------------------------------------------------------------
+   The files the step changed, or every file of its version; it heads the tree. */
+.vcs-tree-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
 }
 
-.vcs-detail-view-panel {
-  display: contents;
+.vcs-tree-scope-choices {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-interactive-bg-hover);
 }
+
+.vcs-scope-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vcs-scope-option b {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-scope-option[aria-checked='true'] {
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-bg-base);
+  box-shadow: var(--atelier-elevation-soft);
+}
+
+.vcs-tree-scope-row {
+  box-sizing: border-box;
+  height: 40px;
+  padding: 4px 8px;
+}
+
+/* File view ------------------------------------------------------------------ */
 
 /* The file view has no group rows: the first sticky slot holds the search box. */
 .vcs-browse {
@@ -2328,10 +2371,19 @@ select.vcs-dialog-input {
   position: sticky;
   top: 0;
   z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   box-sizing: border-box;
   height: var(--vcs-browse-search-height);
   padding: 4px 8px;
   background: var(--atelier-alias-bg-base);
+}
+
+.vcs-browse-search-field {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .vcs-browse .vcs-tree-file-head-wrap {
@@ -2341,7 +2393,7 @@ select.vcs-dialog-input {
 .vcs-browse-results {
   position: absolute;
   z-index: 4;
-  inset-inline: 8px;
+  inset-inline: 0;
   top: calc(100% - 2px);
   box-sizing: border-box;
   max-height: min(360px, 60cqh);

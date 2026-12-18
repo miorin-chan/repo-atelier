@@ -22,13 +22,12 @@ import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlur
 import { messageBody } from '../history/commits.js'
 import { worktreeSummary } from '../history/timeline-model.js'
 import {
-  BranchIcon, Button, CheckIcon, CompareSplitIcon, CopyIcon, CursorInViewIcon, FoldIcon, IconButton,
-  LineStat, NowrapIcon, RefBadge, StagingLayoutIcon, StashIcon, UntrackedStat, WholeFileIcon, WorkingCopyBadge, WrapIcon,
+  BranchIcon, Button, CheckIcon, CopyIcon, FoldIcon, IconButton, LineStat, RefBadge, StashIcon, UntrackedStat, WorkingCopyBadge,
 } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
 import { isEditableTarget, unmodified } from '../keys.js'
-import { hasHostTooltip, SegmentedControl, Tooltip } from '../primitives.js'
+import { hasHostTooltip, Tooltip } from '../primitives.js'
 import { buildNodeRows, summarizeEntries } from './tree.js'
 import type { DirRow, GroupRow, NavRow, UntrackedChild } from './tree.js'
 import {
@@ -42,6 +41,7 @@ import { parentDir, revealPath } from './browse.js'
 import type { BrowseAnchor, BrowseState, FileVersion } from './browse.js'
 import type { FileEntry } from './tree.js'
 import { DisplayMenu } from './DisplayMenu.jsx'
+import { TreeScope } from './TreeScope.jsx'
 import { Crumbs } from '../ColumnHeader.jsx'
 import type { Crumb } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion } from './ChangeTree.js'
@@ -510,24 +510,9 @@ export function DetailPane({
   const splitFits = width === 0 || width >= SPLIT_MIN_WIDTH
   const showSplit = split && splitFits
   const canWhole = capabilities?.contentRead === true && onToggleWholeFile !== undefined
-  // The width that turns comparisons into one column also gathers the display
-  // options into one menu, where the split option says what holds it back.
-  const compactTools = !splitFits
-  const constrainedSplit = `${t(split ? 'diff.splitNarrowOff' : 'diff.splitNarrowOn')} ${t('diff.splitNarrow')}`
-  // Both readings keep the cursor in view the same way, so both toolbars offer the switch.
-  const cursorButton = (
-    <IconButton
-      label={t('diff.cursorInViewAria')}
-      pressed={cursorInView}
-      title={t(cursorInView ? 'diff.cursorInViewOff' : 'diff.cursorInViewOn')}
-      onClick={() => { onToggleCursorInView(!cursorInView) }}
-      className="vcs-diff-tool"
-      tooltipSide="bottom"
-      tooltipAlign="end"
-    >
-      <CursorInViewIcon inView={cursorInView} />
-    </IconButton>
-  )
+  // Too narrow for a side-by-side comparison, the split option says what holds it back.
+  const constrainedSplit = splitFits ? undefined
+    : `${t(split ? 'diff.splitNarrowOff' : 'diff.splitNarrowOn')} ${t('diff.splitNarrow')}`
 
   /** Collapse or expand one row: file folds, group and directory expansion. */
   const toggleRow = useCallback((row: NavRow, nextExpanded: boolean) => {
@@ -767,6 +752,17 @@ export function DetailPane({
           ? t('commit.baseMerge', { sha: shortSha(base.parent!) })
           : t('commit.baseParent', { sha: shortSha(base.parent!) })
 
+  // The scope picks what the tree lists, so it heads the tree in both readings.
+  const scopeRow = canBrowse ? (
+    <TreeScope
+      scope={view}
+      changed={summaryCounts?.changed ?? counts?.count ?? 0}
+      onScope={next => { if (next !== view) switchView() }}
+      t={t}
+      locale={locale}
+    />
+  ) : null
+
   return (
     <div
       className="vcs-detail"
@@ -860,24 +856,9 @@ export function DetailPane({
             ))}
           </span>
         ) : null}
-        {canBrowse ? (
-          <Tooltip label={t('detail.viewHint')} side="bottom" delayMs={250}>
-            <span className="vcs-detail-view">
-              <SegmentedControl<DetailView>
-                id="vcs-detail-view"
-                value={view}
-                label={t('detail.view')}
-                options={[
-                  { value: 'changes', label: t('detail.viewChanges') },
-                  { value: 'files', label: t('detail.viewFiles') },
-                ]}
-                onChange={next => { if (next !== view) switchView() }}
-              />
-            </span>
-          </Tooltip>
-        ) : null}
-        {view === 'files' ? (
-          <span className="vcs-diff-tools">
+        {/* Only collapse-all stands alone; every display preference is in the one View menu. */}
+        <span className="vcs-diff-tools">
+          {view === 'files' ? (
             <IconButton
               label={t('tree.collapseAll')}
               title={t(browse!.files.length === 0 ? 'browse.collapseNone' : 'browse.collapseHint')}
@@ -889,115 +870,46 @@ export function DetailPane({
             >
               <FoldIcon expanded />
             </IconButton>
+          ) : (
             <IconButton
-              label={t('diff.wrapAria')}
-              pressed={wrap}
-              title={wrap ? t('diff.unwrap') : t('diff.wrap')}
-              onClick={() => { onToggleWrap(!wrap) }}
+              label={someUnfolded ? t('tree.collapseAll') : t('tree.expandAll')}
+              title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
+              onClick={toggleAll}
               className="vcs-diff-tool"
               tooltipSide="bottom"
               tooltipAlign="end"
             >
-              {wrap ? <WrapIcon /> : <NowrapIcon />}
+              <FoldIcon expanded={someUnfolded} />
             </IconButton>
-            {cursorButton}
-          </span>
-        ) : (
-        <span className="vcs-diff-tools">
-          {canMergeStaging && onToggleStageLayout !== undefined && !compactTools ? (
-            <IconButton
-              label={t('changes.mergeStaging')}
-              title={t(merged ? 'changes.showSeparateStaging' : 'changes.showMergedStaging')}
-              pressed={merged}
-              onClick={toggleStageLayout}
-              className="vcs-diff-tool vcs-stage-layout"
-              tooltipSide="bottom"
-              tooltipAlign="end"
-            >
-              <StagingLayoutIcon merged={merged} />
-            </IconButton>
-          ) : null}
-          <IconButton
-            label={someUnfolded ? t('tree.collapseAll') : t('tree.expandAll')}
-            title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
-            onClick={toggleAll}
-            className="vcs-diff-tool"
-            tooltipSide="bottom"
-            tooltipAlign="end"
-          >
-            <FoldIcon expanded={someUnfolded} />
-          </IconButton>
-          {compactTools ? (
-            <DisplayMenu
-              t={t}
-              options={[
-                ...canMergeStaging && onToggleStageLayout !== undefined
-                  ? [{ id: 'staging', label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
-                  : [],
-                ...canWhole
-                  ? [{ id: 'whole', label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
-                  : [],
-                {
-                  id: 'split', label: t('diff.splitAria'), checked: split,
-                  description: constrainedSplit,
-                  onToggle: () => { onToggleSplit(!split) },
-                },
-                { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
-                {
-                  id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
-                  onToggle: () => { onToggleCursorInView(!cursorInView) },
-                },
-              ]}
-            />
-          ) : (
-            <>
-              {canWhole ? (
-                <IconButton
-                  label={t('diff.wholeAria')}
-                  pressed={wholeFile}
-                  title={t(wholeFile ? 'diff.wholeOff' : 'diff.wholeOn')}
-                  onClick={toggleWholeFile}
-                  className="vcs-diff-tool vcs-diff-whole"
-                  tooltipSide="bottom"
-                  tooltipAlign="end"
-                >
-                  <WholeFileIcon whole={wholeFile} />
-                </IconButton>
-              ) : null}
-              <IconButton
-                label={t('diff.splitAria')}
-                pressed={split}
-                title={t(split ? 'diff.unified' : 'diff.split')}
-                onClick={() => { onToggleSplit(!split) }}
-                className="vcs-diff-tool vcs-diff-split"
-                tooltipSide="bottom"
-                tooltipAlign="end"
-              >
-                <CompareSplitIcon split={showSplit} />
-              </IconButton>
-              <IconButton
-                label={t('diff.wrapAria')}
-                pressed={wrap}
-                title={wrap ? t('diff.unwrap') : t('diff.wrap')}
-                onClick={() => { onToggleWrap(!wrap) }}
-                className="vcs-diff-tool"
-                tooltipSide="bottom"
-                tooltipAlign="end"
-              >
-                {wrap ? <WrapIcon /> : <NowrapIcon />}
-              </IconButton>
-              {cursorButton}
-            </>
           )}
+          <DisplayMenu
+            t={t}
+            options={[
+              ...view === 'changes' && canMergeStaging && onToggleStageLayout !== undefined
+                ? [{ id: 'staging', label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
+                : [],
+              ...view === 'changes' && canWhole
+                ? [{ id: 'whole', label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
+                : [],
+              ...view === 'changes' ? [{
+                id: 'split', label: t('diff.splitAria'), checked: split,
+                description: constrainedSplit,
+                onToggle: () => { onToggleSplit(!split) },
+              }] : [],
+              { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
+              {
+                id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
+                onToggle: () => { onToggleCursorInView(!cursorInView) },
+              },
+            ]}
+          />
         </span>
-        )}
         {trailing}
       </div>
       {stageHistory !== undefined && (summaryCounts?.untracked ?? 0) > 0 ? (
         <div className="vcs-detail-stat vcs-detail-stat-narrow">{worktreeStat}</div>
       ) : null}
       {view === 'files' ? (
-        <div className="vcs-detail-view-panel" role="tabpanel" id="vcs-detail-view-files-panel" aria-labelledby="vcs-detail-view-files">
           <FileView
             api={api}
             repo={repo}
@@ -1014,12 +926,11 @@ export function DetailPane({
             control={fileControl}
             onLeave={onLeaveNav}
             onShowChange={(path, line) => { toChanges({ path, line }) }}
+            searchLead={scopeRow}
             t={t}
             locale={locale}
           />
-        </div>
       ) : (
-      <div className="vcs-detail-view-panel" role={canBrowse ? 'tabpanel' : undefined} id={canBrowse ? 'vcs-detail-view-changes-panel' : undefined} aria-labelledby={canBrowse ? 'vcs-detail-view-changes' : undefined}>
       <ChangeTree
         key={merged ? 'merged' : 'separate'}
         api={api}
@@ -1051,12 +962,11 @@ export function DetailPane({
         onStage={isWorktree ? onStage : undefined}
         stageDisabled={stageDisabled}
         onInteractionChange={onInteractionChange}
-        before={before}
+        before={scopeRow === null ? before : <>{before}<div className="vcs-tree-scope-row">{scopeRow}</div></>}
         revealLine={revealLine}
         t={t}
         locale={locale}
       />
-      </div>
       )}
     </div>
   )

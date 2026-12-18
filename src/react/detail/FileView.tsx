@@ -92,6 +92,8 @@ export interface FileViewProps {
   onLeave: () => void
   /** Open the change view at a file and line this node changed. */
   onShowChange: (path: string, line: number | null) => void
+  /** What leads the sticky search row, such as the tree's scope. */
+  searchLead?: ReactNode
   t: Translate
   locale?: string
 }
@@ -122,7 +124,7 @@ function firstStop(stops: readonly ViewStop[], holds: (stop: ViewStop) => boolea
 /** Render the file view of one version. */
 export function FileView({
   api, repo, version, changeSource, changes, diffTargets, browse, onBrowse, onAnchor, wrap, cursorInView = true, before = null, control,
-  onLeave, onShowChange, t, locale,
+  onLeave, onShowChange, searchLead = null, t, locale,
 }: FileViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -888,7 +890,9 @@ export function FileView({
       onScroll={onScroll}
     >
       {before}
-      <div className="vcs-browse-search" role="search">
+      <div className="vcs-browse-search">
+        {searchLead}
+        <div className="vcs-browse-search-field" role="search">
         <Input
           ref={searchRef}
           icon={<SearchIcon />}
@@ -926,6 +930,7 @@ export function FileView({
               ? <p className="vcs-note">{formatPlural(t, 'browse.searchTruncated', search.scanned, locale)}</p> : null}
           </div>
         )}
+        </div>
       </div>
       {rows.map(renderRow)}
     </div>

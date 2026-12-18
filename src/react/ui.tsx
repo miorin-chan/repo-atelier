@@ -633,19 +633,6 @@ export function CopyIcon() {
   )
 }
 
-/**
- * Two columns: the layout toggle of the diff stream, from DSH's
- * `compare-split-outline` icon.
- */
-export function CompareSplitIcon({ split }: { split?: boolean }) {
-  return (
-    <Icon data-unified={split ? undefined : ''} stroke="currentColor" strokeWidth="1">
-      <path d="M6 1.5H2.5C1.94772 1.5 1.5 1.94772 1.5 2.5V13.5C1.5 14.0523 1.94772 14.5 2.5 14.5H6C6.55228 14.5 7 14.0523 7 13.5V2.5C7 1.94772 6.55228 1.5 6 1.5Z" />
-      <path d="M13.5 1.5H10C9.44772 1.5 9 1.94772 9 2.5V13.5C9 14.0523 9.44772 14.5 10 14.5H13.5C14.0523 14.5 14.5 14.0523 14.5 13.5V2.5C14.5 1.94772 14.0523 1.5 13.5 1.5Z" />
-    </Icon>
-  )
-}
-
 /** A page of text lines for the whole file, or two changed lines with the unchanged run between them hidden. */
 export function WholeFileIcon({ whole }: { whole?: boolean }) {
   return (
@@ -664,19 +651,6 @@ export function DisplayOptionsIcon() {
       <circle cx="5" cy="4" r="1.5" fill="currentColor" />
       <circle cx="11" cy="8" r="1.5" fill="currentColor" />
       <circle cx="7" cy="12" r="1.5" fill="currentColor" />
-    </Icon>
-  )
-}
-
-/** A list shown in one block or in two blocks by index state. */
-export function StagingLayoutIcon({ merged }: { merged?: boolean }) {
-  return (
-    <Icon stroke="currentColor" strokeWidth="1.1">
-      {merged ? <rect x="2" y="2" width="12" height="12" rx="1.5" /> : <>
-        <rect x="2" y="1.5" width="12" height="5.25" rx="1.25" />
-        <rect x="2" y="9.25" width="12" height="5.25" rx="1.25" />
-      </>}
-      <path d={merged ? 'M5 5h6M5 8h6M5 11h6' : 'M5 4.1h6M5 11.9h6'} strokeLinecap="round" />
     </Icon>
   )
 }
@@ -729,44 +703,6 @@ export function TileIcon() {
       {[1.5, 6.2, 10.9].map(x => (
         <rect key={x} x={x} y="2.5" width="3.6" height="11" rx="1" stroke="currentColor" strokeWidth="1" />
       ))}
-    </Icon>
-  )
-}
-
-/** Wrapped line from DSH's `wrap-fill` icon. */
-export function WrapIcon() {
-  return (
-    <Icon>
-      <path
-        d="M10.9999 8C10.9999 6.89543 10.1046 6 9 6H4.5V5H9C10.6568 5 11.9999 6.34315 11.9999 8C11.9999 9.65685 10.6568 11 9 11H6.20703L6.85351 11.6465L6.14648 12.3535L4.64652 10.8536C4.45126 10.6583 4.45126 10.3417 4.64652 10.1464L6.14648 8.64648L6.85351 9.35352L6.20703 10H9C10.1046 10 10.9999 9.10457 10.9999 8Z"
-        fill="currentColor"
-      />
-      <path d="M2 15H1V1H2V15Z" fill="currentColor" />
-      <path d="M15 15H14V1H15V15Z" fill="currentColor" />
-    </Icon>
-  )
-}
-
-/** Unwrapped line from DSH's `nowrap-fill` icon. */
-export function NowrapIcon() {
-  return (
-    <Icon>
-      <path d="M2 15H1V1H2V15Z" fill="currentColor" />
-      <path
-        d="M12.3535 7.64645C12.5487 7.84171 12.5487 8.15829 12.3535 8.35355L9.85352 10.8535L9.14648 10.1465L10.793 8.5H3.5V7.5H10.793L9.14648 5.85352L9.85352 5.14648L12.3535 7.64645Z"
-        fill="currentColor"
-      />
-      <path d="M15 15H14V1H15V15Z" fill="currentColor" />
-    </Icon>
-  )
-}
-
-/** The view with the cursor bar inside it while a scroll keeps the cursor in view, and left below it otherwise. */
-export function CursorInViewIcon({ inView }: { inView?: boolean }) {
-  return (
-    <Icon>
-      <rect x="2.5" y={inView ? 2.5 : 1.5} width="11" height={inView ? 11 : 8.5} rx="1.5" stroke="currentColor" strokeWidth="1" />
-      <rect x="5" y={inView ? 7 : 12.5} width="6" height="2" rx="0.6" fill="currentColor" />
     </Icon>
   )
 }

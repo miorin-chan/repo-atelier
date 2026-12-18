@@ -429,9 +429,12 @@ test('f switches the detail between changes and files, keeping the file under th
     await harness.settle()
     await harness.settle()
 
-    const filesTab = () => harness.document.body.querySelector('[id="vcs-detail-view-files"]')
-    assert.ok(filesTab() !== null, 'the detail offers the file view')
-    assert.equal(String(filesTab().getAttribute('aria-selected')), 'false')
+    // The tree's scope heads the tree: the files this step changed, or every file of its version.
+    const filesTab = () => harness.document.body.querySelector('[data-scope="files"]')
+    assert.ok(filesTab() !== null, 'the detail offers every file of the version')
+    assert.equal(filesTab().attributes.get('role'), 'radio')
+    assert.equal(String(filesTab().getAttribute('aria-checked')), 'false')
+    assert.match(textOf(harness.document.body.querySelector('[data-scope="changes"]')), /detail\.scopeChanged/u)
     assert.deepEqual(reads.tree, [], 'the change view reads no tree')
 
     // `f` on a changed file opens the file view at that file, read from disk:
@@ -445,7 +448,7 @@ test('f switches the detail between changes and files, keeping the file under th
     harness.keyDown(changeHead, 'f')
     await harness.settle()
     await harness.settle()
-    assert.equal(String(filesTab().getAttribute('aria-selected')), 'true')
+    assert.equal(String(filesTab().getAttribute('aria-checked')), 'true')
     assert.deepEqual(reads.tree, [['worktree', ''], ['worktree', 'src/']])
     const fileRow = row(harness, 'src/a.js')
     assert.ok(fileRow !== null)
@@ -461,8 +464,19 @@ test('f switches the detail between changes and files, keeping the file under th
     harness.keyDown(row(harness, 'src/a.js'), 'f')
     await harness.settle()
     assert.equal(harness.document.body.querySelector('.vcs-browse'), null)
-    assert.equal(String(filesTab().getAttribute('aria-selected')), 'false')
+    assert.equal(String(filesTab().getAttribute('aria-checked')), 'false')
     const section = harness.document.body.querySelectorAll('.vcs-tree-file').find(element => /a\.js/u.test(textOf(element)))
     assert.equal(String(section.getAttribute('data-open')), 'true')
+
+    // The scope is a radio pair: a click picks one, an arrow key moves to the other, and the chosen one is the tab stop.
+    harness.mouseClick(filesTab())
+    await harness.settle()
+    assert.ok(harness.document.body.querySelector('.vcs-browse') !== null)
+    assert.equal(filesTab().props.tabIndex, 0)
+    harness.keyDown(filesTab(), 'ArrowLeft')
+    await harness.settle()
+    assert.equal(harness.document.body.querySelector('.vcs-browse'), null)
+    assert.equal(String(harness.document.body.querySelector('[data-scope="changes"]').getAttribute('aria-checked')), 'true')
+    assert.equal(filesTab().props.tabIndex, -1)
   })
 })

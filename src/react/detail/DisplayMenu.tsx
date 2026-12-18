@@ -1,11 +1,8 @@
 /**
- * The display options of a narrow detail toolbar, gathered in one menu.
- *
- * A wide toolbar shows each option as its own icon button. Once the tree is
- * too narrow for a side-by-side comparison, the staging layout, whole file,
- * split, wrap, and cursor-in-view options move into this menu, so the node's
- * identity keeps its room. Each option stays a checkbox: choosing one toggles
- * it and keeps the menu open.
+ * The Step header's View menu: every display preference of the reading in one
+ * place, at every width, so a narrowing header moves no button. The staging
+ * layout, whole file, split, wrap, and cursor-in-view options are checkboxes:
+ * choosing one toggles it and keeps the menu open.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
