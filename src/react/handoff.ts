@@ -1,0 +1,228 @@
+/**
+ * Reading-context handoff between two mounted or unmounted Repo Atelier views
+ * of the same repositories (for example, a narrow side panel and a full-width
+ * workbench).
+ *
+ * A handoff transfers what the user is reading — repository, selected checkout
+ * paths, timeline node, history range, detail view, file-view state, diff
+ * expansions, scroll anchors, aggregate activity selection, and optionally the
+ * tiled layout — while letting each surface keep its own layout geometry
+ * (overview visibility and width, timeline width, column mode, and display
+ * toggles).
+ */
+
+import type { BrowseState } from './detail/browse.js'
+import type { LineRange } from './diff/context.js'
+import {
+  loadState, sanitizeState, saveState, WORKING_COPY, WORKTREE, worktreePath,
+} from './state.js'
+import type { DetailView, PanelState, ReadingAnchor, TileOrder, TimelineScope } from './state.js'
+
+/** The reading-content slice of {@link PanelState} carried across two views. */
+export interface ReadingSnapshot {
+  repo: string | null
+  worktrees: string[]
+  node: string | null
+  nodeChosen: boolean
+  ref: string
+  dirs: Record<string, boolean>
+  collapsed: Record<string, boolean>
+  folds: Record<string, boolean>
+  context: Record<string, LineRange[]>
+  wholeFiles: Record<string, boolean>
+  anchor: ReadingAnchor | null
+  detailView: DetailView
+  browse: BrowseState
+  timelineScroll: number
+  timelineScope: TimelineScope
+  activitySelected: string | null
+  activityEntry: string | null
+  activityExpanded: string[]
+  activityScroll: number
+  tiled: boolean
+  tileOrder: TileOrder
+  tileExpanded: string[]
+}
+
+/** Options controlling how a reading snapshot merges into the destination view. */
+export interface ReadingHandoffOptions {
+  /**
+   * Carry the source's tiled state when true (the default); when false, exit
+   * tiled presentation so a narrow surface does not inherit a wide tiled grid.
+   */
+  preserveTiled?: boolean
+}
+
+/** One delivered reading handoff event. */
+export interface ReadingHandoff {
+  snapshot: ReadingSnapshot
+  preserveTiled: boolean
+}
+
+type ReadingReader = () => ReadingSnapshot
+type HandoffListener = (handoff: ReadingHandoff) => void
+
+const readers = new Map<string, ReadingReader>()
+const listeners = new Map<string, Set<HandoffListener>>()
+const pending = new Map<string, ReadingHandoff>()
+
+/** Extract a clean, detached reading snapshot from a full panel state. */
+export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
+  const clean = sanitizeState(state)
+  return {
+    repo: clean.repo,
+    worktrees: clean.worktrees,
+    node: clean.node,
+    nodeChosen: clean.nodeChosen,
+    ref: clean.ref,
+    dirs: clean.dirs,
+    collapsed: clean.collapsed,
+    folds: clean.folds,
+    context: clean.context,
+    wholeFiles: clean.wholeFiles,
+    anchor: clean.anchor,
+    detailView: clean.detailView,
+    browse: clean.browse,
+    timelineScroll: clean.timelineScroll,
+    timelineScope: clean.timelineScope,
+    activitySelected: clean.activitySelected,
+    activityEntry: clean.activityEntry,
+    activityExpanded: clean.activityExpanded,
+    activityScroll: clean.activityScroll,
+    tiled: clean.tiled,
+    tileOrder: clean.tileOrder,
+    tileExpanded: clean.tileExpanded,
+  }
+}
+
+/**
+ * Whether a snapshot holds a concrete reading location worth transferring.
+ * Avoids overwriting a populated destination with an unloaded source view.
+ */
+export function hasReadingContent(snapshot: ReadingSnapshot): boolean {
+  return snapshot.repo !== null || snapshot.timelineScope === 'all' || snapshot.tiled
+}
+
+/**
+ * Node token that may sit beyond the first history page and need incremental
+ * history loading after handoff, or null for working-tree / aggregate targets.
+ */
+export function pendingRevealNode(snapshot: ReadingSnapshot): string | null {
+  if (snapshot.timelineScope !== 'repository') return null
+  const { node } = snapshot
+  if (node === null || node === WORKTREE || node === WORKING_COPY || worktreePath(node) !== null) return null
+  return node
+}
+
+/**
+ * Merge a reading snapshot into a destination surface's panel state while
+ * preserving the destination's own layout geometry and display toggles.
+ */
+export function applyReadingSnapshot(
+  target: PanelState,
+  snapshot: ReadingSnapshot,
+  options: ReadingHandoffOptions = {},
+): PanelState {
+  const preserveTiled = options.preserveTiled !== false
+  const nextTiled = preserveTiled && snapshot.tiled
+  const overview = nextTiled
+    ? false
+    : target.tiled
+      ? target.overviewBeforeTile
+      : target.overview
+  const overviewBeforeTile = nextTiled
+    ? (target.tiled ? target.overviewBeforeTile : target.overview === true)
+    : false
+  return sanitizeState({
+    ...target,
+    repo: snapshot.repo,
+    worktrees: snapshot.worktrees,
+    node: snapshot.node,
+    nodeChosen: snapshot.nodeChosen,
+    ref: snapshot.ref,
+    dirs: snapshot.dirs,
+    collapsed: snapshot.collapsed,
+    folds: snapshot.folds,
+    context: snapshot.context,
+    wholeFiles: snapshot.wholeFiles,
+    anchor: snapshot.anchor,
+    detailView: snapshot.detailView,
+    browse: snapshot.browse,
+    timelineScroll: snapshot.timelineScroll,
+    timelineScope: snapshot.timelineScope,
+    activitySelected: snapshot.activitySelected,
+    activityEntry: snapshot.activityEntry,
+    activityExpanded: snapshot.activityExpanded,
+    activityScroll: snapshot.activityScroll,
+    overview,
+    tiled: nextTiled,
+    overviewBeforeTile,
+    ...(nextTiled ? { tileOrder: snapshot.tileOrder, tileExpanded: snapshot.tileExpanded } : {}),
+  })
+}
+
+/** Register a mounted panel's live reading-state reader for synchronous capture. */
+export function registerReadingReader(scopeId: string, read: ReadingReader): () => void {
+  readers.set(scopeId, read)
+  return () => {
+    if (readers.get(scopeId) === read) readers.delete(scopeId)
+  }
+}
+
+/** Capture the live reading state of one scope, falling back to sessionStorage. */
+export function captureReadingSnapshot(
+  scopeId: string,
+  storage: Storage | undefined = globalThis.sessionStorage,
+): ReadingSnapshot {
+  const live = readers.get(scopeId)
+  if (live !== undefined) return live()
+  return extractReadingSnapshot(loadState(scopeId, storage))
+}
+
+/** Subscribe one mounted panel to incoming reading handoffs, draining any queued one. */
+export function onReadingHandoff(scopeId: string, listener: HandoffListener): () => void {
+  const set = listeners.get(scopeId) ?? new Set<HandoffListener>()
+  set.add(listener)
+  listeners.set(scopeId, set)
+  const waiting = pending.get(scopeId)
+  if (waiting !== undefined) {
+    pending.delete(scopeId)
+    listener(waiting)
+  }
+  return () => {
+    set.delete(listener)
+    if (set.size === 0) listeners.delete(scopeId)
+  }
+}
+
+/**
+ * Hand off the reading context from one scope to another.
+ *
+ * Writes the merged state to `sessionStorage` immediately so a cold-mounted
+ * destination opens straight to the transferred reading location, and notifies
+ * any already-mounted destination (or queues a pending handoff so a freshly
+ * mounting destination can reveal commits outside the first history page).
+ */
+export function handoffReadingState(
+  fromScopeId: string,
+  toScopeId: string,
+  options: ReadingHandoffOptions = {},
+  storage: Storage | undefined = globalThis.sessionStorage,
+): boolean {
+  if (fromScopeId === '' || toScopeId === '' || fromScopeId === toScopeId) return false
+  const snapshot = captureReadingSnapshot(fromScopeId, storage)
+  if (!hasReadingContent(snapshot)) return false
+  const preserveTiled = options.preserveTiled !== false
+  const existing = loadState(toScopeId, storage)
+  const merged = applyReadingSnapshot(existing, snapshot, { preserveTiled })
+  saveState(toScopeId, merged, storage)
+  const handoff: ReadingHandoff = { snapshot, preserveTiled }
+  const set = listeners.get(toScopeId)
+  if (set === undefined || set.size === 0) {
+    pending.set(toScopeId, handoff)
+  } else {
+    pending.delete(toScopeId)
+    for (const listener of set) listener(handoff)
+  }
+  return true
+}

@@ -44,8 +44,13 @@
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
 - **词条。** `Translate` 是 `(key, params?) => string`；`DICTIONARIES` 是八语面板词条，宿主负责查找与回退。
-- **顶部栏前置插槽。** `RepoAtelierProps` 与 `TopBarProps` 接受可选的 `headerLeading?: ReactNode`，
-  在常规与平铺顶部栏的仓库按钮之前渲染；省略时不产生额外 DOM，供宿主按需放作用域面包屑控件。
+- **顶部栏插槽与阅读态交接。** `RepoAtelierProps` 与 `TopBarProps` 接受可选的 `headerLeading?: ReactNode`
+  （常规与平铺顶部栏的仓库按钮之前）与 `headerTrailing?: ReactNode`（顶栏动作组末尾）；
+  省略时不产生额外 DOM，供宿主按需放置作用域面包屑或跨表面跳转按钮。
+  `handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、
+  工作树、选中节点、历史范围、改动/文件视图、diff 展开、滚动锚点、全部仓库活动选择与可选平铺态），
+  同时保留目标表面自身的布局几何（全景开合与宽度、时间线宽度、栏布局与显示开关）；来源未就绪时拒绝覆盖，
+  目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
 
 ### 分发
 

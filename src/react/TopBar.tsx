@@ -689,6 +689,8 @@ function WorktreePicker({
 export interface TopBarProps {
   /** Optional host-supplied control placed before the repository button (normal and tiled). */
   headerLeading?: ReactNode
+  /** Optional host-supplied control placed at the trailing edge of the top-bar actions (normal and tiled). */
+  headerTrailing?: ReactNode
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -740,6 +742,7 @@ export interface TopBarProps {
 /** Render the panel header. */
 export function TopBar({
   headerLeading = null,
+  headerTrailing = null,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   revalidating = false, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
@@ -841,6 +844,7 @@ export function TopBar({
       >
         <Turning turning={refreshing}><RefreshIcon /></Turning>
       </IconButton>
+      {headerTrailing}
     </div>
   )
   const noticeContent = (

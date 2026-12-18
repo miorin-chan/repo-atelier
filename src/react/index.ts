@@ -11,6 +11,17 @@ export { createApi } from './api.js'
 export type { Api, ApiOptions } from './api.js'
 export { onPanelCommand, sendPanelCommand } from './commands.js'
 export type { PanelCommand } from './commands.js'
+export {
+  applyReadingSnapshot,
+  captureReadingSnapshot,
+  extractReadingSnapshot,
+  handoffReadingState,
+  hasReadingContent,
+  onReadingHandoff,
+  pendingRevealNode,
+  registerReadingReader,
+} from './handoff.js'
+export type { ReadingHandoff, ReadingHandoffOptions, ReadingSnapshot } from './handoff.js'
 export { formatCount, formatPlural, shortChangeId } from './format.js'
 export { DICTIONARIES } from './locales.js'
 export type { LocaleDict } from './locales.js'

@@ -2977,25 +2977,30 @@ test('TopBar renders an optional headerLeading node before the repository button
   await withHarness(async harness => {
     const { TopBar } = await loadClientModule('src/react/TopBar.tsx', harness)
     const leading = harness.react.createElement('span', { className: 'host-scope-crumb' }, 'alpha')
+    const trailing = harness.react.createElement('button', { type: 'button', className: 'host-jump-btn' }, 'jump')
     const render = (props = {}) => harness.mount(harness.react.createElement(TopBar, {
       repository: { path: '/project', name: 'project' }, refreshing: false, onRefresh: () => {},
       onOverview: () => {}, onTile: () => {}, t, ...props,
     }))
     const header = () => harness.document.body.querySelector('.vcs-topbar')
+    const actions = () => header().querySelector('.vcs-topbar-actions')
 
     render()
     assert.equal(header().querySelector('.host-scope-crumb'), null)
+    assert.equal(actions().querySelector('.host-jump-btn'), null)
     assert.ok(header().children[0].classList.contains('vcs-picker-wrap'))
 
-    render({ headerLeading: leading, tiled: false })
+    render({ headerLeading: leading, headerTrailing: trailing, tiled: false })
     assert.equal(header().children[0].props.className, 'host-scope-crumb')
     assert.equal(textOf(header().children[0]), 'alpha')
     assert.ok(header().children[1].classList.contains('vcs-picker-wrap'))
+    assert.equal(actions().children.at(-1).props.className, 'host-jump-btn')
 
-    render({ headerLeading: leading, tiled: true })
+    render({ headerLeading: leading, headerTrailing: trailing, tiled: true })
     assert.equal(header().attributes.get('data-tiled'), 'true')
     assert.equal(header().children[0].props.className, 'host-scope-crumb')
     assert.ok(header().children[1].classList.contains('vcs-picker-wrap'))
+    assert.equal(actions().children.at(-1).props.className, 'host-jump-btn')
   })
 })
 

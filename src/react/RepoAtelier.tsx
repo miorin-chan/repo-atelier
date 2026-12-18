@@ -76,6 +76,9 @@ import { useAutoFetch } from './useAutoFetch.js'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
 import { PaneResizer } from './ui.jsx'
 import { onPanelCommand } from './commands.js'
+import {
+  applyReadingSnapshot, extractReadingSnapshot, onReadingHandoff, pendingRevealNode, registerReadingReader,
+} from './handoff.js'
 import type { FilterId, PointerView } from './overview/model.js'
 import {
   FILTERS,
@@ -279,6 +282,8 @@ export interface RepoAtelierProps {
   turnGraph?: TurnGraphNavigation
   /** Optional host-supplied control rendered at the leading edge of the top bar. */
   headerLeading?: ReactNode
+  /** Optional host-supplied control rendered at the trailing edge of the top-bar actions. */
+  headerTrailing?: ReactNode
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -303,7 +308,7 @@ type PointerActionRequest = { pointer: PointerView } & (
 
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
-  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, onTitleChange,
+  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, headerTrailing, onTitleChange,
 }: RepoAtelierProps) {
   const [state, setState] = useState<PanelState>(() => loadState(scopeId))
   const stateRef = useRef<PanelState>(state)
@@ -1214,6 +1219,43 @@ export function RepoAtelier({
     if (command === 'overview') toggleOverview()
     else setTiled(!stateRef.current.tiled)
   }), [scopeId, setTiled, toggleOverview])
+
+  // Expose live reading state for cross-view handoff and accept incoming handoffs.
+  const repositoriesRef = useRef(repositories)
+  repositoriesRef.current = repositories
+  useEffect(() => registerReadingReader(scopeId, () => extractReadingSnapshot(persisted())), [persisted, scopeId])
+  useEffect(() => onReadingHandoff(scopeId, ({ snapshot, preserveTiled }) => {
+    const current = persisted()
+    const next = applyReadingSnapshot(current, snapshot, { preserveTiled })
+    const repoChanged = current.repo !== next.repo
+    const nodeChanged = current.node !== next.node
+    if (repoChanged) {
+      clearRepoReadState()
+      if (!next.tiled) setNotice(null, next.repo)
+    } else if (nodeChanged) {
+      resetDirectories()
+    }
+    anchorRef.current = next.anchor
+    browseAnchorRef.current = next.browse.anchor
+    timelineScrollRef.current = next.timelineScroll
+    activityScrollRef.current = next.activityScroll
+    pendingRevealRef.current = pendingRevealNode(snapshot)
+    cancelTurnNavigation()
+    setState(next)
+    saveState(scopeId, next)
+    const discovered = repositoriesRef.current
+    if (discovered.status === 'ready') {
+      if (next.repo !== null && !discovered.list.some(item => item.path === next.repo)) {
+        refreshInBackground(['repositories'])
+      } else if (next.timelineScope === 'all' && discovered.list.length < 2) {
+        refreshInBackground(['repositories'])
+      }
+    }
+    pendingReadyFocusRef.current = true
+  }), [
+    cancelTurnNavigation, clearRepoReadState, persisted, refreshInBackground,
+    resetDirectories, scopeId, setNotice,
+  ])
 
   // The persisted range belongs to one backend; a Jujutsu selection must not
   // start on `HEAD`, and a Git selection must not start on `@`.
@@ -2392,6 +2434,7 @@ export function RepoAtelier({
     >
       <TopBar
         headerLeading={headerLeading}
+        headerTrailing={headerTrailing}
         repository={repoInfo}
         cwd={repositories.cwd}
         worktrees={worktrees}
