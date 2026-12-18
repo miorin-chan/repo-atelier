@@ -53,8 +53,8 @@
   取代面板名称）与 `headerTrailing?: ReactNode`（最右一栏头部的末端，即面板右缘）；
   省略时不产生额外 DOM，供宿主按需放置作用域面包屑或跨表面跳转按钮。
   `handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、
-  工作树、选中节点、历史范围、树的范围与「全部文件」里打开的路径、diff 展开、滚动锚点、
-  全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；
+  工作树、选中节点、历史范围、树的范围与「全部文件」里打开的路径、跟随的文件及其阅读行、diff 展开、
+  滚动锚点、全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；
   来源未就绪时拒绝覆盖，目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
 
 ### 分发
@@ -639,8 +639,8 @@ Jujutsu 不新增操作（Host 测试在读取前后比对操作日志头）。
 
 ### 两个版本之间的比较
 
-`vcs.compare` 回答一个文件从 `base` 版本到 `scope` 版本的改动，原为旧文件视图换节点时把阅读行带到新版本；
-文件视图并入变更树后面板暂不调用它，路由协议保持不变，留给[跟着一个文件走](DESIGN.md#其他后续工作)。
+`vcs.compare` 回答一个文件从 `base` 版本到 `scope` 版本的改动。
+面板在[跟随一个文件](DESIGN.md#跟随一个文件)换节点时用它把阅读行带到新版本。
 两个版本的写法与 `vcs.tree` 相同，可以相隔任意多个提交或分属不同分支，所以一次请求就能换算，不按提交逐段累积。
 应答只有不带上下文的 hunk（`-U0`），足够换算行号；文件只在一侧、不是普通文件（链接、子模块、目录）时返回 `missing`，
 二进制与超过 2 MB 的内容分别返回 `binary` 与 `oversized`。 比较只读，不写 index、引用与对象库。
@@ -897,8 +897,8 @@ CSS 类名统一使用 `vcs-` 前缀。
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
 `wholeFiles`（行键到文件自己的整文件选择）、`anchor`（`{ key, offset }`）、
 `detailView`（树的范围：`changes` 即「改动」，`files` 即「全部文件」，默认 `changes`）、
-`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`split`、`wrap`、
-`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
+`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`follow`（跟随的文件，默认 `null`）、
+`split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
 `mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
 以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、`overviewWidth`（仓库栏宽度，
 280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）与展开的窄条 `tileExpanded`。
@@ -908,7 +908,8 @@ CSS 类名统一使用 `vcs-` 前缀。
 全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
 活动展开集 `activityExpanded` 与时间线滚动偏移 `activityScroll`。 发现结果少于两个仓库时回到单个仓库。
 切换仓库时，`perRepoRef` 在内存按仓库保留勾选、选中节点、历史范围、详情锚点与展开状态；
-`browse` 也按仓库保留，回到仓库时无论选中哪个节点都恢复。 `nodePatch` 换节点时不动 `browse`。
+`browse` 和 `follow` 也按仓库保留，回到仓库时无论选中哪个节点都恢复。
+`nodePatch` 换节点时保留这两项。
 `repositoryScrollRef` 单独保留各仓库时间线的滚动偏移；恢复时重读之前已加载的历史页，让偏移仍有对应的内容。
 页签身份与右侧栏布局由宿主的 `sidebarRight` 存储按会话保存，应用重启后恢复；面板自己的阅读状态（含时间线宽度）单独保存。
 
@@ -951,10 +952,10 @@ CSS 类名统一使用 `vcs-` 前缀。
 历史栏头部的分支控件及这一步栏头部可交互引用按钮（`RefBadge` `onRefActivate`，
 补充时间线每行最多 3 个徽标、超出展示 `+N` 的限制）均只上报目标与焦点归还元素。
 标签推送对话框打开时加载 `/api/vcs.remotes` 并在关闭或切换仓库时中止。
-检出（含创建分支立即检出）、远程检出、分支切换与 Hard 重置成功后清空旧 `HEAD` 阅读状态；
-从贮藏创建分支同样清空。 `StashDialog` 按动作复用确认框；取回预检随「恢复暂存状态」重读并取消旧请求，
-锁内检查拒绝时用返回的阻挡原因更新对话框。 存放后选中 `stash:<sha>`，应用后选中默认工作区，
-丢弃正选中的贮藏时选中已加载的基底，或回到默认节点。
+检出（含创建分支立即检出）、远程检出、分支切换与 Hard 重置成功后清空旧 `HEAD` 阅读状态；从贮藏创建分支同样清空。
+上述操作均保留按仓库记住的 `browse` 和 `follow`。 `StashDialog` 按动作复用确认框；
+取回预检随「恢复暂存状态」重读并取消旧请求，锁内检查拒绝时用返回的阻挡原因更新对话框。 存放后选中 `stash:<sha>`，
+应用后选中默认工作区，丢弃正选中的贮藏时选中已加载的基底，或回到默认节点。
 其他写操作保留当前阅读位置，若节点消失则由详情的 `onMissing` 回退。
 
 ### 图布局与变更树管线
@@ -1068,20 +1069,44 @@ CSS 类名统一使用 `vcs-` 前缀。
     光标跟着行键走（`cursorRowKey`），所以行表变化时光标不跳到别的行。
 - **文件的读法**：
   `detail/ReadingToggle.tsx` 在改动文件的卡片头画「差异 ⇄ 源码」（`.vcs-reading-option[data-reading]`）。
-  `TreeSource` 给出版本、新鲜度、每个条目的 diff 目标与读「源码」的路径集；读法保存在 `DetailPane` 的 `sourceChoice`，
-  键是 `[repo, version.scope, version.rev]`，换节点时清空。 `hasSource` 排除删除的文件与目录，未改动的行总是读「源码」。
+  `TreeSource` 给出版本、新鲜度、每个条目的 diff 目标与读「源码」的路径集；
+  读法保存在 `DetailPane` 的 `sourceChoice`，键是 `[repo, version.scope, version.rev]`，换节点时清空。
+  跟随的路径另用 `follow.reading` 记住读法。
+  `hasSource` 排除删除的文件与目录，未改动的行总是读「源码」。
   版本由节点决定：工作区节点读 `worktree`，贮藏读 `stash`，其余读 `commit` 与完整提交 ID。
   - 源码卡片：`FileText` 读全文（贮藏先读 `stash`，没有再读 `stash-untracked`），每段 5,000 行；
     `stops` 为真时每一行带 `data-diff-stop="line"`、`data-diff-line="source"` 与 `data-diff-new`，所以光标、
     翻页、光标留在视口与焦点规则和 diff 行相同；没有 hunk header，`[` / `]` 跳过它。
-    `changeMarks` 由节点对该文件的 diff 给出改写的行与删除的位置；新增与未跟踪文件不读 diff，整篇标为新增。
+    `changeMarks` 由节点对该文件的 diff 给出改写的行与删除的位置。
+    未改动行不读 diff，新增与未跟踪文件整篇标为新增。
     diff 经 `readFileChange` 读写与 `FileBody` 同一份缓存，键由 `diffCacheKey` 统一给出，
     工作区还带后台修订号，所以保存后两边都会重读。 卡片头的复制按钮复制 `onText` 报告的全文。
   - 切换：`f` 由 `DetailPane` 交给 `ChangeTree` 的 `toggleReading`，输入框里不生效；
     卡片头的单选对走同一条 `turnReading`。
-    它取光标所在文件与行的新一侧行号（「差异」的 `data-diff-new` 或空隙起点，「源码」的行号），收起的文件先展开，
-    切换后由 `revealRef` 等到对应的行画出（至多 `REVEAL_WAIT_MS`），落在不晚于该行的最近一条已画出的行上。
+    它取光标所在文件与行的新一侧行号（「差异」的 `data-diff-new` 或空隙起点，「源码」的行号），
+    收起的文件先展开，`FileBody` 或 `FileText` 画好当前目标卡片后通知 `ChangeTree` 定位。
+    源码按需显示到目标所在段，差异里未展开的行停在对应的空隙行。
   - 「在预览中打开」尚未实现：插件可用的 DSH 包里没有文档化的会话文件地址，见 `TODO.md`。
+- **跟随一个文件。** `detail/follow.ts` 定义 `FollowState`。
+  `path` 是仓库相对路径，`reading` 记住最后选的 `diff` 或 `source`。
+  `anchor` 为空或包含新一侧的行号 `line` 与读到它的 `version`（`scope`、`rev`、检出目录 `root`）。
+  `sanitizeFollow` 校验存储内容。版本无法识别时保留有效行号，跳过比较。
+  只有能读源码的仓库才提供图钉和 `p`。
+  - `DetailPane` 从现有改动行找卡片，分开暂存时同时展开两张，`followKey` 优先未暂存行。
+    没有改动行时，`tree.ts` 以 `tree|` 行键补入路径和未改动祖先，沿用 `browse.dirs`。
+    补入的未改动行不参与计数或暂存。`treeFolds` 只覆盖传给树的折叠状态。
+    主动取消跟随时把展开和读法留在当前节点，收起则同时清除跟随。
+  - `FollowChip` 在范围行与这一步栏头部之间随可见性移动。
+    点击名称先打开必要的分组和目录，再把焦点交给卡片头。
+  - 离开节点和保存时，`liveFollow` 优先取卡片的光标行，否则取吸顶区下方首条可见行。
+    删除、缺失或定位尚未完成时保留上一次的锚点。
+    换节点后，`compareBase` 决定能否进行[一次比较](#两个版本之间的比较)。
+    `mapLine` 按增删行数平移行号，改写或删除的行落在对应改动起点。
+    无法比较时沿用原行号，越界时停在末行。
+    再次换节点或读者接手时取消待完成的比较。
+  - `ChangeTree` 复用读法切换的定位逻辑，光标移到目标行，焦点留在原栏。
+    刷新、切回仓库和交接优先恢复滚动锚点，加载占位不覆盖已保存的位置。
+    原位置就在跟随的文件上时，等正文画好再恢复偏移和该版本的光标行。
 - **提交菜单的新工作树**：`commitActions` 在 `worktree` 为真（Git、`worktreeCreate`）时追加 `checkout-worktree`，
   它的 `dialogKind` 为 `null`：`useRepoActions` 打开工作树新建表单并传入 `detach: <sha>`，
   `WorktreeDialog` 以分离 `HEAD` 与该提交为初值，确认与写入走原有的 `vcs.worktree` 路径。
