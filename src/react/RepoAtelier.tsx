@@ -2468,6 +2468,18 @@ export function RepoAtelier({
           onTile={() => { setTiled(!tiled) }}
           onFold={() => { foldColumn('repos') }}
           onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
+          batchSync={repositories.list.length < 2 ? null : {
+            data: overviewData,
+            repositories: repositories.list,
+            views: overviewViews,
+            syncing: actions.batchSyncing,
+            action: actions.batchAction,
+            result: actions.batchSyncResult,
+            onSync: (paths, total) => { void actions.syncRepositories(paths, total) },
+            onMenu: (target, point, restore) => { actions.openSyncActions(target, point, { restore }) },
+            t,
+            locale,
+          }}
           tileControls={tiled ? (
             <StateButtons
               counts={tileCounts}
@@ -2541,11 +2553,6 @@ export function RepoAtelier({
           fetchUpdates={fetchUpdates}
           onSync={path => { void actions.syncRepository(path) }}
           onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
-          onBatchSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
-          batchSyncing={actions.batchSyncing}
-          batchAction={actions.batchAction}
-          batchSyncResult={actions.batchSyncResult}
-          onBatchSync={(paths, total) => { void actions.syncRepositories(paths, total) }}
           control={overviewControl}
           t={t}
           locale={locale}

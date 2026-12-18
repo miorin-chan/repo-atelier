@@ -281,6 +281,17 @@ export function ActivityTimeline({
               rowHeight={ROW_HEIGHT} gutter={ACTIVITY_GUTTER} label={t('all.loading')} />
           ) : null}
           {loadingMore ? <TimelineSkeleton rows={3} rowHeight={ROW_HEIGHT} gutter={ACTIVITY_GUTTER} /> : null}
+          {hasMore || capped ? (
+            <div className="vcs-timeline-end" style={{ paddingLeft: ACTIVITY_GUTTER + 8 }}>
+              {capped ? <span className="vcs-note">{formatPlural(t, 'all.capped', entries.length, locale)}</span>
+                : !hasMore ? null : (
+                  <button type="button" className="vcs-load-more" aria-disabled={loadingMore || loading || undefined}
+                    onClick={() => { if (!loadingMore && !loading) onLoadMore() }}>
+                    {loadingMore ? t('history.loadingMore') : t('history.loadMore')}
+                  </button>
+                )}
+            </div>
+          ) : null}
           {!loading && error !== null ? (
             <div className="vcs-timeline-note">
               <span>{t('history.error')} {errorMessage(t, error)}</span>
@@ -295,17 +306,6 @@ export function ActivityTimeline({
           <div className="vcs-activity-day-sticky" aria-hidden="true" style={{ paddingLeft: ACTIVITY_GUTTER + 8 }}>{sticky}</div>
         )}
       </div>
-      {hasMore || capped ? (
-        <div className="vcs-timeline-footer">
-          {capped ? <span className="vcs-note">{formatPlural(t, 'all.capped', entries.length, locale)}</span>
-            : !hasMore ? null : (
-              <button type="button" className="vcs-load-more" aria-disabled={loadingMore || loading || undefined}
-                onClick={() => { if (!loadingMore && !loading) onLoadMore() }}>
-                {loadingMore ? t('history.loadingMore') : t('history.loadMore')}
-              </button>
-            )}
-        </div>
-      ) : null}
     </div>
   )
 }

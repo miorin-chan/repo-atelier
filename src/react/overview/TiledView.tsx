@@ -2,12 +2,13 @@
  * The tiled layout: the repositories in the overview laid side by side as
  * columns. Each column is the repository's vertical skeleton,
  * only the commits pointers name and the fork points between them; a quiet
- * repository is a narrow spine. The state buttons step through pointers, the
- * action bar acts on the focused one, and the rail shows where the viewport is.
+ * repository is a narrow spine. The state buttons step through pointers; the
+ * focused one's card opens under its chip with the actions on it, and the rail
+ * under the columns is their scrollbar, colored by each repository's state.
  */
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
-import type { MouseEvent as ReactMouseEvent, Ref, WheelEvent as ReactWheelEvent } from 'react'
+import type { MouseEvent as ReactMouseEvent, ReactNode, Ref, WheelEvent as ReactWheelEvent } from 'react'
 import type { Translate } from '../translate.js'
 
 import type { RepositoryInfo } from '../api.js'
@@ -178,14 +179,13 @@ function worstState(view: RepositoryView | null): PointerView['state'] | null {
 
 /** The header of one column. */
 function ColumnHead({
-  column, quiet, syncing, write, notice, suppressNoticeRole, onCollapse, onOpen, onSync, onSyncMenu, t, locale,
+  column, quiet, syncing, write, notice, onCollapse, onOpen, onSync, onSyncMenu, t, locale,
 }: {
   column: TileColumn
   quiet: boolean
   syncing: boolean
   write: RepoWrite | undefined
   notice: Notice | undefined
-  suppressNoticeRole: boolean
   onCollapse: () => void
   onOpen: () => void
   onSync: () => void
@@ -277,12 +277,13 @@ function ColumnHead({
           })}
         </div>
       )}
-      {notice !== undefined && (notice.domain === 'sync' || notice.domain === 'fetch') ? (
+      {/* Every outcome in this repository shows in its own column head. */}
+      {notice !== undefined ? (
         <Tooltip label={notice.text} side="bottom" delayMs={350} onlyWhenClipped maxWidth={360}>
           <span
             className="vcs-overview-sync-note vcs-tile-sync-note"
             data-tone={notice.tone}
-            role={suppressNoticeRole ? undefined : notice.tone === 'info' ? 'status' : 'alert'}
+            role={notice.tone === 'info' ? 'status' : 'alert'}
           >
             {notice.text}
           </span>
@@ -292,10 +293,16 @@ function ColumnHead({
   )
 }
 
-/** The body of one column: its skeleton rows and the pointers outside the loaded history. */
-function ColumnBody({ column, focus, filter, cwd, onFocus, onActions, t, locale }: {
+/**
+ * The body of one column: its skeleton rows and the pointers outside the loaded
+ * history. The selected pointer's card closes the row that holds its chip, so
+ * the lanes run on beside it.
+ */
+function ColumnBody({ column, focus, selected, filter, cwd, onFocus, onActions, t, locale }: {
   column: TileColumn
   focus: string | null
+  /** The selected pointer's card, when the pointer is in this column. */
+  selected: ReactNode
   filter: FilterId | null
   cwd: string | null
   onFocus: TiledViewProps['onFocusPointer']
@@ -318,6 +325,7 @@ function ColumnBody({ column, focus, filter, cwd, onFocus, onActions, t, locale 
   }
   const rows = skeleton?.rows ?? []
   const unplaced = skeleton?.unplaced ?? view.list
+  const selectedRow = selected === null ? -1 : rows.findIndex(row => row.pointers.some(pointer => pointer.id === focus))
   return (
     <div className="vcs-tile-body">
       {rows.map((row, index) => {
@@ -342,6 +350,7 @@ function ColumnBody({ column, focus, filter, cwd, onFocus, onActions, t, locale 
               {pointers.map(info)}
               {row.between > 0 ? <span className="vcs-tile-gap">{formatPlural(t, 'tile.folded', row.between, locale)}</span> : null}
               {row.end && !row.root ? <span className="vcs-tile-gap">{t('tile.earlier')}</span> : null}
+              {index === selectedRow ? selected : null}
             </div>
           </div>
         )
@@ -352,6 +361,7 @@ function ColumnBody({ column, focus, filter, cwd, onFocus, onActions, t, locale 
           {unplaced.map(chip)}
         </div>
       ) : null}
+      {selected !== null && selectedRow < 0 ? selected : null}
     </div>
   )
 }
@@ -367,8 +377,8 @@ function actionLabel(action: TileDirectAction['action'], t: Translate): string {
   }
 }
 
-/** The selected pointer's facts and buttons. */
-function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActions, onDirectAction, onSyncMenu, t, locale }: {
+/** The selected pointer's card: its facts, and the actions on it. */
+function SelectedPointer({ pointer, view, cwd, directActions, stashOps, onOpen, onActions, onDirectAction, onSyncMenu, t, locale }: {
   pointer: PointerView
   view: RepositoryView
   cwd: string | null
@@ -399,15 +409,15 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
   const hasActions = pointer.kind === 'stash' ? stashOps
     : view.vcs === 'jujutsu' || pointer.kind === 'detached' ? pointer.occupant !== null : true
   return (
-    <>
-      <span className="vcs-tile-actionbar-who" data-state={pointer.state}>
+    <div className="vcs-tile-selected" role="region" aria-label={t('tile.selected')}>
+      <span className="vcs-tile-selected-who" data-state={pointer.state}>
         <KindGlyph kind={pointer.kind} />
         <span>
-          <span className="vcs-tile-actionbar-name">{pointer.display}</span>
-          <span className="vcs-tile-actionbar-facts">{facts.join(' · ')}</span>
+          <span className="vcs-tile-selected-name">{pointer.display}</span>
+          <span className="vcs-tile-selected-facts">{facts.join(' · ')}</span>
         </span>
       </span>
-      <span className="vcs-tile-actionbar-buttons">
+      <span className="vcs-tile-selected-buttons">
         {directActions.map(({ action, disabledReason }) => {
           const label = actionLabel(action, t)
           const reason = disabledReason === undefined ? undefined : t(disabledReason)
@@ -458,7 +468,7 @@ function ActionBar({ pointer, view, cwd, directActions, stashOps, onOpen, onActi
           {t('tile.openTimeline')} <kbd aria-hidden="true">↵</kbd>
         </Button>
       </span>
-    </>
+    </div>
   )
 }
 
@@ -558,8 +568,6 @@ export function TiledView({
     ?? null
   const focusedColumn = focused === null ? undefined : columns.find(column => column.view?.path === focused.repo)
   const focusedView = focusedColumn?.view ?? null
-  const noticeRepo = focused?.repo ?? currentRepo
-  const notice = notices.get(noticeRepo)
 
   const captureChipOrigin = (repo: string, pointerId: string, button: HTMLElement): ActionOrigin => {
     const chips = Array.from(renderedColumn(repo)?.querySelectorAll<HTMLElement>('[data-pointer-id]') ?? [])
@@ -573,6 +581,48 @@ export function TiledView({
   }
 
   const stop = (event: ReactMouseEvent) => { event.stopPropagation() }
+
+  const selectedCard = focused === null || focusedColumn === undefined || focusedView === null ? null : (
+    <SelectedPointer
+      key={focused.id}
+      pointer={focused}
+      view={focusedView}
+      cwd={cwd}
+      directActions={tileDirectActions(focused, focusedView, focusedColumn.entry.capabilities, inFlight.get(focused.repo), focusedColumn.entry)}
+      stashOps={focusedColumn.entry.capabilities.stashOps === true}
+      onOpen={() => { onOpenTimeline(focused.repo, focused) }}
+      onActions={element => {
+        const box = element.getBoundingClientRect()
+        onPointerActions(focused, { clientX: box.left, clientY: box.top - 4 }, element)
+      }}
+      onDirectAction={(action, button) => {
+        const opener = captureChipOrigin(focused.repo, focused.id, button)
+        button.focus({ preventScroll: true })
+        onDirectAction(focused, action, () => { restoreActionFocus(opener) })
+      }}
+      onSyncMenu={(button, point) => {
+        const opener = captureChipOrigin(focused.repo, focused.id, button)
+        onSyncMenu({
+          scope: 'repository',
+          repo: focused.repo,
+          name: focusedView.name,
+          detail: typeof focused.upstream === 'string' ? focused.upstream : focused.display,
+          upstream: typeof focused.upstream === 'string' ? focused.upstream : null,
+          hasRemotes: focusedView.remotes.length > 0,
+        }, point, () => { restoreActionFocus(opener) })
+      }}
+      t={t}
+      locale={locale}
+    />
+  )
+
+  // The rail is the row's scrollbar: pressing it centers that place, and dragging follows the pointer.
+  const scrollToRail = (clientX: number, rail: HTMLElement) => {
+    const scroller = scrollerRef.current
+    if (scroller === null) return
+    const box = rail.getBoundingClientRect()
+    scroller.scrollLeft = ((clientX - box.left) / box.width) * scroller.scrollWidth - scroller.clientWidth / 2
+  }
 
   return (
     <div className="vcs-tiled" data-filtering={filter !== null || undefined} data-narrow={narrow || undefined} onMouseDown={stop} onClick={stop}>
@@ -621,7 +671,6 @@ export function TiledView({
                 syncing={syncing.has(path)}
                 write={inFlight.get(path)}
                 notice={notices.get(path)}
-                suppressNoticeRole={path === noticeRepo}
                 onCollapse={() => { onCollapse(path) }}
                 onOpen={() => { onOpenTimeline(path, null) }}
                 onSync={() => { onSync(path) }}
@@ -633,7 +682,17 @@ export function TiledView({
                 t={t}
                 locale={locale}
               />
-              <ColumnBody column={column} focus={focus} filter={filter} cwd={cwd} onFocus={onFocusPointer} onActions={onPointerActions} t={t} locale={locale} />
+              <ColumnBody
+                column={column}
+                focus={focus}
+                selected={column === focusedColumn ? selectedCard : null}
+                filter={filter}
+                cwd={cwd}
+                onFocus={onFocusPointer}
+                onActions={onPointerActions}
+                t={t}
+                locale={locale}
+              />
             </section>
           )
         })}
@@ -653,59 +712,16 @@ export function TiledView({
           </Tooltip>
         ) : null}
       </div>
-      {focusedView !== null || notice !== undefined ? (
-        <div className="vcs-tile-actionbar" role="region" aria-label={t('tile.selected')}>
-          {focused !== null && focusedColumn !== undefined && focusedView !== null ? (
-            <ActionBar
-              key={focused.id}
-              pointer={focused}
-              view={focusedView}
-              cwd={cwd}
-              directActions={tileDirectActions(focused, focusedView, focusedColumn.entry.capabilities, inFlight.get(focused.repo), focusedColumn.entry)}
-              stashOps={focusedColumn.entry.capabilities.stashOps === true}
-              onOpen={() => { onOpenTimeline(focused.repo, focused) }}
-              onActions={element => {
-                const box = element.getBoundingClientRect()
-                onPointerActions(focused, { clientX: box.left, clientY: box.top - 4 }, element)
-              }}
-              onDirectAction={(action, button) => {
-                const opener = captureChipOrigin(focused.repo, focused.id, button)
-                button.focus({ preventScroll: true })
-                onDirectAction(focused, action, () => { restoreActionFocus(opener) })
-              }}
-              onSyncMenu={(button, point) => {
-                const opener = captureChipOrigin(focused.repo, focused.id, button)
-                onSyncMenu({
-                  scope: 'repository',
-                  repo: focused.repo,
-                  name: focusedView.name,
-                  detail: typeof focused.upstream === 'string' ? focused.upstream : focused.display,
-                  upstream: typeof focused.upstream === 'string' ? focused.upstream : null,
-                  hasRemotes: focusedView.remotes.length > 0,
-                }, point, () => { restoreActionFocus(opener) })
-              }}
-              t={t}
-              locale={locale}
-            />
-          ) : null}
-          {notice === undefined ? null : (
-            <Tooltip label={notice.text} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
-              <p
-                className={notice.tone === 'info' ? 'vcs-notice vcs-notice-info' : 'vcs-notice'}
-                role={notice.tone === 'info' ? 'status' : 'alert'}
-              >{notice.text}</p>
-            </Tooltip>
-          )}
-        </div>
-      ) : null}
       <div
         className="vcs-tile-rail"
         aria-hidden="true"
-        onClick={event => {
-          const scroller = scrollerRef.current
-          if (scroller === null) return
-          const box = event.currentTarget.getBoundingClientRect()
-          scroller.scrollTo({ left: ((event.clientX - box.left) / box.width) * scroller.scrollWidth - scroller.clientWidth / 2, behavior: reducedMotion() ? 'auto' : 'smooth' })
+        onPointerDown={event => {
+          if (event.button !== 0) return
+          event.currentTarget.setPointerCapture?.(event.pointerId)
+          scrollToRail(event.clientX, event.currentTarget)
+        }}
+        onPointerMove={event => {
+          if (event.currentTarget.hasPointerCapture?.(event.pointerId) === true) scrollToRail(event.clientX, event.currentTarget)
         }}
       >
         <span className="vcs-tile-rail-segments">

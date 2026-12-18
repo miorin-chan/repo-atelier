@@ -3,7 +3,8 @@
  * then fills in their pointers as they arrive. Selecting a pointer also moves
  * the timeline to its node, and the timeline's selection marks the pointer here.
  * Each repository row carries the sync of the branch checked out at its entry,
- * so any repository can sync without becoming the current one.
+ * so any repository can sync without becoming the current one; the sync of all
+ * of them is the column header's.
  */
 
 import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -16,12 +17,10 @@ import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
 import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
-import { SYNC_BUSY_KEYS, type BatchSyncAction } from '../sync.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
 import type { FilterId, OverviewRepository, PointerView, RepositoryView } from './model.js'
-import { repositoryFetchTargets, repositorySync, repositorySyncTargets, writeReason } from './directActions.js'
-import type { BatchSyncResult } from './batchSync.js'
+import { repositorySync, writeReason } from './directActions.js'
 import {
   byAttention, checkoutLabel, elementWithData, FILTERS, filterCounts, gauge, headline, matchesFilter, matchesSearch, relativeTo,
 } from './model.js'
@@ -74,11 +73,6 @@ export interface OverviewPaneProps {
   /** Sync the branch checked out at one repository's entry. */
   onSync: (path: string) => void
   onSyncMenu: (target: Extract<SyncMenuOpenRequest, { scope: 'repository' }>, point: MenuPoint, restore: () => void) => void
-  onBatchSyncMenu: (target: Extract<SyncMenuOpenRequest, { scope: 'all' }>, point: MenuPoint, restore: () => void) => void
-  batchSyncing: boolean
-  batchAction: BatchSyncAction | null
-  batchSyncResult: BatchSyncResult | null
-  onBatchSync: (paths: readonly string[], total: number) => void
   control: Ref<OverviewControl | null>
   t: Translate
   locale?: string
@@ -240,8 +234,8 @@ function PendingPointers() {
 
 export function OverviewPane({
   data, repositories, unlisted, views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
-  allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu, onBatchSyncMenu,
-  batchSyncing, batchAction, batchSyncResult, onBatchSync, control, t, locale,
+  allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu,
+  control, t, locale,
   turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
 }: OverviewPaneProps) {
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -538,41 +532,6 @@ export function OverviewPane({
     )
   }
 
-  const batchTargets = useMemo(() => repositorySyncTargets(registered, capabilities), [registered, capabilities])
-  const batchFetchTargets = useMemo(() => repositoryFetchTargets(registered, capabilities), [registered, capabilities])
-  const batchBlocked = pending.some(entry => entry.capabilities.sync)
-    ? t('loading.repositories')
-    : batchTargets.paths.length === 0 ? t('all.syncUnavailable') : undefined
-  const batchBusyLabel = batchAction !== null && SYNC_BUSY_KEYS[batchAction] !== undefined
-    ? t(SYNC_BUSY_KEYS[batchAction])
-    : t('top.syncing')
-  const batchCounts = batchSyncResult === null ? null : {
-    succeeded: formatCount(batchSyncResult.succeeded, locale),
-    failed: formatCount(batchSyncResult.failed.length, locale),
-    skipped: formatCount(batchSyncResult.skipped, locale),
-  }
-  const batchNote = batchSyncing
-    ? batchBusyLabel
-    : batchCounts === null
-      ? null
-      : t(
-        batchAction === 'fetch' ? 'all.fetchResult'
-          : batchAction === 'pull' ? 'all.pullResult'
-            : batchAction === 'pull-rebase' ? 'all.pullRebaseResult'
-              : batchAction === 'push' ? 'all.pushResult'
-                : 'all.syncResult',
-        batchCounts,
-      )
-  const batchCommits = batchSyncing || batchSyncResult === null || batchSyncResult.succeeded === 0 || batchAction === 'fetch'
-    ? null
-    : batchAction === 'pull' || batchAction === 'pull-rebase'
-      ? formatPlural(t, 'all.pulledCommits', batchSyncResult.pulled, locale)
-      : batchAction === 'push'
-        ? formatPlural(t, 'all.pushedCommits', batchSyncResult.pushed, locale)
-        : t('all.syncCommits', {
-          pushed: formatCount(batchSyncResult.pushed, locale),
-          pulled: formatCount(batchSyncResult.pulled, locale),
-        })
   const allRow = allRepositories === null ? null : (
     <Tooltip key={ALL_ROW.key} label={t('all.hint')} side="right" delayMs={400} maxWidth={320}>
       <div
@@ -590,54 +549,7 @@ export function OverviewPane({
         <span className="vcs-overview-repo-meta">
           {formatPlural(t, 'all.count', allRepositories.count, locale)}
           {currentTag(allRepositories.active)}
-          <SyncButton
-            all
-            className="vcs-overview-sync"
-            tabIndex={activeKey === ALL_ROW.key ? 0 : -1}
-            ahead={batchTargets.ahead}
-            behind={batchTargets.behind}
-            syncing={batchSyncing}
-            busyLabel={batchBusyLabel}
-            blocked={batchBlocked}
-            onSync={() => {
-              setCursor(ALL_ROW.key)
-              onBatchSync(batchTargets.paths, allRepositories.count)
-            }}
-            onMenu={point => {
-              setCursor(ALL_ROW.key)
-              onBatchSyncMenu({
-                scope: 'all',
-                total: allRepositories.count,
-                fetchPaths: batchFetchTargets,
-                syncPaths: batchTargets.paths,
-                pendingFetch: pending.some(entry => entry.vcs === 'git'),
-                pendingSync: pending.some(entry => entry.capabilities.sync),
-              }, point, () => {
-                const row = elementWithData(listRef.current, 'data-overview-key', ALL_ROW.key)
-                const button = row?.querySelector<HTMLElement>('.vcs-sync')
-                if (button != null) button.focus({ preventScroll: true })
-                else if (!focusRow(ALL_ROW.key)) focusDefault()
-              })
-            }}
-            t={t}
-            locale={locale}
-          />
         </span>
-        <Tooltip
-          label={batchNote === null ? undefined : [batchNote, batchCommits, ...(batchSyncResult?.failed ?? [])].filter(Boolean).join('\n')}
-          side="right"
-          delayMs={350}
-          maxWidth={360}
-        >
-          <span
-            className="vcs-overview-sync-note vcs-overview-batch-note"
-            role="status"
-            data-tone={!batchSyncing && batchSyncResult?.failed.length ? 'error' : undefined}
-          >
-            {batchNote}
-            {batchCommits === null ? null : <><br />{batchCommits}</>}
-          </span>
-        </Tooltip>
       </div>
     </Tooltip>
   )

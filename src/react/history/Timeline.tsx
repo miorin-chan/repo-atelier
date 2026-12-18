@@ -318,6 +318,26 @@ export function Timeline({
             />
           ) : null}
           {loadingMore ? <TimelineSkeleton rows={3} rowHeight={ROW_HEIGHT} gutter={gutter} /> : null}
+          {/* The list ends with its own count and the way to read further. */}
+          {commits.length === 0 && !stashesTruncated ? null : (
+            <div className="vcs-timeline-end" style={{ paddingLeft: `${gutter + 8}px` }}>
+              <span className="vcs-timeline-count">
+                {t('history.count', { count: `${formatCount(commits.length, locale)}${hasMore ? '+' : ''}` })}
+              </span>
+              {truncated ? <span className="vcs-note">{formatPlural(t, 'history.truncated', commits.length, locale)}</span> : null}
+              {stashesTruncated ? <span className="vcs-note">{t('stash.listTruncated')}</span> : null}
+              {hasMore ? (
+                <button
+                  type="button"
+                  className="vcs-load-more"
+                  aria-disabled={loadingMore || !canLoadMore ? 'true' : undefined}
+                  onClick={() => { if (!loadingMore && canLoadMore) onLoadMore() }}
+                >
+                  {loadingMore ? t('history.loadingMore') : t('history.loadMore')}
+                </button>
+              ) : null}
+            </div>
+          )}
           {!loading && error !== null ? (
             <div className="vcs-timeline-note">
               <span>{t('history.error')} {errorMessage(t, error)}</span>
@@ -338,25 +358,6 @@ export function Timeline({
           selectedIndex={selectedRow}
         />
       </div>
-      {commits.length === 0 && !stashesTruncated ? null : (
-        <div className="vcs-timeline-footer">
-          <span className="vcs-timeline-count">
-            {t('history.count', { count: `${formatCount(commits.length, locale)}${hasMore ? '+' : ''}` })}
-          </span>
-          {truncated ? <span className="vcs-note">{formatPlural(t, 'history.truncated', commits.length, locale)}</span> : null}
-          {stashesTruncated ? <span className="vcs-note">{t('stash.listTruncated')}</span> : null}
-          {hasMore ? (
-            <button
-              type="button"
-              className="vcs-load-more"
-              aria-disabled={loadingMore || !canLoadMore ? 'true' : undefined}
-              onClick={() => { if (!loadingMore && canLoadMore) onLoadMore() }}
-            >
-              {loadingMore ? t('history.loadingMore') : t('history.loadMore')}
-            </button>
-          ) : null}
-        </div>
-      )}
     </div>
   )
 }

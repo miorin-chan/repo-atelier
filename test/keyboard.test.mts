@@ -2056,7 +2056,10 @@ async function withGitPanel(repositories, {
     const columns = () => body.querySelectorAll('.vcs-tile-column').map(column => column.dataset.repository)
     const chip = (repo, name) => body.querySelectorAll('[data-pointer-id]').find(element => element.dataset.pointerId.startsWith(`${repo}\0`)
       && element.dataset.pointerId.endsWith(`\0${name}`))
-    const bar = () => body.querySelector('.vcs-tile-actionbar')
+    const bar = () => body.querySelector('.vcs-tile-selected')
+    // A repository's outcome shows in its own column head.
+    const note = repo => body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === repo)
+      ?.querySelector('.vcs-tile-sync-note') ?? null
     const action = kind => bar()?.querySelector(`[data-tile-action="${kind}"]`)
     const dialog = () => body.querySelector('[role="dialog"]')
     const submit = () => dialog().props.onSubmit({ preventDefault() {} })
@@ -2066,7 +2069,7 @@ async function withGitPanel(repositories, {
       assert.equal(dialog(), null)
     }
     await run({
-      harness, body, columns, chip, bar, action, dialog, submit, escape, reads, writes, waits, discovery, mountPanel, scopeId,
+      harness, body, columns, chip, bar, note, action, dialog, submit, escape, reads, writes, waits, discovery, mountPanel, scopeId,
       current: () => body.querySelector('.vcs-tile-column[data-current]')?.dataset.repository,
       persisted: () => JSON.parse(store.get(storageKey(scopeId))),
     })
@@ -2088,6 +2091,13 @@ test('tiled direct actions wait for another repository’s status and share the 
     const selected = chip(tileBeta, 'topic')
     assert.equal(harness.document.activeElement, selected)
     assert.equal(selected.props.tabIndex, 0)
+    // The selected pointer's card closes the row that holds its chip, in that column only.
+    const card = bar()
+    assert.ok(selected.parentElement.parentElement.classList.contains('vcs-tile-row'))
+    assert.equal(card.parentElement, selected.parentElement)
+    assert.equal(selected.parentElement.children.at(-1), card)
+    assert.equal(body.querySelectorAll('.vcs-tile-selected').length, 1)
+    assert.equal(body.querySelector('.vcs-tile-actionbar'), null)
     assert.equal(harness.keyDown(selected, 'Tab').prevented, false)
     const merge = action('merge')
     const buttons = bar().querySelectorAll('.vcs-button')
@@ -2159,7 +2169,7 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
       })
       return json({ branch: 'origin/next', local: 'next', result: 'fast-forward', switched: true })
     },
-  }, async ({ harness, bar, chip, action, dialog, submit, writes }) => {
+  }, async ({ harness, note, chip, action, dialog, submit, writes }) => {
     harness.mouseClick(chip(tileBeta, 'origin/next'))
     await harness.settle()
     harness.mouseClick(action('checkout-remote'))
@@ -2180,7 +2190,7 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
     assert.equal(dialog(), null)
     assert.equal(writes.length, 1)
     assert.equal(
-      textOf(bar().querySelector('.vcs-notice')),
+      textOf(note(tileBeta)),
       'branch.fastForwardedRemoteCheckout:{"branch":"origin/next","local":"next"}',
     )
   })
@@ -2208,7 +2218,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
       assert.equal(route, '/api/vcs.switch')
       return json({ branch: request.branch })
     },
-  }, async ({ harness, body, bar, chip, action, dialog, reads, writes, current, persisted }) => {
+  }, async ({ harness, body, bar, note, chip, action, dialog, reads, writes, current, persisted }) => {
     harness.mouseClick(chip(tileAlpha, 'unpublished'))
     assert.equal(action('push').attributes.get('title'), 'top.syncNoUpstream')
     assert.equal(action('push').attributes.get('aria-disabled'), 'true')
@@ -2235,7 +2245,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     assert.equal(current(), tileAlpha)
     assert.deepEqual(persisted().worktrees, [alphaSibling])
     assert.ok(reads.status.some(([repo, worktree]) => repo === tileAlpha && worktree === alphaSibling))
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^sync\.pushed\.one/u)
+    assert.match(textOf(note(tileAlpha)), /^sync\.pushed\.one/u)
 
     const overviewReads = reads.overview.length
     const betaLogs = reads.log.filter(path => path === tileBeta).length
@@ -2244,18 +2254,19 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     assert.equal(current(), tileAlpha)
     assert.ok(reads.overview.length > overviewReads)
     assert.ok(reads.log.filter(path => path === tileBeta).length > betaLogs)
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^sync\.pushed\.one/u, 'background result does not replace Alpha’s')
+    assert.match(textOf(note(tileAlpha)), /^sync\.pushed\.one/u, 'background result does not replace Alpha’s')
+    assert.match(textOf(note(tileBeta)), /^branch\.pushed:/u, 'the background result shows in its own column')
     const published = chip(tileBeta, 'publish')
     assert.equal(published.dataset.state, 'synced')
     harness.mouseClick(published)
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^branch\.pushed:/u)
+    assert.notEqual(bar(), null)
 
     harness.mouseClick(action('checkout'))
     await harness.settle()
     assert.deepEqual(writes[2], ['/api/vcs.switch', { scopeId: 'tiled-git', repo: tileBeta, branch: 'publish' }])
     assert.equal(dialog(), null)
     assert.equal(body.querySelector('.vcs-ref-ops'), null)
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^switch\.done:/u)
+    assert.match(textOf(note(tileBeta)), /^switch\.done:/u)
   })
 })
 
@@ -2312,7 +2323,10 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     assert.equal(dialog(), null)
     assert.equal(chip(tileAlpha, 'retired'), undefined)
     assert.equal(harness.document.activeElement, chip(tileAlpha, 'main'))
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^branch\.deleted:/u)
+    // The outcome shows in the repository's own column head, not in a bar under the columns.
+    const alphaHead = body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === tileAlpha)
+    assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^branch\.deleted:/u)
+    assert.equal(alphaHead.querySelector('.vcs-tile-sync-note').attributes.get('role'), 'status')
 
     harness.mouseClick(chip(tileAlpha, loosePath))
     const remove = action('remove')
@@ -2334,7 +2348,7 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     assert.ok(reads.log.length > logCount)
     assert.equal(chip(tileAlpha, loosePath), undefined)
     assert.equal(harness.document.activeElement, body.querySelector('.vcs-tile-head'))
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^worktree\.removed:/u)
+    assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^worktree\.removed:/u)
   })
 })
 
@@ -2615,7 +2629,8 @@ test('the overview switches to pending and failed repositories and follows the f
     const activeStatus = () => list().querySelectorAll('[role="status"]').filter(element => textOf(element) !== '')
     const status = activeStatus()
     assert.equal(status.length, 1, 'only the section heading announces while loading')
-    const allSync = () => q('[data-all-repositories]').querySelector('.vcs-sync')
+    const allSync = () => q('.vcs-batch-sync')
+    assert.equal(q('[data-all-repositories]').querySelector('.vcs-sync'), null, 'the batch sync is the header’s, not the row’s')
     assert.equal(allSync().attributes.get('aria-disabled'), 'true')
     assert.equal(allSync().attributes.get('title'), 'loading.repositories')
     assert.match(textOf(status[0]), /"count":"3"/u)
@@ -3144,7 +3159,7 @@ test('overview rows sync their own repository in place and keep turning until th
       const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
       const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
       const note = path => row(path)?.querySelector('.vcs-overview-sync-note') ?? null
-      const headerSync = () => body.querySelectorAll('.vcs-sync').find(button => !button.props.className.includes('vcs-overview-sync'))
+      const headerSync = () => body.querySelector('.vcs-sidebar').querySelector('.vcs-sync')
       const trigger = () => body.querySelector('.vcs-repo-title')
 
       assert.equal(rowSync('/fixture/gamma'), null, 'a detached entry has no branch to sync')
@@ -3285,7 +3300,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
         return json({ upstream: 'origin/main', pulled: 2, pushed: 1 })
       },
     }, async ({ harness, body, writes }) => {
-      const headerSync = () => body.querySelectorAll('.vcs-sync').find(el => !el.props.className.includes('vcs-overview-sync'))
+      const headerSync = () => body.querySelector('.vcs-sidebar').querySelector('.vcs-sync')
       const rowSync = path => body.querySelector(`[data-overview-key="repo:${path}"]`)?.querySelector('.vcs-overview-sync')
       const menu = () => body.querySelector('.vcs-ref-ops')
       const menuItems = () => menu()?.querySelectorAll('[data-ops-item]') ?? []
@@ -3348,8 +3363,8 @@ test('All repositories sync button context menu fetches detached repos and runs 
       return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
     },
   }, async ({ harness, body, writes }) => {
-    const allSync = () => body.querySelector('[data-all-repositories]').querySelector('.vcs-sync')
-    const summary = () => body.querySelector('[data-all-repositories]').querySelector('[role="status"]')
+    const allSync = () => body.querySelector('.vcs-batch-sync')
+    const summary = () => body.querySelector('.vcs-batch-note')
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
 
     assert.equal(allSync().attributes.get('aria-haspopup'), undefined)
@@ -3440,7 +3455,8 @@ test('tiled column headers and action bar sync button expose sync and context me
     harness.mouseClick(items[3])
     await harness.settle()
     assert.deepEqual(writes[2], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
-    assert.match(textOf(bar().querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
+    const alphaHead = body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === tileAlpha)
+    assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
   })
 })
 
@@ -3514,15 +3530,15 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       },
     }, async ({ harness, body, writes, reads, persisted }) => {
       const q = selector => body.querySelector(selector)
-      const all = () => q('[data-all-repositories]')
-      const button = () => all().querySelector('.vcs-sync')
-      const summary = () => all().querySelector('[role="status"]')
+      const button = () => q('.vcs-batch-sync')
+      const summary = () => q('.vcs-batch-note')
       q('[aria-label="overview.searchLabel"]').props.onChange({ target: { value: 'no matching rows' } })
       await harness.settle()
       assert.equal(q(`[data-repository="${tileBeta}"]`), null)
-      all().focus()
-      await harness.settle()
-      assert.equal(button().props.tabIndex, 0)
+      // The header's sync sits in the tab order, outside the list's roving cursor.
+      assert.equal(button().props.tabIndex, undefined)
+      assert.equal(textOf(summary()), '')
+      assert.equal(summary().attributes.get('role'), 'status')
       assert.equal(button().attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"2"}')
       assert.equal(textOf(button().querySelector('.vcs-ahead')), '3')
       assert.equal(textOf(button().querySelector('.vcs-behind')), '2')
