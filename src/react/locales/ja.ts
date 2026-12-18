@@ -210,6 +210,7 @@ const dictionary: LocaleDict = Object.freeze({
   "detail.scopeChangedHint": "このステップで変更されたファイルだけ",
   "detail.scopeAllHint": "このバージョンのすべてのファイル",
   "browse.jump": "ファイルへ移動",
+  "browse.copy": "ファイルの全文をコピー",
   "browse.results": "一致するパス",
   "browse.searching": "検索中…",
   "browse.searchError": "検索に失敗しました。",

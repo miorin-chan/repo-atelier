@@ -131,6 +131,12 @@ test('All files lists the unchanged paths beside the changes, one directory at a
     assert.equal(card.querySelectorAll('[data-file-line]').length, 2)
     assert.equal(card.querySelector('[data-reading]'), null)
     assert.equal(card.querySelector('.vcs-stage-checkbox'), null)
+    // Its head copies the text it shows.
+    const copies = []
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { async writeText(text) { copies.push(text) } } } })
+    harness.mouseClick(card.querySelector('[aria-label="browse.copy"]'))
+    await harness.settle()
+    assert.deepEqual(copies, ['one\ntwo\n'])
 
     // Rejected: `f` on an unchanged file has no diff to turn to.
     harness.keyDown(headOf(harness, 'tree|src/b.js'), 'f')

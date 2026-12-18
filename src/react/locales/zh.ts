@@ -210,6 +210,7 @@ const dictionary: LocaleDict = Object.freeze({
   "detail.scopeChangedHint": "只显示这一步改动的文件",
   "detail.scopeAllHint": "这一版本的全部文件",
   "browse.jump": "跳到文件",
+  "browse.copy": "复制文件全文",
   "browse.results": "匹配的路径",
   "browse.searching": "正在搜索…",
   "browse.searchError": "搜索失败。",

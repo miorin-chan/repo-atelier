@@ -37,7 +37,7 @@ import {
   isNavigationStop, isOverlayOrMenuTarget, movement, pageStep, rowStep, unmodified, UP,
 } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { Chevron, IconButton, LineStat, UntrackedStat, WholeFileIcon } from '../ui.jsx'
+import { CheckIcon, Chevron, CopyIcon, IconButton, LineStat, UntrackedStat, WholeFileIcon } from '../ui.jsx'
 import { Bar, barWidth } from '../skeleton.jsx'
 import {
   DIFF_CACHE_LIMIT, MAX_PARALLEL, changedLines, diffCacheKey, diffTargets, estimateHeight, isFolded, rememberLru, rowAt, wholeStreamLimits,
@@ -890,6 +890,21 @@ export function ChangeTree({
   // A source draws after its read; the tree draws again so a waiting line can be revealed.
   const [, setSourceDrawn] = useState(0)
   const onSourceDrawn = useCallback(() => { setSourceDrawn(value => value + 1) }, [])
+  // A source card's head copies the text it shows.
+  const sourceTexts = useRef(new Map<string, string>())
+  const onSourceText = useCallback((path: string, text: string | null) => {
+    if (text === null) sourceTexts.current.delete(path)
+    else sourceTexts.current.set(path, text)
+  }, [])
+  const [copied, setCopied] = useState<string | null>(null)
+  const copySource = (path: string) => {
+    const text = sourceTexts.current.get(path)
+    if (text === undefined || navigator.clipboard?.writeText === undefined) return
+    navigator.clipboard.writeText(text).then(() => {
+      setCopied(path)
+      setTimeout(() => { setCopied(value => (value === path ? null : value)) }, 1600)
+    }).catch(() => { setCopied(null) })
+  }
   const wholeLimited = useMemo(() => wholeStreamLimits(
     rows.filter((row): row is FileRow => row.kind === 'file'),
     key => !isFolded(key, folds),
@@ -2750,6 +2765,18 @@ export function ChangeTree({
                 t={t}
               />
             ) : null}
+            {expanded && asSource ? (
+              <IconButton
+                className="vcs-card-tool"
+                label={t('browse.copy')}
+                title={t(copied === row.entry.path ? 'status.copied' : 'browse.copy')}
+                tooltipSide="top"
+                tooltipAlign="end"
+                onClick={() => { copySource(row.entry.path) }}
+              >
+                {copied === row.entry.path ? <CheckIcon /> : <CopyIcon />}
+              </IconButton>
+            ) : null}
             {expanded && !asSource && onSetFileWhole !== undefined && wholeExtra[row.key] !== undefined ? (
               <IconButton
                 className="vcs-card-tool"
@@ -2786,6 +2813,7 @@ export function ChangeTree({
                 changeSource={source.changes}
                 wrap={wrap}
                 stops
+                onText={onSourceText}
                 onRendered={onSourceDrawn}
                 onShowChange={(_path, line) => { turnReading(row, false, line) }}
                 t={t}

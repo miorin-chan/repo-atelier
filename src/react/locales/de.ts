@@ -224,6 +224,7 @@ const dictionary: LocaleDict = Object.freeze({
   "detail.scopeChangedHint": "Nur die Dateien, die dieser Schritt geändert hat",
   "detail.scopeAllHint": "Alle Dateien dieser Version",
   "browse.jump": "Zu Datei springen",
+  "browse.copy": "Dateitext kopieren",
   "browse.results": "Passende Pfade",
   "browse.searching": "Suche läuft…",
   "browse.searchError": "Die Suche ist fehlgeschlagen.",
