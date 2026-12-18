@@ -44,7 +44,7 @@ import { DisplayMenu } from './DisplayMenu.jsx'
 import { TreeScope } from './TreeScope.jsx'
 import { Crumbs } from '../ColumnHeader.jsx'
 import type { Crumb } from '../ColumnHeader.jsx'
-import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion } from './ChangeTree.js'
+import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion, TreeSource } from './ChangeTree.js'
 import type { DetailView, ReadingAnchor } from '../state.js'
 import type { LineRange } from '../diff/context.js'
 
@@ -411,6 +411,7 @@ export interface DetailPaneProps {
  */
 /** The anchor sink where the panel keeps no file-view position. */
 const NO_ANCHOR = (): void => {}
+const NO_PATHS: ReadonlySet<string> = new Set()
 
 export function DetailPane({
   api, repo, node, summary, stashEntry, status, statusState, statusError,
@@ -585,6 +586,27 @@ export function DetailPane({
     [backgroundDiffRevision, cache, isWorktree, revision],
   )
 
+  // The changed files read as source, for the node they were chosen on.
+  const canSource = capabilities?.browse === true
+  const sourceNode = JSON.stringify([repo, version.scope, version.rev])
+  const [sourceChoice, setSourceChoice] = useState<{ node: string, paths: ReadonlySet<string> }>({ node: '', paths: NO_PATHS })
+  const sourcePaths = sourceChoice.node === sourceNode ? sourceChoice.paths : NO_PATHS
+  const treeSource = useMemo<TreeSource | undefined>(() => (canSource ? {
+    version,
+    freshness: version.scope === 'worktree' ? JSON.stringify([changeSource.revision, changeSource.worktreeRevision]) : '',
+    targets: browseTargets,
+    changes: changeSource,
+    paths: sourcePaths,
+    onSet: (path, on) => {
+      setSourceChoice(previous => {
+        const paths = new Set(previous.node === sourceNode ? previous.paths : NO_PATHS)
+        if (on) paths.add(path)
+        else paths.delete(path)
+        return { node: sourceNode, paths }
+      })
+    },
+  } : undefined), [browseTargets, canSource, changeSource, sourceNode, sourcePaths, version])
+
   /** Open the file view at the path and line the change view was reading. */
   const toFiles = (reading: { path: string, line: number | null } | null) => {
     if (!canBrowse) return
@@ -642,10 +664,21 @@ export function DetailPane({
   const canBrowseRef = useRef(canBrowse)
   canBrowseRef.current = canBrowse
 
-  /** The view key: `f`, outside text input. */
+  /** The reading key: `f`, outside text input. */
   const isViewKey = (event: ReactKeyboardEvent<HTMLElement>) => (
-    canBrowseRef.current && event.key === 'f' && unmodified(event) && !event.shiftKey && !event.defaultPrevented && !isEditableTarget(event.target)
+    (canBrowseRef.current || canSourceRef.current) && event.key === 'f' && unmodified(event) && !event.shiftKey
+      && !event.defaultPrevented && !isEditableTarget(event.target)
   )
+  const canSourceRef = useRef(canSource)
+  canSourceRef.current = canSource
+  /** `f` reads the cursor's changed file as its diff or its source; in the file view it returns to the change. */
+  const readingKey = (): boolean => {
+    if (viewRef.current === 'changes') return treeControl.current?.toggleReading() === true
+    if (!canBrowseRef.current) return false
+    focusAfterSwitch.current = true
+    switchRef.current()
+    return true
+  }
 
   const settled = isWorktree
     ? status !== null || statusState === 'error'
@@ -660,9 +693,8 @@ export function DetailPane({
         return viewRef.current === 'files' ? fileControl.current?.restoreFocus() === true : treeControl.current?.restoreFocus() === true
       },
       handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
-        if (isViewKey(event)) {
+        if (isViewKey(event) && readingKey()) {
           event.preventDefault()
-          switchRef.current()
           return true
         }
         return viewRef.current === 'files'
@@ -768,10 +800,7 @@ export function DetailPane({
       className="vcs-detail"
       ref={rootRef}
       onKeyDown={event => {
-        if (!isViewKey(event)) return
-        event.preventDefault()
-        focusAfterSwitch.current = true
-        switchView()
+        if (isViewKey(event) && readingKey()) event.preventDefault()
       }}
     >
       <div className="vcs-detail-toolbar vcs-column-head" data-column="step" data-stage-tools={stageHistory !== undefined ? '' : undefined}>
@@ -946,6 +975,7 @@ export function DetailPane({
         wholeFile={canWhole && wholeFile}
         wholeFiles={wholeFiles}
         onSetFileWhole={canWhole ? onSetFileWhole : undefined}
+        source={treeSource}
         split={showSplit}
         wrap={wrap}
         cursorInView={cursorInView}

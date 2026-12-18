@@ -389,7 +389,7 @@ test('FileView jumps to a found path, and Escape clears the box before it return
   })
 })
 
-test('f switches the detail between changes and files, keeping the file under the cursor', async () => {
+test('f reads the cursor file as its diff or its source, and the scope lists the changed files or all of them', async () => {
   const head = 'a'.repeat(40)
   const reads = { tree: [], file: [] }
   const json = body => ({ ok: true, status: 200, async json() { return body } })
@@ -437,36 +437,76 @@ test('f switches the detail between changes and files, keeping the file under th
     assert.match(textOf(harness.document.body.querySelector('[data-scope="changes"]')), /detail\.scopeChanged/u)
     assert.deepEqual(reads.tree, [], 'the change view reads no tree')
 
-    // `f` on a changed file opens the file view at that file, read from disk:
-    // the cursor's file, not the first row on screen.
+    // `f` on a changed file reads it as source, from disk, in its own card:
+    // the cursor's file, not the first row on screen, and the scope stays.
+    const card = () => harness.document.body.querySelectorAll('.vcs-tree-file').find(element => /a\.js/u.test(textOf(element)))
     const changeHead = harness.document.body.querySelectorAll('.vcs-tree-file-head').find(element => /a\.js/u.test(textOf(element)))
     assert.ok(changeHead !== undefined)
     harness.mouseClick(changeHead)
     await harness.settle()
     harness.mouseClick(changeHead)
     await harness.settle()
+    const reading = value => card().querySelector(`[data-reading="${value}"]`)
+    assert.equal(card().getAttribute('data-open'), null)
+    assert.equal(reading('diff'), null, 'a folded card shows no reading pair')
     harness.keyDown(changeHead, 'f')
     await harness.settle()
+    for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
-    assert.equal(String(filesTab().getAttribute('aria-checked')), 'true')
-    assert.deepEqual(reads.tree, [['worktree', ''], ['worktree', 'src/']])
-    const fileRow = row(harness, 'src/a.js')
-    assert.ok(fileRow !== null)
-    assert.deepEqual(reads.file, [['worktree', 'src/a.js']])
-    assert.equal(harness.document.body.querySelectorAll('[data-file-line]').length, 2)
-
-    // Rejected: `f` typed into the search box is text, not a switch.
-    const input = harness.document.body.querySelector('[role="search"]').querySelector('input')
-    harness.keyDown(input, 'f')
-    assert.ok(harness.document.body.querySelector('.vcs-browse') !== null)
-
-    // `f` again returns to the change view with the same file open.
-    harness.keyDown(row(harness, 'src/a.js'), 'f')
     await harness.settle()
     assert.equal(harness.document.body.querySelector('.vcs-browse'), null)
     assert.equal(String(filesTab().getAttribute('aria-checked')), 'false')
-    const section = harness.document.body.querySelectorAll('.vcs-tree-file').find(element => /a\.js/u.test(textOf(element)))
-    assert.equal(String(section.getAttribute('data-open')), 'true')
+    assert.deepEqual(reads.file, [['worktree', 'src/a.js']])
+    assert.deepEqual(reads.tree, [])
+    assert.equal(String(card().getAttribute('data-open')), 'true', '`f` opens a folded file')
+    assert.equal(String(reading('source').getAttribute('aria-checked')), 'true')
+    const lines = card().querySelectorAll('[data-file-line]')
+    assert.equal(lines.length, 2)
+    assert.equal(lines[1].attributes.get('data-diff-stop'), 'line', 'source lines are stops of the tree')
+    assert.equal(String(lines[1].attributes.get('data-diff-new')), '2')
+    assert.equal(card().querySelector('[data-diff-hunk-header]'), null)
+    const readme = harness.document.body.querySelectorAll('.vcs-tree-file').find(element => /README/u.test(textOf(element)))
+    assert.equal(readme.querySelector('[data-file-line]'), null, 'the other file keeps its own reading')
+
+    // `f` again reads the diff, with the file still open.
+    harness.keyDown(harness.document.activeElement, 'f')
+    await harness.settle()
+    assert.equal(String(reading('diff').getAttribute('aria-checked')), 'true')
+    assert.equal(card().querySelector('[data-file-line]'), null)
+    assert.equal(String(card().getAttribute('data-open')), 'true')
+
+    // The card's own pair makes the same choice.
+    harness.mouseClick(reading('source'))
+    await harness.settle()
+    for (const observer of harness.intersections) observer.trigger(() => true)
+    await harness.settle()
+    assert.equal(card().querySelectorAll('[data-file-line]').length, 2)
+    harness.mouseClick(reading('diff'))
+    await harness.settle()
+    assert.equal(card().querySelector('[data-file-line]'), null)
+
+    // The switch keeps the line: a source line read in the diff is the same new-side line, and back.
+    harness.mouseClick(reading('source'))
+    await harness.settle()
+    for (const observer of harness.intersections) observer.trigger(() => true)
+    await harness.settle()
+    harness.mouseClick(card().querySelectorAll('[data-file-line]')[1])
+    await harness.settle()
+    harness.keyDown(harness.document.activeElement, 'f')
+    await harness.settle()
+    for (const observer of harness.intersections) observer.trigger(() => true)
+    await harness.settle()
+    await harness.settle()
+    assert.equal(card().querySelector('[data-file-line]'), null)
+    assert.equal(String(harness.document.activeElement?.attributes?.get('data-diff-new')), '2', 'the diff opens on the line the source was on')
+    harness.keyDown(harness.document.activeElement, 'f')
+    await harness.settle()
+    for (const observer of harness.intersections) observer.trigger(() => true)
+    await harness.settle()
+    await harness.settle()
+    assert.equal(String(harness.document.activeElement?.attributes?.get('data-file-line')), '2', 'the source opens on the line the diff was on')
+    harness.keyDown(harness.document.activeElement, 'f')
+    await harness.settle()
 
     // The scope is a radio pair: a click picks one, an arrow key moves to the other, and the chosen one is the tab stop.
     harness.mouseClick(filesTab())

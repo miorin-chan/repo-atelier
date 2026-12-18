@@ -2229,6 +2229,41 @@ select.vcs-dialog-input {
   height: 15px;
 }
 
+/* A changed file reads as its diff or its source; the pair is the card's own choice. */
+.vcs-reading-toggle {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  gap: 1px;
+  margin-inline-end: calc(var(--vcs-pill-end) + 4px);
+  padding: 1px;
+  border-radius: 6px;
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-reading-toggle:has(+ .vcs-card-tool, + .vcs-file-stage-menu) {
+  margin-inline-end: 4px;
+}
+
+.vcs-reading-option {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vcs-reading-option[aria-checked='true'] {
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-bg-base);
+  box-shadow: var(--atelier-elevation-soft);
+}
+
 .vcs-tree-file-head-wrap:has(.vcs-file-stage-popup) {
   z-index: 4;
 }

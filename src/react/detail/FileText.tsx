@@ -101,13 +101,16 @@ export interface FileTextProps {
   onRendered?: (path: string, lines: number) => void
   /** Show a changed line in the change view. */
   onShowChange?: (path: string, line: number) => void
+  /** Make each line a keyboard stop of the change tree, numbered by its new-side line. */
+  stops?: boolean
   t: Translate
   locale?: string
 }
 
 /** Render one file's full text with line numbers, highlighting, and change marks. */
 export function FileText({
-  api, repo, version, path, freshness, allChanged = false, diffTargets, changeSource, wrap, onText, onRendered, onShowChange, t, locale,
+  api, repo, version, path, freshness, allChanged = false, diffTargets, changeSource, wrap, onText, onRendered, onShowChange, stops = false,
+  t, locale,
 }: FileTextProps) {
   const [state, setState] = useState<TextState>({ status: 'loading' })
   const [attempt, setAttempt] = useState(0)
@@ -204,6 +207,9 @@ export function FileText({
         className="vcs-file-line"
         tabIndex={-1}
         data-file-line={line}
+        data-diff-stop={stops ? 'line' : undefined}
+        data-diff-line={stops ? 'source' : undefined}
+        data-diff-new={stops ? line : undefined}
         data-file-changed={changed ? '' : undefined}
         data-file-deleted={deleted ? '' : undefined}
       >
