@@ -681,7 +681,8 @@ function SplitColumns({
             ...LINE_STOP,
             className: `vcs-diff-side-line ${cell === undefined ? 'vcs-diff-empty' : `vcs-diff-${cell.kind}`}`,
             'data-diff-line': splitRowKind(row),
-            'data-diff-new': side === 'right' ? cell?.no : undefined,
+            // Either cell stands for the same keyboard stop, including on an insertion.
+            'data-diff-new': row.right?.no,
             'data-diff-row-seq': seq,
             'data-diff-side': side,
             'data-stage-state': stateAttr,

@@ -319,8 +319,9 @@ function buildTree(group: string, entries: readonly FileEntry[], state: TreeStat
 
 /**
  * Add the followed path as an unchanged file, with any directory above it the
- * tree lacks, unless the tree already draws it. Nothing joins a directory Git
- * reported whole: its own listing names what it holds.
+ * tree lacks, unless the tree already draws it. A directory Git reported
+ * whole waits for its own listing before showing any children, including
+ * this placeholder if the path was missing from that listing.
  */
 function insertFollowed(root: DirNode, path: string): void {
   const segments = segmentsOf(path)
@@ -331,7 +332,6 @@ function insertFollowed(root: DirNode, path: string): void {
     const full = parent === '' ? name : `${parent}/${name}`
     const existing = node.children.get(`${name}/`)
     if (existing !== undefined && existing.type === 'dir') {
-      if (existing.loadable) return
       node = existing
     } else {
       const created = makeDir(name, full, false)

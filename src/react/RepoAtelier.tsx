@@ -26,7 +26,7 @@ import {
 import type { DetailView, PanelState, ReadingAnchor } from './state.js'
 import { EMPTY_BROWSE } from './detail/browse.js'
 import type { BrowseState } from './detail/browse.js'
-import type { FollowState } from './detail/follow.js'
+import type { FollowAnchor, FollowState } from './detail/follow.js'
 import { withContext } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import type { DirRow, GroupRow, UntrackedChild } from './detail/tree.js'
@@ -321,6 +321,11 @@ export function RepoAtelier({
   stateRef.current = state
   // Live reading positions: written on every scroll, persisted lazily.
   const anchorRef = useRef<ReadingAnchor | null>(state.anchor)
+  // A null scroll anchor can also mean the reader was at the top. Only an
+  // actual node change requests a new comparison, even if Step is folded away.
+  const [arrival, setArrival] = useState<{ node: string | null, follow: FollowState } | null>(null)
+  const finishArrival = useCallback(() => { setArrival(null) }, [])
+  const [handoff, setHandoff] = useState(0)
   const timelineScrollRef = useRef(state.timelineScroll)
   const activityScrollRef = useRef(state.activityScroll)
   const [activityScrollRequest, setActivityScrollRequest] = useState(0)
@@ -547,14 +552,29 @@ export function RepoAtelier({
     if (onTitleChange !== undefined && titleSnapshot !== null) onTitleChange(titleSnapshot)
   }, [onTitleChange, titleSnapshot])
 
+  // Step can unmount before the next selection (e.g. Esc in a narrow panel).
+  // Keep the last readable line only for the follow it was captured from.
+  const lastLine = useRef<{ follow: FollowState, anchor: FollowAnchor } | null>(null)
+  const rememberLine = useCallback((follow: FollowState, anchor: FollowAnchor) => {
+    lastLine.current = { follow, anchor }
+  }, [])
+  const liveFollow = useCallback((): FollowState | null => {
+    const follow = stateRef.current.follow
+    if (follow === null) return null
+    const anchor = detailControl.current?.followAnchor?.() ?? null
+    if (anchor !== null) rememberLine(follow, anchor)
+    const saved = lastLine.current
+    return saved?.follow === follow ? { ...follow, anchor: saved.anchor } : follow
+  }, [rememberLine])
+
   /** The state as it should be stored, including the live reading positions. */
   const persisted = useCallback(() => ({
     ...stateRef.current,
     anchor: anchorRef.current,
-    browse: stateRef.current.browse,
+    follow: liveFollow(),
     timelineScroll: timelineScrollRef.current,
     activityScroll: activityScrollRef.current,
-  }), [])
+  }), [liveFollow])
 
   /** Persist reading positions a moment after the last scroll event. */
   const persistSoon = useCallback(() => {
@@ -644,8 +664,14 @@ export function RepoAtelier({
     const patch = nodePatch(stateRef.current, node as string, chosen)
     if ('anchor' in patch) anchorRef.current = null
     if ('dirs' in patch) resetDirectories()
+    // Leaving a node takes the followed file's reading line along.
+    if ('node' in patch) {
+      const follow = liveFollow()
+      patch.follow = follow
+      setArrival(follow === null ? null : { node, follow })
+    }
     if (Object.keys(patch).length > 0) update(patch)
-  }, [resetDirectories, update])
+  }, [liveFollow, resetDirectories, update])
 
   /** Refresh the domains affected by the explicit action. */
   const refresh = useCallback((requester = 'refresh', targetRepo = stateRef.current.repo, keepNotice = false): void => {
@@ -699,8 +725,8 @@ export function RepoAtelier({
     resetDirectories()
     diffCacheRef.current.clear()
     detailCacheRef.current.clear()
-    update({ node: null, nodeChosen: false, anchor: null, folds: {}, context: {}, wholeFiles: {}, collapsed: {}, dirs: {} })
-  }, [resetDirectories, update])
+    update({ node: null, nodeChosen: false, anchor: null, folds: {}, context: {}, wholeFiles: {}, collapsed: {}, dirs: {}, follow: liveFollow() })
+  }, [liveFollow, resetDirectories, update])
 
   const clearBranches = useCallback(() => {
     setBranches({ status: 'idle', list: [], truncated: false, error: null })
@@ -832,7 +858,7 @@ export function RepoAtelier({
         context: current.context,
         wholeFiles: current.wholeFiles,
         browse: current.browse,
-        follow: current.follow,
+        follow: liveFollow(),
         historyLength: resume?.repo === current.repo && resume.ref === current.ref ? resume.length : loadedHistoryLength.current,
       })
     }
@@ -851,6 +877,7 @@ export function RepoAtelier({
     // The open unchanged paths and the followed file belong to the repository, whichever node opens.
     const browse = saved?.browse ?? EMPTY_BROWSE
     const follow = saved?.follow ?? null
+    setArrival(node !== undefined && reading === undefined && follow !== null ? { node, follow } : null)
     timelineScrollRef.current = node === undefined && nextRepo !== null ? repositoryScrollRef.current.get(nextRepo) ?? 0 : 0
     update({
       repo: nextRepo,
@@ -867,7 +894,7 @@ export function RepoAtelier({
       follow,
       ref,
     })
-  }, [clearRepoReadState, selectDiscoveredWorktrees, setNotice, update])
+  }, [clearRepoReadState, liveFollow, selectDiscoveredWorktrees, setNotice, update])
 
   /** Change only the timeline within the current repository. */
   const toggleCheckedWorktree = (path: string) => {
@@ -1069,6 +1096,7 @@ export function RepoAtelier({
   /** Unfold a column, if the user folded it, and read it: a crumb, `←`, or the overview shortcut. */
   const openColumn = useCallback((id: ColumnId) => {
     const current = stateRef.current
+    if (id !== 'step') liveFollow()
     if (id === 'repos') {
       overviewFocusRequestRef.current = { from: rootRef.current?.ownerDocument.activeElement ?? null }
       if (current.reposFolded !== false) update({ reposFolded: false })
@@ -1080,7 +1108,7 @@ export function RepoAtelier({
       pendingRestoreFocusRef.current = true
     }
     setReading(id)
-  }, [setTiled, update])
+  }, [liveFollow, setTiled, update])
 
   /**
    * Fold Repositories or History into a crumb of the next column on show.
@@ -1252,6 +1280,9 @@ export function RepoAtelier({
     activityScrollRef.current = next.activityScroll
     pendingRevealRef.current = pendingRevealNode(snapshot)
     cancelTurnNavigation()
+    // A warm handoff can name the same node but a different reading position.
+    setArrival(null)
+    setHandoff(value => value + 1)
     setState(next)
     saveState(scopeId, next)
     const discovered = repositoriesRef.current
@@ -1518,6 +1549,7 @@ export function RepoAtelier({
     activityReading.current.clear()
     activityDiffCache.current.clear()
     activityDetailCache.current.clear()
+    setArrival(null)
     setState(restored)
     setSettledStatusKey(null)
     setRepositories({ status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null })
@@ -2041,7 +2073,10 @@ export function RepoAtelier({
   }, [persistSoon])
 
   const onBrowse = useCallback((browse: BrowseState) => { update({ browse }) }, [update])
-  const onFollow = useCallback((follow: FollowState | null) => { update({ follow }) }, [update])
+  const onFollow = useCallback((follow: FollowState | null) => {
+    setArrival(null)
+    update({ follow })
+  }, [update])
 
   /** Change the tree's scope: the step's changed files, or all files of its version. */
   const setDetailView = useCallback((detailView: DetailView) => { update({ detailView }) }, [update])
@@ -2643,7 +2678,7 @@ export function RepoAtelier({
       </>
     ) : (
       <DetailPane
-        key={`${state.repo}|${state.node}`}
+        key={`${state.repo}|${state.node}|${handoff}`}
         api={detailApi}
         repo={detailRoot as string}
         node={detailNode}
@@ -2682,6 +2717,9 @@ export function RepoAtelier({
         onBrowse={onBrowse}
         follow={state.follow}
         onFollow={onFollow}
+        arriving={arrival !== null && arrival.node === state.node && arrival.follow === state.follow}
+        onArrived={finishArrival}
+        onRememberLine={rememberLine}
         mergeStaging={state.mergeStaging}
         onToggleStageLayout={(mergeStaging, anchor, folds) => {
           anchorRef.current = anchor

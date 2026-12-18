@@ -95,10 +95,13 @@ export interface FileTextProps {
   diffTargets?: readonly DiffTarget[] | undefined
   changeSource?: ChangeSource | undefined
   wrap: boolean
+  /** A navigation request can land beyond the first segment. */
+  targetLine?: number | null
+  fileKey?: string
   /** Report the text so the card head can copy it; null while there is none. */
-  onText?: (path: string, text: string | null) => void
-  /** Report that the lines are on screen, so a reading position can settle. */
-  onRendered?: (path: string, lines: number) => void
+  onText?: (key: string, text: string | null) => void
+  /** Empty and unavailable versions also finish a pending cursor move. */
+  onRendered?: () => void
   /** Show a changed line in the change view. */
   onShowChange?: (path: string, line: number) => void
   /** Make each line a keyboard stop of the change tree, numbered by its new-side line. */
@@ -109,7 +112,8 @@ export interface FileTextProps {
 
 /** Render one file's full text with line numbers, highlighting, and change marks. */
 export function FileText({
-  api, repo, version, path, freshness, allChanged = false, diffTargets, changeSource, wrap, onText, onRendered, onShowChange, stops = false,
+  api, repo, version, path, freshness, allChanged = false, diffTargets, changeSource, wrap, fileKey = path, targetLine,
+  onText, onRendered, onShowChange, stops = false,
   t, locale,
 }: FileTextProps) {
   const [state, setState] = useState<TextState>({ status: 'loading' })
@@ -147,9 +151,9 @@ export function FileText({
   const content = state.status === 'ready' ? state.content : null
   const text = content?.kind === 'text' ? content.text : null
   useEffect(() => {
-    onText?.(path, text)
-    return () => { onText?.(path, null) }
-  }, [onText, path, text])
+    onText?.(fileKey, text)
+    return () => { onText?.(fileKey, null) }
+  }, [onText, fileKey, text])
 
   const lines = useMemo(() => (text === null ? [] : textLines(text)), [text])
   const shown = Math.min(lines.length, segments * TEXT_SEGMENT)
@@ -166,8 +170,11 @@ export function FileText({
   const hostTooltip = hasHostTooltip()
 
   useEffect(() => {
-    if (shown > 0) onRendered?.(path, shown)
-  }, [onRendered, path, shown])
+    if (state.status === 'loading') return
+    const needed = Math.min(lines.length, targetLine ?? 0)
+    if (needed > shown) setSegments(Math.ceil(needed / TEXT_SEGMENT))
+    else onRendered?.()
+  }, [lines.length, onRendered, shown, state.status, targetLine])
 
   if (state.status === 'loading') {
     return <p className="vcs-file-status vcs-skeleton" aria-busy="true">{t('browse.loadingFile')}</p>

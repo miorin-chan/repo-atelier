@@ -8,7 +8,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
-import { loadClientModule, t, textOf, withHarness } from './.helpers/keyboard-harness.mts'
+import { fakeStorage, loadClientModule, t, textOf, withHarness } from './.helpers/keyboard-harness.mts'
 
 const NEW = 'b'.repeat(40)
 const OLD = 'a'.repeat(40)
@@ -20,11 +20,13 @@ const FILES = {
 }
 
 /** A clean working tree on two commits, served by a fake Host that records its reads. */
-function twoCommits(capabilities = GIT_CAPABILITIES) {
-  const reads = { file: [], compare: [] }
+function twoCommits(capabilities = GIT_CAPABILITIES, fixture = {}) {
+  const reads = { file: [], compare: [], diff: [] }
   const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const fetchImpl = async url => {
+  const fetchImpl = async (url, options) => {
     const query = new URL(url, 'http://127.0.0.1')
+    const rev = query.searchParams.get('rev')
+    const path = query.searchParams.get('path')
     switch (query.pathname) {
       case '/api/vcs.repositories':
         return json({ cwd: '/repo', truncated: false, repositories: [{ path: '/repo', name: 'repo', enclosing: true, vcs: 'git', capabilities }] })
@@ -32,7 +34,7 @@ function twoCommits(capabilities = GIT_CAPABILITIES) {
         return json({
           repo: { path: '/repo', name: 'repo' }, vcs: 'git', capabilities,
           branch: { name: 'main', oid: NEW, detached: false, unborn: false, upstream: null, ahead: 0, behind: 0 },
-          groups: { staged: [], unstaged: [], untracked: [] }, total: 0, truncated: false,
+          groups: fixture.groups ?? { staged: [], unstaged: [], untracked: [] }, total: fixture.total ?? 0, truncated: false,
         })
       case '/api/vcs.log':
         return json({ truncated: false, nextSkip: null, commits: [NEW, OLD].map((sha, at) => ({
@@ -43,18 +45,21 @@ function twoCommits(capabilities = GIT_CAPABILITIES) {
         const sha = query.searchParams.get('sha')
         return json({ truncated: false, commit: {
           sha, parents: sha === NEW ? [OLD] : [], refs: [], author: 'Ada', authorTime: 1_700_000_000_000,
-          committer: 'Ada', committerTime: 1_700_000_000_000, subject: SUBJECTS[sha], message: '', files: FILES[sha],
+          committer: 'Ada', committerTime: 1_700_000_000_000, subject: SUBJECTS[sha], message: '', files: fixture.files?.[sha] ?? FILES[sha],
         } })
       }
       case '/api/vcs.tree':
-        return json({ kind: 'dir', path: query.searchParams.get('path') ?? '', total: 0, truncated: false, entries: [] })
+        return json({ kind: 'dir', path: path ?? '', total: fixture.list?.length ?? 0, truncated: false, entries: fixture.list ?? [] })
       case '/api/vcs.file':
-        reads.file.push([query.searchParams.get('rev'), query.searchParams.get('path')])
-        return json({ kind: 'text', path: query.searchParams.get('path'), text: 'one\ntwo\nthree\n', lines: 3, oid: 'f'.repeat(40) })
+        reads.file.push([rev, path])
+        if (fixture.missing?.includes(rev)) return json({ kind: 'missing', path })
+        return json({ kind: 'text', path, text: fixture.text ?? 'one\ntwo\nthree\n', lines: 3, oid: 'f'.repeat(40) })
       case '/api/vcs.compare':
-        reads.compare.push([query.searchParams.get('baseRev'), query.searchParams.get('rev'), query.searchParams.get('path')])
-        return json({ kind: 'text', path: query.searchParams.get('path'), hunks: [] })
+        reads.compare.push([query.searchParams.get('baseRev'), rev, path])
+        return json(await fixture.compare?.(rev, options.signal) ?? { kind: 'text', path, hunks: [] })
       default:
+        if (query.pathname === '/api/vcs.diff') reads.diff.push([rev, path])
+        if (fixture.diff !== undefined) return json(fixture.diff(rev, path))
         return json({
           kind: 'text', path: query.searchParams.get('path') ?? 'a.js', before: true, after: true,
           hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 3, lines: [' one', '-zwei', '+two', ' three'] }],
@@ -81,6 +86,161 @@ async function arrive(harness) {
   }
   await harness.settle()
 }
+
+/** Start at a real body stop, leaving the keyboard in History for the move. */
+async function readSecondLine(harness, fixture, scope = 'follow-lines') {
+  const { reads, fetchImpl } = twoCommits(GIT_CAPABILITIES, fixture)
+  await mountPanel(harness, fetchImpl, scope)
+  const body = harness.document.body
+  harness.mouseClick(body.querySelector('[data-row-key="commit|a.js"]'))
+  await arrive(harness)
+  harness.mouseClick(body.querySelector('[data-diff-new="2"]'))
+  harness.keyDown(harness.document.activeElement, 'p')
+  await arrive(harness)
+  harness.keyDown(harness.document.activeElement, 'Escape')
+  await harness.settle()
+  const select = async at => {
+    harness.mouseClick(body.querySelectorAll('.vcs-timeline-row')[at])
+    await arrive(harness)
+  }
+  const enter = async () => {
+    assert.ok(harness.document.activeElement?.classList.contains('vcs-timeline-row'), 'arrival leaves focus in History')
+    harness.keyDown(harness.document.activeElement, 'ArrowRight')
+    await harness.settle()
+    return harness.document.activeElement
+  }
+  return { reads, select, enter, body }
+}
+
+test('a single comparison moves the cursor both ways and unpinning leaves the unchanged card open here', async () => {
+  await withHarness({ width: 1200 }, async harness => {
+    const { reads, select, enter, body } = await readSecondLine(harness, {
+      compare: rev => ({ kind: 'text', hunks: rev === OLD
+        ? [{ oldStart: 0, newStart: 1, lines: ['+first'] }]
+        : [{ oldStart: 1, newStart: 0, lines: ['-first'] }] }),
+    })
+    await select(2)
+    assert.deepEqual(reads.compare, [[NEW, OLD, 'a.js']])
+    assert.equal((await enter()).getAttribute('data-file-line'), '3')
+    await select(1)
+    assert.deepEqual(reads.compare.at(-1), [OLD, NEW, 'a.js'])
+    assert.equal((await enter()).getAttribute('data-diff-new'), '2')
+    await select(2)
+    harness.mouseClick(body.querySelector('.vcs-follow-chip-stop'))
+    await arrive(harness)
+    assert.equal(body.querySelector('.vcs-follow-chip'), null)
+    assert.equal(body.querySelector('[data-file-key="tree|a.js"]')?.getAttribute('data-open'), 'true')
+    await select(1)
+    await select(2)
+    assert.equal(body.querySelector('[data-file-key="tree|a.js"]'), null)
+    assert.equal(reads.compare.length, 3)
+  })
+})
+
+test('a fast second move cancels the first and compares against the last line actually read', async () => {
+  await withHarness({ width: 1200 }, async harness => {
+    const stale = Promise.withResolvers()
+    let signal
+    const { reads, select, enter } = await readSecondLine(harness, {
+      compare: (rev, request) => {
+        if (rev === OLD) {
+          signal = request
+          return stale.promise
+        }
+        return { kind: 'text', hunks: [{ oldStart: 1, newStart: 0, lines: ['-first'] }] }
+      },
+    })
+    await select(2)
+    assert.equal(signal?.aborted, false)
+    await select(0)
+    assert.equal(signal.aborted, true)
+    stale.resolve({ kind: 'text', hunks: [{ oldStart: 0, newStart: 1, lines: ['+stale'] }] })
+    await arrive(harness)
+    assert.deepEqual(reads.compare, [[NEW, OLD, 'a.js'], [NEW, null, 'a.js']])
+    assert.equal((await enter()).getAttribute('data-file-line'), '1')
+  })
+})
+
+test('missing and deleted versions keep the last readable base, and a failed comparison keeps its line', async () => {
+  await withHarness({ width: 1200 }, async harness => {
+    const { reads, select, enter, body } = await readSecondLine(harness, {
+      files: { [OLD]: [{ path: 'a.js', status: 'D', added: 0, deleted: 3 }] },
+      missing: [null],
+      compare: () => ({ kind: 'missing' }),
+      diff: rev => ({ kind: 'text', path: 'a.js', before: true, after: rev !== OLD, hunks: rev === OLD
+        ? [{ oldStart: 1, oldLines: 3, newStart: 0, newLines: 0, lines: ['-one', '-two', '-three'] }]
+        : [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: [' one', '-old', '+two'] }] }),
+    })
+    await select(2)
+    assert.ok(body.querySelector('[data-file-key="commit|a.js"]')?.querySelector('[data-diff-line="del"]'))
+    assert.equal(body.querySelector('[data-file-line]'), null)
+    await select(0)
+    const absent = body.querySelector('[data-file-key="tree|a.js"]')
+    assert.match(textOf(absent), /browse.missing/u)
+    assert.equal(absent.querySelector('[aria-label="browse.copy"]'), null)
+    assert.ok(!reads.diff.some(([rev]) => rev === null), 'no diff request for a missing path on a clean checkout')
+    await select(1)
+    assert.deepEqual(reads.compare, [[NEW, OLD, 'a.js'], [NEW, null, 'a.js']], 'return to the base needs no third comparison')
+    assert.equal((await enter()).getAttribute('data-diff-new'), '2')
+  })
+  await withHarness({ width: 1200 }, async harness => {
+    const { select, enter } = await readSecondLine(harness, { compare: () => { throw new Error('offline') } })
+    await select(2)
+    assert.equal((await enter()).getAttribute('data-file-line'), '2')
+  })
+})
+
+test('the saved reading stays on its own card on restore, even when another path is followed', async () => {
+  await withHarness({ width: 1200 }, async harness => {
+    const storage = fakeStorage()
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
+    const { fetchImpl, reads } = twoCommits()
+    storage.setItem('vcs:restore', JSON.stringify({
+      repo: '/repo', node: NEW, nodeChosen: true, anchor: { key: 'commit|src/b.js', offset: 0 },
+      follow: { path: 'a.js', reading: 'source', anchor: { line: 2, version: { root: '/repo', rev: OLD, scope: 'commit' } } },
+    }))
+    await mountPanel(harness, fetchImpl, 'restore')
+    const body = harness.document.body
+    assert.ok(body.querySelector('[data-file-key="commit|a.js"]').querySelector('[data-file-line]'))
+    harness.keyDown(harness.document.activeElement, 'ArrowRight')
+    await harness.settle()
+    assert.equal(harness.document.activeElement.dataset.rowKey, 'commit|src/b.js')
+    assert.deepEqual(reads.compare, [])
+  })
+})
+
+test('separate staging opens both real cards, maps into unstaged and never lists a third copy', async () => {
+  for (const mixed of [true, false]) {
+    await withHarness({ width: 1200 }, async harness => {
+      const storage = fakeStorage()
+      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
+      storage.setItem('vcs:split', JSON.stringify({ repo: '/repo', node: NEW, nodeChosen: true, mergeStaging: false }))
+      const changed = FILES[NEW].slice(0, 1)
+      const { select, enter, body, reads } = await readSecondLine(harness, {
+        groups: { staged: changed, unstaged: mixed ? changed : [], untracked: [] }, total: 1,
+        list: [{ type: 'file', path: 'a.js', name: 'a.js' }],
+      }, 'split')
+      harness.mouseClick(body.querySelector('[data-scope="files"]'))
+      await select(0)
+      const card = key => body.querySelector(`[data-file-key="${key}|a.js"]`)
+      assert.equal(card('tree'), null)
+      assert.equal(card('staged')?.getAttribute('data-open'), 'true')
+      assert.equal(card('unstaged')?.getAttribute('data-open'), mixed ? 'true' : undefined)
+      const line = await enter()
+      assert.equal(line.getAttribute('data-diff-new'), '2')
+      assert.ok(card(mixed ? 'unstaged' : 'staged').contains(line))
+      assert.equal(reads.compare.length, 1)
+    })
+  }
+})
+
+test('comparison failure clamps the old line to the actual last line of a shorter source', async () => {
+  await withHarness({ width: 1200 }, async harness => {
+    const { select, enter } = await readSecondLine(harness, { text: 'last\n', compare: () => ({ kind: 'binary' }) })
+    await select(2)
+    assert.equal((await enter()).getAttribute('data-file-line'), '1')
+  })
+})
 
 test('a followed file stays open and keeps its reading on every node, until the reader stops following it', async () => {
   const { reads, fetchImpl } = twoCommits()

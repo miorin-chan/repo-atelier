@@ -125,6 +125,12 @@ test('a followed path the node left alone joins its tree as an unchanged row, in
   const untracked = [{ id: 'unstaged', entries: [{ path: 'notes/', status: '?', untracked: true, directory: true }] }]
   assert.equal(buildNodeRows(untracked, { followed: { group: 'unstaged', path: 'notes/a.md', open: new Set(['notes/']) } })
     .some(row => row.path === 'notes/a.md'), false)
+  const inside = { group: 'unstaged', path: 'notes/a.md', open: new Set(['notes/']) }
+  const loaded = entries => buildNodeRows(untracked, {
+    followed: inside, dirs: { 'unstaged|notes': true }, dirChildren: { 'unstaged|notes': entries },
+  }).filter(row => row.kind === 'file' && row.path === inside.path).map(row => row.key)
+  assert.deepEqual(loaded([]), ['tree|notes/a.md'], 'a missing path joins the directory after its own listing arrives')
+  assert.deepEqual(loaded([{ path: 'notes/a.md', name: 'a.md', type: 'file' }]), ['unstaged|notes/a.md'])
   assert.deepEqual(buildNodeRows(groups, { followed: { group: 'merged', path: 'src/b.js', open: new Set() } })
     .filter(row => row.group === 'commit').map(row => row.key), ['commit|src', 'commit|src/a.js'])
 })
