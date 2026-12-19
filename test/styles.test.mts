@@ -78,6 +78,16 @@ test('selection styles target the classes and attributes the components set', ()
   assert.doesNotMatch(css, /aria-selected/u)
 })
 
+test('text fields show focus on the rounded wrapper without a second outline inside', () => {
+  const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
+  const controls = css.match(/\.vcs-root :where\((.+)\):focus-visible \{\s*outline:/u)?.[1].split(/,\s*/u) ?? []
+  assert.ok(!controls.includes('input') && !controls.includes('[tabindex]'), 'exclude even tabbable text inputs')
+  assert.ok(controls.includes("input[type='checkbox']"), 'checkboxes keep their own focus ring')
+  for (const wrap of ['.vcs-overview-search', '.vcs-input-fallback[data-vcs-fallback]']) {
+    assert.ok(css.includes(`${wrap}:focus-within {\n  border-color: var(--atelier-alias-state-business-primary);`))
+  }
+})
+
 test('focus marks use the host focus color and leave sticky rows opaque', () => {
   const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
     .replace(/\/\*[\s\S]*?\*\//gu, '')

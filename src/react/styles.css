@@ -47,8 +47,9 @@
    Two shapes, both in the host's focus color. The host clears that color for
    pointer input, so rings appear only while the keyboard is in use.
 
-   A discrete control (button, select, input, toggle) carries the host ring just
-   outside its own edge, so the ring never covers the icon or label.
+   Buttons, selects and checkboxes carry the host ring outside their edge.
+   Text fields show focus on the rounded wrapper via :focus-within. An outline
+   on the inner input would draw a second, square ring around just the text.
 
    Rows are stops of the panel's one cursor: timeline rows, change-tree rows,
    hunk headers, and menu items. Each draws its state on a rounded
@@ -60,7 +61,7 @@
    row whose pane has lost focus keeps the neutral fill, so the tint always
    names the one stop the keys will move. */
 
-.vcs-root :where(button, select, input, [tabindex]):focus-visible {
+.vcs-root :where(button, select, input[type='checkbox'], [tabindex]:not(input)):focus-visible {
   outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
   outline-offset: 1px;
 }
