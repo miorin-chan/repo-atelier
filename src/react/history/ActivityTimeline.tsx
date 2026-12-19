@@ -275,6 +275,8 @@ export function ActivityTimeline({
         >
           <div className="vcs-timeline-rows" style={{ height: rows.length * ROW_HEIGHT }}>
             {navigation.indices.map(makeRow)}
+            <Graph layout={layout} first={navigation.first} last={navigation.last} width={ACTIVITY_GUTTER}
+              selectedIndex={selectedRow} highlightStash />
           </div>
           {loading && rows.length === 0 ? (
             <TimelineSkeleton rows={Math.max(1, Math.ceil(navigation.viewport / ROW_HEIGHT))}
@@ -300,8 +302,6 @@ export function ActivityTimeline({
           ) : null}
           {!loading && error === null && rows.length === 0 ? <div className="vcs-timeline-note">{t('all.empty')}</div> : null}
         </div>
-        <Graph rowCount={rows.length} layout={layout} width={ACTIVITY_GUTTER}
-          scrollTop={navigation.scrollTop} viewportHeight={navigation.viewport} selectedIndex={selectedRow} highlightStash />
         {sticky === null ? null : (
           <div className="vcs-activity-day-sticky" aria-hidden="true" style={{ paddingLeft: ACTIVITY_GUTTER + 8 }}>{sticky}</div>
         )}

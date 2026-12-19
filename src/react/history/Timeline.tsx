@@ -170,7 +170,7 @@ export function Timeline({
   const gutter = graphWidth(layout)
   const showAuthor = useMemo(() => hasSeveralAuthors(commits), [commits])
   const focusRow = rowCount === 0 ? -1 : Math.min(rowCount - 1, selectedRow >= 0 ? selectedRow : 0)
-  const { scrollRef, scrollTop, viewport, indices, onScroll, onKeyDown } = useTimelineNavigation({
+  const { scrollRef, viewport, first, last, indices, onScroll, onKeyDown } = useTimelineNavigation({
     rowCount, focusRow, selectedRow, readyToRestore: commits.length > 0, initialScrollTop, onScrollOffset,
     onMove, onOpen, control,
   })
@@ -308,6 +308,7 @@ export function Timeline({
         >
           <div className="vcs-timeline-rows" style={{ height: `${rowCount * ROW_HEIGHT}px` }}>
             {indices.map(renderRow)}
+            <Graph layout={layout} first={first} last={last} width={gutter} selectedIndex={selectedRow} />
           </div>
           {loading && commits.length === 0 ? (
             <TimelineSkeleton
@@ -348,15 +349,6 @@ export function Timeline({
             <div className="vcs-timeline-note"><span>{t('history.empty')}</span></div>
           ) : null}
         </div>
-        <Graph
-          rowCount={rowCount}
-          layout={layout}
-          rowHeight={ROW_HEIGHT}
-          scrollTop={scrollTop}
-          viewportHeight={viewport}
-          width={gutter}
-          selectedIndex={selectedRow}
-        />
       </div>
     </div>
   )

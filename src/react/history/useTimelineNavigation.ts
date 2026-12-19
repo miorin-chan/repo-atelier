@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { UIEvent } from 'react'
 import { DOWN, FORWARD, isDiscreteActionButton, isEditableTarget, movement, pageStep, unmodified, UP } from '../keys.js'
-import { RENDER_BUFFER_ROWS } from './Graph.jsx'
 import { DEFAULT_ROW_HEIGHT as ROW_HEIGHT } from './layout.js'
+
+const RENDER_BUFFER_ROWS = 10
 
 /** The keyboard event fields both DOM and React events carry. */
 export interface TimelineKeyEvent {
@@ -54,7 +55,7 @@ export function useTimelineNavigation({
   onMove, onOpen, control, anchors, scrollRequest, topInset = 0, unshifted = false, onKey,
 }: TimelineNavigationOptions) {
   const scrollRef = useRef<HTMLDivElement>(null)
-  const [scrollTop, setScrollTop] = useState(0)
+  const [visibleFirst, setVisibleFirst] = useState(0)
   const [viewport, setViewport] = useState(0)
   const latestTop = useRef(0)
   const restoreRef = useRef<number | null>(initialScrollTop)
@@ -65,7 +66,7 @@ export function useTimelineNavigation({
   selectedRef.current = selectedRow
   const recordScroll = useCallback((top: number) => {
     latestTop.current = top
-    setScrollTop(top)
+    setVisibleFirst(Math.max(0, Math.floor(top / ROW_HEIGHT)))
     onScrollOffsetRef.current?.(top)
   }, [])
   const setScroll = useCallback((element: HTMLDivElement, top: number) => {
@@ -118,9 +119,9 @@ export function useTimelineNavigation({
     if (nextTop !== element.scrollTop) setScroll(element, nextTop)
   }, [follow, setScroll, topInset])
 
-  const visibleFirst = Math.floor(scrollTop / ROW_HEIGHT)
+  // Include a partially visible bottom row without rerendering for each pixel.
   const first = Math.max(0, visibleFirst - RENDER_BUFFER_ROWS)
-  const last = Math.min(rowCount, Math.ceil((scrollTop + viewport) / ROW_HEIGHT) + RENDER_BUFFER_ROWS)
+  const last = Math.min(rowCount, visibleFirst + Math.ceil(viewport / ROW_HEIGHT) + 1 + RENDER_BUFFER_ROWS)
   const indices: number[] = []
   if (focusRow >= 0 && focusRow < first) indices.push(focusRow)
   for (let index = first; index < last; index += 1) indices.push(index)
@@ -172,5 +173,5 @@ export function useTimelineNavigation({
     return () => { control.current = null }
   }, [control, restoreFocus, runKeyDown])
 
-  return { scrollRef, scrollTop, viewport, visibleFirst, indices, onScroll, onKeyDown: runKeyDown }
+  return { scrollRef, viewport, visibleFirst, first, last, indices, onScroll, onKeyDown: runKeyDown }
 }

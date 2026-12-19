@@ -6378,11 +6378,14 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
       authorTime: 1_700_000_000_000 - i * 1000,
       subject: `c-${i}`,
     }))
-    const layout = { width: 1, rows: commits.map((_, i) => ({ x: 0, color: 0, lines: [], up: [], down: [], row: i + 1 })) }
     const rows = [
       { kind: 'worktree', node: 'worktree:/repo', head: null },
       ...commits.map(commit => ({ kind: 'commit', node: commit.sha, commit })),
     ]
+    const layout = {
+      paths: [], links: [],
+      dots: rows.map((_, i) => ({ center: { x: 10, y: i + 0.5 }, color: 0, type: 'default' })),
+    }
     let selected = 1
     const renderTimeline = () => {
       harness.mount(harness.react.createElement(Timeline, {
@@ -6415,8 +6418,18 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 
     const row1 = scrollEl.querySelector('[data-timeline-index="1"]')
     row1.focus()
+    const graph = () => scrollEl.querySelector('.vcs-timeline-rows').querySelector('.vcs-graph')
+    assert.ok(graph(), 'the browser scrolls the graph together with the rows before onScroll runs')
     scrollEl.scrollTop = 1800
     scrollEl.props.onScroll({ currentTarget: scrollEl })
+    const svg = graph()
+    const dots = svg.querySelectorAll('.vcs-graph-dot')
+    assert.ok(dots.length > 4 && dots.length < rows.length, 'only the buffered window is drawn')
+    const firstIndex = Number(scrollEl.querySelectorAll('.vcs-timeline-row')[1].dataset.timelineIndex)
+    assert.equal(svg.props.style.top, firstIndex * ROW_HEIGHT)
+    assert.equal(svg.props.viewBox, `0 ${svg.props.style.top} ${svg.props.width} ${svg.props.height}`)
+    assert.equal(dots[0].props.cy, (firstIndex + 0.5) * ROW_HEIGHT)
+    assert.equal(svg.props.height, dots.length * ROW_HEIGHT)
     const mountedRow1 = scrollEl.querySelector('[data-timeline-index="1"]')
     assert.notEqual(mountedRow1, null, 'focused row stays mounted past overscan')
     assert.equal(harness.document.activeElement, mountedRow1)
@@ -6424,6 +6437,8 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     harness.keyDown(mountedRow1, 'j')
     assert.equal(selected, 2)
     assert.equal(scrollEl.scrollTop, 2 * ROW_HEIGHT, 'selectedRow scrolls back into view synchronously')
+    assert.equal(graph().props.style.top, 0)
+    assert.equal(graph().querySelector('.vcs-graph-dot-selected').props.cy, 2.5 * ROW_HEIGHT)
     scrollEl.querySelector('[data-timeline-index="2"]').focus()
 
     harness.keyDown(harness.document.activeElement, 'PageDown')
@@ -6806,6 +6821,7 @@ test('the overview pins All repositories through filtering and hands off the act
     await harness.settle()
     const timeline = () => q('.vcs-timeline[data-scope="all"]')
     assert.ok(timeline())
+    assert.ok(timeline().querySelector('.vcs-timeline-rows').querySelector('.vcs-graph'))
     assert.equal(textOf(q('.vcs-repo-title')), 'all.title')
     assert.match(q('.vcs-repo-title').attributes.get('title'), /all.count/)
     assert.equal(q('.vcs-worktree-button'), null)

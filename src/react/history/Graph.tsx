@@ -1,11 +1,9 @@
 /**
  * SVG lane-graph overlay for the timeline (working tree + commit history).
  *
- * The overlay is pinned to the history viewport (a sibling of the scrolling
- * list, not part of the scrolled content): it receives `scrollTop` and draws in
- * viewport coordinates, so lanes stay locked to the rows scrolling underneath.
- * Only rows around the viewport are rendered; the rest of the graph never
- * reaches the DOM.
+ * The SVG scrolls natively with the rows. Its position and viewBox cover the
+ * same buffered slice of the list, so shifting the window never moves a dot
+ * relative to its row, even between browser scroll and React updates.
  *
  * Lane geometry comes from `layout.js` in upstream pixel space: x is already in
  * pixels (lane centers 10, 22, 34, ...) and y is in rows (commit i at row
@@ -32,9 +30,6 @@ export { buildPathD, COLOR_PALETTE, DEFAULT_ROW_HEIGHT, LANE_UNIT, graphWidth }
 // them here so the history view imports its whole graph API from one module.
 export type { GraphDot, GraphDotType, GraphLayout, GraphLink, GraphPath, GraphPoint } from './layout.js'
 
-/** Rows rendered above and below the visible window to smooth fast scrolling. */
-export const RENDER_BUFFER_ROWS = 10
-
 /** Radius of a regular commit dot, in pixels. */
 export const DOT_RADIUS = 3.5
 
@@ -46,11 +41,10 @@ export const SELECTED_RING_RADIUS = 6.5
 
 /** The timeline lane graph's props. */
 export interface GraphProps {
-  rowCount: number
   layout: GraphLayout
-  rowHeight?: number
-  scrollTop?: number
-  viewportHeight?: number
+  /** Buffered row range [first, last), excluding any detached focus row. */
+  first: number
+  last: number
   width?: number
   selectedIndex?: number
   highlightStash?: boolean
@@ -58,16 +52,14 @@ export interface GraphProps {
 
 /** Timeline lane graph. */
 export function Graph({
-  rowCount,
   layout,
-  rowHeight = DEFAULT_ROW_HEIGHT,
-  scrollTop = 0,
-  viewportHeight = 0,
+  first: visibleStartRow,
+  last: visibleEndRow,
   width = 120,
   selectedIndex = -1,
   highlightStash = false,
 }: GraphProps) {
-  const totalRows = Number.isFinite(rowCount) ? rowCount : 0
+  const rowHeight = DEFAULT_ROW_HEIGHT
   const paths = layout?.paths ?? []
   const links = layout?.links ?? []
   const dots = layout?.dots ?? []
@@ -91,12 +83,6 @@ export function Graph({
     }
     return { pathDs: ds, pathBounds: bounds }
   }, [paths, rowHeight])
-
-  const visibleStartRow = Math.max(0, Math.floor(scrollTop / rowHeight) - RENDER_BUFFER_ROWS)
-  const visibleEndRow = Math.min(
-    totalRows,
-    Math.ceil((scrollTop + viewportHeight) / rowHeight) + RENDER_BUFFER_ROWS,
-  )
 
   // A path or link can enter the drawn window from either side, so keep
   // everything whose row span touches the buffered window.
@@ -138,31 +124,31 @@ export function Graph({
   }, [links, visibleStartRow, visibleEndRow])
 
   const visibleDots = useMemo(() => {
-    const start = Math.max(0, Math.min(visibleStartRow, totalRows))
-    const end = Math.max(start, Math.min(visibleEndRow, totalRows, dots.length))
-    if (end <= start) return []
-    return dots.slice(start, end).flatMap((dot, offset) => dot === null ? [] : [{
-      index: start + offset,
+    return dots.slice(visibleStartRow, visibleEndRow).flatMap((dot, offset) => dot === null ? [] : [{
+      index: visibleStartRow + offset,
       center: dot.center,
       color: dot.type === 'stash' && highlightStash ? 'var(--vcs-state-stash)'
         : dot.neutral ? tokenVar('alias-label-tertiary') : resolveColor(dot.color),
       type: dot.type,
-      selected: start + offset === selectedIndex,
+      selected: visibleStartRow + offset === selectedIndex,
     }])
-  }, [dots, highlightStash, visibleStartRow, visibleEndRow, totalRows, selectedIndex])
+  }, [dots, highlightStash, visibleStartRow, visibleEndRow, selectedIndex])
 
-  if (totalRows === 0 || viewportHeight <= 0 || width <= 0) return null
+  if (visibleEndRow <= visibleStartRow || width <= 0) return null
 
-  const translateY = -scrollTop
+  const top = visibleStartRow * rowHeight
+  const height = (visibleEndRow - visibleStartRow) * rowHeight
 
   return (
     <svg
       className="vcs-graph"
       aria-hidden="true"
       width={width}
-      height={Math.max(0, viewportHeight)}
+      height={height}
+      style={{ top }}
+      viewBox={`0 ${top} ${width} ${height}`}
     >
-      <g transform={`translate(0 ${translateY})`}>
+      <g>
         {visiblePaths.map((path) => (path.dashed ? (
           <path key={`path-${path.key}`} className="vcs-graph-path vcs-graph-path-dashed" d={path.d} stroke={path.color} />
         ) : (

@@ -6,7 +6,7 @@
 
 .vcs-graph {
   position: absolute;
-  top: 0;
+  overflow-anchor: none;
   left: 0;
   pointer-events: none;
   overflow: hidden;
