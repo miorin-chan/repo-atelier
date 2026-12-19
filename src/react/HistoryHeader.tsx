@@ -173,8 +173,8 @@ export interface HistoryHeaderProps {
   crumbs?: readonly Crumb[]
   /** The host's trailing control while History is the rightmost column on show. */
   trailing?: ReactNode
-  /** Fold History into a crumb of the next column. */
-  onFold: () => void
+  /** Fold History into a crumb of the next column; omitted when this is the only shown column. */
+  onFold?: (() => void) | undefined
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -708,7 +708,7 @@ export function HistoryHeader({
       >
         <Turning turning={refreshing}><RefreshIcon /></Turning>
       </IconButton>
-      <FoldButton column="history" onFold={onFold} t={t} />
+      {onFold === undefined ? null : <FoldButton column="history" onFold={onFold} t={t} />}
     </>
   )
   const noticeContent = (

@@ -1121,9 +1121,10 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   `RepoAtelier` 只为折叠状态（`reposFolded`、`historyFolded`）与 `reading` 保存状态：
   选中仓库或节点把 `reading` 推向右边，面包屑、`←` 与 `Esc` 拉回左边；
   不为对话输入框预留底部空间。 每栏 `overflow: clip`，面板不横向卷动。
-  `ColumnHeader` 画由 `--vcs-header-height`（默认 44px）定高的头部：`crumbs`、`subject`、
-  `actions` 与 `trailing`（宿主尾端插槽只给最右一栏）；`FoldButton` 折叠仓库栏与历史栏，
-  `ProgressLine` 是头部底边的进度线。
+  `ColumnHeader` 画由 `--vcs-header-height`（默认 44px）定高的头部：
+  `crumbs`、`subject`、`actions` 与 `trailing`（宿主尾端插槽只给最右一栏）；
+  `FoldButton` 仅在多栏并排（`columns.length > 1`）时出现在仓库栏与历史栏头部，
+  单栏时不渲染；`ProgressLine` 是头部底边的进度线。
   `reposFolded` 为 `null` 时，第一次列举到两个以上仓库展开仓库栏并把焦点放在列表上，否则折叠。
 
 ### 全部仓库管线

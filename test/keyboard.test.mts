@@ -1941,7 +1941,29 @@ test('RepoAtelier folds History into a crumb and folds columns from the left whe
       assert.equal(view.shown, 'history', 'History and Step do not fit side by side')
       assert.equal(view.detail, null)
       assert.equal(view.resizer, null, 'a lone column takes the whole width')
+      assert.equal(view.foldHistory, null, 'single-column History hides the fold button')
       assert.equal(view.timeline.props.style, undefined, 'the lone timeline is not held to the column width')
+
+      // Unfolding Repositories at 620px fits Repositories beside History (both show fold buttons);
+      // narrowing below 580px leaves Repositories alone and hides its fold button.
+      harness.mouseClick(body.querySelector('.vcs-crumb[data-column="repos"]'))
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.shown, 'repos history')
+      assert.notEqual(body.querySelector('.vcs-repos-column')?.querySelector('.vcs-column-fold'), null, 'multi-column Repositories shows the fold button')
+      view.root.clientWidth = 500
+      for (const observer of harness.resizes) observer.callback()
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.shown, 'repos')
+      assert.equal(body.querySelector('.vcs-repos-column')?.querySelector('.vcs-column-fold'), null, 'single-column Repositories hides the fold button')
+      view.root.clientWidth = 620
+      for (const observer of harness.resizes) observer.callback()
+      await harness.settle()
+      harness.mouseClick(body.querySelector('.vcs-repos-column').querySelector('.vcs-column-fold'))
+      await harness.settle()
+      view = columns(body)
+      assert.equal(view.shown, 'history')
 
       // Opening a node reads it in Step; History folds into a crumb behind it.
       const row = body.querySelector('[data-timeline-index="0"]')
@@ -1964,6 +1986,7 @@ test('RepoAtelier folds History into a crumb and folds columns from the left whe
       view = columns(body)
       assert.equal(view.shown, 'history step')
       assert.equal(view.root.attributes.get('data-narrow'), undefined)
+      assert.notEqual(view.foldHistory, null, 'multi-column History shows the fold button again')
     })
   } finally {
     globalThis.fetch = savedFetch
@@ -3063,9 +3086,10 @@ test('ReposHeader names the scope and acts on Repositories: tiling, management, 
     assert.equal(head().querySelector('.vcs-column-title'), null)
     assert.equal(head().querySelector('.vcs-column-actions').children.at(-1).props.className, 'host-jump-btn', 'the host control ends the header')
 
-    // Without a scope the column takes its own name.
-    render({ cwd: null })
+    // Without a scope the column takes its own name, and omitting onFold hides the fold button.
+    render({ cwd: null, onFold: undefined })
     assert.equal(textOf(head().querySelector('.vcs-column-title')), 'overview.title')
+    assert.equal(head().querySelector('.vcs-column-fold'), null)
   })
 })
 
@@ -3109,6 +3133,10 @@ test('HistoryHeader names the repository with its relative path, carries crumbs,
     harness.mouseClick(crumb)
     assert.equal(calls.at(-1), 'repos')
     assert.equal(head().querySelector('.vcs-column-actions').children.at(-1).props.className, 'host-jump-btn')
+
+    // Omitting onFold hides the fold button in single-column views.
+    render({ path: '/project', name: 'project' }, { onFold: undefined })
+    assert.equal(head().querySelector('.vcs-column-fold'), null)
   })
 })
 

@@ -30,7 +30,8 @@ export interface ReposHeaderProps {
   views: readonly RepositoryView[]
   tiled: boolean
   onTile: () => void
-  onFold: () => void
+  /** Fold Repositories into a crumb; omitted when this is the only shown column. */
+  onFold?: (() => void) | undefined
   onManageRepositories: (restoreFocus: () => void) => void
   /** The sync of every listed repository, when there is more than one. */
   batchSync?: BatchSyncProps | null
@@ -100,7 +101,7 @@ export function ReposHeader({
       >
         <SettingsIcon />
       </IconButton>
-      <FoldButton column="repos" onFold={onFold} t={t} />
+      {onFold === undefined ? null : <FoldButton column="repos" onFold={onFold} t={t} />}
     </>
   )
   return <ColumnHeader column="repos" subject={subject} actions={actions} trailing={trailing} t={t} />

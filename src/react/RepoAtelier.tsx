@@ -2446,6 +2446,7 @@ export function RepoAtelier({
   const crumbsOf = (id: ColumnId): Crumb[] => (columns.find(column => column.id === id)?.crumbs ?? []).map(crumbOf)
   // The host's trailing control ends the rightmost header, at the panel's right edge.
   const trailingOf = (id: ColumnId): ReactNode => (columns[columns.length - 1]?.id === id ? headerTrailing ?? null : null)
+  const canFold = columns.length > 1
   const stepCrumbs = crumbsOf('step')
   const stepTrailing = trailingOf('step')
   const bareStepHeader = <ColumnHeader column="step" crumbs={stepCrumbs} subject={null} trailing={stepTrailing} t={t} />
@@ -2487,7 +2488,7 @@ export function RepoAtelier({
           views={overviewViews}
           tiled={tiled}
           onTile={() => { setTiled(!tiled) }}
-          onFold={() => { foldColumn('repos') }}
+          onFold={canFold ? () => { foldColumn('repos') } : undefined}
           onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
           batchSync={repositories.list.length < 2 ? null : {
             data: overviewData,
@@ -2594,7 +2595,7 @@ export function RepoAtelier({
       <HistoryHeader
         crumbs={crumbsOf('history')}
         trailing={trailingOf('history')}
-        onFold={() => { foldColumn('history') }}
+        onFold={canFold ? () => { foldColumn('history') } : undefined}
         repository={repoInfo}
         cwd={repositories.cwd}
         worktrees={worktrees}
