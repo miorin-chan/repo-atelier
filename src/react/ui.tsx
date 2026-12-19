@@ -8,7 +8,7 @@
  * domain icons live here.
  */
 
-import { forwardRef, useEffect, useRef } from 'react'
+import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, SVGProps } from 'react'
 import type { Translate } from './translate.js'
 import type { VcsRef } from '../core/protocol.js'
@@ -419,6 +419,7 @@ export function PaneResizer({
   onResize: (width: number) => void
   stopKeyPropagation?: boolean
 }) {
+  const [dragging, setDragging] = useState(false)
   const dragRef = useRef<{ x: number; width: number } | null>(null)
   const clamp = (next: number) => Math.min(max, Math.max(min, Math.round(next)))
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -429,8 +430,12 @@ export function PaneResizer({
       // A synthetic or already-released pointer simply skips capture.
     }
     dragRef.current = { x: event.clientX, width: value }
+    setDragging(true)
   }
-  const stopResize = (): void => { dragRef.current = null }
+  const stopResize = (): void => {
+    dragRef.current = null
+    setDragging(false)
+  }
   return (
     <div
       className={className}
@@ -440,6 +445,7 @@ export function PaneResizer({
       aria-valuenow={value}
       aria-valuemin={min}
       aria-valuemax={max}
+      data-dragging={dragging ? '' : undefined}
       tabIndex={0}
       onPointerDown={startResize}
       onPointerMove={event => {
@@ -447,6 +453,7 @@ export function PaneResizer({
       }}
       onPointerUp={stopResize}
       onPointerCancel={stopResize}
+      onLostPointerCapture={stopResize}
       onKeyDown={event => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
         event.preventDefault()

@@ -136,7 +136,7 @@
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  height: 44px;
+  height: var(--vcs-header-height, 44px);
   padding: 0 8px 0 12px;
   border-bottom: 0.5px solid var(--atelier-alias-border-l3);
   overflow: hidden;
@@ -1267,38 +1267,61 @@ select.vcs-dialog-input {
   flex: 1 1 0;
 }
 
-.vcs-repos-column,
-.vcs-sidebar {
-  background: var(--atelier-specific-sidebar-fill, var(--atelier-alias-bg-layer-1));
+/* Columns abut with zero layout gap so header hairlines run unbroken past
+   the seam. Both dividers draw one 0.5px rule; the resizer adds an 8px
+   overhanging hit strip with a subtle caption-ink grip on hover and drag. */
+.vcs-divider,
+.vcs-resizer {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  width: 0;
 }
 
-/* Columns that do not resize still part with a hairline. */
-.vcs-divider {
-  flex: none;
+.vcs-divider::before,
+.vcs-resizer::before {
+  position: absolute;
+  inset-block: var(--vcs-divider-top, 0) 0;
+  inset-inline-start: -0.25px;
   width: 0.5px;
   background: var(--atelier-alias-border-l3);
+  content: '';
+  pointer-events: none;
 }
 
 .vcs-resizer {
-  flex: none;
-  width: 5px;
   touch-action: none;
   cursor: col-resize;
-  border-left: 0.5px solid var(--atelier-alias-border-l3);
-  border-right: 0.5px solid var(--atelier-alias-border-l3);
-  background: transparent;
+}
+
+.vcs-resizer::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: -4px;
+  background: linear-gradient(to bottom, transparent, var(--atelier-alias-label-caption, var(--atelier-alias-label-tertiary)) 50%, transparent) center / 1px 100% no-repeat;
+  opacity: 0;
+  content: '';
+  transition: opacity 120ms ease-out;
 }
 
 @media (hover: hover) {
-  .vcs-resizer:hover {
-    background: var(--atelier-alias-border-l2);
+  .vcs-resizer:hover::after {
+    opacity: 1;
   }
 }
 
-/* The handle is itself the ring: a 5px strip has no room for one around it. */
+.vcs-resizer[data-dragging]::after {
+  opacity: 1;
+}
+
+/* Keyboard focus replaces the muted grip with a 2px focus-color rule. */
 .vcs-resizer:focus-visible {
   outline: none;
-  background: var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-resizer:focus-visible::after {
+  background: linear-gradient(var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary)) 0 0) center / 2px 100% no-repeat;
+  opacity: 1;
 }
 
 
@@ -3068,7 +3091,7 @@ button.vcs-file-mark:hover::after {
   position: absolute;
   box-sizing: border-box;
   z-index: 5;
-  inset-block-start: 38px;
+  inset-block-start: calc(var(--vcs-header-height, 44px) - 6px);
   inset-inline-end: 8px;
   max-width: calc(100% - 16px);
   padding: 6px 10px;
@@ -3324,7 +3347,7 @@ button.vcs-file-mark:hover::after {
    `PROGRESS_FADE` in `ColumnHeader.jsx`. */
 .vcs-progress {
   position: absolute;
-  top: 42px;
+  top: calc(var(--vcs-header-height, 44px) - 2px);
   right: 0;
   left: 0;
   height: 2px;
@@ -4014,14 +4037,15 @@ button.vcs-file-mark:hover::after {
 }
 
 .vcs-tile-column {
+  --vcs-tile-surface: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
   display: flex;
   flex: 0 0 340px;
   flex-direction: column;
   box-sizing: border-box;
   min-height: 0;
-  border: 0.5px solid var(--atelier-alias-border-l1);
+  border: 0.5px solid var(--atelier-alias-border-l2);
   border-radius: var(--atelier-radius-md, 12px);
-  background: var(--atelier-alias-bg-base);
+  background: var(--vcs-tile-surface);
   scroll-snap-align: start;
   transition: opacity 0.2s;
 }
@@ -4031,7 +4055,7 @@ button.vcs-file-mark:hover::after {
 }
 
 .vcs-tile-column[data-current] {
-  border-color: var(--atelier-alias-border-l2);
+  border-color: var(--atelier-alias-border-l3);
 }
 
 .vcs-tile-column[data-no-hit] {
@@ -4259,7 +4283,7 @@ button.vcs-file-mark:hover::after {
   padding: 8px 10px;
   border: 0.5px solid var(--atelier-alias-border-l2);
   border-radius: var(--atelier-radius-sm, 8px);
-  background: var(--atelier-alias-bg-layer-1);
+  background: var(--atelier-alias-bg-layer-2, var(--atelier-alias-bg-base));
 }
 
 .vcs-tile-selected-who {
@@ -4370,7 +4394,8 @@ button.vcs-file-mark:hover::after {
   .vcs-root,
   .vcs-overview,
   .vcs-tile-column,
-  .vcs-chevron {
+  .vcs-chevron,
+  .vcs-resizer::after {
     transition: none;
   }
 

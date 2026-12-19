@@ -1114,13 +1114,14 @@ CSS 类名统一使用 `vcs-` 前缀。
   `WorktreeDialog` 以分离 `HEAD` 与该提交为初值，确认与写入走原有的 `vcs.worktree` 路径。
 - **栏布局**：`columns.ts` 的 `columnLayout` 是纯函数：输入面板宽度、未折叠的栏、正在读的栏（`reading`）、
   仓库栏与历史栏的宽度与 `widen`，输出要画的栏、每栏前的面包屑与宽度。 它从正在读的栏出发，
-  在 `COLUMN_MIN`（280 / 300 / 440）加分隔线放得下的前提下尽量多开相邻的栏，放不下时从左边折起；
+  在 `COLUMN_MIN`（280 / 300 / 440）放得下的前提下尽量多开相邻的栏（栏间分隔线占 0px 布局宽度），放不下时从左边折起；
   宽度为 0（首次测量前）时画全部未折叠的栏。 余下的宽度给最右一栏，平铺时（`widen: 'repos'`）给仓库栏。
   `RepoAtelier` 只为折叠状态（`reposFolded`、`historyFolded`）与 `reading` 保存状态：
   选中仓库或节点把 `reading` 推向右边，面包屑、`←` 与 `Esc` 拉回左边；
   不为对话输入框预留底部空间。 每栏 `overflow: clip`，面板不横向卷动。
-  `ColumnHeader` 画 44px 的头部：`crumbs`、`subject`、`actions` 与 `trailing`（宿主尾端插槽只给最右一栏）；
-  `FoldButton` 折叠仓库栏与历史栏，`ProgressLine` 是头部底边的进度线。
+  `ColumnHeader` 画由 `--vcs-header-height`（默认 44px）定高的头部：`crumbs`、`subject`、
+  `actions` 与 `trailing`（宿主尾端插槽只给最右一栏）；`FoldButton` 折叠仓库栏与历史栏，
+  `ProgressLine` 是头部底边的进度线。
   `reposFolded` 为 `null` 时，第一次列举到两个以上仓库展开仓库栏并把焦点放在列表上，否则折叠。
 
 ### 全部仓库管线

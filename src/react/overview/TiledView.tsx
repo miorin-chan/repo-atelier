@@ -29,7 +29,6 @@ import type { DiscoveryTruncation } from '../../core/repository-config-limits.js
 import { arrows, fetchNote, headlineText, KindGlyph, pointerFacts, useSyncing } from './OverviewPane.jsx'
 import type { OverviewData } from './useOverview.js'
 import { reducedMotion, repositoryRects } from './motion.js'
-import { tokenVar } from '../theme.js'
 
 /** One repository's loaded history for its skeleton. */
 export interface TileHistory {
@@ -117,7 +116,7 @@ function LaneCell({ step, width, dot }: { step: LaneStep, width: number, dot: st
     <span className="vcs-tile-lane" style={{ width: `${pixels}px` }} aria-hidden="true">
       <svg width={pixels} height={LANE_ROW} fill="none" strokeWidth="1.6">
         {paths.map((path, index) => <path key={index} d={path.d} stroke={path.color} />)}
-        <circle cx={laneX(step.column)} cy={LANE_MID} r="4.5" fill={dot} stroke={tokenVar('alias-bg-base')} strokeWidth="2" />
+        <circle cx={laneX(step.column)} cy={LANE_MID} r="4.5" fill={dot} stroke="var(--vcs-tile-surface)" strokeWidth="2" />
       </svg>
       {step.after.map((sha, index) => sha === null ? null : (
         <i key={index} style={{ left: `${laneX(index) - 0.8}px`, background: color(index) }} />

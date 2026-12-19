@@ -173,7 +173,7 @@ test('long refs, menu items, and dialog selects keep single-line ellipsis and st
 test('every column header has one height and lets its subject yield width before its actions', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = read('styles.css')
-  assert.match(css, /\.vcs-column-head \{[^}]*height: 44px;[^}]*overflow: hidden;[^}]*white-space: nowrap;/u)
+  assert.match(css, /\.vcs-column-head \{[^}]*height: var\(--vcs-header-height, 44px\);[^}]*overflow: hidden;[^}]*white-space: nowrap;/u)
   assert.match(css, /\.vcs-column-subject \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/u)
   assert.match(css, /\.vcs-column-actions \{[^}]*flex: none;/u)
   // The Step header is the detail toolbar, so it takes the same rule rather than its own height.
@@ -181,6 +181,14 @@ test('every column header has one height and lets its subject yield width before
   assert.doesNotMatch(css, /\.vcs-detail-toolbar \{[^}]*height:/u)
   // A column never paints past its width, so an overflowing header cannot scroll the panel sideways.
   assert.match(css, /\.vcs-column \{[^}]*overflow: clip;/u)
+  // All three columns share the base surface and abut across zero-width hairlines;
+  // tiled cards lift onto card-fill so their outlines stay legible on bg-base.
+  assert.doesNotMatch(css, /--atelier-specific-sidebar-fill/u)
+  assert.match(css, /\.vcs-divider,\s*\.vcs-resizer \{[^}]*width: 0;/u)
+  assert.match(css, /\.vcs-divider::before,\s*\.vcs-resizer::before \{[^}]*width: 0\.5px;/u)
+  assert.match(css, /\.vcs-resizer::after \{[^}]*inset-inline: -4px;/u)
+  assert.match(css, /\.vcs-resizer\[data-dragging\]::after \{[^}]*opacity: 1;/u)
+  assert.match(css, /\.vcs-tile-column \{[^}]*--vcs-tile-surface: var\(--atelier-alias-card-fill, var\(--atelier-alias-bg-layer-1\)\);[^}]*border: 0\.5px solid var\(--atelier-alias-border-l2\);/u)
   // The old top bar and the overview drawer are gone.
   assert.doesNotMatch(css, /\.vcs-topbar|data-overview|data-single-column/u)
 })

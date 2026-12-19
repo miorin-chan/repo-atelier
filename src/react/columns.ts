@@ -19,9 +19,6 @@ export const COLUMNS: readonly ColumnId[] = Object.freeze(['repos', 'history', '
 /** The narrowest each column may be drawn. */
 export const COLUMN_MIN: Readonly<Record<ColumnId, number>> = Object.freeze({ repos: 280, history: 300, step: 440 })
 
-/** The divider drawn between two shown columns, which also resizes the left one. */
-export const DIVIDER_WIDTH = 5
-
 /** What decides the columns on show. */
 export interface ColumnLayoutInput {
   /** The panel width; 0 before the first measurement shows every open column. */
@@ -70,7 +67,7 @@ export function columnLayout(input: ColumnLayoutInput): ShownColumn[] {
     input.widen != null && window.includes(input.widen) ? input.widen : window[window.length - 1]
   )
   const fits = (window: readonly ColumnId[]): boolean => input.width <= 0
-    || window.reduce((sum, id) => sum + COLUMN_MIN[id], 0) + DIVIDER_WIDTH * (window.length - 1) <= input.width
+    || window.reduce((sum, id) => sum + COLUMN_MIN[id], 0) <= input.width
 
   let window: ColumnId[] = [reading]
   for (let count = open.length; count > 1; count -= 1) {
@@ -86,8 +83,7 @@ export function columnLayout(input: ColumnLayoutInput): ShownColumn[] {
   const widths = new Map(window.map(id => [id, id === flex ? 0 : preferredWidth(id, input.widths)]))
   if (input.width > 0) {
     // Shrink fixed columns from the left until the flexible one has its minimum.
-    let excess = [...widths.values()].reduce((sum, value) => sum + value, 0) + COLUMN_MIN[flex]
-      + DIVIDER_WIDTH * (window.length - 1) - input.width
+    let excess = [...widths.values()].reduce((sum, value) => sum + value, 0) + COLUMN_MIN[flex] - input.width
     for (const id of window) {
       if (excess <= 0) break
       if (id === flex) continue

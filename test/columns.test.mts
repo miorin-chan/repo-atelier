@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { COLUMN_MIN, DIVIDER_WIDTH, columnLayout, isShown } from '../dist/react/columns.js'
+import { COLUMN_MIN, columnLayout, isShown } from '../dist/react/columns.js'
 
 const widths = { repos: 360, history: 320 }
 const all = new Set(['repos', 'history'] as const)
@@ -32,7 +32,7 @@ test('folded columns leave crumbs in the next shown column, and only to its left
 })
 
 test('a narrow panel folds from the left but always keeps the reading column', () => {
-  const twoFit = COLUMN_MIN.history + COLUMN_MIN.step + DIVIDER_WIDTH
+  const twoFit = COLUMN_MIN.history + COLUMN_MIN.step
   assert.deepEqual(ids(columnLayout({ width: twoFit, open: all, reading: 'step', widths })), ['history', 'step'])
   assert.deepEqual(ids(columnLayout({ width: twoFit, open: all, reading: 'history', widths })), ['history', 'step'])
   // Reading Repositories keeps it on show; the window ends at History instead of Step.
@@ -53,7 +53,7 @@ test('reading a folded column moves the reading to the next open column on its r
 
 test('fixed columns shrink from the left so the flexible one keeps its minimum', () => {
   const wide = { repos: 600, history: 480 }
-  const width = COLUMN_MIN.repos + COLUMN_MIN.history + COLUMN_MIN.step + 2 * DIVIDER_WIDTH + 100
+  const width = COLUMN_MIN.repos + COLUMN_MIN.history + COLUMN_MIN.step + 100
   const layout = columnLayout({ width, open: all, reading: 'step', widths: wide })
   assert.deepEqual(layout.map(column => column.width), [COLUMN_MIN.repos, COLUMN_MIN.history + 100, null])
   // Stored widths below the minimum are drawn at the minimum.
