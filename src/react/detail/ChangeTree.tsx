@@ -2129,9 +2129,12 @@ export function ChangeTree({
     })
   }
 
+  const lastRevisionRef = useRef(revision)
   // A refresh reloads the node's data; remember the reading row so the same
   // row can be shown again once the new rows arrive.
   useEffect(() => {
+    if (lastRevisionRef.current === revision) return
+    lastRevisionRef.current = revision
     if (!restoredRef.current) return
     const root = scrollRef.current
     const staging = stageSource.current

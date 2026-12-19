@@ -36,9 +36,13 @@ const LISTINGS = {
 }
 
 /** A working tree with two changed files, served by a fake Host that records its reads. */
-function workingTree() {
+function workingTree(overrides = {}) {
   const head = 'a'.repeat(40)
   const reads = { tree: [], file: [], search: [] }
+  const state = {
+    listings: overrides.listings ?? LISTINGS,
+    text: overrides.text ?? 'one\ntwo\n',
+  }
   const json = body => ({ ok: true, status: 200, async json() { return body } })
   const fetchImpl = async url => {
     const query = new URL(url, 'http://127.0.0.1')
@@ -56,13 +60,14 @@ function workingTree() {
         return json({ truncated: false, nextSkip: null, commits: [{ sha: head, parents: [], refs: [{ name: 'main', kind: 'branch', current: true }], author: 'Ada', authorTime: 1_700_000_000_000, subject: 'root' }] })
       case '/api/vcs.tree':
         reads.tree.push([query.searchParams.get('scope'), query.searchParams.get('path')])
-        return json(LISTINGS[query.searchParams.get('path') ?? ''] ?? { kind: 'missing', path: query.searchParams.get('path') })
+        return json(state.listings[query.searchParams.get('path') ?? ''] ?? { kind: 'missing', path: query.searchParams.get('path') })
       case '/api/vcs.tree-search':
         reads.search.push(query.searchParams.get('query'))
         return json({ matches: ['src/deep/x.js'], scanned: 6, truncated: false })
       case '/api/vcs.file': {
         reads.file.push([query.searchParams.get('scope'), query.searchParams.get('path')])
-        return json({ kind: 'text', path: query.searchParams.get('path'), text: 'one\ntwo\n', lines: 2, oid: 'f'.repeat(40) })
+        const lines = state.text === '' ? 0 : state.text.replace(/\n$/u, '').split('\n').length
+        return json({ kind: 'text', path: query.searchParams.get('path'), text: state.text, lines, oid: 'f'.repeat(40) })
       }
       default:
         return json({
@@ -71,11 +76,21 @@ function workingTree() {
         })
     }
   }
-  return { reads, fetchImpl }
+  return { reads, fetchImpl, state }
 }
 
-/** Mount the panel on the working tree. */
+/** Mount the panel on the working tree with a controllable watch stream. */
 async function mountPanel(harness, fetchImpl, scopeId) {
+  const sources = []
+  globalThis.EventSource = class extends EventTarget {
+    constructor(url) {
+      super()
+      this.url = url
+      this.closed = false
+      sources.push(this)
+    }
+    close() { this.closed = true }
+  }
   globalThis.fetch = fetchImpl
   const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
   const { clearListingCache } = await loadClientModule('src/react/detail/listings.ts', harness)
@@ -83,6 +98,11 @@ async function mountPanel(harness, fetchImpl, scopeId) {
   harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', focusRequest: 1 }))
   await harness.settle()
   await harness.settle()
+  return {
+    invalidate(...domains) {
+      sources.at(-1)?.dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains }) }))
+    },
+  }
 }
 
 /** Let listings and texts arrive, and bring every card into view. */
@@ -297,5 +317,53 @@ test('f reads the cursor file as its diff or its source, and the scope lists the
     assert.equal(harness.document.body.querySelector('[data-unchanged]'), null)
     assert.equal(String(harness.document.body.querySelector('[data-scope="changes"]').getAttribute('aria-checked')), 'true')
     assert.equal(filesTab().props.tabIndex, -1)
+  })
+})
+
+test('a working-tree watch invalidation rereads open All files listings and source cards without losing unchanged rows', async () => {
+  const { reads, fetchImpl, state } = workingTree({
+    listings: { ...LISTINGS, 'src/': { ...LISTINGS['src/'], entries: [...LISTINGS['src/'].entries] } },
+  })
+  await withHarness({ width: 1000 }, async harness => {
+    const watch = await mountPanel(harness, fetchImpl, 'session-refresh-files')
+    const body = harness.document.body
+
+    harness.mouseClick(body.querySelector('[data-scope="files"]'))
+    await arrive(harness)
+    assert.deepEqual(reads.tree, [['worktree', ''], ['worktree', 'src/']])
+    assert.ok(fileRow(harness, 'tree|src/b.js') !== null)
+
+    harness.mouseClick(headOf(harness, 'tree|src/b.js'))
+    await arrive(harness)
+    assert.equal(fileRow(harness, 'tree|src/b.js').querySelectorAll('[data-file-line]').length, 2)
+    assert.deepEqual(reads.file, [['worktree', 'src/b.js']])
+
+    // A background working-tree invalidation bumps freshness even when the set of open directories is unchanged.
+    state.listings = {
+      ...state.listings,
+      'src/': {
+        ...LISTINGS['src/'],
+        total: 4,
+        entries: [...LISTINGS['src/'].entries, { name: 'c.js', path: 'src/c.js', type: 'file', size: 8 }],
+      },
+    }
+    state.text = 'one\ntwo\nthree\n'
+    watch.invalidate('working')
+    await new Promise(resolve => { setTimeout(resolve, 180) })
+    await arrive(harness)
+    assert.deepEqual(reads.tree, [['worktree', ''], ['worktree', 'src/'], ['worktree', ''], ['worktree', 'src/']])
+    assert.ok(fileRow(harness, 'tree|src/b.js') !== null, 'unchanged rows survive and reload on worktree refresh')
+    assert.ok(fileRow(harness, 'tree|src/c.js') !== null, 'new files appear after the directory rereads')
+    assert.equal(fileRow(harness, 'tree|src/b.js').querySelectorAll('[data-file-line]').length, 3, 'open worktree source rereads on refresh')
+    assert.deepEqual(reads.file, [['worktree', 'src/b.js'], ['worktree', 'src/b.js']])
+
+    // Back in Changed, a working-tree invalidation does not reread directory listings.
+    const listed = reads.tree.length
+    harness.mouseClick(body.querySelector('[data-scope="changes"]'))
+    await arrive(harness)
+    watch.invalidate('working')
+    await new Promise(resolve => { setTimeout(resolve, 180) })
+    await arrive(harness)
+    assert.equal(reads.tree.length, listed)
   })
 })

@@ -313,6 +313,42 @@ test('a warm handoff restores the same node and retains the repository it replac
   })
 })
 
+test('a background watch refresh after a warm handoff keeps the restored follow line', async () => {
+  await withHarness({ width: 1350 }, async harness => {
+    const sources = []
+    globalThis.EventSource = class extends EventTarget {
+      constructor(url) {
+        super()
+        this.url = url
+        this.closed = false
+        sources.push(this)
+      }
+      close() { this.closed = true }
+    }
+    const storage = fakeStorage()
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
+    const { fetchImpl } = twoCommits(GIT_CAPABILITIES, { repos: ['/repo', '/other'] })
+    const handoff = await mountPanel(harness, fetchImpl, 'destination-watch')
+    const body = harness.document.body
+    storage.setItem('vcs:source', JSON.stringify({
+      repo: '/repo', node: NEW, nodeChosen: true, anchor: { key: 'commit|a.js', offset: 10 },
+      follow: { path: 'a.js', reading: 'source', anchor: { line: 2, version: { root: '/repo', rev: NEW, scope: 'commit' } } },
+    }))
+    assert.equal(handoff('source', 'destination-watch', {}, storage), true)
+    await arrive(harness)
+    sources.at(-1)?.dispatchEvent(new MessageEvent('invalidate', {
+      data: JSON.stringify({ domains: ['working', 'history', 'repositories', 'activity'] }),
+    }))
+    await new Promise(resolve => { setTimeout(resolve, 180) })
+    await arrive(harness)
+    const selected = body.querySelectorAll('.vcs-timeline-row').find(row => String(row.getAttribute('aria-current')) === 'true')
+    selected.focus()
+    harness.keyDown(selected, 'ArrowRight')
+    await harness.settle()
+    assert.equal(harness.document.activeElement.getAttribute('data-file-line'), '2')
+  })
+})
+
 test('comparison failure clamps the old line to the actual last line of a shorter source', async () => {
   await withHarness({ width: 1200 }, async harness => {
     const { select, enter } = await readSecondLine(harness, { text: 'last\n', compare: () => ({ kind: 'binary' }) })

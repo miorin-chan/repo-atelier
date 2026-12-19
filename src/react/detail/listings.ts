@@ -45,13 +45,19 @@ export function useListings(
   api: Api, repo: string, version: FileVersion, freshness: string,
 ): { listings: ReadonlyMap<string, ListingState>, request: (needed: readonly string[]) => void } {
   const [listings, setListings] = useState<Map<string, ListingState>>(() => new Map())
-  const versionKey = JSON.stringify([repo, version.scope, version.rev, freshness])
+  const targetKey = JSON.stringify([repo, version.scope, version.rev])
+  const versionKey = JSON.stringify([targetKey, freshness])
   const inflight = useRef(new Map<string, AbortController>())
   const waiting = useRef<string[]>([])
   // The directories asked for at this version, so each is read once.
   const requested = useRef(new Set<string>())
+  // Re-reading the same working tree keeps ready listings visible until fresh
+  // ones replace them, while pruning closed directories on the first request.
+  const refreshed = useRef(versionKey)
   useLayoutEffect(() => {
     setListings(new Map())
+  }, [targetKey])
+  useLayoutEffect(() => {
     requested.current = new Set()
     return () => {
       for (const controller of inflight.current.values()) controller.abort()
@@ -85,22 +91,37 @@ export function useListings(
 
   /** Ask for the listings of these directories; each is read once per version. */
   const request = useCallback((needed: readonly string[]) => {
-    const missing = needed.filter(path => !requested.current.has(path))
-    if (missing.length === 0) return
-    for (const path of missing) requested.current.add(path)
+    const refresh = refreshed.current !== versionKey
+    if (refresh) refreshed.current = versionKey
+    const missing: string[] = []
+    for (const path of needed) {
+      if (requested.current.has(path)) continue
+      requested.current.add(path)
+      missing.push(path)
+    }
+    if (missing.length === 0 && !refresh) return
     const { repo: root, version: at } = readerRef.current
     const cached = (path: string) => (at.scope === 'worktree' ? undefined : listingCache.get(listingKey(root, at, path)))
+    const wanted = refresh ? new Set(needed) : null
     setListings(previous => {
-      const next = new Map(previous)
+      const base = wanted === null
+        ? previous
+        : new Map([...previous].filter(([path, state]) => state.status === 'ready' && wanted.has(path)))
+      let next: Map<string, ListingState> | null = wanted !== null && base.size !== previous.size ? base : null
       for (const path of missing) {
         const listing = cached(path)
-        next.set(path, listing === undefined ? { status: 'loading' } : { status: 'ready', listing })
+        const state: ListingState | undefined = listing !== undefined
+          ? { status: 'ready', listing }
+          : base.get(path)?.status === 'ready' ? undefined : { status: 'loading' }
+        if (state === undefined) continue
+        next ??= new Map(base)
+        next.set(path, state)
       }
-      return next
+      return next ?? previous
     })
     waiting.current.push(...missing.filter(path => cached(path) === undefined && !inflight.current.has(path)))
     pump()
-  }, [pump])
+  }, [pump, versionKey])
 
   return { listings, request }
 }
