@@ -49,13 +49,10 @@
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
 - **词条。** `Translate` 是 `(key, params?) => string`；`DICTIONARIES` 是八语面板词条，宿主负责查找与回退。
-- **头部插槽、标题跳转与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
-  取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `titleJump?: TitleJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
-省略时不产生额外 DOM。`RepoAtelier` 通过 `jumpOf` 仅把 `titleJump` 交给最左可见栏（`columns[0]`），
-由 `TitleJumpButton` 把斜向箭头（`DiagonalArrowIcon`，`up-left` 置前、
-`down-right` 置后）紧贴在该栏文字标题上并合为单一按钮：仓库栏贴在作用域名称或 `headerLeading={false}` 时的仓库计数上，
-历史栏贴在仓库名或「全部仓库」上，这一步栏独显时工作区贴在工作树名、贮藏贴在「贮藏」、
-提交贴在短 SHA 并拆出独立的 `.vcs-sha-copy` 复制图标按钮，加载空白态贴在面板名上。
+- **头部插槽、视图跳转与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
+  取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
+省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
+以 `DiagonalArrowIcon` 画方向，`title` 作悬停提示；名称与短 SHA 不承担跳转。
 `handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、工作树、
 选中节点、历史范围、树的范围与「全部文件」里打开的路径、跟随的文件及其阅读行、diff 展开、
 滚动锚点、全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；
@@ -932,9 +929,9 @@ CSS 类名统一使用 `vcs-` 前缀。
 重新打开面板时，若锚点在展开的文件内，先定位文件行，等正文渲染后再恢复行内偏移。
 加载占位比正文短时保留原锚点。等待期间若用户滚动、按键或点击，取消这次定位。
 
-历史栏头部（`HistoryHeader.tsx`）写当前仓库名或「全部仓库」；[仓库栏](#仓库栏与平铺)折叠时，
-它开头的面包屑（`ColumnHeader` 的 `crumbs`）展开仓库栏。
-右端用 `HistoryMoreMenu`（`.vcs-history-more` / `.vcs-history-more-menu`，
+历史栏头部（`HistoryHeader.tsx`）的标题行写当前仓库名或「全部仓库」；[仓库栏](#仓库栏与平铺)折叠时，
+它开头是 `ColumnHeader` 的 `folded` 上下文，只写名称。
+工具行右端用 `HistoryMoreMenu`（`.vcs-history-more` / `.vcs-history-more-menu`，
 图标 `MoreIcon`）收纳手动刷新（Jujutsu 下为快照并刷新），仓库栏折叠时在同一菜单提供「管理仓库」，
 消除与同步图标的视觉撞车；宿主也可经 `sendPanelCommand(scopeId, 'refresh')` 直接触发刷新。
 工作树与本地分支合并为一个 `CheckoutPicker`（`.vcs-checkout-button` / `.vcs-checkout-menu`，不带下拉箭头），
@@ -1124,16 +1121,23 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   它的 `dialogKind` 为 `null`：`useRepoActions` 打开工作树新建表单并传入 `detach: <sha>`，
   `WorktreeDialog` 以分离 `HEAD` 与该提交为初值，确认与写入走原有的 `vcs.worktree` 路径。
 - **栏布局**：`columns.ts` 的 `columnLayout` 是纯函数：输入面板宽度、未折叠的栏、正在读的栏（`reading`）、
-  仓库栏与历史栏的宽度与 `widen`，输出要画的栏、每栏前的面包屑与宽度。 它从正在读的栏出发，
+  仓库栏与历史栏的宽度与 `widen`，输出要画的栏、每栏前折叠的栏（`folded`）与宽度。 它从正在读的栏出发，
   在 `COLUMN_MIN`（280 / 300 / 440）放得下的前提下尽量多开相邻的栏（栏间分隔线占 0px 布局宽度），放不下时从左边折起；
   宽度为 0（首次测量前）时画全部未折叠的栏。 余下的宽度给最右一栏，平铺时（`widen: 'repos'`）给仓库栏。
   `RepoAtelier` 只为折叠状态（`reposFolded`、`historyFolded`）与 `reading` 保存状态：
-  选中仓库或节点把 `reading` 推向右边，面包屑、`←` 与 `Esc` 拉回左边；
+  选中仓库或节点把 `reading` 推向右边，排版菜单的「当前显示」、`←` 与 `Esc` 拉回左边；
   不为对话输入框预留底部空间。 每栏 `overflow: clip`，面板不横向卷动。
-  `ColumnHeader` 画由 `--vcs-header-height`（默认 44px）定高的头部：`crumbs`、
-  `subject` 与 `actions`（跨视图标题跳转 `TitleJumpButton` 由 `RepoAtelier` 只交给最左可见栏 `columns[0]` 的主题标题）；
-  `FoldButton` 仅在多栏并排（`columns.length > 1`）时出现在仓库栏与历史栏头部，
-  单栏时不渲染；`ProgressLine` 是头部底边的进度线。
+  `ColumnHeader` 画两行头部：`.vcs-column-title-row` 由 `--vcs-header-height`（默认 44px）定高，
+  依次是 `folded` 上下文（折叠栏的名称，纯文字）、`subject` 与 `layout`；
+  `.vcs-column-tools` 由 `--vcs-tools-height`（默认 36px）定高，`tools.start` 靠左、
+  `tools.end` 靠右。 `ProgressLine` 画在两行之下。
+  排版是 `columns.ts` 的 `PanelLayout`（`repos` / `history` / `step` / `tiles`）：
+  `panelLayout(state)` 从折叠状态读出它，`LAYOUT_FOLDS` 是各排版的折叠补丁，
+  `LAYOUT_COLUMNS` 与 `layoutWidth` 给出它的栏与并排所需的宽度。
+  `LayoutMenu` 由 `RepoAtelier` 只交给最右可见栏的标题行，图标（`LayoutIcon`）画出当前排版；
+  `chooseLayout` 进出平铺时沿用 `setTiled` 的动效，其余排版应用折叠补丁并读它的第一栏。
+  面板窄于所选排版时，菜单另列 `reading` 组，选中即读那一栏。 仓库就在作用域根目录时，
+  `folded` 省去仓库栏，免得作用域与仓库同名写两次。
   `reposFolded` 为 `null` 时，第一次列举到两个以上仓库展开仓库栏并把焦点放在列表上，否则折叠。
 
 ### 全部仓库管线
@@ -1181,12 +1185,12 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 读取失败的仓库带错误说明并排在「需要处理」末尾。
 两类行都可以选中；
 单仓库时间线独立报告历史与工作树的读取结果。 仓库栏头部（`overview/ReposHeader.tsx`）只用发现列表计数，
-右侧是 `BatchSyncButton`、`OrderMenu`、平铺开关与齿轮；齿轮打开同一个 `RepositoryConfigDialog`，
+工具行左端是 `BatchSyncButton` 与 `OrderMenu`，右端是齿轮；齿轮打开同一个 `RepositoryConfigDialog`，
 没有仓库时仍可进入，关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 写在仓库数后面。
 筛选行的筹码与平铺的遍历是同一个 `overview/StateChips.tsx`：`mode: 'filter'` 隐藏零计数（选中的除外）、
 不显示数字键，`mode: 'traverse'` 七个都在并带位置（`3/9`）。
 仓库行以 `repo:<path>` 为键，流式读取重排时光标与焦点留在原行；
-当前仓库或光标所在的仓库进入一致组时自动展开该组。 用户从面包屑展开仓库栏时聚焦当前仓库，
+当前仓库或光标所在的仓库进入一致组时自动展开该组。 用户从排版菜单展开仓库栏时聚焦当前仓库，
 恢复已展开的布局时只设置默认停靠点，不移动焦点；从时间线向左则回到仓库栏上次的停靠点。
 发现两个及以上仓库时，`OverviewPane` 在列表首行固定「全部仓库」，不参与筛选；
 选中时当前标记与默认停靠点从仓库行移到该行，历史栏头部隐藏单仓库控件并标明只读。
