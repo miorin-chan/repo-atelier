@@ -827,7 +827,7 @@ export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, context, onSetContext, canReadContent = false,
   wholeFile = false, wholeFiles, onSetFileWhole, source, followed = null, onFollow,
   followTarget = null, restoredLine = null, onArrived, split, wrap, cursorInView = true, revision, backgroundDiffRevision,
-  cache, initialAnchor, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
+  cache, initialAnchor = null, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
   partiallyStaged, stageDisabled, onInteractionChange, t, locale,
 }: ChangeTreeProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -926,11 +926,18 @@ export function ChangeTree({
   // Follow, reading switches, and restoration share one lookup in the final
   // rendered stops. Only the requested card wakes the tree when it is ready.
   const [turnTarget, setTurnTarget] = useState<CardTarget | null>(null)
-  const [resume, setResume] = useState(() => initialAnchor !== null && followed !== null
-    && initialAnchor.key.slice(initialAnchor.key.indexOf('|') + 1) === followed
-    ? { ...initialAnchor, line: restoredLine } : null)
+  const [resume, setResume] = useState(() => {
+    if (initialAnchor === null) return null
+    const pinned = initialAnchor.key.slice(initialAnchor.key.indexOf('|') + 1) === followed
+    // Any expanded file may be taller than its placeholder. Only the followed
+    // file also has a saved source line to restore when its body arrives.
+    if (!pinned && (initialAnchor.offset === 0 || isRowFolded(initialAnchor))) return null
+    return { ...initialAnchor, line: pinned ? restoredLine : null }
+  })
   const target = followTarget ?? turnTarget ?? resume
   const [drawnTarget, setDrawnTarget] = useState<CardTarget | null>(null)
+  const awaitingBody = resume !== null && target === resume && drawnTarget !== resume
+    && navIndexByKey.has(resume.key) && !isRowFolded(resume) ? resume : null
   const onTargetDrawn = useCallback(() => { setDrawnTarget(target) }, [target])
   // A new gesture supersedes a pending reading switch or a slow restore.
   // Otherwise, reopening a card later could still pull the cursor back.
@@ -1124,6 +1131,8 @@ export function ChangeTree({
   const report = useCallback((): ReadingAnchor | undefined => {
     const root = scrollRef.current
     if (root === null) return
+    // Switching away again during loading must not save a clamped scrollTop.
+    if (awaitingBody !== null) return { key: awaitingBody.key, offset: awaitingBody.offset }
     const tops: number[] = []
     const keys: string[] = []
     for (const row of navRows) {
@@ -1155,7 +1164,7 @@ export function ChangeTree({
     const anchor = { key, offset: Math.max(0, root.scrollTop - tops[index]) }
     onReading(anchor)
     return anchor
-  }, [flowTop, navRows, onReading])
+  }, [awaitingBody, flowTop, navRows, onReading])
 
   /** Align one row below the sticky rows, but only when it is out of view. */
   const scrollRowIntoView = useCallback((index: number) => {
@@ -2260,13 +2269,14 @@ export function ChangeTree({
     const element = row === undefined ? undefined : rowEls.current.get(row.key)
     if (element !== undefined) {
       const exact = row?.key === initialAnchor.key
-      root.scrollTop = flowTop(element) + (exact ? initialAnchor.offset : 0)
+      // A large offset could move a short placeholder outside the lazy loading window.
+      root.scrollTop = flowTop(element) + (exact && awaitingBody === null ? initialAnchor.offset : 0)
     }
     const line = root.scrollTop + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
     const hunk = row === undefined ? -1 : hunkAtLine(row, line)
     setCursorAt(index >= 0 ? index : 0, hunk)
     report()
-  }, [flowTop, grouped, hunkAtLine, indexOfKey, initialAnchor, navRows, report, setCursorAt])
+  }, [awaitingBody, flowTop, grouped, hunkAtLine, indexOfKey, initialAnchor, navRows, report, setCursorAt])
 
   // Rows changed: re-report the reading row so folding never leaves it stale.
   useLayoutEffect(() => {

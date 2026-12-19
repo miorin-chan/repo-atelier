@@ -124,6 +124,48 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
   })
 })
 
+test('an open diff restores its offset after a short loading placeholder unless the reader moves on', async () => {
+  for (const moveOn of [false, true]) {
+    await withHarness(async harness => {
+      const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+      const anchor = { key: 'unstaged|notes.txt', offset: 1276 }
+      const control = { current: null }
+      const positions = []
+      const api = {
+        async diff() {
+          const lines = Array.from({ length: 100 }, (_, i) => `+Line ${i}`)
+          return { kind: 'text', path: 'notes.txt', before: false, after: true,
+            hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines }] }
+        },
+      }
+      const props = {
+        api, repo: '/repo', rev: null, budget: new Map(), cache: new Map(), revision: 0,
+        folds: { [anchor.key]: false }, initialAnchor: anchor, onReading: value => positions.push(value),
+        onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
+      }
+      const render = rows => harness.mount(harness.react.createElement(ChangeTree, { ...props, rows }))
+      render([])
+      const tree = harness.document.body.querySelector('.vcs-tree')
+      // A browser clamps scrollTop until the file body gives the tree enough height.
+      let scroll = 0
+      Object.defineProperty(tree, 'scrollTop', {
+        get: () => scroll,
+        set: value => { scroll = tree.querySelector('.vcs-tree-placeholder') === null ? value : 0 },
+      })
+      render(buildNodeRows([{ id: 'unstaged', entries: [{ path: 'notes.txt', status: 'A' }] }]))
+      assert.ok(tree.querySelector('.vcs-tree-placeholder'))
+      assert.equal(tree.scrollTop, 0)
+      assert.deepEqual(control.current.readingAnchor(), anchor, 'the placeholder cannot replace the saved position')
+      if (moveOn) tree.props.onWheelCapture()
+      harness.intersections[0].trigger(() => true)
+      await harness.settle()
+      assert.ok(tree.querySelector('[data-diff-line]'))
+      assert.equal(tree.scrollTop, moveOn ? 0 : anchor.offset)
+      assert.equal(positions.at(-1)?.offset, moveOn ? 0 : anchor.offset)
+    })
+  }
+})
+
 test('background Diff preserves an active gutter selection and sends its original fingerprint when staging', async () => {
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
