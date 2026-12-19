@@ -329,6 +329,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "无法快进分支，通常是因为本地改动会被覆盖。请先提交或贮藏这些改动，然后再同步。",
   "error.fetchRefspecUnsupported": "此远程的抓取配置不局限于它自己的分支跟踪引用。",
   "error.remoteFailed": "无法连接远程，或远程拒绝了更新。请检查网络、凭据与远程钩子，然后再同步。",
+  "top.branches": "本地分支",
   "top.switchBranch": "切换分支",
   "top.switchBranchLabel": "切换分支：{branch}",
   "top.switchBranchHint": "切换到另一个本地分支。会覆盖本地改动时 Git 会拒绝；不贮藏、不丢弃这些改动。右键或按 Shift+F10 打开分支操作。",

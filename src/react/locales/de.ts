@@ -350,6 +350,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "Der Branch konnte nicht per Fast-Forward aktualisiert werden, meist weil lokale Änderungen überschrieben würden. Committen oder stashen Sie sie und synchronisieren Sie dann erneut.",
   "error.fetchRefspecUnsupported": "Dieses Remote-Repository ist nicht so konfiguriert, dass nur seine eigenen Branch-Tracking-Referenzen abgerufen werden.",
   "error.remoteFailed": "Das Remote ist nicht erreichbar oder hat die Aktualisierung abgelehnt. Prüfen Sie Netzwerk, Zugangsdaten und Remote-Hooks und synchronisieren Sie dann erneut.",
+  "top.branches": "Lokale Branches",
   "top.switchBranch": "Branch wechseln",
   "top.switchBranchLabel": "Branch wechseln: {branch}",
   "top.switchBranchHint": "Wechselt zu einem anderen lokalen Branch. Git lehnt ab, wenn lokale Änderungen überschrieben würden; nichts wird gestasht oder verworfen. Rechtsklick oder Umschalt+F10 für Branch-Aktionen.",

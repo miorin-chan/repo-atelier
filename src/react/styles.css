@@ -241,17 +241,6 @@
   }
 }
 
-.vcs-branch,
-.vcs-picker-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  color: var(--atelier-alias-label-secondary);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .vcs-branch-name,
 .vcs-picker-label {
   min-width: 0;
@@ -271,14 +260,21 @@
 }
 
 .vcs-picker-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
   height: 28px;
   padding: 0 7px;
+  overflow: hidden;
   border: 0.5px solid transparent;
   border-radius: var(--atelier-radius-sm, 8px);
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: 12px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -319,6 +315,11 @@
   z-index: 1000;
   width: 260px;
   max-height: min(360px, calc(100vh - 96px));
+}
+
+.vcs-checkout-menu {
+  max-height: min(420px, calc(100vh - 96px));
+  overflow: hidden;
 }
 
 .vcs-picker-menu:focus,
@@ -379,10 +380,8 @@
   color: var(--atelier-alias-brand-primary);
 }
 
-/* Every picker menu opens with one header row: its name, a compact segmented
-   switch beside it, and icon actions at the end. Long lists scroll under it,
-   so the switch and actions stay in reach; a narrow locale wraps the row
-   rather than clipping it. */
+/* The checkout menu opens with one fixed range row above independently scrolling
+   worktree and local-branch sections; a narrow locale wraps the row rather than clipping it. */
 .vcs-picker-header {
   display: flex;
   flex: none;
@@ -483,13 +482,45 @@
   box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
 }
 
-.vcs-picker-choices {
+.vcs-picker-section {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   min-height: 0;
+}
+
+.vcs-checkout-menu[data-branches] .vcs-worktree-section {
+  flex: 0 1 auto;
+}
+
+.vcs-checkout-menu[data-branches] .vcs-worktree-choices {
+  max-height: 120px;
+}
+
+.vcs-branch-section {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1, var(--atelier-alias-border-l2));
+}
+
+.vcs-picker-section-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0 0 0 6px;
+}
+
+.vcs-picker-choices {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 2px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 
-.vcs-picker-menu > .vcs-picker-menu-note {
+.vcs-picker-section > .vcs-picker-menu-note {
   margin: 4px 6px 2px;
   font-size: 11px;
   color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
@@ -3425,17 +3456,26 @@ button.vcs-file-mark:hover::after {
 
 .vcs-working-copy {
   display: inline-flex;
-  flex: none;
+  flex: 0 100 auto;
   align-items: center;
   gap: 5px;
-  max-width: 360px;
+  min-width: 0;
+  max-width: 240px;
   overflow: hidden;
   white-space: nowrap;
   color: var(--atelier-alias-label-secondary);
   font-size: 11px;
 }
 
+.vcs-working-copy > .vcs-ref {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 .vcs-working-change {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--atelier-alias-label-primary);
   font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
   font-size: 11px;

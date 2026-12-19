@@ -88,7 +88,7 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
           branchOps: true,
           sync: true,
           worktrees: true,
-          historyRanges: [{ value: 'all', label: 'history.all', title: 'history.allTitle' }],
+          ranges: [{ value: 'all', label: 'history.all', title: 'history.allTitle' }],
         },
         worktrees: [
           { path: '/project/sub', name: 'sub', branch: 'main', head: 'aaa', primary: true },
@@ -116,7 +116,7 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
 
       // No button in the header carries a raw HTML title when host Tooltip is active.
       const buttons = document.body.querySelectorAll('[type="button"]')
-      assert.ok(buttons.length >= 6)
+      assert.equal(buttons.length, 5)
       for (const button of buttons) {
         assert.equal(button.attributes.get('title'), undefined, `unexpected native title on ${button.props.className}`)
       }
@@ -130,12 +130,12 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
       const foldBtn = document.body.querySelector('.vcs-column-fold')
       assert.equal(foldBtn.attributes.get('data-host-tip-align'), 'end')
 
-      // Opening the branch menu disables its trigger tooltip so it cannot overlap the menu.
-      const branchBtn = document.body.querySelector('.vcs-branch-button')
-      assert.equal(branchBtn.attributes.get('data-host-tip-disabled'), 'false')
-      branchBtn.props.onClick({ detail: 1 })
+      // Opening the checkout menu disables its trigger tooltip so it cannot overlap the menu.
+      const checkoutBtn = document.body.querySelector('.vcs-checkout-button')
+      assert.equal(checkoutBtn.attributes.get('data-host-tip-disabled'), 'false')
+      checkoutBtn.props.onClick({ detail: 1 })
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-branch-button').attributes.get('data-host-tip-disabled'), 'true')
+      assert.equal(document.body.querySelector('.vcs-checkout-button').attributes.get('data-host-tip-disabled'), 'true')
     })
   })
 })

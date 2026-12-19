@@ -350,6 +350,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "No se pudo hacer avance rápido de la rama, normalmente porque se sobrescribirían cambios locales. Haz commit o stash de ellos y vuelve a sincronizar.",
   "error.fetchRefspecUnsupported": "Este remoto no está configurado para obtener solo sus propias referencias de seguimiento de ramas.",
   "error.remoteFailed": "No se pudo contactar con el remoto o no aceptó la actualización. Revisa la red, las credenciales y los hooks remotos, y vuelve a sincronizar.",
+  "top.branches": "Ramas locales",
   "top.switchBranch": "Cambiar de rama",
   "top.switchBranchLabel": "Cambiar de rama: {branch}",
   "top.switchBranchHint": "Cambia a otra rama local. Git se niega cuando se sobrescribirían cambios locales; no se guarda ni se descarta nada. Haz clic derecho o pulsa Mayús+F10 para las acciones de rama.",

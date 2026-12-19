@@ -930,17 +930,19 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 历史栏头部（`HistoryHeader.tsx`）写当前仓库名或「全部仓库」；[仓库栏](#仓库栏与平铺)折叠时，
 它开头的面包屑（`ColumnHeader` 的 `crumbs`）展开仓库栏。
-工作树菜单由 `HeaderPicker` 打开，本地分支菜单每次打开时重读，期间保留上一份列表。
-这两个菜单共用 `PickerHeader` 顶栏（`.vcs-picker-header`）：`.vcs-picker-header-title` 名称、可选的
-`.vcs-picker-range` 分段胶囊（支持 `←`/`→` 与 `↑`/`↓` 导航）和 `.vcs-picker-actions` 里的 `PickerAction` 图标操作。
-工作树菜单为 `提交` 配 `全部`/`仅所选` 与 `+ 新建`（`.vcs-worktree-create`）；
-单工作树 Git 分支菜单为 `提交` 配 `全部`/`仅 HEAD`。
-提交范围的选项来自 `capabilities.ranges` 并同步更新同一个 `ref`；
-偏离 `defaultRange` 时仅在当前主入口触发按钮（单工作树 Git 为 `.vcs-branch-button`，
-其余为 `.vcs-worktree-button`）标出 `data-filtered` 并附带 `FilterIcon`。 Jujutsu 按工作树路径索引工作副本节点，
-将多个指向同一提交的工作区标记合并到该提交行，不生成虚拟节点。 头部菜单与 `RefActionsMenu` 共用 `useFloatingMenu.js`，
-统一处理外部指针按下、窗口尺寸变化、失焦退出与键盘移动。 菜单内部滚动不触发关闭；工作树菜单也忽略外部滚动，
-以免调整视图引起的时间线重排打断连续操作。 `RefActionsMenu` 在 `useLayoutEffect` 实测宽高后做视口边界夹紧并设最大宽度。
+工作树与本地分支合并为一个 `CheckoutPicker`（`.vcs-checkout-button` / `.vcs-checkout-menu`）：
+触发按钮按检出状态显示当前分支、只读工作树预览、多工作树计数或 Jujutsu 工作副本与变更 ID（书签与冲突徽标紧随其后）。
+菜单顶栏（`.vcs-picker-header`）放 `提交` 与 `.vcs-picker-range` 紧凑分段开关（单工作树 Git 为 `全部`/`仅 HEAD`，
+其余为 `全部`/`仅所选`，均读写同一个 `ref`）；
+偏离 `defaultRange` 时在 `.vcs-checkout-button` 上标出 `data-filtered` 并附带 `FilterIcon`。
+顶栏下方依次是工作树区（`.vcs-worktree-section`，标题行含 `.vcs-worktree-create`「+ 新建」；
+Git 单选默认工作树且仅有 1 棵不可移除工作树时省略复选行仅留标题行，
+多棵时限高独立滚动）与本地分支区（`.vcs-branch-section`，仅 `branchSwitch` 可用时显示，
+打开或切回单树时重读并保留上一份列表）。
+Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交的工作区标记合并到该提交行，不生成虚拟节点。
+头部菜单与 `RefActionsMenu` 共用 `useFloatingMenu.js`，统一处理外部指针按下、窗口尺寸变化、失焦退出与键盘移动。
+菜单内部滚动不触发关闭，检出菜单也忽略外部滚动，以免勾选工作树或切换范围引起的时间线重排打断连续操作。
+`RefActionsMenu` 在 `useLayoutEffect` 实测宽高后做视口边界夹紧并设最大宽度。
 
 工作树、分支、远程分支、标签、提交与贮藏操作状态均收敛在 `useRepoActions.js`（由 `RepoAtelier` 持有），维护单一 `menu`、
 单一 `dialog`、共享的 `disabledActions` 禁用文案与按仓库区分的 `inFlight` 单飞映射（切换仓库时不丢失原仓库写入态）：

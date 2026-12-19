@@ -350,6 +350,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "The branch could not be fast-forwarded, usually because local changes would be overwritten. Commit or stash them, then sync again.",
   "error.fetchRefspecUnsupported": "This remote is not configured to fetch only its own branch-tracking refs.",
   "error.remoteFailed": "The remote could not be reached or did not accept the update. Check the network, credentials, and remote hooks, then sync again.",
+  "top.branches": "Local branches",
   "top.switchBranch": "Switch branch",
   "top.switchBranchLabel": "Switch branch: {branch}",
   "top.switchBranchHint": "Switch to another local branch. Git refuses when local changes would be overwritten; nothing is stashed or discarded. Right-click, or press Shift+F10, for branch actions.",

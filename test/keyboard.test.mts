@@ -2556,8 +2556,8 @@ test('overview navigation restores each repository’s worktrees, commit, range,
     const worktreeRows = () => body.querySelectorAll('.vcs-worktree-row').map(row => row.attributes.get('title'))
     const timeline = () => q('.vcs-timeline-scroll')
     async function setReading(tree, ref, index, scrollTop) {
-      harness.mouseClick(q('.vcs-worktree-button'))
-      const menu = q('.vcs-worktree-menu')
+      harness.mouseClick(q('.vcs-checkout-button'))
+      const menu = q('.vcs-checkout-menu')
       const [primary, sibling] = menu.querySelectorAll('[role="menuitemcheckbox"]')
       harness.mouseClick(sibling)
       harness.mouseClick(primary)
@@ -2886,26 +2886,30 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-menu', t, locale: 'en-US' }))
     await harness.settle()
     const body = harness.document.body
-    const branchBtn = body.querySelector('.vcs-branch-button')
-    assert.notEqual(branchBtn, null)
+    const checkoutBtn = body.querySelector('.vcs-checkout-button')
+    assert.notEqual(checkoutBtn, null)
 
-    // Header branch switcher ignores internal scroll and closes on outside scroll.
-    branchBtn.props.onClick()
+    // Header checkout menu ignores both internal and external scroll (so toggling worktrees
+    // or history range does not dismiss it mid-interaction) and closes on Escape.
+    checkoutBtn.props.onClick()
     await harness.settle()
-    let branchMenu = body.querySelector('.vcs-branch-menu')
-    assert.notEqual(branchMenu, null)
-    const branchItem = branchMenu.querySelector('[data-branch-item]')
+    const checkoutMenu = body.querySelector('.vcs-checkout-menu')
+    assert.notEqual(checkoutMenu, null)
+    const branchItem = checkoutMenu.querySelector('[data-branch-item]')
     assert.notEqual(branchItem, null)
     harness.fakeWindow.dispatch('scroll', { target: branchItem }, true)
     await harness.settle()
-    assert.notEqual(body.querySelector('.vcs-branch-menu'), null, 'internal scroll keeps branch menu open')
+    assert.notEqual(body.querySelector('.vcs-checkout-menu'), null, 'internal scroll keeps checkout menu open')
     harness.fakeWindow.dispatch('scroll', { target: body }, true)
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-branch-menu'), null, 'outside scroll closes branch menu')
+    assert.notEqual(body.querySelector('.vcs-checkout-menu'), null, 'external scroll keeps checkout menu open for multi-step toggles')
+    harness.keyDown(checkoutMenu, 'Escape')
+    await harness.settle()
+    assert.equal(body.querySelector('.vcs-checkout-menu'), null)
 
     // RefActionsMenu for current branch without upstream disables Push with reason,
     // stays open on internal scroll, and closes on Tab/blur outside the menu.
-    branchBtn.props.onContextMenu({ clientX: 40, clientY: 50, preventDefault() {}, stopPropagation() {} })
+    checkoutBtn.props.onContextMenu({ clientX: 40, clientY: 50, preventDefault() {}, stopPropagation() {} })
     await harness.settle()
     const opsMenu = body.querySelector('.vcs-ref-ops')
     assert.notEqual(opsMenu, null)
@@ -3140,24 +3144,114 @@ test('the worktree menu keeps its icon action in the header and explains only lo
     const body = harness.document.body
     render(['/project'])
 
-    harness.mouseClick(body.querySelector('.vcs-worktree-button'))
-    const worktreeMenu = () => body.querySelector('.vcs-worktree-menu')
-    const worktreeHeader = worktreeMenu().querySelector('.vcs-picker-header')
-    assert.equal(textOf(worktreeHeader.querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
-    const create = worktreeHeader.querySelector('.vcs-worktree-create')
+    harness.mouseClick(body.querySelector('.vcs-checkout-button'))
+    const checkoutMenu = () => body.querySelector('.vcs-checkout-menu')
+    const pickerHeader = checkoutMenu().querySelector('.vcs-picker-header')
+    assert.equal(textOf(pickerHeader.querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
+    const worktreeSection = checkoutMenu().querySelector('.vcs-worktree-section')
+    const create = worktreeSection.querySelector('.vcs-worktree-create')
     assert.ok(create.classList.contains('vcs-picker-action'))
     assert.equal(create.attributes.get('aria-label'), 'worktree.createWorktree')
     assert.equal(create.attributes.get('aria-keyshortcuts'), '+')
     assert.equal(textOf(create), 'worktree.new')
-    assert.equal(textOf(worktreeMenu().querySelector('.vcs-picker-item-badge')), 'top.sessionWorktree')
-    const notes = () => worktreeMenu().querySelectorAll('.vcs-picker-menu-note').map(textOf)
+    assert.equal(textOf(checkoutMenu().querySelector('.vcs-picker-item-badge')), 'top.sessionWorktree')
+    const notes = () => checkoutMenu().querySelectorAll('.vcs-picker-menu-note').map(textOf)
     assert.deepEqual(notes(), ['top.keepWorktree'], 'the note explains the one locked row')
 
     render(['/project', '/topic'])
-    assert.notEqual(worktreeMenu(), null)
+    assert.notEqual(checkoutMenu(), null)
     assert.deepEqual(notes(), [], 'with no row locked the note stays away')
     harness.keyClick(create)
     assert.equal(created.length, 1)
+  })
+})
+
+test('HistoryHeader unified checkout menu covers compact, removable, unborn, sibling dedup, and Jujutsu badges', async () => {
+  await withHarness({ width: 320 }, async harness => {
+    const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
+    const body = harness.document.body
+    const base = {
+      onFold: () => {},
+      repository: { path: '/project', name: 'project' },
+      cwd: '/project',
+      refMode: 'all',
+      onRefMode: () => {},
+      onRefresh: () => {},
+      refreshing: false,
+      onToggleWorktree: () => {},
+      onCreateWorktree: () => {},
+      onWorktreeActions: () => {},
+      onSync: () => {},
+      branches: [{ name: 'main', current: true }],
+      branchesStatus: 'ready',
+      t,
+    }
+    const mount = props => harness.mount(harness.react.createElement(HistoryHeader, { ...base, ...props }))
+    const open = () => {
+      harness.mouseClick(body.querySelector('.vcs-checkout-button'))
+      return body.querySelector('.vcs-checkout-menu')
+    }
+
+    // 1. Single removable Git worktree (e.g. linked checkout of a bare repo) keeps its row visible.
+    mount({
+      capabilities: { ...GIT_CAPABILITIES },
+      status: { branch: { name: 'main', oid: 'a'.repeat(40), detached: false, unborn: false } },
+      worktrees: [{ path: '/project', name: 'project', branch: 'main', head: 'a'.repeat(40), primary: false, canRemove: true }],
+      checkedPaths: ['/project'],
+      sessionPath: null,
+    })
+    let menu = open()
+    assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1, 'removable sole worktree stays expanded')
+    assert.equal(menu.querySelectorAll('[data-branch-item]').length, 1)
+    harness.keyDown(menu, 'Escape')
+
+    // 2. Unborn Git repo renders clickable unborn label and keeps its sole worktree row (no branches section).
+    mount({
+      capabilities: { ...GIT_CAPABILITIES },
+      status: { branch: { name: 'main', oid: null, detached: false, unborn: true } },
+      worktrees: [{ path: '/project', name: 'project', branch: null, head: null, primary: true }],
+      checkedPaths: ['/project'],
+      sessionPath: '/project',
+    })
+    assert.equal(textOf(body.querySelector('.vcs-checkout-button')), 'top.unborn')
+    menu = open()
+    assert.equal(menu.querySelector('.vcs-branch-section'), null)
+    assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1)
+    harness.keyDown(menu, 'Escape')
+
+    // 3. Single sibling preview deduplicates when worktree name matches its branch name.
+    mount({
+      capabilities: { ...GIT_CAPABILITIES, branchSwitch: false, branchOps: false, sync: false },
+      status: { branch: { name: 'topic', oid: 'b'.repeat(40), detached: false, unborn: false } },
+      worktrees: [
+        { path: '/project', name: 'project', branch: 'main', head: 'a'.repeat(40), primary: true },
+        { path: '/topic', name: 'topic', branch: 'topic', head: 'b'.repeat(40), primary: false },
+      ],
+      checkedPaths: ['/topic'],
+      sessionPath: '/project',
+    })
+    assert.equal(textOf(body.querySelector('.vcs-checkout-button')), 'topic')
+
+    // 4. Jujutsu single workspace folds @ and change id into the trigger and keeps bookmarks + conflict beside it.
+    mount({
+      capabilities: { ...JUJUTSU_CAPABILITIES },
+      status: {
+        workingCopy: {
+          commitId: 'c'.repeat(40),
+          changeId: 'klyzpqrs',
+          refs: [{ kind: 'bookmark', name: 'main' }],
+          conflict: true,
+        },
+      },
+      worktrees: [{ path: '/project', name: 'default', head: 'c'.repeat(40), primary: true }],
+      checkedPaths: ['/project'],
+      sessionPath: '/project',
+    })
+    assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@klyzpqrs')
+    const extras = body.querySelector('.vcs-working-copy')
+    assert.notEqual(extras, null)
+    assert.match(textOf(extras), /main/u)
+    assert.match(textOf(extras), /status\.conflict/u)
   })
 })
 
@@ -3182,7 +3276,7 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
       const syncButton = () => q('.vcs-sidebar').querySelector('.vcs-sync')
       const row = path => q(`[data-overview-key="repo:${path}"]`)
       const branchMenu = async () => {
-        q('.vcs-branch-button').props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {} })
+        q('.vcs-checkout-button').props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {} })
         await harness.settle()
         return q('[data-ops-item]')
       }
@@ -4482,10 +4576,11 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     await harness.settle()
     const body = harness.document.body
     const q = selector => body.querySelector(selector)
-    const trigger = q('.vcs-worktree-button')
-    const menu = () => q('.vcs-worktree-menu')
+    const trigger = q('.vcs-checkout-button')
+    const menu = () => q('.vcs-checkout-menu')
     const rows = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
-    const ranges = () => menu().querySelectorAll('[role="menuitemradio"]')
+    const ranges = () => menu().querySelectorAll('.vcs-range-option')
+    const branchItems = () => menu().querySelectorAll('[data-branch-item]')
     const field = name => q(`[id="vcs-worktree-${name}"]`)
     const change = (name, value) => field(name).props.onChange({ currentTarget: { value } })
     const submit = () => q('.vcs-dialog').props.onSubmit({ preventDefault() {} })
@@ -4495,28 +4590,16 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
       await harness.settle()
     }
 
+    // With one protected Git worktree and switchable local branches, the worktree section stays compact.
     await open()
+    assert.equal(rows().length, 0, 'single protected Git worktree omits its non-toggleable checkbox row')
+    assert.notEqual(menu().querySelector('.vcs-worktree-create'), null, '+ New stays reachable in compact mode')
+    assert.equal(harness.document.activeElement, branchItems()[0], 'opening focuses the current branch first')
+    harness.keyDown(branchItems()[0], 'ArrowUp')
+    assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'), 'ArrowUp from the first branch reaches + New')
     harness.keyDown(ranges()[0], 'ArrowRight')
     harness.keyClick(ranges()[1])
     await harness.settle()
-    assert.equal(rows()[0].attributes.get('aria-description'), 'top.keepWorktree')
-    harness.keyDown(ranges()[1], 'ArrowDown')
-    assert.ok(harness.document.activeElement === rows()[0], 'vertical navigation reaches the checkbox')
-    harness.keyDown(rows()[0], 'ArrowRight')
-    assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-icon-action'), 'right moves focus to row actions')
-    harness.keyClick(harness.document.activeElement)
-    await harness.settle()
-    const protectedRemove = q('[data-ops-item]')
-    assert.equal(protectedRemove.attributes.get('aria-description'), 'worktree.sessionProtected')
-    harness.keyClick(protectedRemove)
-    await harness.settle()
-    assert.equal(q('.vcs-dialog'), null)
-    assert.deepEqual(writes, [])
-    harness.keyDown(protectedRemove, 'Escape')
-    await harness.settle()
-    assert.ok(harness.document.activeElement === trigger, 'menu dismissal restores the worktree trigger')
-
-    await open()
     harness.keyDown(ranges()[1], '+')
     await harness.settle()
     assert.ok(harness.document.activeElement === field('path'), 'keyboard creation focuses the destination')
@@ -4532,12 +4615,32 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     await harness.settle()
     assert.deepEqual(writes, [{ scopeId: 'lifecycle-session', repo, action: 'create', path: '../topic', mode: 'existing', name: 'topic' }])
     assert.equal(q('.vcs-dialog'), null)
-    assert.ok(harness.document.activeElement === trigger, 'successful creation restores the worktree trigger')
+    assert.ok(harness.document.activeElement === trigger, 'successful creation restores the checkout trigger')
     assert.match(textOf(body), /worktree\.created/u)
 
+    // With two worktrees, both rows appear in the worktree section; row 0 stays session-protected.
     await open()
     assert.deepEqual(rows().map(row => row.attributes.get('aria-checked')), ['true', 'true'])
     assert.equal(ranges()[1].attributes.get('aria-checked'), 'true')
+    harness.keyDown(ranges()[1], 'ArrowDown')
+    assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'))
+    harness.keyDown(harness.document.activeElement, 'ArrowDown')
+    assert.ok(harness.document.activeElement === rows()[0], 'vertical navigation reaches the worktree checkbox')
+    harness.keyDown(rows()[0], 'ArrowRight')
+    assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-icon-action'), 'right moves focus to row actions')
+    harness.keyClick(harness.document.activeElement)
+    await harness.settle()
+    const protectedRemove = q('[data-ops-item]')
+    assert.equal(protectedRemove.attributes.get('aria-description'), 'worktree.sessionProtected')
+    harness.keyClick(protectedRemove)
+    await harness.settle()
+    assert.equal(q('.vcs-dialog'), null)
+    assert.equal(writes.length, 1)
+    harness.keyDown(protectedRemove, 'Escape')
+    await harness.settle()
+    assert.ok(harness.document.activeElement === trigger, 'menu dismissal restores the checkout trigger')
+
+    await open()
     harness.keyClick(rows()[0])
     await harness.settle()
     harness.keyDown(rows()[1], 'F10', { shiftKey: true })
@@ -4557,9 +4660,8 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
       scopeId: 'lifecycle-session', repo, action: 'remove', worktree: sibling, expectedBranch: 'topic',
     }))
     await open()
-    assert.equal(rows().length, 1)
-    assert.equal(rows()[0].attributes.get('title').split('\n')[0], repo)
-    assert.equal(rows()[0].attributes.get('aria-checked'), 'true')
+    assert.equal(rows().length, 0, 'removing the sibling returns the sole protected worktree to compact mode')
+    assert.equal(textOf(trigger), 'main')
     assert.equal(ranges()[1].attributes.get('aria-checked'), 'true')
   })
 })
@@ -4703,72 +4805,53 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'worktree-session', t }))
     await harness.settle()
     const body = harness.document.body
-    const button = body.querySelector('.vcs-worktree-button')
-    const menu = () => body.querySelector('.vcs-worktree-menu')
+    const button = () => body.querySelector('.vcs-checkout-button')
+    const menu = () => body.querySelector('.vcs-checkout-menu')
     const items = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
-    const ranges = () => menu().querySelectorAll('[role="menuitemradio"]')
+    const ranges = () => menu().querySelectorAll('.vcs-range-option')
+    const branchItems = () => menu().querySelectorAll('[data-branch-item]')
     const rows = () => body.querySelectorAll('.vcs-worktree-row')
     assert.equal(body.querySelector('[aria-label="history.refLabel"]'), null, 'the closed menu leaves no range control in the header')
-    const branchButton = body.querySelector('.vcs-branch-button')
-    assert.notEqual(branchButton, null)
-    assert.equal(branchButton.attributes.get('data-filtered'), undefined)
-    assert.equal(branchButton.querySelector('.vcs-filter-icon'), null)
-    // The branch menu shares the same compact top header range switch (All | HEAD).
-    branchButton.focus()
-    harness.keyDown(branchButton, 'ArrowDown')
-    await harness.settle()
-    const branchMenu = () => body.querySelector('.vcs-branch-menu')
-    const branchRanges = () => branchMenu().querySelectorAll('.vcs-range-option')
-    const branchItems = () => branchMenu().querySelectorAll('[data-branch-item]')
-    assert.equal(branchMenu().querySelector('.vcs-picker-header') !== null, true)
-    assert.equal(textOf(branchMenu().querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
-    assert.deepEqual(branchRanges().map(textOf), ['history.all', 'history.head'])
-    assert.deepEqual(branchRanges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(harness.document.activeElement, branchItems()[0], 'branch menu focuses the checked-out branch first')
-    harness.keyDown(branchItems()[0], 'ArrowUp')
-    assert.equal(harness.document.activeElement, branchRanges()[1], 'ArrowUp from the first branch reaches the header filter')
-    harness.keyDown(branchRanges()[1], 'ArrowLeft')
-    assert.equal(harness.document.activeElement, branchRanges()[0])
-    harness.keyDown(branchRanges()[0], 'ArrowRight')
-    assert.equal(harness.document.activeElement, branchRanges()[1])
-    harness.keyClick(branchRanges()[1])
-    await harness.settle()
-    assert.notEqual(branchMenu(), null, 'toggling range inside the branch menu keeps it open')
-    assert.deepEqual(branchRanges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
-    assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [] })
-    assert.equal(branchButton.attributes.get('data-filtered'), '', 'single-worktree Git places the funnel indicator on the branch trigger')
-    assert.notEqual(branchButton.querySelector('.vcs-filter-icon'), null)
-    assert.equal(button.attributes.get('data-filtered'), undefined, 'only one trigger shows the funnel indicator at a time')
-    assert.equal(button.querySelector('.vcs-filter-icon'), null)
-    harness.keyDown(branchRanges()[1], 'Escape')
-    await harness.settle()
-    assert.equal(branchMenu(), null)
+    assert.equal(body.querySelectorAll('.vcs-picker-button').length, 1, 'worktrees and branches share one header trigger')
+    assert.equal(textOf(button()), 'main')
+    assert.equal(button().attributes.get('data-filtered'), undefined)
+    assert.equal(button().querySelector('.vcs-filter-icon'), null)
 
-    button.focus()
-    harness.keyDown(button, 'ArrowDown')
+    // The unified menu puts commits range at the top, worktrees above, and local branches below.
+    button().focus()
+    harness.keyDown(button(), 'ArrowDown')
     await harness.settle()
     assert.equal(menu().querySelector('.vcs-picker-header') !== null, true, 'range switch sits in the menu header')
     assert.equal(textOf(menu().querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
-    assert.deepEqual(ranges().map(item => textOf(item)), ['history.all', 'history.selectedWorktrees'])
-    assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'], 'worktree menu stays synced with the branch range toggle')
-    assert.equal(harness.document.activeElement, ranges()[1], 'opening focuses the active range segment')
+    assert.deepEqual(ranges().map(textOf), ['history.all', 'history.head'])
+    assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
+    assert.equal(harness.document.activeElement, branchItems()[0], 'opening focuses the checked-out branch first')
+    harness.keyDown(branchItems()[0], 'ArrowUp')
+    assert.equal(harness.document.activeElement, items()[1], 'ArrowUp from the first branch reaches the worktree section')
+    harness.keyDown(ranges()[0], 'ArrowRight')
+    assert.equal(harness.document.activeElement, ranges()[1], 'ArrowRight moves across the segmented range toggle')
+    harness.keyClick(ranges()[1])
+    await harness.settle()
+    assert.notEqual(menu(), null, 'toggling range keeps the menu open')
+    assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
+    assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [] })
+    assert.equal(button().attributes.get('data-filtered'), '', 'narrowing marks the single trigger with a funnel indicator')
+    assert.notEqual(button().querySelector('.vcs-filter-icon'), null)
+
     harness.keyDown(ranges()[1], 'ArrowLeft')
     assert.equal(harness.document.activeElement, ranges()[0], 'ArrowLeft moves across the segmented range toggle')
     harness.keyClick(ranges()[0])
     await harness.settle()
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(button.attributes.get('title'), 'history.allTitle')
-    assert.equal(branchButton.attributes.get('data-filtered'), undefined, 'returning to All clears the branch filter indicator')
-    assert.equal(button.attributes.get('data-filtered'), undefined, 'default all range keeps the trigger quiet')
-    assert.equal(button.querySelector('.vcs-filter-icon'), null)
+    assert.equal(button().attributes.get('data-filtered'), undefined, 'returning to All clears the filter indicator')
+    assert.equal(button().querySelector('.vcs-filter-icon'), null)
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
-    harness.keyDown(ranges()[0], 'ArrowRight')
-    assert.equal(harness.document.activeElement, ranges()[1], 'ArrowRight moves across the segmented range toggle')
-    harness.keyDown(ranges()[1], 'ArrowLeft')
-    assert.equal(harness.document.activeElement, ranges()[0], 'ArrowLeft returns across the segmented range toggle')
+
     harness.keyDown(ranges()[0], 'ArrowDown')
     assert.equal(harness.document.activeElement, ranges()[1])
     harness.keyDown(ranges()[1], 'ArrowDown')
+    assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'))
+    harness.keyDown(harness.document.activeElement, 'ArrowDown')
     assert.equal(harness.document.activeElement, items()[0])
     assert.equal(items()[0].attributes.get('aria-checked'), 'true')
     assert.equal(items()[0].attributes.get('aria-disabled'), 'true')
@@ -4781,6 +4864,9 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     await harness.settle()
     assert.equal(items()[1].attributes.get('aria-checked'), 'true')
     assert.equal(harness.document.activeElement, items()[1], 'checking a box keeps the menu and its keyboard focus')
+    assert.equal(menu().querySelector('.vcs-branch-section'), null, 'multi-worktree selection hides local branch switching below without shifting worktree rows')
+    assert.deepEqual(ranges().map(textOf), ['history.all', 'history.selectedWorktrees'])
+    assert.equal(textOf(button()), t('top.worktreeSelection', { count: '2' }))
     harness.keyDown(items()[1], 'Home')
     assert.equal(harness.document.activeElement, ranges()[0])
     harness.keyDown(ranges()[0], 'ArrowRight')
@@ -4788,16 +4874,15 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.keyClick(ranges()[1])
     await harness.settle()
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
-    assert.equal(button.attributes.get('data-filtered'), '', 'multi-worktree Git moves the funnel indicator onto the worktree trigger')
-    assert.notEqual(button.querySelector('.vcs-filter-icon'), null)
+    assert.equal(button().attributes.get('data-filtered'), '', 'multi-worktree Git keeps the funnel indicator on the trigger')
+    assert.notEqual(button().querySelector('.vcs-filter-icon'), null)
     assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [source, sibling] })
     assert.deepEqual(rows().map(row => row.attributes.get('title')), [source, sibling])
     assert.match(textOf(body.querySelector('.vcs-timeline')), /topic-only commit/u)
-    assert.equal(body.querySelector('.vcs-branch-button'), null)
     assert.equal(body.querySelector('.vcs-sync'), null)
     harness.keyDown(ranges()[1], 'Escape')
     await harness.settle()
-    assert.equal(harness.document.activeElement, button)
+    assert.equal(harness.document.activeElement, button())
     assert.equal(menu(), null)
 
     rows()[0].props.onClick()
@@ -4826,7 +4911,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     await harness.settle()
     assert.deepEqual(requestedDiff, { scopeId: 'worktree-session', repo: source, worktree: sibling, scope: 'untracked', path: 'drafts/preview.txt' })
 
-    harness.mouseClick(button)
+    harness.mouseClick(button())
     await harness.settle()
     harness.keyDown(harness.document.activeElement, 'Home')
     const all = ranges()[0]
@@ -4835,14 +4920,15 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(button.attributes.get('data-filtered'), undefined)
-    assert.equal(button.querySelector('.vcs-filter-icon'), null)
+    assert.equal(button().attributes.get('data-filtered'), undefined)
+    assert.equal(button().querySelector('.vcs-filter-icon'), null)
     assert.equal(harness.document.activeElement, all, 'switching range keeps focus in the menu')
-    assert.equal(button.attributes.get('title'), 'history.allTitle')
+    assert.equal(button().attributes.get('title'), 'history.allTitle')
     assert.equal(rows().length, 2)
     const requestCount = historyReads.length
     harness.keyClick(all)
     harness.keyDown(all, 'ArrowDown')
+    harness.keyDown(harness.document.activeElement, 'ArrowDown')
     harness.keyDown(harness.document.activeElement, 'ArrowDown')
     assert.equal(harness.document.activeElement, items()[0])
     harness.keyClick(items()[0], ' ')
@@ -4851,7 +4937,9 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.equal(rows().length, 1)
     assert.equal(rows()[0].attributes.get('title'), sibling)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /main-only commit/u)
-    assert.equal(body.querySelector('.vcs-branch-button'), null, 'a single sibling stays read-only')
+    assert.equal(textOf(button()), 'other tree · topic/preview', 'a single sibling preview identifies both its worktree and branch')
+    assert.equal(menu().querySelector('.vcs-branch-section'), null, 'a single sibling stays read-only')
+    assert.equal(body.querySelector('.vcs-sync'), null)
     harness.keyDown(items()[0], 'Escape')
 
     offered = false
@@ -4860,7 +4948,8 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.equal(rows().length, 1)
     assert.equal(rows()[0].attributes.get('title'), source, 'a removed selection falls back to the session worktree')
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] }, 'refresh preserves the chosen history range')
-    assert.notEqual(body.querySelector('.vcs-branch-button'), null)
+    assert.equal(textOf(button()), 'main')
+    assert.notEqual(body.querySelector('.vcs-sync'), null)
     assert.deepEqual(writes, [])
   } finally {
     releaseMainDirectory?.()
@@ -4942,13 +5031,14 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-range-menu', t }))
     await harness.settle()
     const body = harness.document.body
-    const trigger = body.querySelector('.vcs-worktree-button')
-    const menu = () => body.querySelector('.vcs-worktree-menu')
+    const trigger = body.querySelector('.vcs-checkout-button')
+    const menu = () => body.querySelector('.vcs-checkout-menu')
     const choices = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
-    const ranges = () => menu().querySelectorAll('[role="menuitemradio"]')
+    const ranges = () => menu().querySelectorAll('.vcs-range-option')
     const timeline = () => textOf(body.querySelector('.vcs-timeline'))
     const copies = () => body.querySelectorAll('.vcs-working-copy-row')
-    assert.equal(textOf(trigger), t('worktree.workspaceSelection', { count: '1' }))
+    assert.equal(textOf(trigger), 'default@main', 'single Jujutsu workspace folds @ and change id into the trigger')
+    assert.equal(body.querySelector('.vcs-working-copy'), null, 'no extra working-copy span when there are no bookmarks or conflict')
     assert.deepEqual(statusReads, [null])
     assert.deepEqual(historyReads, [{ ref: 'all', paths: [] }])
     assert.equal(body.querySelector('.vcs-worktree-row'), null, 'commits, not synthetic working-tree rows')
@@ -4978,10 +5068,13 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     const readsBeforeOther = historyReads.length
     blockSnapshot = true
     harness.keyDown(ranges()[1], 'ArrowDown')
+    assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'))
+    harness.keyDown(harness.document.activeElement, 'ArrowDown')
     assert.equal(harness.document.activeElement, current)
     harness.keyDown(current, 'ArrowDown')
     harness.keyClick(other, ' ')
     await harness.settle()
+    assert.equal(textOf(trigger), t('worktree.workspaceSelection', { count: '2' }), 'multiple Jujutsu workspaces switch trigger back to count')
     assert.deepEqual(statusReads, [null, null, sibling])
     assert.equal(historyReads.length, readsBeforeOther + 1, 'history can read while sibling status is pending')
     assert.deepEqual(snapshotReads, [], 'mount and selection only read existing snapshots')
@@ -5340,7 +5433,8 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     const body = harness.document.body
     assert.ok(reads.includes('status:jujutsu'))
     assert.notEqual(body.querySelector('.vcs-working-copy-row'), null)
-    assert.equal(body.querySelector('.vcs-branch-button'), null, 'Jujutsu offers no branch switch')
+    assert.equal(body.querySelector('.vcs-branch-name'), null, 'Jujutsu offers no branch switch')
+    assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@vvvvvvvv')
 
     // Read the working copy in Step, as a reader would.
     harness.keyClick(body.querySelector('.vcs-working-copy-row'))
@@ -5354,7 +5448,7 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.ok(reads.filter(read => read === 'status:git').length > 0, 'status is reread through Git')
     assert.ok(reads.filter(read => read === 'log:git').length > 0, 'history is reread through Git')
     assert.equal(body.querySelector('.vcs-working-copy-row'), null, 'the old working-copy commit leaves the view')
-    assert.notEqual(body.querySelector('.vcs-branch-button'), null)
+    assert.equal(textOf(body.querySelector('.vcs-branch-name')), 'main')
     assert.doesNotMatch(textOf(body.querySelector('.vcs-content')), /working copy/u, 'Step leaves the vanished working copy')
     assert.match(textOf(body.querySelector('.vcs-content')), /git history/u)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /git history/u)
@@ -5475,10 +5569,10 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
     // Range changes keep the menu focused without changing the selected commit.
-    const worktreeButton = body.querySelector('.vcs-worktree-button')
-    harness.mouseClick(worktreeButton)
+    const checkoutButton = body.querySelector('.vcs-checkout-button')
+    harness.mouseClick(checkoutButton)
     await harness.settle()
-    const [selectedWorktrees, allCommits] = body.querySelector('.vcs-worktree-menu').querySelectorAll('[role="menuitemradio"]')
+    const [selectedWorktrees, allCommits] = body.querySelector('.vcs-checkout-menu').querySelectorAll('.vcs-range-option')
     harness.mouseClick(allCommits)
     await harness.settle()
     assert.equal(harness.document.activeElement, allCommits)
@@ -5486,8 +5580,8 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     harness.mouseClick(selectedWorktrees)
     await harness.settle()
     harness.keyDown(selectedWorktrees, 'Escape')
-    assert.equal(harness.document.activeElement, worktreeButton)
-    harness.keyDown(worktreeButton, 'Escape')
+    assert.equal(harness.document.activeElement, checkoutButton)
+    harness.keyDown(checkoutButton, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
@@ -5703,9 +5797,9 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     const body = harness.document.body
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
-    // Pointer-open branch switcher and switch to `feature`: focus returns to timeline stop, so `j` moves commits.
-    const branchBtn = body.querySelector('.vcs-branch-button')
-    harness.mouseClick(branchBtn)
+    // Pointer-open checkout menu and switch to `feature`: focus returns to timeline stop, so `j` moves commits.
+    const checkoutBtn = body.querySelector('.vcs-checkout-button')
+    harness.mouseClick(checkoutBtn)
     await harness.settle()
     const featureItem = body.querySelector('[title="feature"]')
     assert.notEqual(featureItem, null)
@@ -5717,8 +5811,8 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2', 'j steps commit instead of reopening menu')
 
-    // Context-menu Push on branch button: focus returns to navigation stop after Push.
-    body.querySelector('.vcs-branch-button').props.onContextMenu({
+    // Context-menu Push on checkout button: focus returns to navigation stop after Push.
+    body.querySelector('.vcs-checkout-button').props.onContextMenu({
       clientX: 30,
       clientY: 30,
       preventDefault() {},
@@ -5731,17 +5825,17 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
 
-    // Keyboard-opened branch menu returns to .vcs-branch-button on Escape, and Escape there returns to navigation stop.
-    const activeBranchBtn = body.querySelector('.vcs-branch-button')
-    activeBranchBtn.focus()
-    harness.keyDown(activeBranchBtn, 'ArrowDown')
+    // Keyboard-opened checkout menu returns to .vcs-checkout-button on Escape, and Escape there returns to navigation stop.
+    const activeCheckoutBtn = body.querySelector('.vcs-checkout-button')
+    activeCheckoutBtn.focus()
+    harness.keyDown(activeCheckoutBtn, 'ArrowDown')
     await harness.settle()
-    const menu = body.querySelector('.vcs-branch-menu')
+    const menu = body.querySelector('.vcs-checkout-menu')
     assert.notEqual(menu, null)
     harness.keyDown(menu, 'Escape')
     await harness.settle()
-    assert.equal(harness.document.activeElement, activeBranchBtn)
-    harness.keyDown(activeBranchBtn, 'Escape')
+    assert.equal(harness.document.activeElement, activeCheckoutBtn)
+    harness.keyDown(activeCheckoutBtn, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
   })
@@ -6866,8 +6960,7 @@ test('the overview pins All repositories through filtering and hands off the act
     assert.ok(timeline().querySelector('.vcs-timeline-rows').querySelector('.vcs-graph'))
     assert.equal(textOf(q('.vcs-repo-title')), 'all.title')
     assert.match(q('.vcs-repo-title').attributes.get('title'), /all.count/)
-    assert.equal(q('.vcs-worktree-button'), null)
-    assert.equal(q('.vcs-branch-button'), null)
+    assert.equal(q('.vcs-checkout-button'), null)
     assert.equal(q('.vcs-activity-read-only').attributes.get('title'), 'all.readOnly')
     assert.equal(all().attributes.get('aria-current'), 'true')
     assert.equal(persisted().repo, tileAlpha, 'aggregate selection keeps the last single repository')

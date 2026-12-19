@@ -350,6 +350,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "La branche n’a pas pu avancer rapidement, généralement parce que des modifications locales seraient écrasées. Commitez-les ou mettez-les de côté (stash), puis synchronisez à nouveau.",
   "error.fetchRefspecUnsupported": "Ce dépôt distant n’est pas configuré pour récupérer uniquement ses propres références de suivi de branches.",
   "error.remoteFailed": "Le dépôt distant est injoignable ou a refusé la mise à jour. Vérifiez le réseau, les identifiants et les hooks distants, puis synchronisez à nouveau.",
+  "top.branches": "Branches locales",
   "top.switchBranch": "Changer de branche",
   "top.switchBranchLabel": "Changer de branche : {branch}",
   "top.switchBranchHint": "Passe à une autre branche locale. Git refuse lorsque des modifications locales seraient écrasées ; rien n’est remisé ni supprimé. Clic droit ou Maj+F10 pour les actions de branche.",

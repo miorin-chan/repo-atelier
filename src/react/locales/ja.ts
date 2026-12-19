@@ -329,6 +329,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "ブランチを早送りできませんでした。多くの場合、ローカルの変更が上書きされるためです。コミットまたはスタッシュしてから、もう一度同期してください。",
   "error.fetchRefspecUnsupported": "このリモートは、対応するリモート追跡ブランチの参照だけをフェッチするように設定されていません。",
   "error.remoteFailed": "リモートに接続できないか、更新が受け付けられませんでした。ネットワーク、認証情報、リモートのフックを確認してから、もう一度同期してください。",
+  "top.branches": "ローカルブランチ",
   "top.switchBranch": "ブランチを切り替え",
   "top.switchBranchLabel": "ブランチを切り替え：{branch}",
   "top.switchBranchHint": "別のローカルブランチに切り替えます。ローカルの変更が上書きされる場合、Git は拒否します。変更を stash したり破棄したりはしません。右クリックまたは Shift+F10 でブランチ操作を開きます。",

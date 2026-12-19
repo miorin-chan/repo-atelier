@@ -350,6 +350,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.pullBlocked": "Não foi possível fazer avanço rápido do branch, geralmente porque alterações locais seriam sobrescritas. Faça commit ou stash delas e sincronize novamente.",
   "error.fetchRefspecUnsupported": "Este remoto não está configurado para buscar apenas suas próprias referências de acompanhamento de branches.",
   "error.remoteFailed": "O remoto está inacessível ou recusou a atualização. Verifique a rede, as credenciais e os hooks remotos e sincronize novamente.",
+  "top.branches": "Branches locais",
   "top.switchBranch": "Trocar de branch",
   "top.switchBranchLabel": "Trocar de branch: {branch}",
   "top.switchBranchHint": "Troca para outro branch local. O Git recusa quando alterações locais seriam sobrescritas; nada é guardado em stash nem descartado. Clique com o botão direito ou Shift+F10 para ações do branch.",

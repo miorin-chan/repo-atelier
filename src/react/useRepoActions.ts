@@ -423,7 +423,7 @@ export function useRepoActions({
         && entry?.element !== undefined
         && entry.element.isConnected === true
         && (
-          hasClass(entry.element, 'vcs-branch-button')
+          hasClass(entry.element, 'vcs-checkout-button')
           || hasClass(entry.element, 'vcs-ref-button')
           || hasClass(entry.element, 'vcs-timeline-row')
           || hasClass(entry.element, 'vcs-sync')
@@ -439,7 +439,7 @@ export function useRepoActions({
       }
       const root = rootRef.current
       if (domain === 'branch') {
-        root?.querySelector<HTMLElement>('.vcs-branch-button')?.focus()
+        root?.querySelector<HTMLElement>('.vcs-checkout-button')?.focus()
         return
       }
       const row = root?.querySelector<HTMLElement>('.vcs-timeline-row[aria-current="true"]')
