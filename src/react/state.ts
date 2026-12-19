@@ -18,6 +18,7 @@ import type { LineRange } from './diff/context.js'
 import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './history/activity-model.js'
 import { stashSha } from './stash.js'
 import { COLUMN_MIN } from './columns.js'
+import type { PanelLayout } from './columns.js'
 
 /** Prefix that keeps this plugin's keys apart from any other tab state. */
 const KEY_PREFIX = 'vcs:'
@@ -334,6 +335,21 @@ export function isTiled(state: Pick<PanelState, 'reposFolded' | 'historyFolded'>
 export function tilePatch(on: boolean): Partial<Pick<PanelState, 'reposFolded' | 'historyFolded'>> {
   return on ? { reposFolded: false, historyFolded: true } : { historyFolded: false }
 }
+
+/** The layout the fold state chose. A Repositories column not yet resolved counts as folded. */
+export function panelLayout(state: Pick<PanelState, 'reposFolded' | 'historyFolded'>): PanelLayout {
+  if (isTiled(state)) return 'tiles'
+  if (state.reposFolded === false) return 'repos'
+  return state.historyFolded ? 'step' : 'history'
+}
+
+/** The fold state of each layout. */
+export const LAYOUT_FOLDS: Readonly<Record<PanelLayout, Readonly<Pick<PanelState, 'reposFolded' | 'historyFolded'>>>> = Object.freeze({
+  repos: Object.freeze({ reposFolded: false, historyFolded: false }),
+  history: Object.freeze({ reposFolded: true, historyFolded: false }),
+  step: Object.freeze({ reposFolded: true, historyFolded: true }),
+  tiles: Object.freeze({ reposFolded: false, historyFolded: true }),
+})
 
 /** A single repository has no cross-repository scope to select. */
 export function resolveTimelineScope(scope: TimelineScope, repositoryCount: number): TimelineScope {

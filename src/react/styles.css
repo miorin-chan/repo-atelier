@@ -125,22 +125,64 @@
 }
 
 /* Column headers -----------------------------------------------------------
-   Every column opens with one header of the same height, so the three stand
-   on one row and read as a path: crumbs of the folded columns, the subject,
-   then the actions on that subject. The subject yields width first. */
+   Every column opens with one header of the same two rows. The title rows
+   stand side by side and read as a path: the names of folded columns, then
+   the subject, which yields width after them; the Step title row ends with
+   the panel's layout button. The tools rows below hold each column's actions,
+   frequent ones from the start and rare ones at the end. Both rules run
+   unbroken across the column seams. */
 
 .vcs-column-head {
   position: relative;
   display: flex;
   flex: none;
+  flex-direction: column;
+  white-space: nowrap;
+}
+
+.vcs-column-title-row,
+.vcs-column-tools {
+  display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  height: var(--vcs-header-height, 44px);
-  padding: 0 8px 0 12px;
+  min-width: 0;
   border-bottom: 0.5px solid var(--atelier-alias-border-l3);
   overflow: hidden;
-  white-space: nowrap;
+}
+
+.vcs-column-title-row {
+  height: var(--vcs-header-height, 44px);
+  padding: 0 8px 0 12px;
+}
+
+.vcs-column-tools {
+  justify-content: space-between;
+  height: var(--vcs-tools-height, 36px);
+  padding: 0 8px;
+}
+
+.vcs-column-tools-start,
+.vcs-column-tools-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vcs-column-tools-start {
+  flex: 0 1 auto;
+}
+
+.vcs-column-tools-end {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* Menus that open inside the tools row hang out of it while open. */
+.vcs-column-tools:has(.vcs-display-popup) {
+  overflow: visible;
 }
 
 .vcs-column-subject {
@@ -160,78 +202,40 @@
   text-overflow: ellipsis;
 }
 
-/* Cross-view jump hugging the leftmost visible column's title: reads as the
-   title itself with a quiet diagonal arrow, lighting up as one link target. */
-.vcs-title-jump {
-  display: inline-flex;
+/* The subject's name yields last: the counts and notes after it shrink to their ellipses first. */
+.vcs-column-subject > :first-child {
   flex: 0 1 auto;
-  align-items: center;
-  gap: 3px;
   min-width: 0;
-  height: 26px;
-  padding: 0 5px;
-  border: 0;
-  border-radius: var(--atelier-radius-sm, 8px);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.vcs-title-jump:focus-visible {
-  outline-offset: -2px;
+.vcs-column-subject > :not(:first-child) {
+  flex-shrink: 100;
 }
 
-.vcs-title-jump-text {
+/* Folded columns are named as context, not controls, and give up their width first. */
+.vcs-column-context {
+  display: inline-flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-column-context-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.vcs-title-jump-arrow {
-  flex: none;
-  width: 12px;
-  height: 12px;
+.vcs-column-context-name::after {
+  content: '/';
+  margin-inline: 6px;
   color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
-  transition: color 120ms ease, transform 120ms ease;
 }
 
-@media (hover: hover) {
-  .vcs-title-jump:hover {
-    background: var(--atelier-alias-interactive-bg-hover);
-  }
-
-  .vcs-title-jump:hover .vcs-title-jump-arrow {
-    color: var(--atelier-alias-label-primary);
-  }
-
-  .vcs-title-jump[data-direction='up-left']:hover .vcs-title-jump-arrow {
-    transform: translate(-1px, -1px);
-  }
-
-  .vcs-title-jump[data-direction='down-right']:hover .vcs-title-jump-arrow {
-    transform: translate(1px, 1px);
-  }
-}
-
-.vcs-column-head:has(> .vcs-column-subject:first-child > .vcs-title-jump:first-child) {
-  padding-inline-start: 7px;
-}
-
-/* The subject's name yields last: the pickers and counts after it shrink to their ellipses first. */
-.vcs-column-subject > :first-child {
-  flex: 0 0 auto;
-  max-width: 50%;
-}
-
-.vcs-column-subject > :only-child {
-  max-width: 100%;
-}
-
-.vcs-column-subject > .vcs-checkout-group {
+.vcs-column-tools-start > .vcs-checkout-group {
   flex: 0 1 auto;
 }
 
@@ -253,57 +257,25 @@
   color: var(--atelier-alias-state-error-primary);
 }
 
-.vcs-column-actions {
-  display: flex;
+/* The layout button ends the Step title row; the menu lists the layouts with their frames. */
+.vcs-layout-wrap {
   flex: none;
-  align-items: center;
-  gap: 2px;
-  margin-inline-start: auto;
+  margin-inline-end: -2px;
 }
 
-/* A crumb names a folded column and unfolds it; it is the way back, so it keeps its width. */
-.vcs-crumbs {
-  display: inline-flex;
+.vcs-layout-menu .vcs-menu-item .vcs-icon {
   flex: none;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
+  width: 16px;
+  height: 16px;
 }
 
-.vcs-crumb {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 2px;
-  max-width: 140px;
-  height: 26px;
-  padding: 0 7px 0 3px;
-  border: 0.5px solid var(--atelier-alias-border-l2);
-  border-radius: var(--atelier-radius-sm, 8px);
-  color: var(--atelier-alias-label-secondary);
-  background: transparent;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
+.vcs-layout-menu .vcs-menu-item .vcs-icon + .vcs-menu-item-name {
+  margin-inline-start: 2px;
 }
 
-.vcs-crumb .vcs-icon {
-  flex: none;
-  width: 14px;
-  height: 14px;
-}
-
-.vcs-crumb-label {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-@media (hover: hover) {
-  .vcs-crumb:hover {
-    color: var(--atelier-alias-label-primary);
-    background: var(--atelier-alias-interactive-bg-hover);
-  }
+.vcs-layout-menu .vcs-menu-item-name + .vcs-icon {
+  width: 12px;
+  height: 12px;
 }
 
 .vcs-branch-name,
@@ -1831,22 +1803,6 @@ select.vcs-dialog-input {
   min-height: 0;
 }
 
-
-.vcs-detail-toolbar .vcs-activity-open {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  max-width: 45%;
-  font-size: 11px;
-}
-
-.vcs-activity-open .vcs-activity-repo {
-  max-width: none;
-}
-
-.vcs-activity-open .vcs-icon,
 .vcs-activity-read-only .vcs-icon {
   flex: none;
   width: 16px;
@@ -1939,10 +1895,6 @@ select.vcs-dialog-input {
 .vcs-display-menu {
   position: relative;
   display: inline-flex;
-}
-
-.vcs-detail-toolbar:has(.vcs-display-popup) {
-  overflow: visible;
 }
 
 .vcs-display-popup {
@@ -2070,30 +2022,15 @@ select.vcs-dialog-input {
   margin-inline-end: 8px;
 }
 
-.vcs-sha-button,
-.vcs-sha-jump {
+.vcs-sha-button {
   display: inline-flex;
   align-items: center;
+  gap: 6px;
   font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, monospace);
   font-size: 12px;
 }
 
-.vcs-sha-button {
-  gap: 6px;
-}
-
-.vcs-sha-jump {
-  font-weight: 500;
-}
-
-.vcs-sha-copy {
-  width: 24px;
-  height: 24px;
-  margin-inline-start: -4px;
-}
-
-.vcs-sha-button .vcs-icon,
-.vcs-sha-copy .vcs-icon {
+.vcs-sha-button .vcs-icon {
   width: 12px;
   height: 12px;
   color: var(--atelier-alias-label-secondary);
@@ -2657,53 +2594,6 @@ select.vcs-dialog-input {
   min-width: 56px;
 }
 
-.vcs-detail-toolbar[data-following] .vcs-crumbs,
-.vcs-detail-toolbar[data-following] .vcs-crumb,
-.vcs-detail-toolbar[data-following] .vcs-working-badge {
-  flex-shrink: 1;
-}
-
-.vcs-detail-toolbar[data-following] .vcs-crumbs {
-  min-width: 56px;
-}
-
-.vcs-detail-toolbar[data-following] .vcs-crumb {
-  min-width: 26px;
-}
-
-@container vcs-detail (max-width: 600px) {
-  .vcs-detail-toolbar[data-following] {
-    gap: 4px;
-    padding-inline: 6px;
-  }
-
-  .vcs-detail-toolbar[data-following] .vcs-crumb {
-    padding-inline: 3px;
-  }
-
-  .vcs-detail-toolbar:has(.vcs-follow-chip) :is(.vcs-detail-base, .vcs-detail-stat, .vcs-detail-refs) {
-    display: none;
-  }
-}
-
-@container vcs-detail (max-width: 460px) {
-  .vcs-detail-toolbar[data-following] {
-    gap: 2px;
-    padding-inline: 4px;
-  }
-
-  .vcs-detail-toolbar[data-following] :is(.vcs-sha-button, .vcs-sha-jump) {
-    padding-inline: 3px;
-  }
-
-  /* Jujutsu also shows the full change id in the commit details. */
-  .vcs-detail-toolbar[data-following] .vcs-detail-change,
-  .vcs-detail-toolbar[data-following] .vcs-detail-stat > .vcs-dim,
-  .vcs-detail-toolbar:has(.vcs-follow-chip) :is(.vcs-detail-title:not(.vcs-title-jump), .vcs-detail-branch) {
-    display: none;
-  }
-}
-
 /* Jump to file: a path search beside the scope; its matches drop below it. */
 .vcs-jump {
   position: relative;
@@ -3200,16 +3090,12 @@ button.vcs-file-mark:hover::after {
   opacity: 0.4;
 }
 
-.vcs-detail-toolbar[data-stage-tools] {
-  overflow: visible;
-}
-
 .vcs-detail-stat-narrow {
   display: none;
 }
 
 @container vcs-detail (max-width: 460px) {
-  .vcs-detail-toolbar[data-stage-tools] .vcs-detail-stat {
+  .vcs-detail[data-stage-tools] .vcs-detail-toolbar .vcs-detail-stat {
     display: none;
   }
 
@@ -3230,8 +3116,8 @@ button.vcs-file-mark:hover::after {
   position: absolute;
   box-sizing: border-box;
   z-index: 5;
-  inset-block-start: calc(var(--vcs-header-height, 44px) - 6px);
-  inset-inline-end: 8px;
+  inset-block-start: calc(100% - 4px);
+  inset-inline-start: 8px;
   max-width: calc(100% - 16px);
   padding: 6px 10px;
   border: 0;
@@ -3486,7 +3372,7 @@ button.vcs-file-mark:hover::after {
    `PROGRESS_FADE` in `ColumnHeader.jsx`. */
 .vcs-progress {
   position: absolute;
-  top: calc(var(--vcs-header-height, 44px) - 2px);
+  top: calc(var(--vcs-header-height, 44px) + var(--vcs-tools-height, 36px) - 2px);
   right: 0;
   left: 0;
   height: 2px;
@@ -4543,9 +4429,7 @@ button.vcs-file-mark:hover::after {
   .vcs-overview,
   .vcs-tile-column,
   .vcs-chevron,
-  .vcs-resizer::after,
-  .vcs-title-jump,
-  .vcs-title-jump-arrow {
+  .vcs-resizer::after {
     transition: none;
   }
 

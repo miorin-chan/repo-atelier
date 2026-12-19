@@ -177,15 +177,25 @@ test('long refs, menu items, and dialog selects keep single-line ellipsis and st
   assert.doesNotMatch(css, /\.vcs-picker-button \.vcs-chevron/u)
 })
 
-test('every column header has one height and lets its subject yield width before its actions', () => {
+test('every column header has the same two rows: a title row that yields its name last and a tools row', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = read('styles.css')
-  assert.match(css, /\.vcs-column-head \{[^}]*height: var\(--vcs-header-height, 44px\);[^}]*overflow: hidden;[^}]*white-space: nowrap;/u)
+  assert.match(css, /\.vcs-column-head \{[^}]*flex-direction: column;[^}]*white-space: nowrap;/u)
+  assert.match(css, /\.vcs-column-title-row,\s*\.vcs-column-tools \{[^}]*border-bottom: 0\.5px solid var\(--atelier-alias-border-l3\);[^}]*overflow: hidden;/u)
+  assert.match(css, /\.vcs-column-title-row \{[^}]*height: var\(--vcs-header-height, 44px\);/u)
+  assert.match(css, /\.vcs-column-tools \{[^}]*height: var\(--vcs-tools-height, 36px\);/u)
   assert.match(css, /\.vcs-column-subject \{[^}]*flex: 1 1 auto;[^}]*min-width: 0;[^}]*overflow: hidden;/u)
-  assert.match(css, /\.vcs-column-actions \{[^}]*flex: none;/u)
-  // The Step header is the detail toolbar, so it takes the same rule rather than its own height.
-  assert.match(read('detail/DetailPane.tsx'), /className="vcs-detail-toolbar vcs-column-head"/u)
+  // Rare actions keep their place at the end; frequent ones and the notice shrink first.
+  assert.match(css, /\.vcs-column-tools-end \{[^}]*flex: none;[^}]*margin-inline-start: auto;/u)
+  // Folded columns are context: they give up width before the subject does.
+  assert.match(css, /\.vcs-column-context \{[^}]*flex: 0 1000 auto;[^}]*max-width: 40%;/u)
+  // The progress sweep runs along the bottom of both rows.
+  assert.match(css, /\.vcs-progress \{[^}]*top: calc\(var\(--vcs-header-height, 44px\) \+ var\(--vcs-tools-height, 36px\) - 2px\);/u)
+  // The Step header is the same component, so it takes the same rows rather than its own height.
+  assert.match(read('detail/DetailPane.tsx'), /<ColumnHeader\s+column="step"\s+className="vcs-detail-toolbar"/u)
   assert.doesNotMatch(css, /\.vcs-detail-toolbar \{[^}]*height:/u)
+  // Crumbs and title jumps are gone: names in the headers are text.
+  assert.doesNotMatch(css, /\.vcs-crumb|\.vcs-title-jump|\.vcs-column-fold|\.vcs-column-actions/u)
   // A column never paints past its width, so an overflowing header cannot scroll the panel sideways.
   assert.match(css, /\.vcs-column \{[^}]*overflow: clip;/u)
   // All three columns share the base surface and abut across zero-width hairlines;

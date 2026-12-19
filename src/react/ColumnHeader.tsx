@@ -1,141 +1,78 @@
 /**
  * The header each column opens with.
  *
- * A header names its column's subject on the left and carries only the
- * actions on that subject on the right; the three headers stand on one row
- * and read as a path. A column folded to the left of this one leaves a crumb
- * at the header's start, which unfolds it.
+ * A header has two rows. The title row names the column's subject and carries
+ * no action, so a long repository or branch name keeps the row to itself; the
+ * three title rows stand side by side and read as a path. The tools row below
+ * holds the actions on that subject, the frequent ones at its start and the
+ * rare ones at its end. A column folded to the left of this one is named as
+ * quiet context before the subject; the panel's one layout control, at the
+ * end of the rightmost title row, unfolds it again.
  */
 
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { Translate } from './translate.js'
 import type { ColumnId } from './columns.js'
 import { Tooltip } from './primitives.js'
-import { BackIcon, ColumnFoldIcon, DiagonalArrowIcon, IconButton } from './ui.jsx'
 
-/** Direction of a cross-view title jump: `↖ title` (up-left) or `title ↘` (down-right). */
-export type TitleJumpDirection = 'up-left' | 'down-right'
-
-/** Host-provided cross-view jump attached directly to the leftmost visible column's title. */
-export interface TitleJump {
-  readonly direction: TitleJumpDirection
-  /** Accessible action label. */
-  readonly label: string
-  /** Tooltip text explaining the destination. */
-  readonly title: string
-  readonly onJump: () => void
-}
-
-/** A column's text title paired with a tight diagonal arrow as one clickable jump target. */
-export function TitleJumpButton({
-  jump, detail, className = '', children,
-}: {
-  jump: TitleJump
-  /** Optional extra context appended in the tooltip (such as a directory path or fetch note). */
-  detail?: string | undefined
-  className?: string
-  children: ReactNode
-}) {
-  const tip = [jump.title, detail].filter(Boolean).join('\n')
-  const arrow = <DiagonalArrowIcon direction={jump.direction} />
-  return (
-    <Tooltip label={tip} side="bottom" delayMs={250} maxWidth={380}>
-      <button
-        type="button"
-        className={className ? `vcs-title-jump ${className}` : 'vcs-title-jump'}
-        data-direction={jump.direction}
-        aria-label={jump.label}
-        onMouseDown={event => { event.stopPropagation() }}
-        onClick={event => {
-          event.stopPropagation()
-          jump.onJump()
-        }}
-      >
-        {jump.direction === 'up-left' ? arrow : null}
-        <span className="vcs-title-jump-text">{children}</span>
-        {jump.direction === 'down-right' ? arrow : null}
-      </button>
-    </Tooltip>
-  )
-}
-
-/** One folded column as its crumb shows it. */
-export interface Crumb {
+/** One folded column to the left of a header, named as context. */
+export interface FoldedColumn {
   id: ColumnId
   /** The folded column's subject, such as the workspace or the repository name. */
   label: string
   /** A longer description for the tooltip, such as a path. */
   detail?: string | undefined
-  onOpen: () => void
 }
 
-/** The crumbs of the columns folded to the left of one header. */
-export function Crumbs({ crumbs, t }: { crumbs: readonly Crumb[]; t: Translate }) {
-  if (crumbs.length === 0) return null
+/** The names of the columns folded to the left of one header: plain text, never a control. */
+function FoldedContext({ folded }: { folded: readonly FoldedColumn[] }) {
+  if (folded.length === 0) return null
   return (
-    <span className="vcs-crumbs" role="group" aria-label={t('column.folded')}>
-      {crumbs.map(crumb => (
-        <Tooltip
-          key={crumb.id}
-          label={[crumb.detail, t(crumb.id === 'repos' ? 'column.unfoldRepos' : 'column.unfoldHistory')].filter(Boolean).join('\n')}
-          side="bottom"
-          delayMs={300}
-          maxWidth={360}
-        >
-          <button
-            type="button"
-            className="vcs-crumb"
-            data-column={crumb.id}
-            aria-label={t('column.unfold', { name: crumb.label })}
-            onMouseDown={event => { event.stopPropagation() }}
-            onClick={event => { event.stopPropagation(); crumb.onOpen() }}
-          >
-            <BackIcon />
-            <span className="vcs-crumb-label">{crumb.label}</span>
-          </button>
+    <span className="vcs-column-context">
+      {folded.map(column => (
+        <Tooltip key={column.id} label={column.detail} side="bottom" delayMs={300} maxWidth={360}>
+          <span className="vcs-column-context-name" data-column={column.id}>{column.label}</span>
         </Tooltip>
       ))}
     </span>
   )
 }
 
-/** The button that folds a column into a crumb of the next one. */
-export function FoldButton({ column, onFold, t }: { column: 'repos' | 'history'; onFold: () => void; t: Translate }) {
-  return (
-    <IconButton
-      label={t(column === 'repos' ? 'column.foldRepos' : 'column.foldHistory')}
-      onClick={onFold}
-      className="vcs-column-fold"
-      tooltipSide="bottom"
-      tooltipAlign="end"
-    >
-      <ColumnFoldIcon />
-    </IconButton>
-  )
+/** The actions in a header's tools row. */
+export interface ColumnTools {
+  /** The frequent actions, from the row's start. */
+  start?: ReactNode
+  /** The rare actions, at the row's end. */
+  end?: ReactNode
 }
 
 export interface ColumnHeaderProps {
   column: ColumnId
-  crumbs?: readonly Crumb[]
-  /** The column's subject; it shrinks first when the header runs out of room. */
+  /** Extra classes for the header element. */
+  className?: string
+  /** Columns folded to the left of this one, named before the subject. */
+  folded?: readonly FoldedColumn[]
+  /** The column's subject; it shrinks after the folded context when the row runs out of room. */
   subject: ReactNode
-  /** The actions on the subject, at the header's end. */
-  actions?: ReactNode
-  t: Translate
+  /** The panel's layout control, at the title row's end; only the rightmost shown header carries it. */
+  layout?: ReactNode
+  /** The actions on the subject. The row shows even when empty, so the headers keep one height. */
+  tools?: ColumnTools
 }
 
-/** Render one column's header. */
-export function ColumnHeader({ column, crumbs = [], subject, actions = null, t }: ColumnHeaderProps) {
+/** Render one column's two-row header. */
+export function ColumnHeader({ column, className, folded = [], subject, layout = null, tools = {} }: ColumnHeaderProps) {
   return (
-    <div className="vcs-column-head" data-column={column}>
-      <Crumbs crumbs={crumbs} t={t} />
-      <div className="vcs-column-subject">{subject}</div>
-      {actions === null ? null : (
-        <div className="vcs-column-actions">
-          {actions}
-        </div>
-      )}
+    <div className={className === undefined ? 'vcs-column-head' : `vcs-column-head ${className}`} data-column={column}>
+      <div className="vcs-column-title-row">
+        <FoldedContext folded={folded} />
+        <div className="vcs-column-subject">{subject}</div>
+        {layout}
+      </div>
+      <div className="vcs-column-tools">
+        <div className="vcs-column-tools-start">{tools.start}</div>
+        <div className="vcs-column-tools-end">{tools.end}</div>
+      </div>
     </div>
   )
 }

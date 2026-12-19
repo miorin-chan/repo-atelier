@@ -5,7 +5,7 @@
 
 export { RepoAtelier } from './RepoAtelier.jsx'
 export type { PanelPresentation, RepoAtelierProps } from './RepoAtelier.jsx'
-export type { TitleJump, TitleJumpDirection } from './ColumnHeader.jsx'
+export type { ViewJump, ViewJumpDirection } from './LayoutMenu.jsx'
 export { ViewErrorBoundary } from './ViewErrorBoundary.jsx'
 export type { ViewErrorBoundaryProps } from './ViewErrorBoundary.jsx'
 export { createApi } from './api.js'

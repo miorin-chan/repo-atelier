@@ -4,10 +4,10 @@
  * The panel reads left to right: Repositories (where), History (when), and
  * Step (what). Each column shows the selection of the column to its left, so
  * a column only makes sense with its left neighbours in reach. Folding is the
- * one way a column leaves the screen: the user folds Repositories or History,
- * and a panel too narrow for every open column folds them from the left. A
- * folded column to the left of a shown one leaves a crumb at the start of the
- * next shown column's header, which unfolds it again.
+ * one way a column leaves the screen: the user picks a layout that folds
+ * Repositories or History, and a panel too narrow for every open column folds
+ * them from the left. A folded column to the left of a shown one is named as
+ * context at the start of the next shown column's header.
  */
 
 /** One column of the panel, in reading order. */
@@ -18,6 +18,29 @@ export const COLUMNS: readonly ColumnId[] = Object.freeze(['repos', 'history', '
 
 /** The narrowest each column may be drawn. */
 export const COLUMN_MIN: Readonly<Record<ColumnId, number>> = Object.freeze({ repos: 280, history: 300, step: 440 })
+
+/**
+ * The column layouts the user chooses from. `repos`, `history`, and `step`
+ * name the first open column, every column to its right staying open;
+ * `tiles` keeps Repositories open beside Step and widens it into tiles.
+ */
+export type PanelLayout = 'repos' | 'history' | 'step' | 'tiles'
+
+/** The layouts in the order the layout menu lists them. */
+export const PANEL_LAYOUTS: readonly PanelLayout[] = Object.freeze(['repos', 'history', 'step', 'tiles'])
+
+/** The columns each layout keeps open, in reading order. */
+export const LAYOUT_COLUMNS: Readonly<Record<PanelLayout, readonly ColumnId[]>> = Object.freeze({
+  repos: Object.freeze(['repos', 'history', 'step'] as const),
+  history: Object.freeze(['history', 'step'] as const),
+  step: Object.freeze(['step'] as const),
+  tiles: Object.freeze(['repos', 'step'] as const),
+})
+
+/** The narrowest panel that shows every column of a layout side by side. */
+export function layoutWidth(layout: PanelLayout): number {
+  return LAYOUT_COLUMNS[layout].reduce((sum, id) => sum + COLUMN_MIN[id], 0)
+}
 
 /** What decides the columns on show. */
 export interface ColumnLayoutInput {
@@ -37,7 +60,7 @@ export interface ColumnLayoutInput {
 export interface ShownColumn {
   id: ColumnId
   /** The folded columns between the previous shown column and this one, in reading order. */
-  crumbs: ColumnId[]
+  folded: ColumnId[]
   /** The drawn width, or null for the column that takes the rest. */
   width: number | null
 }
@@ -98,7 +121,7 @@ export function columnLayout(input: ColumnLayoutInput): ShownColumn[] {
     const from = index === 0 ? 0 : COLUMNS.indexOf(window[index - 1]) + 1
     return {
       id,
-      crumbs: COLUMNS.slice(from, COLUMNS.indexOf(id)),
+      folded: COLUMNS.slice(from, COLUMNS.indexOf(id)),
       width: id === flex ? null : widths.get(id) ?? null,
     }
   })

@@ -20,8 +20,8 @@ import type { StashEntry } from '../core/stash-types.js'
 import { stashNode, stashSha } from './stash.js'
 import type { StashTarget } from './stash.js'
 import {
-  expandActivity, isTiled, loadState, nodePatch, OVERVIEW_MAX, OVERVIEW_MIN, resolveReposDefault, resolveTimelineScope, saveState,
-  SIDEBAR_MAX, SIDEBAR_MIN, tilePatch, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
+  expandActivity, isTiled, LAYOUT_FOLDS, loadState, nodePatch, OVERVIEW_MAX, OVERVIEW_MIN, panelLayout, resolveReposDefault,
+  resolveTimelineScope, saveState, SIDEBAR_MAX, SIDEBAR_MIN, tilePatch, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
 } from './state.js'
 import type { DetailView, PanelState, ReadingAnchor } from './state.js'
 import { EMPTY_BROWSE } from './detail/browse.js'
@@ -41,7 +41,7 @@ import {
   toggleWorktree, workingCopyLabel, worktreeRefLabel,
 } from './worktrees.js'
 import {
-  errorMessage, formatPlural,
+  errorMessage, formatPlural, sessionRelativePath,
 } from './format.js'
 import {
   BACK, canClaimFocusFrom, changeStep, findAncestor, hasClass, isDiscreteActionButton, isEditableTarget,
@@ -61,10 +61,12 @@ import type { ActivityStop } from './history/activity-model.js'
 import { useActivity } from './history/useActivity.js'
 import { DetailPane, detailCacheKey } from './detail/DetailPane.jsx'
 import { HistoryHeader } from './HistoryHeader.jsx'
-import { ColumnHeader, ProgressLine, TitleJumpButton } from './ColumnHeader.jsx'
-import type { Crumb, TitleJump } from './ColumnHeader.jsx'
-import { columnLayout, isShown } from './columns.js'
-import type { ColumnId } from './columns.js'
+import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
+import type { FoldedColumn } from './ColumnHeader.jsx'
+import { LayoutMenu } from './LayoutMenu.jsx'
+import type { ViewJump } from './LayoutMenu.jsx'
+import { columnLayout, isShown, LAYOUT_COLUMNS } from './columns.js'
+import type { ColumnId, PanelLayout } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
 import { BranchDialog } from './BranchDialogs.jsx'
 import { TagDialog } from './TagDialog.jsx'
@@ -114,8 +116,6 @@ const NARROW_WIDTH = 760
 const TILE_ROOM = 900
 /** How long the tiles take to move into place before automatic fetches sample the rows on show. */
 const LAYOUT_MOTION_MS = 280
-/** The column each fold hands the reading to. */
-const NEXT_COLUMN: Readonly<Record<ColumnId, ColumnId>> = Object.freeze({ repos: 'history', history: 'step', step: 'step' })
 
 /** Row-key prefix of the unstaged group, where untracked directories load. */
 const UNSTAGED_PREFIX = 'unstaged|'
@@ -288,8 +288,8 @@ export interface RepoAtelierProps {
   turnGraph?: TurnGraphNavigation
   /** Optional host-supplied control that stands as the Repositories header's subject. */
   headerLeading?: ReactNode
-  /** Optional cross-view jump attached directly to the leftmost visible column's title. */
-  titleJump?: TitleJump | undefined
+  /** Optional cross-view jump, offered at the end of the layout menu. */
+  viewJump?: ViewJump | undefined
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -314,7 +314,7 @@ type PointerActionRequest = { pointer: PointerView } & (
 
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
-  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, titleJump, onTitleChange,
+  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, onTitleChange,
 }: RepoAtelierProps) {
   const [state, setState] = useState<PanelState>(() => loadState(scopeId))
   const stateRef = useRef<PanelState>(state)
@@ -1099,7 +1099,7 @@ export function RepoAtelier({
     }
   })
 
-  /** Unfold a column, if the user folded it, and read it: a crumb, `←`, or the overview shortcut. */
+  /** Unfold a column, if the user folded it, and read it: the layout menu, `←`, or the overview shortcut. */
   const openColumn = useCallback((id: ColumnId) => {
     const current = stateRef.current
     if (id !== 'step') liveFollow()
@@ -1116,27 +1116,44 @@ export function RepoAtelier({
     setReading(id)
   }, [liveFollow, setTiled, update])
 
+  /** The overview shortcut: fold Repositories while it shows, else unfold it. */
+  const toggleRepos = useCallback(() => {
+    if (!layoutRef.current.reposShown) {
+      openColumn('repos')
+      return
+    }
+    update({ reposFolded: true })
+    setReading(previous => (previous === 'repos' ? 'history' : previous))
+    navZoneRef.current = 'timeline'
+    if (panelOwnsFocusRef.current) pendingRestoreFocusRef.current = true
+  }, [openColumn, update])
+
   /**
-   * Fold Repositories or History into a crumb of the next column on show.
-   * Folding History beside an open Repositories column tiles the repositories.
+   * Apply a layout from the layout menu. Tiling and returning the tiles to the
+   * list keep their motion; the reading moves to the first column the layout
+   * opens, and that column takes focus. Choosing the current layout again
+   * reads its first column, which a narrow panel may have scrolled past.
    */
-  const foldColumn = useCallback((id: 'repos' | 'history') => {
-    const current = stateRef.current
-    if (id === 'history' && current.reposFolded === false) {
+  const chooseLayout = useCallback((next: PanelLayout) => {
+    const from = panelLayout(stateRef.current)
+    if (next === 'tiles') {
       setTiled(true)
       return
     }
-    update(id === 'repos' ? { reposFolded: true } : { historyFolded: true })
-    setReading(previous => (previous === id ? NEXT_COLUMN[id] : previous))
-    navZoneRef.current = id === 'history' ? 'tree' : 'timeline'
-    if (panelOwnsFocusRef.current) pendingRestoreFocusRef.current = true
-  }, [setTiled, update])
-
-  /** The overview shortcut and the Repositories fold: fold it while it shows, else unfold it. */
-  const toggleRepos = useCallback(() => {
-    if (layoutRef.current.reposShown) foldColumn('repos')
-    else openColumn('repos')
-  }, [foldColumn, openColumn])
+    const first = LAYOUT_COLUMNS[next][0]
+    // Leaving the tiles for a list brings the timeline back with the tiles' motion and reads it, as `T` does.
+    const untile = from === 'tiles' && first !== 'step'
+    if (untile) setTiled(false)
+    else if (from === 'tiles') setTileTraversal(NO_TRAVERSAL)
+    update(LAYOUT_FOLDS[next])
+    if (untile) return
+    if (first !== 'step') openColumn(first)
+    else {
+      setReading('step')
+      navZoneRef.current = 'tree'
+      if (panelOwnsFocusRef.current) pendingRestoreFocusRef.current = true
+    }
+  }, [openColumn, setTiled, update])
 
   /** A choice in Repositories moves the reading to History, with focus there for the keyboard. */
   const finishOverviewChoice = useCallback((keyboard: boolean, toTimeline: boolean) => {
@@ -2437,31 +2454,42 @@ export function RepoAtelier({
     t,
   }
 
-  // A folded column's crumb names its subject: the discovery scope, or the repository.
-  const crumbOf = (id: ColumnId): Crumb => (id === 'repos' ? {
+  // A folded column is named by its subject: the discovery scope, or the repository.
+  const folded = (id: ColumnId): FoldedColumn => (id === 'repos' ? {
     id, label: scopeName(repositories.cwd) || t('overview.title'), detail: repositories.cwd ?? undefined,
-    onOpen: () => { openColumn('repos') },
   } : {
     id, label: allScope ? t('all.title') : repoInfo?.name ?? t('top.noRepository'),
     detail: allScope || repoInfo === null ? undefined : repoInfo.path,
-    onOpen: () => { openColumn('history') },
   })
-  const crumbsOf = (id: ColumnId): Crumb[] => (columns.find(column => column.id === id)?.crumbs ?? []).map(crumbOf)
-  // The host's cross-view jump hugs the leftmost visible column's title.
-  const jumpOf = (id: ColumnId): TitleJump | undefined => (columns[0]?.id === id ? titleJump : undefined)
-  const canFold = columns.length > 1
-  const stepCrumbs = crumbsOf('step')
-  const stepJump = jumpOf('step')
-  const bareStepHeader = (
-    <ColumnHeader
-      column="step"
-      crumbs={stepCrumbs}
-      subject={stepJump === undefined ? null : (
-        <TitleJumpButton jump={stepJump} className="vcs-column-title">{t('view.label')}</TitleJumpButton>
-      )}
+  // A repository at the scope's root is the scope: naming the folded Repositories column before it would say the name twice.
+  const scopeIsRepository = !allScope && repoInfo !== null && sessionRelativePath(repositories.cwd, repoInfo.path) === '.'
+  const foldedBefore = (id: ColumnId): FoldedColumn[] => (columns.find(column => column.id === id)?.folded ?? [])
+    .filter(column => !(column === 'repos' && scopeIsRepository)).map(folded)
+  const stepFolded = foldedBefore('step')
+  const chosenLayout = panelLayout(state)
+  const layoutColumns = LAYOUT_COLUMNS[chosenLayout]
+  const layoutMenu = (
+    <LayoutMenu
+      layout={chosenLayout}
+      width={width}
+      onLayout={chooseLayout}
+      // A panel narrower than its layout shows the layout's columns in turn.
+      reading={columns.length < layoutColumns.length ? {
+        current: columns[columns.length - 1]?.id ?? 'step',
+        columns: layoutColumns,
+        onRead: column => {
+          if (column === 'step') openDetail()
+          else openColumn(column)
+        },
+      } : null}
+      jump={viewJump}
       t={t}
+      locale={locale}
     />
   )
+  // The layout button ends the rightmost shown title row: Step's whenever two columns show.
+  const layoutAt = (id: ColumnId) => (columns[columns.length - 1]?.id === id ? layoutMenu : null)
+  const bareStepHeader = <ColumnHeader column="step" folded={stepFolded} subject={null} layout={layoutAt('step')} />
 
   const notes = (
     <>
@@ -2498,9 +2526,7 @@ export function RepoAtelier({
           repositories={repositories.list}
           unlisted={repositories.truncation}
           views={overviewViews}
-          tiled={tiled}
-          onTile={() => { setTiled(!tiled) }}
-          onFold={canFold ? () => { foldColumn('repos') } : undefined}
+          layout={layoutAt('repos')}
           onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
           batchSync={repositories.list.length < 2 ? null : {
             data: overviewData,
@@ -2516,7 +2542,6 @@ export function RepoAtelier({
           }}
           order={state.reposOrder}
           onOrder={reposOrder => { update({ reposOrder }) }}
-          titleJump={jumpOf('repos')}
           t={t}
           locale={locale}
         />
@@ -2605,9 +2630,8 @@ export function RepoAtelier({
       style={width === null ? undefined : { width: `${width}px` }}
     >
       <HistoryHeader
-        crumbs={crumbsOf('history')}
-        titleJump={jumpOf('history')}
-        onFold={canFold ? () => { foldColumn('history') } : undefined}
+        folded={foldedBefore('history')}
+        layout={layoutAt('history')}
         repository={repoInfo}
         cwd={repositories.cwd}
         worktrees={worktrees}
@@ -2682,7 +2706,7 @@ export function RepoAtelier({
         onToggleSplit={split => { update({ split }) }} onToggleWrap={wrap => { update({ wrap }) }}
         cursorInView={state.cursorInView} onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
         wholeFile={state.wholeFile} onToggleWholeFile={toggleWholeFile}
-        crumbs={stepCrumbs} titleJump={stepJump} onLeaveNav={leaveDetail}
+        folded={stepFolded} layout={layoutAt('step')} onLeaveNav={leaveDetail}
         onSelectCommit={selectActivityParent} isLoaded={isActivityCommitLoaded} onSettled={onDetailSettled}
         revision={activity.revision} cache={activityDiffCache.current} detailCache={activityDetailCache.current}
         control={detailControl} t={t} locale={locale}
@@ -2746,8 +2770,8 @@ export function RepoAtelier({
           anchorRef.current = anchor
           update({ mergeStaging, anchor, folds })
         }}
-        crumbs={stepCrumbs}
-        titleJump={stepJump}
+        folded={stepFolded}
+        layout={layoutAt('step')}
         onLeaveNav={leaveDetail}
         onSelectCommit={selectCommit}
         isLoaded={sha => commitIndex.has(sha)}

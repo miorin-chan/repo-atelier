@@ -6,6 +6,32 @@
 import { useEffect } from 'react'
 import type { FocusEvent, KeyboardEvent, RefObject } from 'react'
 
+/** A floating menu's inset from the viewport edges and its gap below the trigger, in CSS pixels. */
+const MENU_MARGIN = 8
+const MENU_GAP = 6
+
+/** A fixed position lets a menu hang below a clipped header. */
+export interface MenuPosition {
+  left: number
+  top: number
+}
+
+/** Place a header menu of the given width under its trigger, inside the viewport. */
+export function menuPosition(
+  trigger: HTMLElement | null | undefined,
+  width: number,
+  align: 'start' | 'end' = 'start',
+): MenuPosition | null {
+  const rect = trigger?.getBoundingClientRect()
+  if (rect === undefined) return null
+  const viewport = typeof window === 'undefined' ? rect.right + MENU_MARGIN : window.innerWidth
+  const anchor = align === 'end' ? rect.right - width : rect.left
+  return {
+    left: Math.max(MENU_MARGIN, Math.min(anchor, viewport - width - MENU_MARGIN)),
+    top: rect.bottom + MENU_GAP,
+  }
+}
+
 /** Keys a floating menu consumes so the panel's movement keys stay outside. */
 const MENU_KEYS = new Set(['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'])
 

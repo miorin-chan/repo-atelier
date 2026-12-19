@@ -71,6 +71,7 @@ test('Tooltip primitive delegates to host Tooltip without native title and falls
 test('HistoryHeader delegates tooltips to host primitive, suppresses open picker tooltip, and sets no native titles', async () => {
   await withHarness(async harness => {
     const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
+    const { LayoutMenu } = await loadClientModule('src/react/LayoutMenu.tsx', harness)
     const { react, document } = harness
 
     await withHostTooltip(harness, async () => {
@@ -100,8 +101,7 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
         branchesStatus: 'ready',
         refreshing: false,
         onRefresh: () => {},
-        onFold: () => {},
-        crumbs: [{ id: 'repos', label: 'project', detail: '/project', onOpen: () => {} }],
+        folded: [{ id: 'repos', label: 'project', detail: '/project' }],
         onLoadBranches: () => {},
         onSwitchBranch: () => {},
         onBranchActions: () => {},
@@ -116,19 +116,19 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
 
       // No button in the header carries a raw HTML title when host Tooltip is active.
       const buttons = document.body.querySelectorAll('[type="button"]')
-      assert.equal(buttons.length, 5)
+      assert.deepEqual(buttons.map(button => button.props.className.split(' ').at(-1)),
+        ['vcs-checkout-button', 'vcs-sync', 'vcs-history-more'])
       for (const button of buttons) {
         assert.equal(button.attributes.get('title'), undefined, `unexpected native title on ${button.props.className}`)
       }
 
-      const crumb = document.body.querySelector('.vcs-crumb')
-      assert.equal(crumb.attributes.get('data-host-tip-label'), '/project\ncolumn.unfoldRepos')
-      assert.equal(crumb.attributes.get('data-host-tip-side'), 'bottom')
+      // The folded Repositories column is a name with its path in the tooltip, not a button.
+      const context = document.body.querySelector('.vcs-column-context-name')
+      assert.equal(context.tagName, 'SPAN')
+      assert.equal(context.attributes.get('data-host-tip-label'), '/project')
+      assert.equal(context.attributes.get('data-host-tip-side'), 'bottom')
       const title = document.body.querySelector('.vcs-repo-title')
       assert.equal(title.attributes.get('data-host-tip-label'), 'sub')
-
-      const foldBtn = document.body.querySelector('.vcs-column-fold')
-      assert.equal(foldBtn.attributes.get('data-host-tip-align'), 'end')
 
       // Opening the checkout menu disables its trigger tooltip so it cannot overlap the menu.
       const checkoutBtn = document.body.querySelector('.vcs-checkout-button')
@@ -147,19 +147,22 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
       assert.equal(refreshItem.attributes.get('title'), undefined)
       assert.equal(refreshItem.attributes.get('data-host-tip-label'), 'top.refresh')
 
-      // TitleJumpButton delegates its combined tooltip to host Tooltip without a native title.
-      harness.mount(react.createElement(HistoryHeader, {
-        repository: { path: '/project/sub', name: 'sub' },
-        cwd: '/project',
-        refreshing: false,
-        onRefresh: () => {},
-        onFold: () => {},
-        titleJump: { direction: 'down-right', label: 'Open in session', title: 'Open in session (Chat)', onJump: () => {} },
+      // The layout menu delegates its trigger and jump tooltips to host Tooltip without native titles.
+      harness.mount(react.createElement(LayoutMenu, {
+        layout: 'history', width: 1200, onLayout: () => {},
+        jump: { direction: 'down-right', label: 'Open in session', title: 'Open in session (Chat)', onJump: () => {} },
         t,
       }))
-      const jumpBtn = document.body.querySelector('.vcs-title-jump')
-      assert.equal(jumpBtn.attributes.get('title'), undefined)
-      assert.equal(jumpBtn.attributes.get('data-host-tip-label'), 'Open in session (Chat)\nsub')
+      const layoutBtn = document.body.querySelector('.vcs-layout-button')
+      assert.equal(layoutBtn.attributes.get('title'), undefined)
+      assert.equal(layoutBtn.attributes.get('data-host-tip-label'), 'layout.menu · layout.history')
+      assert.equal(layoutBtn.attributes.get('data-host-tip-align'), 'end')
+      layoutBtn.props.onClick()
+      await harness.settle()
+      assert.equal(document.body.querySelector('.vcs-layout-button').attributes.get('data-host-tip-disabled'), 'true')
+      const jumpItem = document.body.querySelector('.vcs-view-jump')
+      assert.equal(jumpItem.attributes.get('title'), undefined)
+      assert.equal(jumpItem.attributes.get('data-host-tip-label'), 'Open in session (Chat)')
     })
   })
 })

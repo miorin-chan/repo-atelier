@@ -1,9 +1,10 @@
 /**
- * The History column's header, left to right: the crumbs of folded columns,
- * the repository the history belongs to, one unified checkout/branch + sync
- * segmented pill (or checkout pill plus Jujutsu bookmarks), and the panel's
- * message; then the more-actions menu (refresh, plus repository management
- * when Repositories is folded) and the fold button.
+ * The History column's header. Its title row names the repository the
+ * history belongs to, after the names of folded columns. Its tools row starts
+ * with one unified checkout/branch + sync segmented pill (or the checkout
+ * pill plus Jujutsu bookmarks) and the panel's message, and ends with the
+ * more-actions menu (refresh, plus repository management when Repositories
+ * is folded).
  *
  * One menu trigger carries both the active checkout summary (branch name,
  * sibling worktree preview, multi-worktree count, or Jujutsu working copy)
@@ -28,32 +29,25 @@ import {
   AheadBehind, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
   RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
-import { ColumnHeader, FoldButton, TitleJumpButton } from './ColumnHeader.jsx'
-import type { Crumb, TitleJump } from './ColumnHeader.jsx'
+import { ColumnHeader } from './ColumnHeader.jsx'
+import type { FoldedColumn } from './ColumnHeader.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import { writeReason } from './overview/directActions.js'
 import { Tooltip, type TooltipSide } from './primitives.js'
-import { useFloatingMenu } from './useFloatingMenu.js'
+import { menuPosition, useFloatingMenu } from './useFloatingMenu.js'
+import type { MenuPosition } from './useFloatingMenu.js'
 import { workingCopyLabel, worktreeActionReason, worktreeRefLabel } from './worktrees.js'
 
 /** Ref badges shown in the header before the rest are left to the timeline. */
 const HEADER_REFS = 3
 
-/** Width of the header menus in CSS pixels, and their viewport inset. */
+/** Width of the header menus in CSS pixels. */
 const MENU_WIDTH = 260
 const MORE_MENU_WIDTH = 220
-const MENU_MARGIN = 8
-const MENU_GAP = 6
 
 /** Focusable controls traversed by ArrowUp/ArrowDown inside the checkout menu. */
 const MENU_ITEMS = '[aria-checked], .vcs-worktree-create'
-
-/** A fixed position lets the menu hang below the clipped header. */
-interface MenuPosition {
-  left: number
-  top: number
-}
 
 /** One local branch as the header menu lists it. */
 type BranchChoice = BranchesAnswer['branches'][number]
@@ -68,22 +62,6 @@ type WorktreeActionHandler = (
   point: MenuPoint,
   restore: () => void,
 ) => void
-
-/** Place a header menu under its trigger, inside the viewport. */
-function pickerPosition(
-  trigger: HTMLElement | null | undefined,
-  width = MENU_WIDTH,
-  align: 'start' | 'end' = 'start',
-): MenuPosition | null {
-  const rect = trigger?.getBoundingClientRect()
-  if (rect === undefined) return null
-  const viewport = typeof window === 'undefined' ? rect.right + MENU_MARGIN : window.innerWidth
-  const anchor = align === 'end' ? rect.right - width : rect.left
-  return {
-    left: Math.max(MENU_MARGIN, Math.min(anchor, viewport - width - MENU_MARGIN)),
-    top: rect.bottom + MENU_GAP,
-  }
-}
 
 /** Compact segmented range switch; `←` / `→` move between its segments. */
 function RangeSwitch({
@@ -177,11 +155,9 @@ function PickerItem({
  */
 export interface HistoryHeaderProps {
   /** The folded columns to the left of History. */
-  crumbs?: readonly Crumb[]
-  /** Cross-view jump attached to the repository title when History is the leftmost shown column. */
-  titleJump?: TitleJump | undefined
-  /** Fold History into a crumb of the next column; omitted when this is the only shown column. */
-  onFold?: (() => void) | undefined
+  folded?: readonly FoldedColumn[]
+  /** The panel's layout control, when this is the rightmost shown column. */
+  layout?: ReactNode
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -343,7 +319,7 @@ function CheckoutPicker({
       return
     }
     openedByKeyboardRef.current = keyboard || (event !== undefined && event.detail === 0)
-    setPosition(pickerPosition(triggerRef.current))
+    setPosition(menuPosition(triggerRef.current, MENU_WIDTH))
   }
 
   const startCreate = () => {
@@ -694,7 +670,7 @@ function HistoryMoreMenu({
 
   const toggle = () => {
     if (open) { close('none'); return }
-    setPosition(pickerPosition(triggerRef.current, MORE_MENU_WIDTH, 'end'))
+    setPosition(menuPosition(triggerRef.current, MORE_MENU_WIDTH, 'end'))
   }
 
   const label = t('history.more')
@@ -772,9 +748,8 @@ function HistoryMoreMenu({
 
 /** Render the History column's header. */
 export function HistoryHeader({
-  crumbs = [],
-  titleJump,
-  onFold,
+  folded = [],
+  layout = null,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
@@ -811,28 +786,21 @@ export function HistoryHeader({
   const workingCopyExtras = !all && showsWorkingCopy && workingCopy != null
     && (workingCopy.refs.length > 0 || workingCopy.conflict === true)
   const titleDetail = all ? formatPlural(t, 'all.count', allRepositoryCount, locale) : relativePath === '.' ? undefined : relativePath
-  const repositoryTitle = titleJump !== undefined ? (
-    <TitleJumpButton jump={titleJump} detail={titleDetail} className="vcs-column-title vcs-repo-title">
-      {repositoryName}
-    </TitleJumpButton>
-  ) : (
+  const repositoryTitle = (
     <Tooltip label={titleDetail} side="bottom" delayMs={250} maxWidth={360}>
       <span className="vcs-column-title vcs-repo-title">{repositoryName}</span>
     </Tooltip>
   )
   const refreshLabel = t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')
-  const headerActions = (
-    <>
-      <HistoryMoreMenu
-        refreshLabel={refreshLabel}
-        refreshing={refreshing}
-        onRefresh={onRefresh}
-        onManageRepositories={onManageRepositories}
-        onRestoreFocus={onRestoreFocus}
-        t={t}
-      />
-      {onFold === undefined ? null : <FoldButton column="history" onFold={onFold} t={t} />}
-    </>
+  const end = (
+    <HistoryMoreMenu
+      refreshLabel={refreshLabel}
+      refreshing={refreshing}
+      onRefresh={onRefresh}
+      onManageRepositories={onManageRepositories}
+      onRestoreFocus={onRestoreFocus}
+      t={t}
+    />
   )
   const noticeContent = (
     <>
@@ -853,6 +821,15 @@ export function HistoryHeader({
   const subject = (
     <>
       {repositoryTitle}
+      {all ? (
+        <Tooltip label={t('all.readOnly')} side="bottom" delayMs={250}>
+          <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')}><LockIcon /></span>
+        </Tooltip>
+      ) : null}
+    </>
+  )
+  const start = (
+    <>
       {!all && (worktrees.length > 0 || syncable) ? (
         <div className="vcs-checkout-group">
           {worktrees.length > 0 ? (
@@ -912,13 +889,8 @@ export function HistoryHeader({
           {workingCopy.conflict === true ? <span className="vcs-conflict-badge">{t('status.conflict')}</span> : null}
         </span>
       ) : null}
-      {all ? (
-        <Tooltip label={t('all.readOnly')} side="bottom" delayMs={250}>
-          <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')}><LockIcon /></span>
-        </Tooltip>
-      ) : null}
       {noticeContent}
     </>
   )
-  return <ColumnHeader column="history" crumbs={crumbs} subject={subject} actions={headerActions} t={t} />
+  return <ColumnHeader column="history" folded={folded} subject={subject} layout={layout} tools={{ start, end }} />
 }

@@ -12,6 +12,7 @@ import { forwardRef, useEffect, useRef, useState } from 'react'
 import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, SVGProps } from 'react'
 import type { Translate } from './translate.js'
 import type { VcsRef } from '../core/protocol.js'
+import type { PanelLayout } from './columns.js'
 
 import { formatCount } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
@@ -621,15 +622,6 @@ export function FoldIcon({ expanded }: { expanded?: boolean }) {
   )
 }
 
-/** Leftward arrow: the crumb of a folded column. */
-export function BackIcon() {
-  return (
-    <Icon>
-      <path d="M10.5 3 5.5 8l5 5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-    </Icon>
-  )
-}
-
 /** Copy glyph. */
 export function CopyIcon() {
   return (
@@ -671,17 +663,6 @@ export function DisplayOptionsIcon() {
   )
 }
 
-/** A pane whose left column folds away toward the left. */
-export function ColumnFoldIcon() {
-  return (
-    <Icon>
-      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" strokeWidth="1" />
-      <path d="M6.5 2.5v11" stroke="currentColor" strokeWidth="1" />
-      <path d="M4.6 6.2 3.2 8l1.4 1.8" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
-    </Icon>
-  )
-}
-
 /** Stacked repositories in the overview's aggregate row. */
 export function AllRepositoriesIcon() {
   return (
@@ -702,10 +683,10 @@ export function OpenRepositoryIcon() {
   )
 }
 
-/** Diagonal jump arrow hugging a column title: up-left (`↖`) or down-right (`↘`). */
+/** Diagonal arrow of a cross-view jump: up-left (`↖`) to a wider view, or down-right (`↘`) to a narrower one. */
 export function DiagonalArrowIcon({ direction }: { direction: 'up-left' | 'down-right' }) {
   return (
-    <Icon className="vcs-title-jump-arrow">
+    <Icon>
       <path
         d={direction === 'up-left' ? 'M11.5 11.5 4.5 4.5M9.5 4.5h-5v5' : 'M4.5 4.5 11.5 11.5M6.5 11.5h5v-5'}
         stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
@@ -724,13 +705,18 @@ export function LockIcon() {
   )
 }
 
-/** Three columns side by side: the repositories tiled. */
-export function TileIcon() {
+/**
+ * A frame drawn as the columns a layout shows: three columns, two, one, or
+ * the repository tiles beside Step. The layout button wears the current one.
+ */
+export function LayoutIcon({ layout }: { layout: PanelLayout }) {
   return (
-    <Icon>
-      {[1.5, 6.2, 10.9].map(x => (
-        <rect key={x} x={x} y="2.5" width="3.6" height="11" rx="1" stroke="currentColor" strokeWidth="1" />
-      ))}
+    <Icon stroke="currentColor" strokeWidth="1.1">
+      <rect x="1.5" y="2.5" width="13" height="11" rx="1.6" />
+      {layout === 'repos' ? <path d="M5.5 2.5v11M9.5 2.5v11" />
+        : layout === 'history' ? <path d="M6.5 2.5v11" />
+          : layout === 'tiles' ? <path d="M3.6 5v6M5.8 5v6M8 5v6M10.5 2.5v11" strokeLinecap="round" />
+            : null}
     </Icon>
   )
 }

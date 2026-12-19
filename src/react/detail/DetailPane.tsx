@@ -46,8 +46,8 @@ import type { TreeEntry } from '../../core/tree.js'
 import type { FileEntry } from './tree.js'
 import { DisplayMenu } from './DisplayMenu.jsx'
 import { TreeScope } from './TreeScope.jsx'
-import { Crumbs, TitleJumpButton } from '../ColumnHeader.jsx'
-import type { Crumb, TitleJump } from '../ColumnHeader.jsx'
+import { ColumnHeader } from '../ColumnHeader.jsx'
+import type { FoldedColumn } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion, TreeSource } from './ChangeTree.js'
 import type { DetailView, ReadingAnchor } from '../state.js'
 import type { LineRange } from '../diff/context.js'
@@ -121,13 +121,11 @@ function StageHistoryButton({ action, entry, busy, onAction, t, locale }: StageH
 /** Props of the commit-id control. */
 interface ShaButtonProps {
   sha: string
-  /** Cross-view jump attached to the SHA text when Step is the leftmost shown column. */
-  titleJump?: TitleJump | undefined
   t: Translate
 }
 
-/** Commit id with a copy action; when carrying a title jump, copy splits into its own icon button. */
-function ShaButton({ sha, titleJump, t }: ShaButtonProps) {
+/** Commit id with a copy action. */
+function ShaButton({ sha, t }: ShaButtonProps) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return undefined
@@ -139,20 +137,6 @@ function ShaButton({ sha, titleJump, t }: ShaButtonProps) {
     navigator.clipboard.writeText(sha).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
   }
   const copyLabel = t(copied ? 'status.copied' : 'commit.copySha')
-  if (titleJump !== undefined) {
-    return (
-      <>
-        <TitleJumpButton jump={titleJump} className="vcs-sha-jump">
-          <code>{shortSha(sha)}</code>
-        </TitleJumpButton>
-        <Tooltip label={copyLabel} side="bottom" delayMs={250}>
-          <button type="button" className="vcs-icon-button vcs-sha-copy" onClick={copy} aria-label={t('commit.copySha')}>
-            {copied ? <CheckIcon /> : <CopyIcon />}
-          </button>
-        </Tooltip>
-      </>
-    )
-  }
   return (
     <Tooltip label={copyLabel} side="bottom" delayMs={250}>
       <Button variant="ghost" className="vcs-sha-button" onClick={copy} aria-label={t('commit.copySha')}>
@@ -402,10 +386,10 @@ export interface DetailPaneProps {
   onRememberLine?: (follow: FollowState, anchor: FollowAnchor) => void
   mergeStaging?: boolean
   onToggleStageLayout?: (mergeStaging: boolean, anchor: ReadingAnchor | null, folds: Record<string, boolean>) => void
-  /** The crumbs of the columns folded to the left of this one. */
-  crumbs?: readonly Crumb[]
-  /** Cross-view jump attached to this node's title when Step is the leftmost shown column. */
-  titleJump?: TitleJump | undefined
+  /** The columns folded to the left of this one, named before the node. */
+  folded?: readonly FoldedColumn[]
+  /** The panel's layout control, at the end of the title row. */
+  layout?: ReactNode
   onLeaveNav: () => void
   onSelectCommit: (sha: string) => void
   isLoaded: (sha: string) => boolean
@@ -430,7 +414,10 @@ export interface DetailPaneProps {
   workingCopies?: readonly WorkingCopyLabel[]
   snapshotError?: ApiFailure | null
   showCurrentHead?: boolean
-  toolbarStart?: ReactNode
+  /** Plain context before the node's name in the title row, such as the repository an activity row belongs to. */
+  subjectStart?: ReactNode
+  /** The first actions in the tools row, before the reading's own. */
+  toolsStart?: ReactNode
   t: Translate
   locale?: string
 }
@@ -449,11 +436,11 @@ export function DetailPane({
   cursorInView, onToggleCursorInView,
   wholeFile = false, onToggleWholeFile, wholeFiles, onSetFileWhole, mergeStaging = true, onToggleStageLayout,
   detailView = 'changes', onSetDetailView, browse, onBrowse, follow = null, onFollow, arriving = false, onArrived, onRememberLine,
-  crumbs = [], titleJump, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
+  folded = [], layout, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
   onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
-  toolbarStart,
+  subjectStart, toolsStart,
 }: DetailPaneProps) {
   const isWorktree = worktree !== null
   const selectedStash = capabilities?.stashOps === true ? stashSha(node) : null
@@ -1028,6 +1015,8 @@ export function DetailPane({
     <div
       className="vcs-detail"
       ref={rootRef}
+      data-stage-tools={stageHistory !== undefined ? '' : undefined}
+      data-following={followPath === null ? undefined : ''}
       onPointerDownCapture={arriving ? onArrived : undefined}
       onKeyDownCapture={arriving ? onArrived : undefined}
       onWheelCapture={arriving ? onArrived : undefined}
@@ -1040,136 +1029,138 @@ export function DetailPane({
         }
       }}
     >
-      <div className="vcs-detail-toolbar vcs-column-head" data-column="step" data-stage-tools={stageHistory !== undefined ? '' : undefined}
-        data-following={followPath === null ? undefined : ''}>
-        <Crumbs crumbs={crumbs} t={t} />
-        {toolbarStart}
-        {isWorktree ? (
+      <ColumnHeader
+        column="step"
+        className="vcs-detail-toolbar"
+        folded={folded}
+        layout={layout}
+        subject={(
           <>
-            {titleJump !== undefined ? (
-              <TitleJumpButton jump={titleJump} detail={worktree?.path} className="vcs-detail-title">
-                {worktree?.label}
-              </TitleJumpButton>
-            ) : (
-              <Tooltip label={worktree?.path} side="bottom" delayMs={350} maxWidth={400}>
-                <strong className="vcs-detail-title">{worktree?.label}</strong>
-              </Tooltip>
-            )}
-            {status?.branch?.name ? <span className="vcs-detail-branch vcs-dim"><BranchIcon /><span className="vcs-detail-branch-name">{status.branch.name}</span></span> : null}
-            {worktreeStat === null ? null : <span className="vcs-detail-stat">{worktreeStat}</span>}
-          </>
-        ) : selectedStash !== null ? (
-          <>
-            {titleJump !== undefined ? (
-              <TitleJumpButton jump={titleJump} className="vcs-detail-title">
-                {t('overview.state.stash')}
-              </TitleJumpButton>
-            ) : null}
-            {stashSource === null ? null : (
-              <RefBadge reference={{ kind: 'stash', name: stashSource.selector }}
-                tooltipSide="bottom"
-                onRefActivate={onStashActions === undefined ? undefined : (_, event, target) => {
-                  event.preventDefault()
-                  event.stopPropagation()
-                  onStashActions(stashSource, event, target)
-                }}
-              />
-            )}
-            {revisionStat}
-            {stashSource === null ? null : <span className="vcs-detail-base vcs-dim">{t('stash.base', { sha: shortSha(stashSource.base) })}</span>}
-          </>
-        ) : (
-          <>
-            <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} tooltipSide="bottom" />
-            <ShaButton sha={commit?.sha ?? summary?.sha ?? node} titleJump={titleJump} t={t} />
-            {typeof commit?.changeId === 'string' && commit.changeId !== '' ? (
-              <Tooltip label={t('commit.changeId')} side="bottom" delayMs={300}>
-                <code className="vcs-detail-change">{shortChangeId(commit.changeId)}</code>
-              </Tooltip>
-            ) : null}
-            {displayedRefs.length === 0 ? null : (
-              <span className="vcs-detail-refs">
-                {displayedRefs.map(reference => (
-                  <RefBadge
-                    key={`${reference.kind}:${reference.name}`}
-                    reference={reference}
-                    onRefActivate={onRefActions}
+            {subjectStart}
+            {isWorktree ? (
+              <>
+                <Tooltip label={worktree?.path} side="bottom" delayMs={350} maxWidth={400}>
+                  <strong className="vcs-detail-title">{worktree?.label}</strong>
+                </Tooltip>
+                {status?.branch?.name ? <span className="vcs-detail-branch vcs-dim"><BranchIcon /><span className="vcs-detail-branch-name">{status.branch.name}</span></span> : null}
+                {worktreeStat === null ? null : <span className="vcs-detail-stat">{worktreeStat}</span>}
+              </>
+            ) : selectedStash !== null ? (
+              <>
+                {stashSource === null ? null : (
+                  <RefBadge reference={{ kind: 'stash', name: stashSource.selector }}
                     tooltipSide="bottom"
+                    onRefActivate={onStashActions === undefined ? undefined : (_, event, target) => {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      onStashActions(stashSource, event, target)
+                    }}
                   />
-                ))}
-              </span>
+                )}
+                {revisionStat}
+                {stashSource === null ? null : <span className="vcs-detail-base vcs-dim">{t('stash.base', { sha: shortSha(stashSource.base) })}</span>}
+              </>
+            ) : (
+              <>
+                <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} tooltipSide="bottom" />
+                <ShaButton sha={commit?.sha ?? summary?.sha ?? node} t={t} />
+                {typeof commit?.changeId === 'string' && commit.changeId !== '' ? (
+                  <Tooltip label={t('commit.changeId')} side="bottom" delayMs={300}>
+                    <code className="vcs-detail-change">{shortChangeId(commit.changeId)}</code>
+                  </Tooltip>
+                ) : null}
+                {displayedRefs.length === 0 ? null : (
+                  <span className="vcs-detail-refs">
+                    {displayedRefs.map(reference => (
+                      <RefBadge
+                        key={`${reference.kind}:${reference.name}`}
+                        reference={reference}
+                        onRefActivate={onRefActions}
+                        tooltipSide="bottom"
+                      />
+                    ))}
+                  </span>
+                )}
+                {revisionStat}
+                {baseText === null ? null : <span className="vcs-detail-base vcs-dim">{baseText}</span>}
+              </>
             )}
-            {revisionStat}
-            {baseText === null ? null : <span className="vcs-detail-base vcs-dim">{baseText}</span>}
           </>
         )}
-        {scopeAway ? chip : null}
-        <span className="vcs-detail-spacer" />
-        {stageHistory !== undefined ? (
-          <span className="vcs-diff-tools">
-            {onSaveStash === undefined ? null : (
+        tools={{
+          start: (
+            <>
+              {toolsStart}
+              {stageHistory !== undefined ? (
+                <span className="vcs-diff-tools">
+                  {STAGE_HISTORY_ACTIONS.map(action => (
+                    <StageHistoryButton
+                      key={action}
+                      action={action}
+                      entry={stageHistory[action]}
+                      busy={stageDisabled}
+                      onAction={onStageHistory!}
+                      t={t}
+                      locale={locale}
+                    />
+                  ))}
+                </span>
+              ) : null}
               <IconButton
-                className="vcs-diff-tool vcs-stash-save"
-                label={t('stash.save')}
-                title={t(saveStashReason ?? 'stash.saveHint')}
-                description={saveStashReason === undefined ? undefined : t(saveStashReason)}
-                ariaDisabled={saveStashReason !== undefined}
-                onClick={event => { onSaveStash(event.currentTarget) }}
+                label={someUnfolded ? t('tree.collapseAll') : t('tree.expandAll')}
+                title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
+                onClick={toggleAll}
+                className="vcs-diff-tool"
                 tooltipSide="bottom"
-                tooltipAlign="end"
-                tooltipMaxWidth={320}
               >
-                <StashIcon />
+                <FoldIcon expanded={someUnfolded} />
               </IconButton>
-            )}
-            {STAGE_HISTORY_ACTIONS.map(action => (
-              <StageHistoryButton
-                key={action}
-                action={action}
-                entry={stageHistory[action]}
-                busy={stageDisabled}
-                onAction={onStageHistory!}
+              {scopeAway ? chip : null}
+            </>
+          ),
+          end: (
+            <>
+              {stageHistory === undefined || onSaveStash === undefined ? null : (
+                <IconButton
+                  className="vcs-diff-tool vcs-stash-save"
+                  label={t('stash.save')}
+                  title={t(saveStashReason ?? 'stash.saveHint')}
+                  description={saveStashReason === undefined ? undefined : t(saveStashReason)}
+                  ariaDisabled={saveStashReason !== undefined}
+                  onClick={event => { onSaveStash(event.currentTarget) }}
+                  tooltipSide="bottom"
+                  tooltipAlign="end"
+                  tooltipMaxWidth={320}
+                >
+                  <StashIcon />
+                </IconButton>
+              )}
+              {/* Every display preference is in the one View menu. */}
+              <DisplayMenu
                 t={t}
-                locale={locale}
+                options={[
+                  ...canMergeStaging && onToggleStageLayout !== undefined
+                    ? [{ id: 'staging', label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
+                    : [],
+                  ...canWhole
+                    ? [{ id: 'whole', label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
+                    : [],
+                  {
+                    id: 'split', label: t('diff.splitAria'), checked: split,
+                    description: constrainedSplit,
+                    onToggle: () => { onToggleSplit(!split) },
+                  },
+                  { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
+                  {
+                    id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
+                    onToggle: () => { onToggleCursorInView(!cursorInView) },
+                  },
+                ]}
               />
-            ))}
-          </span>
-        ) : null}
-        {/* Only collapse-all stands alone; every display preference is in the one View menu. */}
-        <span className="vcs-diff-tools">
-          <IconButton
-            label={someUnfolded ? t('tree.collapseAll') : t('tree.expandAll')}
-            title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
-            onClick={toggleAll}
-            className="vcs-diff-tool"
-            tooltipSide="bottom"
-            tooltipAlign="end"
-          >
-            <FoldIcon expanded={someUnfolded} />
-          </IconButton>
-          <DisplayMenu
-            t={t}
-            options={[
-              ...canMergeStaging && onToggleStageLayout !== undefined
-                ? [{ id: 'staging', label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
-                : [],
-              ...canWhole
-                ? [{ id: 'whole', label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
-                : [],
-              {
-                id: 'split', label: t('diff.splitAria'), checked: split,
-                description: constrainedSplit,
-                onToggle: () => { onToggleSplit(!split) },
-              },
-              { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
-              {
-                id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
-                onToggle: () => { onToggleCursorInView(!cursorInView) },
-              },
-            ]}
-          />
-        </span>
-      </div>
+            </>
+          ),
+        }}
+      />
       {stageHistory !== undefined && (summaryCounts?.untracked ?? 0) > 0 ? (
         <div className="vcs-detail-stat vcs-detail-stat-narrow">{worktreeStat}</div>
       ) : null}

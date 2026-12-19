@@ -7,8 +7,7 @@ import type { DetailPaneProps } from '../detail/DetailPane.jsx'
 import type { ReadingAnchor } from '../state.js'
 import { withContext } from '../diff/context.js'
 import type { LineRange } from '../diff/context.js'
-import { Tooltip } from '../primitives.js'
-import { Button, OpenRepositoryIcon } from '../ui.jsx'
+import { IconButton, OpenRepositoryIcon } from '../ui.jsx'
 import { ActivityRepositoryName } from './ActivityTimeline.jsx'
 import type { ActivityRepository } from './ActivityTimeline.jsx'
 import { activityNode } from './activity-model.js'
@@ -25,7 +24,7 @@ interface Reading {
 export type ActivityReading = Map<string, Reading>
 
 type ActivityDetailProps = Pick<DetailPaneProps,
-  'api' | 'split' | 'wrap' | 'onToggleSplit' | 'onToggleWrap' | 'wholeFile' | 'onToggleWholeFile' | 'crumbs' | 'titleJump' | 'onLeaveNav'
+  'api' | 'split' | 'wrap' | 'onToggleSplit' | 'onToggleWrap' | 'wholeFile' | 'onToggleWholeFile' | 'folded' | 'layout' | 'onLeaveNav'
   | 'cursorInView' | 'onToggleCursorInView'
   | 'onSelectCommit' | 'isLoaded' | 'onSettled' | 'revision' | 'cache' | 'detailCache' | 'control' | 't' | 'locale'> & {
   row: ActivityStop
@@ -80,13 +79,11 @@ export function ActivityDetail({ row, repository, memory, onReveal, onToggleWhol
       onReading={onReading}
       backgroundDiffRevision={undefined}
       stageDisabled
-      toolbarStart={(
-        <Tooltip label={title} side="bottom" delayMs={250}>
-          <Button className="vcs-activity-open" aria-label={title} onClick={() => { onReveal(entry, false) }}>
-            <ActivityRepositoryName repo={repository} />
-            <OpenRepositoryIcon />
-          </Button>
-        </Tooltip>
+      subjectStart={<ActivityRepositoryName repo={repository} />}
+      toolsStart={(
+        <IconButton className="vcs-diff-tool vcs-activity-open" label={title} onClick={() => { onReveal(entry, false) }}>
+          <OpenRepositoryIcon />
+        </IconButton>
       )}
     />
   )
