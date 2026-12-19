@@ -66,6 +66,10 @@
   outline-offset: 1px;
 }
 
+:is(.vcs-overview-search, .vcs-jump, .vcs-dialog-input-wrap) input:focus {
+  outline: none;
+}
+
 .vcs-timeline-row,
 .vcs-tree-row,
 .vcs-tree .vcs-diff-hunk-header {
@@ -2948,7 +2952,6 @@ button.vcs-file-mark:hover::after {
   flex: 1;
   min-width: 0;
   border: 0;
-  outline: none;
   background: transparent;
   color: var(--atelier-alias-label-primary);
   font: inherit;
@@ -3493,7 +3496,6 @@ button.vcs-file-mark:hover::after {
   flex: 1;
   min-width: 0;
   border: 0;
-  outline: none;
   color: inherit;
   background: transparent;
   font: inherit;

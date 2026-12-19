@@ -83,6 +83,10 @@ test('text fields show focus on the rounded wrapper without a second outline ins
   const controls = css.match(/\.vcs-root :where\((.+)\):focus-visible \{\s*outline:/u)?.[1].split(/,\s*/u) ?? []
   assert.ok(!controls.includes('input') && !controls.includes('[tabindex]'), 'exclude even tabbable text inputs')
   assert.ok(controls.includes("input[type='checkbox']"), 'checkboxes keep their own focus ring')
+  const fields = css.match(/:is\(([^)]+)\) input:focus \{\s*outline: none;/u)?.[1].split(/,\s*/u) ?? []
+  for (const field of ['.vcs-overview-search', '.vcs-jump', '.vcs-dialog-input-wrap']) {
+    assert.ok(fields.includes(field), `suppress the inner focus outline in ${field}`)
+  }
   for (const wrap of ['.vcs-overview-search', '.vcs-input-fallback[data-vcs-fallback]']) {
     assert.ok(css.includes(`${wrap}:focus-within {\n  border-color: var(--atelier-alias-state-business-primary);`))
   }
