@@ -3331,7 +3331,8 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       return body.querySelector('.vcs-checkout-menu')
     }
 
-    // 1. Single removable Git worktree (e.g. linked checkout of a bare repo) keeps its row visible.
+    // 1. Single removable Git worktree (e.g. linked checkout of a bare repo) keeps its row visible
+    //    and pairs checkout (without a chevron) alongside sync inside one segmented pill.
     mount({
       capabilities: { ...GIT_CAPABILITIES },
       status: { branch: { name: 'main', oid: 'a'.repeat(40), detached: false, unborn: false } },
@@ -3339,12 +3340,17 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       checkedPaths: ['/project'],
       sessionPath: null,
     })
+    const pairedGroup = body.querySelector('.vcs-checkout-group')
+    assert.notEqual(pairedGroup, null)
+    assert.notEqual(pairedGroup.querySelector('.vcs-checkout-button'), null)
+    assert.equal(pairedGroup.querySelector('.vcs-checkout-button .vcs-chevron'), null)
+    assert.notEqual(pairedGroup.querySelector('.vcs-sync'), null)
     let menu = open()
     assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1, 'removable sole worktree stays expanded')
     assert.equal(menu.querySelectorAll('[data-branch-item]').length, 1)
     harness.keyDown(menu, 'Escape')
 
-    // 2. Unborn Git repo renders clickable unborn label and keeps its sole worktree row (no branches section).
+    // 2. Unborn Git repo renders clickable unborn label and keeps its sole worktree row (no branches section or sync).
     mount({
       capabilities: { ...GIT_CAPABILITIES },
       status: { branch: { name: 'main', oid: null, detached: false, unborn: true } },
@@ -3353,6 +3359,7 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       sessionPath: '/project',
     })
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), 'top.unborn')
+    assert.equal(body.querySelector('.vcs-checkout-group .vcs-sync'), null)
     menu = open()
     assert.equal(menu.querySelector('.vcs-branch-section'), null)
     assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1)
@@ -3371,7 +3378,7 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
     })
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), 'topic')
 
-    // 4. Jujutsu single workspace folds @ and change id into the trigger and keeps bookmarks + conflict beside it.
+    // 4. Jujutsu single workspace folds @ and change id into the trigger and keeps bookmarks + conflict outside the pill.
     mount({
       capabilities: { ...JUJUTSU_CAPABILITIES },
       status: {
@@ -3387,10 +3394,23 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       sessionPath: '/project',
     })
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@klyzpqrs')
+    assert.equal(body.querySelector('.vcs-checkout-group .vcs-sync'), null)
+    assert.equal(body.querySelector('.vcs-checkout-group .vcs-working-copy'), null)
     const extras = body.querySelector('.vcs-working-copy')
     assert.notEqual(extras, null)
     assert.match(textOf(extras), /main/u)
     assert.match(textOf(extras), /status\.conflict/u)
+
+    // 5. All-repositories aggregate header omits the single-repo checkout/sync pill.
+    mount({
+      allRepositoryCount: 2,
+      capabilities: { ...GIT_CAPABILITIES },
+      status: { branch: { name: 'main', oid: 'a'.repeat(40), detached: false, unborn: false } },
+      worktrees: [{ path: '/project', name: 'project', branch: 'main', head: 'a'.repeat(40), primary: true }],
+      checkedPaths: ['/project'],
+      sessionPath: '/project',
+    })
+    assert.equal(body.querySelector('.vcs-checkout-group'), null)
   })
 })
 

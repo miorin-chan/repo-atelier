@@ -1,9 +1,9 @@
 /**
  * The History column's header, left to right: the crumbs of folded columns,
- * the repository the history belongs to, one unified checkout/branch menu,
- * sync (or Jujutsu bookmarks), and the panel's message; then the more-actions
- * menu (refresh, plus repository management when Repositories is folded) and
- * the fold button.
+ * the repository the history belongs to, one unified checkout/branch + sync
+ * segmented pill (or checkout pill plus Jujutsu bookmarks), and the panel's
+ * message; then the more-actions menu (refresh, plus repository management
+ * when Repositories is folded) and the fold button.
  *
  * One menu trigger carries both the active checkout summary (branch name,
  * sibling worktree preview, multi-worktree count, or Jujutsu working copy)
@@ -25,7 +25,7 @@ import type {
 } from './api.js'
 import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
 import {
-  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
+  AheadBehind, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
   RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { ColumnHeader, FoldButton, TitleJumpButton } from './ColumnHeader.jsx'
@@ -453,7 +453,6 @@ function CheckoutPicker({
         >
           {triggerContent}
           {rangeFiltered ? <FilterIcon /> : null}
-          <Chevron open={open} />
         </button>
       </Tooltip>
       {open ? (
@@ -854,39 +853,56 @@ export function HistoryHeader({
   const subject = (
     <>
       {repositoryTitle}
-      {!all && worktrees.length > 0 ? (
-        <CheckoutPicker
-          key={repository?.path}
-          repositoryPath={repository?.path ?? null}
-          capabilities={capabilities}
-          worktrees={worktrees}
-          checkedPaths={checkedPaths}
-          sessionPath={sessionPath}
-          branch={branch}
-          branchText={branchText}
-          workingCopy={workingCopy}
-          branchSwitchable={branchSwitchable}
-          syncable={syncable}
-          switching={switching}
-          branchBusy={branchBusy}
-          repoBusy={repoBusy ?? activeWrite !== null}
-          refMode={refMode}
-          rangeFiltered={rangeFiltered}
-          onRefMode={onRefMode}
-          onToggleWorktree={onToggleWorktree}
-          onCreateWorktree={onCreateWorktree}
-          onWorktreeActions={onWorktreeActions}
-          branches={branches}
-          branchesStatus={branchesStatus}
-          branchesError={branchesError}
-          branchesTruncated={branchesTruncated}
-          onLoadBranches={onLoadBranches}
-          onSwitchBranch={onSwitchBranch}
-          onBranchActions={onBranchActions}
-          onRestoreFocus={onRestoreFocus}
-          t={t}
-          locale={locale}
-        />
+      {!all && (worktrees.length > 0 || syncable) ? (
+        <div className="vcs-checkout-group">
+          {worktrees.length > 0 ? (
+            <CheckoutPicker
+              key={repository?.path}
+              repositoryPath={repository?.path ?? null}
+              capabilities={capabilities}
+              worktrees={worktrees}
+              checkedPaths={checkedPaths}
+              sessionPath={sessionPath}
+              branch={branch}
+              branchText={branchText}
+              workingCopy={workingCopy}
+              branchSwitchable={branchSwitchable}
+              syncable={syncable}
+              switching={switching}
+              branchBusy={branchBusy}
+              repoBusy={repoBusy ?? activeWrite !== null}
+              refMode={refMode}
+              rangeFiltered={rangeFiltered}
+              onRefMode={onRefMode}
+              onToggleWorktree={onToggleWorktree}
+              onCreateWorktree={onCreateWorktree}
+              onWorktreeActions={onWorktreeActions}
+              branches={branches}
+              branchesStatus={branchesStatus}
+              branchesError={branchesError}
+              branchesTruncated={branchesTruncated}
+              onLoadBranches={onLoadBranches}
+              onSwitchBranch={onSwitchBranch}
+              onBranchActions={onBranchActions}
+              onRestoreFocus={onRestoreFocus}
+              t={t}
+              locale={locale}
+            />
+          ) : null}
+          {syncable ? (
+            <SyncButton
+              upstream={branch?.upstream ?? null}
+              ahead={branch?.ahead ?? 0}
+              behind={branch?.behind ?? 0}
+              syncing={syncing}
+              busyLabel={syncing ? t(writeReason(activeWrite)) : undefined}
+              onSync={onSync}
+              onMenu={onSyncMenu}
+              t={t}
+              locale={locale}
+            />
+          ) : null}
+        </div>
       ) : null}
       {workingCopyExtras ? (
         <span className="vcs-working-copy">
@@ -895,19 +911,6 @@ export function HistoryHeader({
           ))}
           {workingCopy.conflict === true ? <span className="vcs-conflict-badge">{t('status.conflict')}</span> : null}
         </span>
-      ) : null}
-      {!all && syncable ? (
-        <SyncButton
-          upstream={branch?.upstream ?? null}
-          ahead={branch?.ahead ?? 0}
-          behind={branch?.behind ?? 0}
-          syncing={syncing}
-          busyLabel={syncing ? t(writeReason(activeWrite)) : undefined}
-          onSync={onSync}
-          onMenu={onSyncMenu}
-          t={t}
-          locale={locale}
-        />
       ) : null}
       {all ? (
         <Tooltip label={t('all.readOnly')} side="bottom" delayMs={250}>

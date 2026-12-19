@@ -165,9 +165,16 @@ test('long refs, menu items, and dialog selects keep single-line ellipsis and st
   assert.match(css, /\.vcs-detail-refs > \.vcs-ref \{\s*flex: none;/u)
 
   // Worktree and branch menus keep the shared range toggle pinned in their top
-  // header row and mark the active trigger button with a compact filter icon when narrowed.
+  // header row, mark the active trigger button with a compact filter icon when
+  // narrowed, and pair checkout + sync inside one hairline segmented pill without a chevron.
   assert.match(css, /\.vcs-picker-header \{[\s\S]*?flex: none;/u)
   assert.match(css, /\.vcs-picker-button\[data-filtered\] \.vcs-filter-icon \{[\s\S]*?color: var\(--atelier-alias-brand-primary\);/u)
+  assert.match(css, /\.vcs-checkout-group \{[^}]*height: 26px;[^}]*overflow: hidden;[^}]*border: 0\.5px solid var\(--atelier-alias-border-l2\);/u)
+  assert.match(css, /\.vcs-checkout-group > \.vcs-picker-wrap:not\(:last-child\) \{\s*border-inline-end: 0\.5px solid var\(--atelier-alias-border-l2\);/u)
+  assert.match(css, /\.vcs-checkout-group > \.vcs-picker-wrap:not\(:last-child\) \.vcs-picker-button \{\s*border-start-end-radius: 0;\s*border-end-end-radius: 0;/u)
+  assert.match(css, /\.vcs-checkout-group > \.vcs-sync:not\(:first-child\) \{\s*border-start-start-radius: 0;\s*border-end-start-radius: 0;/u)
+  assert.match(css, /\.vcs-checkout-group :is\(\.vcs-picker-button, \.vcs-sync\):focus-visible \{\s*outline-offset: calc\(-1 \* var\(--atelier-focus-ring-width, 2px\)\);/u)
+  assert.doesNotMatch(css, /\.vcs-picker-button \.vcs-chevron/u)
 })
 
 test('every column header has one height and lets its subject yield width before its actions', () => {
