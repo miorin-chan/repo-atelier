@@ -1,11 +1,12 @@
 /**
- * Panel commands the application shortcuts send to a mounted panel: fold or
- * unfold the Repositories column, toggle the tiles. A command sent before its Session's
- * panel mounts waits for it, so a shortcut that opens the tab still applies.
+ * Panel commands the application shortcuts and host tab bindings send to a
+ * mounted panel: fold or unfold the Repositories column, toggle the tiles, or
+ * refresh. A command sent before its Session's panel mounts waits for it, so a
+ * shortcut that opens the tab still applies.
  */
 
 /** One panel command. */
-export type PanelCommand = 'overview' | 'tile'
+export type PanelCommand = 'overview' | 'tile' | 'refresh'
 
 type Listener = (command: PanelCommand) => void
 

@@ -173,6 +173,7 @@ const dictionary: LocaleDict = Object.freeze({
   "context.capped": "表示の上限に達しました。",
   "context.wholeStream": "このノードは表示の上限に達したため、このファイルは変更のみを表示します。",
   "history.refLabel": "履歴の範囲",
+  "history.more": "履歴の操作",
   "history.commitsLabel": "コミット",
   "history.head": "HEAD",
   "history.headTitle": "現在の HEAD から到達できるコミット",

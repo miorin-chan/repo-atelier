@@ -184,6 +184,7 @@ const dictionary: LocaleDict = Object.freeze({
   "context.capped": "Se alcanzó el límite de visualización.",
   "context.wholeStream": "Este nodo alcanzó su límite de visualización, así que este archivo muestra solo sus cambios.",
   "history.refLabel": "Rango del historial",
+  "history.more": "Acciones del historial",
   "history.commitsLabel": "Commits",
   "history.head": "HEAD",
   "history.headTitle": "Commits alcanzables desde HEAD",

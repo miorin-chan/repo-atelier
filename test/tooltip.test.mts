@@ -136,6 +136,16 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
       checkoutBtn.props.onClick({ detail: 1 })
       await harness.settle()
       assert.equal(document.body.querySelector('.vcs-checkout-button').attributes.get('data-host-tip-disabled'), 'true')
+
+      // Opening the history overflow menu disables its trigger tooltip and carries no native titles.
+      const moreBtn = document.body.querySelector('.vcs-history-more')
+      assert.equal(moreBtn.attributes.get('data-host-tip-disabled'), 'false')
+      moreBtn.props.onClick()
+      await harness.settle()
+      assert.equal(document.body.querySelector('.vcs-history-more').attributes.get('data-host-tip-disabled'), 'true')
+      const refreshItem = document.body.querySelector('[aria-label="top.refresh"]')
+      assert.equal(refreshItem.attributes.get('title'), undefined)
+      assert.equal(refreshItem.attributes.get('data-host-tip-label'), 'top.refresh')
     })
   })
 })

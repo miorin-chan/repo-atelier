@@ -173,6 +173,7 @@ const dictionary: LocaleDict = Object.freeze({
   "context.capped": "已达到显示上限。",
   "context.wholeStream": "这个节点已达到显示预算，此文件只显示改动。",
   "history.refLabel": "历史范围",
+  "history.more": "历史栏操作",
   "history.commitsLabel": "提交",
   "history.head": "仅 HEAD",
   "history.headTitle": "仅当前 HEAD 可达的提交",

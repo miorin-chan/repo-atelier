@@ -930,6 +930,9 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 历史栏头部（`HistoryHeader.tsx`）写当前仓库名或「全部仓库」；[仓库栏](#仓库栏与平铺)折叠时，
 它开头的面包屑（`ColumnHeader` 的 `crumbs`）展开仓库栏。
+右端用 `HistoryMoreMenu`（`.vcs-history-more` / `.vcs-history-more-menu`，
+图标 `MoreIcon`）收纳手动刷新（Jujutsu 下为快照并刷新），仓库栏折叠时在同一菜单提供「管理仓库」，
+消除与同步图标的视觉撞车；宿主也可经 `sendPanelCommand(scopeId, 'refresh')` 直接触发刷新。
 工作树与本地分支合并为一个 `CheckoutPicker`（`.vcs-checkout-button` / `.vcs-checkout-menu`）：
 触发按钮按检出状态显示当前分支、只读工作树预览、多工作树计数或 Jujutsu 工作副本与变更 ID（书签与冲突徽标紧随其后）。
 菜单顶栏（`.vcs-picker-header`）放 `提交` 与 `.vcs-picker-range` 紧凑分段开关（单工作树 Git 为 `全部`/`仅 HEAD`，

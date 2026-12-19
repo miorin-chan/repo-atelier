@@ -1,8 +1,9 @@
 /**
  * The History column's header, left to right: the crumbs of folded columns,
  * the repository the history belongs to, one unified checkout/branch menu,
- * sync (or Jujutsu bookmarks), and the panel's message; then the refresh and
- * fold buttons.
+ * sync (or Jujutsu bookmarks), and the panel's message; then the more-actions
+ * menu (refresh, plus repository management when Repositories is folded) and
+ * the fold button.
  *
  * One menu trigger carries both the active checkout summary (branch name,
  * sibling worktree preview, multi-worktree count, or Jujutsu working copy)
@@ -24,8 +25,8 @@ import type {
 } from './api.js'
 import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
 import {
-  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, IconButton, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
-  RefBadge, SyncButton, Turning, WorkingCopyBadge,
+  AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
+  RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { ColumnHeader, FoldButton } from './ColumnHeader.jsx'
 import type { Crumb } from './ColumnHeader.jsx'
@@ -39,8 +40,9 @@ import { workingCopyLabel, worktreeActionReason, worktreeRefLabel } from './work
 /** Ref badges shown in the header before the rest are left to the timeline. */
 const HEADER_REFS = 3
 
-/** Width of the header checkout menu in CSS pixels, and its viewport inset. */
+/** Width of the header menus in CSS pixels, and their viewport inset. */
 const MENU_WIDTH = 260
+const MORE_MENU_WIDTH = 220
 const MENU_MARGIN = 8
 const MENU_GAP = 6
 
@@ -67,13 +69,18 @@ type WorktreeActionHandler = (
   restore: () => void,
 ) => void
 
-/** Place the checkout menu under its trigger, inside the viewport. */
-function pickerPosition(trigger: HTMLElement | null | undefined): MenuPosition | null {
+/** Place a header menu under its trigger, inside the viewport. */
+function pickerPosition(
+  trigger: HTMLElement | null | undefined,
+  width = MENU_WIDTH,
+  align: 'start' | 'end' = 'start',
+): MenuPosition | null {
   const rect = trigger?.getBoundingClientRect()
   if (rect === undefined) return null
-  const viewport = typeof window === 'undefined' ? rect.left + MENU_WIDTH + MENU_MARGIN : window.innerWidth
+  const viewport = typeof window === 'undefined' ? rect.right + MENU_MARGIN : window.innerWidth
+  const anchor = align === 'end' ? rect.right - width : rect.left
   return {
-    left: Math.max(MENU_MARGIN, Math.min(rect.left, viewport - MENU_WIDTH - MENU_MARGIN)),
+    left: Math.max(MENU_MARGIN, Math.min(anchor, viewport - width - MENU_MARGIN)),
     top: rect.bottom + MENU_GAP,
   }
 }
@@ -183,6 +190,8 @@ export interface HistoryHeaderProps {
   onRefMode: (ref: string) => void
   onRefresh: () => void
   refreshing: boolean
+  /** Manage repository discovery rules when Repositories is folded away. */
+  onManageRepositories?: ((restoreFocus: () => void) => void) | undefined
   worktrees?: readonly WorktreeInfo[]
   checkedPaths?: readonly string[]
   onToggleWorktree: (path: string) => void
@@ -646,12 +655,128 @@ function CheckoutPicker({
   )
 }
 
+/** The History header's overflow menu: manual refresh, plus repository management when Repositories is folded. */
+function HistoryMoreMenu({
+  refreshLabel, refreshing, onRefresh, onManageRepositories, onRestoreFocus, t,
+}: {
+  refreshLabel: string
+  refreshing: boolean
+  onRefresh: () => void
+  onManageRepositories?: ((restoreFocus: () => void) => void) | undefined
+  onRestoreFocus: () => void
+  t: Translate
+}) {
+  const [position, setPosition] = useState<MenuPosition | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+  const open = position !== null
+
+  const close = useCallback((restore: 'trigger' | 'nav' | 'none') => {
+    setPosition(null)
+    if (restore === 'trigger') triggerRef.current?.focus({ preventScroll: true })
+    else if (restore === 'nav') onRestoreFocus()
+  }, [onRestoreFocus])
+
+  const { onKeyDown, onBlur } = useFloatingMenu({
+    open,
+    menuRef,
+    triggerRef,
+    itemSelector: '[role="menuitem"]',
+    onClose: restore => { close(restore ? 'trigger' : 'none') },
+  })
+
+  useEffect(() => {
+    if (!open) return undefined
+    const frame = requestAnimationFrame(() => {
+      menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true })
+    })
+    return () => { cancelAnimationFrame(frame) }
+  }, [open])
+
+  const toggle = () => {
+    if (open) { close('none'); return }
+    setPosition(pickerPosition(triggerRef.current, MORE_MENU_WIDTH, 'end'))
+  }
+
+  const label = t('history.more')
+  return (
+    <div className="vcs-picker-wrap" onBlur={onBlur}>
+      <Tooltip label={refreshing ? t('top.refreshing') : label} side="bottom" align="end" delayMs={250} disabled={open}>
+        <button
+          ref={triggerRef}
+          type="button"
+          className="vcs-icon-button vcs-history-more"
+          aria-label={label}
+          aria-haspopup="menu"
+          aria-expanded={open ? 'true' : undefined}
+          aria-busy={refreshing ? 'true' : undefined}
+          onClick={toggle}
+          onKeyDown={event => {
+            if (open || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
+            event.preventDefault()
+            toggle()
+          }}
+        >
+          <MoreIcon />
+        </button>
+      </Tooltip>
+      {position === null ? null : (
+        <div
+          ref={menuRef}
+          className="vcs-picker-menu vcs-history-more-menu"
+          role="menu"
+          aria-label={label}
+          tabIndex={-1}
+          style={{ ...position, width: `${MORE_MENU_WIDTH}px` }}
+          onKeyDown={onKeyDown}
+        >
+          <Tooltip label={refreshing ? t('top.refreshing') : refreshLabel} side="left" onlyWhenClipped={!refreshing} delayMs={300} maxWidth={340}>
+            <button
+              type="button"
+              role="menuitem"
+              className="vcs-menu-item"
+              tabIndex={-1}
+              aria-label={refreshLabel}
+              aria-busy={refreshing ? 'true' : undefined}
+              aria-disabled={refreshing ? 'true' : undefined}
+              onClick={event => {
+                if (refreshing) return
+                close((event?.detail ?? 0) > 0 ? 'nav' : 'trigger')
+                onRefresh()
+              }}
+            >
+              <Turning turning={refreshing}><RefreshIcon /></Turning>
+              <span className="vcs-menu-item-name">{refreshing ? t('top.refreshing') : refreshLabel}</span>
+            </button>
+          </Tooltip>
+          {onManageRepositories === undefined ? null : (
+            <button
+              type="button"
+              role="menuitem"
+              className="vcs-menu-item"
+              tabIndex={-1}
+              aria-label={t('repositoryConfig.manage')}
+              onClick={() => {
+                close('none')
+                onManageRepositories(() => { triggerRef.current?.focus({ preventScroll: true }) })
+              }}
+            >
+              <SettingsIcon />
+              <span className="vcs-menu-item-name">{t('repositoryConfig.manage')}</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** Render the History column's header. */
 export function HistoryHeader({
   crumbs = [],
   trailing = null,
   onFold,
-  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing,
+  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
@@ -696,18 +821,17 @@ export function HistoryHeader({
       <span className="vcs-column-title vcs-repo-title">{repositoryName}</span>
     </Tooltip>
   )
+  const refreshLabel = t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')
   const headerActions = (
     <>
-      <IconButton
-        label={t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')}
-        title={refreshing ? t('top.refreshing') : undefined}
-        onClick={() => { onRefresh() }}
-        busy={refreshing}
-        tooltipSide="bottom"
-        tooltipAlign="end"
-      >
-        <Turning turning={refreshing}><RefreshIcon /></Turning>
-      </IconButton>
+      <HistoryMoreMenu
+        refreshLabel={refreshLabel}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        onManageRepositories={onManageRepositories}
+        onRestoreFocus={onRestoreFocus}
+        t={t}
+      />
       {onFold === undefined ? null : <FoldButton column="history" onFold={onFold} t={t} />}
     </>
   )

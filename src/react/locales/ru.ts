@@ -206,6 +206,7 @@ const dictionary: LocaleDict = Object.freeze({
   "context.capped": "Достигнут предел отображения.",
   "context.wholeStream": "Узел достиг предела отображения, поэтому этот файл показывает только изменения.",
   "history.refLabel": "Диапазон истории",
+  "history.more": "Действия истории",
   "history.commitsLabel": "Коммиты",
   "history.head": "HEAD",
   "history.headTitle": "Коммиты, достижимые из HEAD",

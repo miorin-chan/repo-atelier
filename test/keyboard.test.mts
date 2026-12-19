@@ -1750,11 +1750,11 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
 
       const body = harness.document.body
       const syncButton = body.querySelector('.vcs-sync')
-      const refreshButton = body.querySelector('[aria-label="top.refresh"]')
+      const moreButton = body.querySelector('.vcs-history-more')
       const progress = body.querySelector('.vcs-progress')
       assert.notEqual(syncButton, null, 'a branch with an upstream shows the sync button')
+      assert.notEqual(moreButton, null, 'History header exposes its overflow menu')
       const [syncIcon] = syncButton.querySelectorAll('.vcs-turning')
-      const [refreshIcon] = refreshButton.querySelectorAll('.vcs-turning')
       assert.equal(played.length, 0, 'icons at rest play nothing')
       assert.equal(progress.attributes.get('data-sweeping'), undefined)
 
@@ -1774,9 +1774,8 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
       await harness.settle()
       assert.notEqual(releaseStatus, null, 'the sync refreshes afterwards')
       assert.equal(syncButton.attributes.get('aria-busy'), 'true', 'the sync icon keeps turning through its refresh')
-      assert.equal(refreshButton.attributes.get('aria-busy'), undefined, 'the refresh button does not take over')
-      assert.equal(refreshButton.attributes.get('disabled'), undefined)
-      assert.equal(playedOn(refreshIcon).length, 0, 'the refresh icon stays at rest')
+      assert.equal(moreButton.attributes.get('aria-busy'), undefined, 'the history menu does not take over during sync')
+      assert.equal(moreButton.attributes.get('disabled'), undefined)
       assert.equal(playedOn(syncIcon).length, 2, 'the spin is not restarted between the sync and its refresh')
       assert.equal(turning.some(animation => animation.cancelled), false)
       assert.equal(progress.attributes.get('data-busy'), 'true')
@@ -1999,6 +1998,15 @@ test('RepoAtelier folds History into a crumb and folds columns from the left whe
 const crumbOf = (body, column) => body.querySelector(`.vcs-crumb[data-column="${column}"]`)
 /** The columns on show, left to right. */
 const shownColumns = body => body.querySelector('.vcs-root').attributes.get('data-columns')
+/** Open the History overflow menu and click its refresh item. */
+function clickHistoryRefresh(harness, body = harness.document.body, label = 'top.refresh') {
+  const trigger = body.querySelector('.vcs-history-more')
+  assert.notEqual(trigger, null, 'expected history overflow trigger')
+  harness.mouseClick(trigger)
+  const item = body.querySelector(`[aria-label="${label}"]`)
+  assert.notEqual(item, null, `expected ${label} inside history actions menu`)
+  harness.mouseClick(item)
+}
 
 const tileAlpha = '/fixture/alpha'
 const tileBeta = '/fixture/beta'
@@ -2447,7 +2455,7 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     assert.match(textOf(body), /turn\.graphUnavailable/u)
     assert.equal(persisted().repo, alpha.path)
     discovery.repositories = [alpha, beta]
-    harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
+    clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.equal(persisted().repo, alpha.path, 'refresh does not replay a consumed recommendation')
     const secondGate = Promise.withResolvers()
@@ -2628,7 +2636,7 @@ test('overview navigation restores each repository’s worktrees, commit, range,
 
     // A saved checkout that vanished while away must not contaminate the next timeline.
     discovery.missingWorktrees = new Set([alphaTree])
-    harness.mouseClick(q('[aria-label="top.refresh"]'))
+    clickHistoryRefresh(harness, body)
     await harness.settle()
     harness.mouseClick(repoRow(tileAlpha))
     await harness.settle()
@@ -2647,7 +2655,7 @@ test('the active timeline follows discovery when the current repository disappea
     assert.equal(persisted().repo, chosen.path)
     const refresh = async repositories => {
       discovery.repositories = repositories
-      harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
+      clickHistoryRefresh(harness, body)
       await harness.settle()
     }
     await refresh([first, enclosing, chosen])
@@ -3110,9 +3118,21 @@ test('HistoryHeader names the repository with its relative path, carries crumbs,
     assert.equal(title().attributes.get('title'), 'backend/shared')
     assert.equal(title().props.onClick, undefined, 'the repository is a name, not a control: Repositories chooses it')
     const actions = head().querySelector('.vcs-column-actions').children
-    assert.deepEqual(actions.map(button => button.attributes.get('aria-label')), ['top.refresh', 'column.foldHistory'])
-    for (const button of actions) harness.mouseClick(button)
+      .map(child => child.classList.contains('vcs-picker-wrap') ? child.querySelector('.vcs-history-more') : child)
+    assert.deepEqual(actions.map(button => button.attributes.get('aria-label')), ['history.more', 'column.foldHistory'])
+    harness.mouseClick(actions[0])
+    assert.equal(body.querySelector('.vcs-history-more-menu')?.querySelector('[aria-label="repositoryConfig.manage"]'), null)
+    harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
+    harness.mouseClick(actions[1])
     assert.deepEqual(calls, ['refresh', 'fold'])
+
+    // When Repositories is folded, the history overflow menu also exposes repository management.
+    render({ path: '/project/backend/shared', name: 'shared' }, {
+      onManageRepositories: () => { calls.push('manage') },
+    })
+    harness.mouseClick(head().querySelector('.vcs-history-more'))
+    harness.mouseClick(body.querySelector('[aria-label="repositoryConfig.manage"]'))
+    assert.equal(calls.at(-1), 'manage')
 
     render({ path: '/project', name: 'project' })
     assert.equal(title().attributes.get('title'), undefined, 'the session directory has no path line')
@@ -4971,7 +4991,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.keyDown(items()[0], 'Escape')
 
     offered = false
-    body.querySelector('[aria-label="top.refresh"]').props.onClick()
+    clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.equal(rows().length, 1)
     assert.equal(rows()[0].attributes.get('title'), source, 'a removed selection falls back to the session worktree')
@@ -5143,15 +5163,14 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     harness.keyDown(ranges()[0], 'Escape')
 
     preview = { ...preview, sha: 'd'.repeat(40), subject: 'Preview after snapshot' }
-    const refreshSnapshots = body.querySelector('[aria-label="top.refreshSnapshots"]')
-    harness.mouseClick(refreshSnapshots)
+    clickHistoryRefresh(harness, body, 'top.refreshSnapshots')
     await harness.settle()
     assert.equal(textOf(body.querySelector('.vcs-node-title')), preview.subject)
     assert.equal(copies()[0].attributes.get('aria-current'), 'true')
     assert.equal(statusReads.at(-1), sibling)
     assert.deepEqual(snapshotReads, [sibling])
     offered = false
-    harness.mouseClick(refreshSnapshots)
+    clickHistoryRefresh(harness, body, 'top.refreshSnapshots')
     await harness.settle()
     assert.deepEqual(snapshotReads, [sibling, null], 'discover removed workspaces before manual snapshotting')
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
@@ -5471,7 +5490,7 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.match(textOf(body.querySelector('.vcs-content')), /@working copy/u)
 
     backend = 'git'
-    body.querySelector('[aria-label="top.refreshSnapshots"]').props.onClick()
+    clickHistoryRefresh(harness, body, 'top.refreshSnapshots')
     await harness.settle()
     assert.ok(reads.filter(read => read === 'status:git').length > 0, 'status is reread through Git')
     assert.ok(reads.filter(read => read === 'log:git').length > 0, 'history is reread through Git')
@@ -5592,7 +5611,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
-    harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
+    clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
@@ -5737,15 +5756,26 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
 
-    // Tab focus + Enter keeps focus on the button; subsequent movement keys route back to navigation.
-    const refreshBtn = body.querySelector('[aria-label="top.refresh"]')
-    refreshBtn.focus()
-    harness.keyClick(refreshBtn, 'Enter')
+    // Tab focus + Enter opens the history menu, triggers Refresh via Enter, returns focus to the button,
+    // and subsequent movement keys route back to navigation.
+    const moreBtn = body.querySelector('.vcs-history-more')
+    moreBtn.focus()
+    harness.keyClick(moreBtn, 'Enter')
     await harness.settle()
-    assert.equal(harness.document.activeElement, refreshBtn, 'keyboard Enter keeps focus on Tab-focused button')
-    harness.keyDown(refreshBtn, 'j')
+    const refreshItem = body.querySelector('[aria-label="top.refresh"]')
+    assert.equal(harness.document.activeElement, refreshItem)
+    harness.keyClick(refreshItem, 'Enter')
+    await harness.settle()
+    assert.equal(harness.document.activeElement, moreBtn, 'keyboard Enter returns focus to the Tab-focused trigger')
+    harness.keyDown(moreBtn, 'j')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '3', 'movement key routes back to navigation stop')
+
+    // Host tab refresh command refreshes the mounted panel without opening the menu.
+    const { sendPanelCommand } = await loadClientModule('src/react/commands.ts', harness)
+    sendPanelCommand('session-nav', 'refresh')
+    await harness.settle()
+    assert.equal(body.querySelector('.vcs-history-more-menu'), null)
   } finally {
     if (savedClipboard === undefined) delete globalThis.navigator.clipboard
     else Object.defineProperty(globalThis.navigator, 'clipboard', savedClipboard)
@@ -6819,7 +6849,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
         assert.equal(commitCalls.get(c1), 1, 'revisiting c1 hits commitCache')
         assert.equal(commitCalls.get(c2), 1, 'revisiting c2 hits commitCache')
 
-        harnessWide.mouseClick(harnessWide.document.body.querySelector('[aria-label="top.refresh"]'))
+        clickHistoryRefresh(harnessWide, harnessWide.document.body)
         await harnessWide.settle()
         assert.equal(commitCalls.get(c2), 2, 'Refresh clears commitCache and refetches selected commit')
       })
@@ -7023,7 +7053,7 @@ test('the overview pins All repositories through filtering and hands off the act
     await harness.settle()
     assert.match(textOf(timeline().querySelector('[aria-current="true"]')), /beta previous day/)
     discovery.repositories = [alpha]
-    harness.mouseClick(q('[aria-label="top.refresh"]'))
+    clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')
     assert.equal(all(), null)
@@ -7133,7 +7163,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
     assert.equal(reads.activity.at(-1).has('until'), false)
     assert.ok(body.querySelectorAll('.vcs-activity-row').some(row => textOf(row).includes('Older page')),
       're-entering splices the new first page onto already loaded older rows')
-    harness.mouseClick(q('[aria-label="top.refresh"]'))
+    clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.ok(!body.querySelectorAll('.vcs-activity-row').some(row => textOf(row).includes('Older page')),
       'manual refresh resets to the first page')

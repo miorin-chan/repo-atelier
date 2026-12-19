@@ -960,6 +960,8 @@ export function RepoAtelier({
       }
     } else refresh()
   }
+  const refreshPanelRef = useRef(refreshPanel)
+  refreshPanelRef.current = refreshPanel
 
   useEffect(() => {
     if (!allScope || activity.status !== 'ready') return
@@ -1258,9 +1260,10 @@ export function RepoAtelier({
     tiledControl.current?.reveal(tileTraversal.focus)
   }, [tiled, tileTraversal.focus, tileTraversal.index])
 
-  // The application shortcuts for the overview and the tiled layout.
+  // The application shortcuts and host tab refresh binding.
   useEffect(() => onPanelCommand(scopeId, command => {
     if (command === 'overview') toggleRepos()
+    else if (command === 'refresh') refreshPanelRef.current()
     else setTiled(!isTiled(stateRef.current))
   }), [scopeId, setTiled, toggleRepos])
 
@@ -2612,6 +2615,7 @@ export function RepoAtelier({
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
         refreshing={panelRefreshing}
+        onManageRepositories={reposShown ? undefined : restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
         onSync={() => { void actions.sync() }}
         onSyncMenu={currentGitRepo === null || repoInfo === null ? undefined : (point, element) => {
           const branch = status.data?.branch
