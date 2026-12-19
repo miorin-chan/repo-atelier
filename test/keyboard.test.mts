@@ -3087,12 +3087,32 @@ test('ReposHeader names the scope and acts on Repositories: tiling, management, 
 
     // A load limit makes the count a floor, and the host's scope control replaces the scope name.
     const leading = harness.react.createElement('span', { className: 'host-scope-crumb' }, 'alpha')
-    const trailing = harness.react.createElement('button', { type: 'button', className: 'host-jump-btn' }, 'jump')
-    render({ unlisted: { limit: 2 }, leading, trailing })
+    render({ unlisted: { limit: 2 }, leading })
     assert.match(textOf(head().querySelector('.vcs-column-meta')), /^overview\.countUnlisted\./u)
     assert.equal(head().querySelector('.vcs-column-subject').children[0].props.className, 'host-scope-crumb')
     assert.equal(head().querySelector('.vcs-column-title'), null)
-    assert.equal(head().querySelector('.vcs-column-actions').children.at(-1).props.className, 'host-jump-btn', 'the host control ends the header')
+
+    // A cross-view titleJump hugs the scope title (up-left: arrow before text) or the count when leading is false (down-right: arrow after text).
+    const upLeft = { direction: 'up-left', label: 'jump.up', title: 'Open in workbench', onJump: () => { calls.push('jump-up') } }
+    render({ titleJump: upLeft })
+    const scopeJump = head().querySelector('.vcs-title-jump')
+    assert.equal(scopeJump.dataset.direction, 'up-left')
+    assert.equal(scopeJump.children[0].props.className.includes('vcs-title-jump-arrow'), true, 'up-left places the arrow before the title')
+    assert.equal(textOf(scopeJump), 'project')
+    assert.equal(scopeJump.attributes.get('aria-label'), 'jump.up')
+    assert.equal(scopeJump.attributes.get('title'), 'Open in workbench\n/work/project')
+    harness.mouseClick(scopeJump)
+    assert.equal(calls.at(-1), 'jump-up')
+
+    const downRight = { direction: 'down-right', label: 'jump.down', title: 'Open in session', onJump: () => { calls.push('jump-down') } }
+    render({ leading: false, titleJump: downRight })
+    const countJump = head().querySelector('.vcs-title-jump')
+    assert.equal(countJump.dataset.direction, 'down-right')
+    assert.equal(countJump.children.at(-1).props.className.includes('vcs-title-jump-arrow'), true, 'down-right places the arrow after the title')
+    assert.match(textOf(countJump), /^all\.count\.other.*"count":"2"/u)
+    assert.equal(countJump.attributes.get('title'), 'Open in session')
+    harness.mouseClick(countJump)
+    assert.equal(calls.at(-1), 'jump-down')
 
     // Without a scope the column takes its own name, and omitting onFold hides the fold button.
     render({ cwd: null, onFold: undefined })
@@ -3139,11 +3159,11 @@ test('HistoryHeader names the repository with its relative path, carries crumbs,
     render(null)
     assert.equal(textOf(title()), 'top.noRepository')
 
-    // A folded Repositories column is a crumb before the subject; the host control ends the header.
-    const trailing = harness.react.createElement('button', { type: 'button', className: 'host-jump-btn' }, 'jump')
-    render({ path: '/project', name: 'project' }, {
+    // A folded Repositories column is a crumb before the subject, and titleJump attaches directly to the repository title.
+    const titleJump = { direction: 'up-left', label: 'jump.workbench', title: 'Open in workbench', onJump: () => { calls.push('jump') } }
+    render({ path: '/project/backend/shared', name: 'shared' }, {
       crumbs: [{ id: 'repos', label: 'project', detail: '/project', onOpen: () => { calls.push('repos') } }],
-      trailing,
+      titleJump,
     })
     const crumb = head().querySelector('.vcs-crumb')
     assert.equal(head().children[0].props.className, 'vcs-crumbs')
@@ -3152,12 +3172,83 @@ test('HistoryHeader names the repository with its relative path, carries crumbs,
     assert.equal(crumb.attributes.get('title'), '/project\ncolumn.unfoldRepos')
     harness.mouseClick(crumb)
     assert.equal(calls.at(-1), 'repos')
-    assert.equal(head().querySelector('.vcs-column-actions').children.at(-1).props.className, 'host-jump-btn')
+    const repoJump = head().querySelector('.vcs-title-jump')
+    assert.equal(repoJump.dataset.direction, 'up-left')
+    assert.equal(textOf(repoJump), 'shared')
+    assert.equal(repoJump.attributes.get('title'), 'Open in workbench\nbackend/shared')
+    harness.mouseClick(repoJump)
+    assert.equal(calls.at(-1), 'jump')
 
     // Omitting onFold hides the fold button in single-column views.
     render({ path: '/project', name: 'project' }, { onFold: undefined })
     assert.equal(head().querySelector('.vcs-column-fold'), null)
   })
+})
+
+test('RepoAtelier attaches titleJump only to the leftmost shown column and splits commit SHA copy in Step', async () => {
+  const sha = 'a'.repeat(40)
+  const copied = []
+  const savedClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard')
+  Object.defineProperty(globalThis.navigator, 'clipboard', {
+    value: { writeText: async text => { copied.push(text) } },
+    configurable: true,
+  })
+  const jumps = []
+  try {
+    await withGitPanel([tileRepo(tileAlpha, [])], {
+      width: 1000,
+      panelState: { repo: tileAlpha, reposFolded: true, historyFolded: false },
+      commits: [sha],
+    }, async ({ harness, body }) => {
+      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+      const titleJump = { direction: 'up-left', label: 'jump.workbench', title: 'Open in workbench', onJump: () => { jumps.push('up') } }
+      harness.mount(harness.react.createElement(RepoAtelier, {
+        scopeId: 'tiled-git', t, locale: 'en-US', titleJump,
+      }))
+      await harness.settle()
+
+      // Multi-column (history + step): jump attaches only to History's repository title; Step keeps plain title.
+      assert.equal(shownColumns(body), 'history step')
+      assert.equal(body.querySelectorAll('.vcs-title-jump').length, 1)
+      assert.equal(textOf(body.querySelector('.vcs-sidebar').querySelector('.vcs-title-jump')), 'alpha')
+      assert.equal(body.querySelector('.vcs-content').querySelector('.vcs-title-jump'), null)
+
+      // Select the working tree (row 0) and fold History so Step is the sole column: working-tree title carries the jump.
+      harness.mouseClick(body.querySelector('[data-timeline-index="0"]'))
+      await harness.settle()
+      harness.mouseClick(body.querySelector('.vcs-sidebar').querySelector('.vcs-column-fold'))
+      await harness.settle()
+      assert.equal(shownColumns(body), 'step')
+      const worktreeJump = body.querySelector('.vcs-content').querySelector('.vcs-title-jump')
+      assert.notEqual(worktreeJump, null)
+      assert.equal(worktreeJump.dataset.direction, 'up-left')
+      assert.equal(textOf(worktreeJump), 'timeline.worktree')
+      harness.mouseClick(worktreeJump)
+      assert.equal(jumps.length, 1)
+
+      // Selecting a commit in single-column Step moves jump onto the SHA text and splits out an independent copy button.
+      harness.mouseClick(crumbOf(body, 'history'))
+      await harness.settle()
+      harness.mouseClick(body.querySelector('[data-timeline-index="1"]'))
+      await harness.settle()
+      harness.mouseClick(body.querySelector('.vcs-sidebar').querySelector('.vcs-column-fold'))
+      await harness.settle()
+      assert.equal(shownColumns(body), 'step')
+      const shaJump = body.querySelector('.vcs-sha-jump')
+      const shaCopy = body.querySelector('.vcs-sha-copy')
+      assert.notEqual(shaJump, null, 'commit SHA text carries the title jump in single-column Step')
+      assert.notEqual(shaCopy, null, 'copy action splits into its own icon button')
+      assert.equal(textOf(shaJump), sha.slice(0, 7))
+      harness.mouseClick(shaJump)
+      assert.equal(jumps.length, 2)
+      harness.mouseClick(shaCopy)
+      await harness.settle()
+      assert.deepEqual(copied, [sha])
+    })
+  } finally {
+    if (savedClipboard === undefined) delete globalThis.navigator.clipboard
+    else Object.defineProperty(globalThis.navigator, 'clipboard', savedClipboard)
+  }
 })
 
 test('the worktree menu keeps its icon action in the header and explains only locked rows', async () => {

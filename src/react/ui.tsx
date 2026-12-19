@@ -702,6 +702,18 @@ export function OpenRepositoryIcon() {
   )
 }
 
+/** Diagonal jump arrow hugging a column title: up-left (`↖`) or down-right (`↘`). */
+export function DiagonalArrowIcon({ direction }: { direction: 'up-left' | 'down-right' }) {
+  return (
+    <Icon className="vcs-title-jump-arrow">
+      <path
+        d={direction === 'up-left' ? 'M11.5 11.5 4.5 4.5M9.5 4.5h-5v5' : 'M4.5 4.5 11.5 11.5M6.5 11.5h5v-5'}
+        stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round"
+      />
+    </Icon>
+  )
+}
+
 /** A read-only scope. */
 export function LockIcon() {
   return (

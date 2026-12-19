@@ -61,8 +61,8 @@ import type { ActivityStop } from './history/activity-model.js'
 import { useActivity } from './history/useActivity.js'
 import { DetailPane, detailCacheKey } from './detail/DetailPane.jsx'
 import { HistoryHeader } from './HistoryHeader.jsx'
-import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
-import type { Crumb } from './ColumnHeader.jsx'
+import { ColumnHeader, ProgressLine, TitleJumpButton } from './ColumnHeader.jsx'
+import type { Crumb, TitleJump } from './ColumnHeader.jsx'
 import { columnLayout, isShown } from './columns.js'
 import type { ColumnId } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
@@ -288,8 +288,8 @@ export interface RepoAtelierProps {
   turnGraph?: TurnGraphNavigation
   /** Optional host-supplied control that stands as the Repositories header's subject. */
   headerLeading?: ReactNode
-  /** Optional host-supplied control at the end of the rightmost column's header. */
-  headerTrailing?: ReactNode
+  /** Optional cross-view jump attached directly to the leftmost visible column's title. */
+  titleJump?: TitleJump | undefined
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -314,7 +314,7 @@ type PointerActionRequest = { pointer: PointerView } & (
 
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
-  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, headerTrailing, onTitleChange,
+  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, titleJump, onTitleChange,
 }: RepoAtelierProps) {
   const [state, setState] = useState<PanelState>(() => loadState(scopeId))
   const stateRef = useRef<PanelState>(state)
@@ -2447,12 +2447,21 @@ export function RepoAtelier({
     onOpen: () => { openColumn('history') },
   })
   const crumbsOf = (id: ColumnId): Crumb[] => (columns.find(column => column.id === id)?.crumbs ?? []).map(crumbOf)
-  // The host's trailing control ends the rightmost header, at the panel's right edge.
-  const trailingOf = (id: ColumnId): ReactNode => (columns[columns.length - 1]?.id === id ? headerTrailing ?? null : null)
+  // The host's cross-view jump hugs the leftmost visible column's title.
+  const jumpOf = (id: ColumnId): TitleJump | undefined => (columns[0]?.id === id ? titleJump : undefined)
   const canFold = columns.length > 1
   const stepCrumbs = crumbsOf('step')
-  const stepTrailing = trailingOf('step')
-  const bareStepHeader = <ColumnHeader column="step" crumbs={stepCrumbs} subject={null} trailing={stepTrailing} t={t} />
+  const stepJump = jumpOf('step')
+  const bareStepHeader = (
+    <ColumnHeader
+      column="step"
+      crumbs={stepCrumbs}
+      subject={stepJump === undefined ? null : (
+        <TitleJumpButton jump={stepJump} className="vcs-column-title">{t('view.label')}</TitleJumpButton>
+      )}
+      t={t}
+    />
+  )
 
   const notes = (
     <>
@@ -2507,7 +2516,7 @@ export function RepoAtelier({
           }}
           order={state.reposOrder}
           onOrder={reposOrder => { update({ reposOrder }) }}
-          trailing={trailingOf('repos')}
+          titleJump={jumpOf('repos')}
           t={t}
           locale={locale}
         />
@@ -2597,7 +2606,7 @@ export function RepoAtelier({
     >
       <HistoryHeader
         crumbs={crumbsOf('history')}
-        trailing={trailingOf('history')}
+        titleJump={jumpOf('history')}
         onFold={canFold ? () => { foldColumn('history') } : undefined}
         repository={repoInfo}
         cwd={repositories.cwd}
@@ -2673,7 +2682,7 @@ export function RepoAtelier({
         onToggleSplit={split => { update({ split }) }} onToggleWrap={wrap => { update({ wrap }) }}
         cursorInView={state.cursorInView} onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
         wholeFile={state.wholeFile} onToggleWholeFile={toggleWholeFile}
-        crumbs={stepCrumbs} trailing={stepTrailing} onLeaveNav={leaveDetail}
+        crumbs={stepCrumbs} titleJump={stepJump} onLeaveNav={leaveDetail}
         onSelectCommit={selectActivityParent} isLoaded={isActivityCommitLoaded} onSettled={onDetailSettled}
         revision={activity.revision} cache={activityDiffCache.current} detailCache={activityDetailCache.current}
         control={detailControl} t={t} locale={locale}
@@ -2738,7 +2747,7 @@ export function RepoAtelier({
           update({ mergeStaging, anchor, folds })
         }}
         crumbs={stepCrumbs}
-        trailing={stepTrailing}
+        titleJump={stepJump}
         onLeaveNav={leaveDetail}
         onSelectCommit={selectCommit}
         isLoaded={sha => commitIndex.has(sha)}

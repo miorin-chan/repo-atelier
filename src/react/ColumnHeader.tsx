@@ -12,7 +12,53 @@ import type { ReactNode } from 'react'
 import type { Translate } from './translate.js'
 import type { ColumnId } from './columns.js'
 import { Tooltip } from './primitives.js'
-import { BackIcon, ColumnFoldIcon, IconButton } from './ui.jsx'
+import { BackIcon, ColumnFoldIcon, DiagonalArrowIcon, IconButton } from './ui.jsx'
+
+/** Direction of a cross-view title jump: `↖ title` (up-left) or `title ↘` (down-right). */
+export type TitleJumpDirection = 'up-left' | 'down-right'
+
+/** Host-provided cross-view jump attached directly to the leftmost visible column's title. */
+export interface TitleJump {
+  readonly direction: TitleJumpDirection
+  /** Accessible action label. */
+  readonly label: string
+  /** Tooltip text explaining the destination. */
+  readonly title: string
+  readonly onJump: () => void
+}
+
+/** A column's text title paired with a tight diagonal arrow as one clickable jump target. */
+export function TitleJumpButton({
+  jump, detail, className = '', children,
+}: {
+  jump: TitleJump
+  /** Optional extra context appended in the tooltip (such as a directory path or fetch note). */
+  detail?: string | undefined
+  className?: string
+  children: ReactNode
+}) {
+  const tip = [jump.title, detail].filter(Boolean).join('\n')
+  const arrow = <DiagonalArrowIcon direction={jump.direction} />
+  return (
+    <Tooltip label={tip} side="bottom" delayMs={250} maxWidth={380}>
+      <button
+        type="button"
+        className={className ? `vcs-title-jump ${className}` : 'vcs-title-jump'}
+        data-direction={jump.direction}
+        aria-label={jump.label}
+        onMouseDown={event => { event.stopPropagation() }}
+        onClick={event => {
+          event.stopPropagation()
+          jump.onJump()
+        }}
+      >
+        {jump.direction === 'up-left' ? arrow : null}
+        <span className="vcs-title-jump-text">{children}</span>
+        {jump.direction === 'down-right' ? arrow : null}
+      </button>
+    </Tooltip>
+  )
+}
 
 /** One folded column as its crumb shows it. */
 export interface Crumb {
@@ -76,21 +122,18 @@ export interface ColumnHeaderProps {
   subject: ReactNode
   /** The actions on the subject, at the header's end. */
   actions?: ReactNode
-  /** The host's trailing control, given only to the rightmost header. */
-  trailing?: ReactNode
   t: Translate
 }
 
 /** Render one column's header. */
-export function ColumnHeader({ column, crumbs = [], subject, actions = null, trailing = null, t }: ColumnHeaderProps) {
+export function ColumnHeader({ column, crumbs = [], subject, actions = null, t }: ColumnHeaderProps) {
   return (
     <div className="vcs-column-head" data-column={column}>
       <Crumbs crumbs={crumbs} t={t} />
       <div className="vcs-column-subject">{subject}</div>
-      {actions === null && trailing === null ? null : (
+      {actions === null ? null : (
         <div className="vcs-column-actions">
           {actions}
-          {trailing}
         </div>
       )}
     </div>

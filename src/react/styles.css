@@ -160,10 +160,75 @@
   text-overflow: ellipsis;
 }
 
+/* Cross-view jump hugging the leftmost visible column's title: reads as the
+   title itself with a quiet diagonal arrow, lighting up as one link target. */
+.vcs-title-jump {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  height: 26px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vcs-title-jump:focus-visible {
+  outline-offset: -2px;
+}
+
+.vcs-title-jump-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-title-jump-arrow {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  transition: color 120ms ease, transform 120ms ease;
+}
+
+@media (hover: hover) {
+  .vcs-title-jump:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+
+  .vcs-title-jump:hover .vcs-title-jump-arrow {
+    color: var(--atelier-alias-label-primary);
+  }
+
+  .vcs-title-jump[data-direction='up-left']:hover .vcs-title-jump-arrow {
+    transform: translate(-1px, -1px);
+  }
+
+  .vcs-title-jump[data-direction='down-right']:hover .vcs-title-jump-arrow {
+    transform: translate(1px, 1px);
+  }
+}
+
+.vcs-column-head:has(> .vcs-column-subject:first-child > .vcs-title-jump:first-child) {
+  padding-inline-start: 7px;
+}
+
 /* The subject's name yields last: the pickers and counts after it shrink to their ellipses first. */
 .vcs-column-subject > :first-child {
   flex: 0 0 auto;
   max-width: 50%;
+}
+
+.vcs-column-subject > :only-child {
+  max-width: 100%;
 }
 
 .vcs-column-subject > .vcs-picker-wrap {
@@ -1968,15 +2033,30 @@ select.vcs-dialog-input {
   margin-inline-end: 8px;
 }
 
-.vcs-sha-button {
+.vcs-sha-button,
+.vcs-sha-jump {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
   font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, monospace);
   font-size: 12px;
 }
 
-.vcs-sha-button .vcs-icon {
+.vcs-sha-button {
+  gap: 6px;
+}
+
+.vcs-sha-jump {
+  font-weight: 500;
+}
+
+.vcs-sha-copy {
+  width: 24px;
+  height: 24px;
+  margin-inline-start: -4px;
+}
+
+.vcs-sha-button .vcs-icon,
+.vcs-sha-copy .vcs-icon {
   width: 12px;
   height: 12px;
   color: var(--atelier-alias-label-secondary);
@@ -2575,14 +2655,14 @@ select.vcs-dialog-input {
     padding-inline: 4px;
   }
 
-  .vcs-detail-toolbar[data-following] .vcs-sha-button {
+  .vcs-detail-toolbar[data-following] :is(.vcs-sha-button, .vcs-sha-jump) {
     padding-inline: 3px;
   }
 
   /* Jujutsu also shows the full change id in the commit details. */
   .vcs-detail-toolbar[data-following] .vcs-detail-change,
   .vcs-detail-toolbar[data-following] .vcs-detail-stat > .vcs-dim,
-  .vcs-detail-toolbar:has(.vcs-follow-chip) :is(.vcs-detail-title, .vcs-detail-branch) {
+  .vcs-detail-toolbar:has(.vcs-follow-chip) :is(.vcs-detail-title:not(.vcs-title-jump), .vcs-detail-branch) {
     display: none;
   }
 }
@@ -4435,7 +4515,9 @@ button.vcs-file-mark:hover::after {
   .vcs-overview,
   .vcs-tile-column,
   .vcs-chevron,
-  .vcs-resizer::after {
+  .vcs-resizer::after,
+  .vcs-title-jump,
+  .vcs-title-jump-arrow {
     transition: none;
   }
 

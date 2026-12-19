@@ -28,8 +28,8 @@ import {
   AheadBehind, BranchIcon, CheckIcon, Chevron, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
   RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
-import { ColumnHeader, FoldButton } from './ColumnHeader.jsx'
-import type { Crumb } from './ColumnHeader.jsx'
+import { ColumnHeader, FoldButton, TitleJumpButton } from './ColumnHeader.jsx'
+import type { Crumb, TitleJump } from './ColumnHeader.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import { writeReason } from './overview/directActions.js'
@@ -178,8 +178,8 @@ function PickerItem({
 export interface HistoryHeaderProps {
   /** The folded columns to the left of History. */
   crumbs?: readonly Crumb[]
-  /** The host's trailing control while History is the rightmost column on show. */
-  trailing?: ReactNode
+  /** Cross-view jump attached to the repository title when History is the leftmost shown column. */
+  titleJump?: TitleJump | undefined
   /** Fold History into a crumb of the next column; omitted when this is the only shown column. */
   onFold?: (() => void) | undefined
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
@@ -774,7 +774,7 @@ function HistoryMoreMenu({
 /** Render the History column's header. */
 export function HistoryHeader({
   crumbs = [],
-  trailing = null,
+  titleJump,
   onFold,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
@@ -811,13 +811,13 @@ export function HistoryHeader({
   const relativePath = repository == null ? '.' : sessionRelativePath(cwd, repository.path)
   const workingCopyExtras = !all && showsWorkingCopy && workingCopy != null
     && (workingCopy.refs.length > 0 || workingCopy.conflict === true)
-  const repositoryTitle = (
-    <Tooltip
-      label={all ? formatPlural(t, 'all.count', allRepositoryCount, locale) : relativePath === '.' ? undefined : relativePath}
-      side="bottom"
-      delayMs={250}
-      maxWidth={360}
-    >
+  const titleDetail = all ? formatPlural(t, 'all.count', allRepositoryCount, locale) : relativePath === '.' ? undefined : relativePath
+  const repositoryTitle = titleJump !== undefined ? (
+    <TitleJumpButton jump={titleJump} detail={titleDetail} className="vcs-column-title vcs-repo-title">
+      {repositoryName}
+    </TitleJumpButton>
+  ) : (
+    <Tooltip label={titleDetail} side="bottom" delayMs={250} maxWidth={360}>
       <span className="vcs-column-title vcs-repo-title">{repositoryName}</span>
     </Tooltip>
   )
@@ -917,5 +917,5 @@ export function HistoryHeader({
       {noticeContent}
     </>
   )
-  return <ColumnHeader column="history" crumbs={crumbs} subject={subject} actions={headerActions} trailing={trailing} t={t} />
+  return <ColumnHeader column="history" crumbs={crumbs} subject={subject} actions={headerActions} t={t} />
 }

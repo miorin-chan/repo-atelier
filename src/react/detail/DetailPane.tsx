@@ -46,8 +46,8 @@ import type { TreeEntry } from '../../core/tree.js'
 import type { FileEntry } from './tree.js'
 import { DisplayMenu } from './DisplayMenu.jsx'
 import { TreeScope } from './TreeScope.jsx'
-import { Crumbs } from '../ColumnHeader.jsx'
-import type { Crumb } from '../ColumnHeader.jsx'
+import { Crumbs, TitleJumpButton } from '../ColumnHeader.jsx'
+import type { Crumb, TitleJump } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion, TreeSource } from './ChangeTree.js'
 import type { DetailView, ReadingAnchor } from '../state.js'
 import type { LineRange } from '../diff/context.js'
@@ -118,14 +118,16 @@ function StageHistoryButton({ action, entry, busy, onAction, t, locale }: StageH
   )
 }
 
-/** Props of the commit-id copy control. */
+/** Props of the commit-id control. */
 interface ShaButtonProps {
   sha: string
+  /** Cross-view jump attached to the SHA text when Step is the leftmost shown column. */
+  titleJump?: TitleJump | undefined
   t: Translate
 }
 
-/** Commit id with a copy action. */
-function ShaButton({ sha, t }: ShaButtonProps) {
+/** Commit id with a copy action; when carrying a title jump, copy splits into its own icon button. */
+function ShaButton({ sha, titleJump, t }: ShaButtonProps) {
   const [copied, setCopied] = useState(false)
   useEffect(() => {
     if (!copied) return undefined
@@ -136,8 +138,23 @@ function ShaButton({ sha, t }: ShaButtonProps) {
     if (navigator.clipboard?.writeText === undefined) return
     navigator.clipboard.writeText(sha).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
   }
+  const copyLabel = t(copied ? 'status.copied' : 'commit.copySha')
+  if (titleJump !== undefined) {
+    return (
+      <>
+        <TitleJumpButton jump={titleJump} className="vcs-sha-jump">
+          <code>{shortSha(sha)}</code>
+        </TitleJumpButton>
+        <Tooltip label={copyLabel} side="bottom" delayMs={250}>
+          <button type="button" className="vcs-icon-button vcs-sha-copy" onClick={copy} aria-label={t('commit.copySha')}>
+            {copied ? <CheckIcon /> : <CopyIcon />}
+          </button>
+        </Tooltip>
+      </>
+    )
+  }
   return (
-    <Tooltip label={t(copied ? 'status.copied' : 'commit.copySha')} side="bottom" delayMs={250}>
+    <Tooltip label={copyLabel} side="bottom" delayMs={250}>
       <Button variant="ghost" className="vcs-sha-button" onClick={copy} aria-label={t('commit.copySha')}>
         <code>{shortSha(sha)}</code>
         {copied ? <CheckIcon /> : <CopyIcon />}
@@ -387,8 +404,8 @@ export interface DetailPaneProps {
   onToggleStageLayout?: (mergeStaging: boolean, anchor: ReadingAnchor | null, folds: Record<string, boolean>) => void
   /** The crumbs of the columns folded to the left of this one. */
   crumbs?: readonly Crumb[]
-  /** The host's trailing control while this is the rightmost column on show. */
-  trailing?: ReactNode
+  /** Cross-view jump attached to this node's title when Step is the leftmost shown column. */
+  titleJump?: TitleJump | undefined
   onLeaveNav: () => void
   onSelectCommit: (sha: string) => void
   isLoaded: (sha: string) => boolean
@@ -432,7 +449,7 @@ export function DetailPane({
   cursorInView, onToggleCursorInView,
   wholeFile = false, onToggleWholeFile, wholeFiles, onSetFileWhole, mergeStaging = true, onToggleStageLayout,
   detailView = 'changes', onSetDetailView, browse, onBrowse, follow = null, onFollow, arriving = false, onArrived, onRememberLine,
-  crumbs = [], trailing = null, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
+  crumbs = [], titleJump, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
   onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
@@ -1029,14 +1046,25 @@ export function DetailPane({
         {toolbarStart}
         {isWorktree ? (
           <>
-            <Tooltip label={worktree?.path} side="bottom" delayMs={350} maxWidth={400}>
-              <strong className="vcs-detail-title">{worktree?.label}</strong>
-            </Tooltip>
+            {titleJump !== undefined ? (
+              <TitleJumpButton jump={titleJump} detail={worktree?.path} className="vcs-detail-title">
+                {worktree?.label}
+              </TitleJumpButton>
+            ) : (
+              <Tooltip label={worktree?.path} side="bottom" delayMs={350} maxWidth={400}>
+                <strong className="vcs-detail-title">{worktree?.label}</strong>
+              </Tooltip>
+            )}
             {status?.branch?.name ? <span className="vcs-detail-branch vcs-dim"><BranchIcon /><span className="vcs-detail-branch-name">{status.branch.name}</span></span> : null}
             {worktreeStat === null ? null : <span className="vcs-detail-stat">{worktreeStat}</span>}
           </>
         ) : selectedStash !== null ? (
           <>
+            {titleJump !== undefined ? (
+              <TitleJumpButton jump={titleJump} className="vcs-detail-title">
+                {t('overview.state.stash')}
+              </TitleJumpButton>
+            ) : null}
             {stashSource === null ? null : (
               <RefBadge reference={{ kind: 'stash', name: stashSource.selector }}
                 tooltipSide="bottom"
@@ -1053,7 +1081,7 @@ export function DetailPane({
         ) : (
           <>
             <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} tooltipSide="bottom" />
-            <ShaButton sha={commit?.sha ?? summary?.sha ?? node} t={t} />
+            <ShaButton sha={commit?.sha ?? summary?.sha ?? node} titleJump={titleJump} t={t} />
             {typeof commit?.changeId === 'string' && commit.changeId !== '' ? (
               <Tooltip label={t('commit.changeId')} side="bottom" delayMs={300}>
                 <code className="vcs-detail-change">{shortChangeId(commit.changeId)}</code>
@@ -1141,7 +1169,6 @@ export function DetailPane({
             ]}
           />
         </span>
-        {trailing}
       </div>
       {stageHistory !== undefined && (summaryCounts?.untracked ?? 0) > 0 ? (
         <div className="vcs-detail-stat vcs-detail-stat-narrow">{worktreeStat}</div>

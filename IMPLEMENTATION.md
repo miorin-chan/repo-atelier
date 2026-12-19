@@ -49,13 +49,17 @@
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
 - **词条。** `Translate` 是 `(key, params?) => string`；`DICTIONARIES` 是八语面板词条，宿主负责查找与回退。
-- **头部插槽与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
-  取代面板名称）与 `headerTrailing?: ReactNode`（最右一栏头部的末端，即面板右缘）；
-  省略时不产生额外 DOM，供宿主按需放置作用域面包屑或跨表面跳转按钮。
-  `handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、
-  工作树、选中节点、历史范围、树的范围与「全部文件」里打开的路径、跟随的文件及其阅读行、diff 展开、
-  滚动锚点、全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；
-  来源未就绪时拒绝覆盖，目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
+- **头部插槽、标题跳转与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
+  取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `titleJump?: TitleJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
+省略时不产生额外 DOM。`RepoAtelier` 通过 `jumpOf` 仅把 `titleJump` 交给最左可见栏（`columns[0]`），
+由 `TitleJumpButton` 把斜向箭头（`DiagonalArrowIcon`，`up-left` 置前、
+`down-right` 置后）紧贴在该栏文字标题上并合为单一按钮：仓库栏贴在作用域名称或 `headerLeading={false}` 时的仓库计数上，
+历史栏贴在仓库名或「全部仓库」上，这一步栏独显时工作区贴在工作树名、贮藏贴在「贮藏」、
+提交贴在短 SHA 并拆出独立的 `.vcs-sha-copy` 复制图标按钮，加载空白态贴在面板名上。
+`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、工作树、
+选中节点、历史范围、树的范围与「全部文件」里打开的路径、跟随的文件及其阅读行、diff 展开、
+滚动锚点、全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；
+来源未就绪时拒绝覆盖，目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
 
 ### 分发
 
@@ -1124,8 +1128,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   `RepoAtelier` 只为折叠状态（`reposFolded`、`historyFolded`）与 `reading` 保存状态：
   选中仓库或节点把 `reading` 推向右边，面包屑、`←` 与 `Esc` 拉回左边；
   不为对话输入框预留底部空间。 每栏 `overflow: clip`，面板不横向卷动。
-  `ColumnHeader` 画由 `--vcs-header-height`（默认 44px）定高的头部：
-  `crumbs`、`subject`、`actions` 与 `trailing`（宿主尾端插槽只给最右一栏）；
+  `ColumnHeader` 画由 `--vcs-header-height`（默认 44px）定高的头部：`crumbs`、
+  `subject` 与 `actions`（跨视图标题跳转 `TitleJumpButton` 由 `RepoAtelier` 只交给最左可见栏 `columns[0]` 的主题标题）；
   `FoldButton` 仅在多栏并排（`columns.length > 1`）时出现在仓库栏与历史栏头部，
   单栏时不渲染；`ProgressLine` 是头部底边的进度线。
   `reposFolded` 为 `null` 时，第一次列举到两个以上仓库展开仓库栏并把焦点放在列表上，否则折叠。

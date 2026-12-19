@@ -15,7 +15,8 @@ import type { DiscoveryTruncation } from '../../core/repository-config-limits.js
 import { formatCommitTime, formatPlural } from '../format.js'
 import { Tooltip } from '../primitives.js'
 import { IconButton, SettingsIcon, TileIcon } from '../ui.jsx'
-import { ColumnHeader, FoldButton } from '../ColumnHeader.jsx'
+import { ColumnHeader, FoldButton, TitleJumpButton } from '../ColumnHeader.jsx'
+import type { TitleJump } from '../ColumnHeader.jsx'
 import type { ReposOrder } from '../state.js'
 import { OrderMenu } from './OrderMenu.jsx'
 import { BatchSyncButton, BatchSyncNote, type BatchSyncProps } from './BatchSyncButton.jsx'
@@ -37,8 +38,8 @@ export interface ReposHeaderProps {
   batchSync?: BatchSyncProps | null
   order: ReposOrder
   onOrder: (order: ReposOrder) => void
-  /** The host's trailing control while Repositories is the only column on show. */
-  trailing?: ReactNode
+  /** Cross-view jump attached to this column's title when Repositories is the leftmost shown column. */
+  titleJump?: TitleJump | undefined
   t: Translate
   locale?: string
 }
@@ -51,26 +52,40 @@ export function scopeName(cwd: string | null | undefined): string {
 /** Render the Repositories column's header. */
 export function ReposHeader({
   leading = null, cwd, repositories, unlisted, views, tiled, onTile, onFold, onManageRepositories, batchSync = null,
-  order, onOrder, trailing = null, t, locale,
+  order, onOrder, titleJump, t, locale,
 }: ReposHeaderProps) {
   const discovered = new Set(repositories.map(entry => entry.path))
   const registered = views.filter(view => view.registered && discovered.has(view.path))
   const unfetched = registered.filter(view => view.remotes.length > 0 && view.fetchedAt === null).length
   const times = registered.filter(view => view.fetchedAt !== null).map(view => view.fetchedAt as number)
   const fetchText = unfetched > 0 ? formatPlural(t, 'overview.unfetched', unfetched, locale)
-    : times.length > 0 ? t('overview.oldestFetch', { time: formatCommitTime(Math.min(...times) * 1000, Date.now(), locale) }) : ''
+    : times.length > 0 ? t('overview.oldestFetch', { time: formatCommitTime(Math.min(...times) * 1000, Date.now(), locale) }) : undefined
   const count = formatPlural(t, unlisted === null ? 'all.count' : 'overview.countUnlisted', repositories.length, locale)
   const name = scopeName(cwd)
+  const titleText = name === '' ? t('overview.title') : name
+  const defaultTitle = leading === null || leading === undefined
   const subject = (
     <>
-      {leading ?? (
-        <Tooltip label={cwd ?? undefined} side="bottom" delayMs={350} maxWidth={400}>
-          <span className="vcs-column-title">{name === '' ? t('overview.title') : name}</span>
+      {defaultTitle ? (
+        titleJump !== undefined ? (
+          <TitleJumpButton jump={titleJump} detail={cwd ?? undefined} className="vcs-column-title">
+            {titleText}
+          </TitleJumpButton>
+        ) : (
+          <Tooltip label={cwd ?? undefined} side="bottom" delayMs={350} maxWidth={400}>
+            <span className="vcs-column-title">{titleText}</span>
+          </Tooltip>
+        )
+      ) : leading}
+      {leading === false && titleJump !== undefined ? (
+        <TitleJumpButton jump={titleJump} detail={fetchText} className="vcs-column-title">
+          {count}
+        </TitleJumpButton>
+      ) : (
+        <Tooltip label={fetchText} side="bottom" delayMs={350} maxWidth={360}>
+          <span className="vcs-column-meta">{count}</span>
         </Tooltip>
       )}
-      <Tooltip label={fetchText === '' ? undefined : fetchText} side="bottom" delayMs={350} maxWidth={360}>
-        <span className="vcs-column-meta">{count}</span>
-      </Tooltip>
       {batchSync === null ? null : <BatchSyncNote {...batchSync} />}
     </>
   )
@@ -104,5 +119,5 @@ export function ReposHeader({
       {onFold === undefined ? null : <FoldButton column="repos" onFold={onFold} t={t} />}
     </>
   )
-  return <ColumnHeader column="repos" subject={subject} actions={actions} trailing={trailing} t={t} />
+  return <ColumnHeader column="repos" subject={subject} actions={actions} t={t} />
 }

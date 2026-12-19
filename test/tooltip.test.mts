@@ -146,6 +146,20 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
       const refreshItem = document.body.querySelector('[aria-label="top.refresh"]')
       assert.equal(refreshItem.attributes.get('title'), undefined)
       assert.equal(refreshItem.attributes.get('data-host-tip-label'), 'top.refresh')
+
+      // TitleJumpButton delegates its combined tooltip to host Tooltip without a native title.
+      harness.mount(react.createElement(HistoryHeader, {
+        repository: { path: '/project/sub', name: 'sub' },
+        cwd: '/project',
+        refreshing: false,
+        onRefresh: () => {},
+        onFold: () => {},
+        titleJump: { direction: 'down-right', label: 'Open in session', title: 'Open in session (Chat)', onJump: () => {} },
+        t,
+      }))
+      const jumpBtn = document.body.querySelector('.vcs-title-jump')
+      assert.equal(jumpBtn.attributes.get('title'), undefined)
+      assert.equal(jumpBtn.attributes.get('data-host-tip-label'), 'Open in session (Chat)\nsub')
     })
   })
 })
