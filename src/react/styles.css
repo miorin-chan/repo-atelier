@@ -3089,33 +3089,6 @@ button.vcs-file-mark:hover::after {
   }
 }
 
-.vcs-stage-history-control {
-  display: inline-flex;
-}
-
-.vcs-stage-history-preview {
-  display: none;
-  position: absolute;
-  box-sizing: border-box;
-  z-index: 5;
-  inset-block-start: calc(100% - 4px);
-  inset-inline-start: 8px;
-  max-width: calc(100% - 16px);
-  padding: 6px 10px;
-  border: 0;
-  border-radius: var(--atelier-radius-md, 12px);
-  color: var(--atelier-alias-label-primary);
-  background: var(--atelier-alias-bg-layer-2);
-  box-shadow: var(--atelier-elevation-prominent);
-  font-size: 12px;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.vcs-stage-history-button:focus-visible + .vcs-stage-history-preview {
-  display: block;
-}
-
 .vcs-stage-history-button[aria-disabled='true'] {
   color: var(--atelier-alias-label-tertiary);
   background: transparent;

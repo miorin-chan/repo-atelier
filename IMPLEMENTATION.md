@@ -41,10 +41,14 @@
 - **原语。** `provideAtelierPrimitives(primitives)` 在面板渲染前装入宿主的控件（含 `Tooltip`）、
   搜索图标、`languageForPath` 与 `useCodeHighlighter`；
   缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现（`Tooltip` 缺失时退回锚点原生 `title` 属性）。
-  宿主的 `Tooltip` 存在时，所有按钮、菜单触发器、徽章与行项统一走 `portal: true` 的宿主气泡并省略原生 `title` 避
-  免双重提示（下拉菜单打开期间经 `disabled` 抑制触发器气泡；暂存撤销/重做隐藏旧版 `.vcs-stage-history-preview`）；
+  宿主的 `Tooltip` 存在时，所有按钮、菜单触发器、徽章与行项统一走 `portal: true` 的宿主气
+  泡并省略原生 `title` 避免双重提示（下拉菜单打开期间经 `disabled` 抑制触发器气泡）；
   差异行与全文改动标记等数千行级槽位改用 `useDelegatedTooltip` 单个委托的 `document.body` 气泡，
   避免每行分配 React 节点并逃逸 `.vcs-tree` 的 `container-type: inline-size` 裁剪。
+  两条路径都只响应指针，见 [DESIGN.md](DESIGN.md#工具栏图标和提示)。 委托气泡只监听指针事件；
+  宿主 `Tooltip` 在键盘聚焦时总会排一次显示且没有只悬停的开关，
+  包装层因此把 `focusDelayMs` 固定为 `TOOLTIP_FOCUS_DELAY_NEVER_MS`（`2 ** 31 - 1`，浏览器计时器不回绕的最大值），
+  失焦、点击、指针进入与卸载都会取消它；`PrimitiveTooltipProps` 不再接受 `focusDelayMs`。
 - **主题。** 样式源码只写 `--atelier-*` token，且仅包含面板本体样式（不包含特定宿主的入口样式）。
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
   `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。

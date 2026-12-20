@@ -68,6 +68,36 @@ test('Tooltip primitive delegates to host Tooltip without native title and falls
   })
 })
 
+test('Tooltip primitive shows only on hover: keyboard focus never raises the host bubble', async () => {
+  await withHarness(async harness => {
+    const { Tooltip, TOOLTIP_FOCUS_DELAY_NEVER_MS } = await loadClientModule('src/react/primitives.ts', harness)
+    const { react, document } = harness
+
+    // The focus timer outlasts any session yet stays within the 32-bit range browsers honour;
+    // one millisecond more wraps to an immediate timer and would raise the bubble on focus.
+    assert.equal(TOOLTIP_FOCUS_DELAY_NEVER_MS, 2 ** 31 - 1)
+
+    await withHostTooltip(harness, async () => {
+      harness.mount(react.createElement('div', null,
+        react.createElement(Tooltip, { label: 'Default hover' }, react.createElement('button', { id: 'hover-default' }, 'a')),
+        react.createElement(Tooltip, { label: 'Slow hover', delayMs: 450 }, react.createElement('button', { id: 'hover-slow' }, 'b')),
+        // A caller cannot opt keyboard focus back in: the wrapper no longer accepts a focus delay.
+        react.createElement(Tooltip, { label: 'Focus request', focusDelayMs: 0 }, react.createElement('button', { id: 'focus-request' }, 'c')),
+      ))
+      const never = String(TOOLTIP_FOCUS_DELAY_NEVER_MS)
+      const hoverDefault = document.body.querySelector('[id="hover-default"]')
+      assert.equal(hoverDefault.attributes.get('data-host-tip-delay'), '250', 'hover keeps a default delay')
+      assert.equal(hoverDefault.attributes.get('data-host-tip-focus-delay'), never)
+      const hoverSlow = document.body.querySelector('[id="hover-slow"]')
+      assert.equal(hoverSlow.attributes.get('data-host-tip-delay'), '450')
+      assert.equal(hoverSlow.attributes.get('data-host-tip-focus-delay'), never)
+      const focusRequest = document.body.querySelector('[id="focus-request"]')
+      assert.equal(focusRequest.attributes.get('data-host-tip-focus-delay'), never, 'focusDelayMs is ignored')
+      assert.equal(focusRequest.attributes.get('data-host-tip-disabled'), 'false', 'hover still shows the label')
+    })
+  })
+})
+
 test('HistoryHeader delegates tooltips to host primitive, suppresses open picker tooltip, and sets no native titles', async () => {
   await withHarness(async harness => {
     const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
@@ -167,7 +197,7 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
   })
 })
 
-test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton omits legacy focus preview under host Tooltip', async () => {
+test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton explains itself only on hover', async () => {
   await withHarness(async harness => {
     const { RenderMenu } = await loadClientModule('src/react/detail/RenderMenu.tsx', harness)
     const { DetailPane } = await loadClientModule('src/react/detail/DetailPane.tsx', harness)
@@ -236,14 +266,15 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton om
       t,
     }
 
-    // Fallback mode keeps `.vcs-stage-history-preview` for keyboard users.
+    // Fallback mode explains the target through the native hover `title`, with no focus-shown preview.
     harness.mount(react.createElement(DetailPane, detailProps))
-    assert.ok(document.body.querySelector('.vcs-stage-history-preview') !== null, 'fallback keeps focus preview')
+    assert.equal(document.body.querySelector('.vcs-stage-history-preview'), null, 'no focus-shown preview')
+    assert.match(document.body.querySelector('[data-stage-history="undo"]').attributes.get('title'), /stage\.undoTarget/u)
 
-    // Host Tooltip mode omits `.vcs-stage-history-preview` to avoid duplicate focus bubbles.
+    // Host Tooltip mode carries the same text in the hover-only host bubble.
     await withHostTooltip(harness, async () => {
       harness.mount(react.createElement(DetailPane, detailProps))
-      assert.equal(document.body.querySelector('.vcs-stage-history-preview'), null, 'host Tooltip supersedes legacy focus preview')
+      assert.equal(document.body.querySelector('.vcs-stage-history-preview'), null, 'no focus-shown preview')
       const undo = document.body.querySelector('[data-stage-history="undo"]')
       assert.equal(undo.attributes.get('title'), undefined)
       assert.match(undo.attributes.get('data-host-tip-label'), /stage\.undoTarget/u)

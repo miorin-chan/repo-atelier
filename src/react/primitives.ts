@@ -84,10 +84,8 @@ export interface PrimitiveTooltipProps {
   side?: TooltipSide | undefined
   /** Horizontal anchor-edge alignment for `'top'`/`'bottom'` bubbles. */
   align?: 'center' | 'end' | undefined
-  /** Hover delay in milliseconds (default `250`). */
+  /** Hover delay in milliseconds (default `250`); keyboard focus never raises the bubble. */
   delayMs?: number | undefined
-  /** Keyboard focus delay in milliseconds (default `150`). */
-  focusDelayMs?: number | undefined
   /** Anchor-to-bubble gap in pixels. */
   gap?: number | undefined
   /** Suppress the bubble (e.g. while an anchored menu is open) without remounting the anchor. */
@@ -406,7 +404,16 @@ interface HostTooltipProps {
 }
 
 /**
- * Host `Tooltip` with a native HTML `title` fallback.
+ * Focus delay handed to the host `Tooltip`, which arms a timer on every keyboard focus and offers
+ * no hover-only switch. Panel tooltips follow the pointer alone, so stepping through rows and
+ * toolbars with the keyboard stays quiet; focusable controls carry their names in `aria-label`.
+ * Blur, click, pointer entry and unmount cancel the pending show, and this is the longest delay a
+ * browser timer accepts without wrapping to an immediate one, so the focus timer never fires.
+ */
+export const TOOLTIP_FOCUS_DELAY_NEVER_MS = 2 ** 31 - 1
+
+/**
+ * Host `Tooltip` with a native HTML `title` fallback; either way the text appears only on hover.
  *
  * When the host provides a `Tooltip` component, the bubble renders via that
  * primitive with no native `title` attribute (preventing duplicate browser
@@ -421,7 +428,6 @@ export function Tooltip({
   side = 'bottom',
   align,
   delayMs = 250,
-  focusDelayMs = 150,
   gap,
   disabled = false,
   portal = true,
@@ -442,7 +448,7 @@ export function Tooltip({
         side,
         align,
         delayMs,
-        focusDelayMs,
+        focusDelayMs: TOOLTIP_FOCUS_DELAY_NEVER_MS,
         gap,
         disabled: disabled || !hasContent,
         portal,

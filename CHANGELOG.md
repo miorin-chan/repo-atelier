@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 悬停提示只跟随指针：用键盘在行、工具栏与菜单间移动焦点不再弹出提示，鼠标悬停仍在停留约 0.2–0.5 秒后显示，
+  见 [DESIGN.md](DESIGN.md#工具栏图标和提示)。 `PrimitiveTooltipProps` 移除 `focusDelayMs`；暂存撤销/重
+  做在无宿主 `Tooltip` 时聚焦显示的 `.vcs-stage-history-preview` 及其包装 `.vcs-stage-history-control` 一并移除，
+  改由原生 `title` 在悬停时说明。
 - 历史栏 `⋯` 菜单的「刷新」在右侧写出宿主的刷新快捷键，并设 `aria-keyshortcuts`；
   宿主接口新增 `refreshShortcut` 属性与 `ShortcutHint` 类型，省略时菜单不变。
 - 每栏的头部分成两行：标题行只写名称，工具行放本栏的操作，常用的靠左、少用的靠右，

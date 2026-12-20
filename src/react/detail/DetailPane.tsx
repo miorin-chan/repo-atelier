@@ -27,7 +27,7 @@ import {
 import type { RefActivation, RefView } from '../ui.jsx'
 import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
 import { isEditableTarget, unmodified } from '../keys.js'
-import { hasHostTooltip, Tooltip } from '../primitives.js'
+import { Tooltip } from '../primitives.js'
 import { buildNodeRows, neededListings, sectionKey, summarizeEntries, UNCHANGED_GROUP } from './tree.js'
 import type { DirRow, FileRow, FollowedPath, GroupRow, ListedTree, NavRow, UntrackedChild } from './tree.js'
 import {
@@ -91,31 +91,28 @@ function StageHistoryButton({ action, entry, busy, onAction, t, locale }: StageH
     title = busy ? `${t('stage.historyBusy')} ${target}` : target
   }
   return (
-    <span className="vcs-stage-history-control">
-      <Tooltip label={title} side="bottom" align="end" delayMs={250} maxWidth={340}>
-        <button
-          type="button"
-          className="vcs-icon-button vcs-stage-history-button"
-          data-stage-history={action}
-          aria-label={label}
-          aria-description={title}
-          aria-disabled={busy || !available ? true : undefined}
-          onClick={busy || !available ? undefined : event => {
-            event.stopPropagation()
-            event.currentTarget.focus({ preventScroll: true })
-            void onAction(action, entry.id)
-          }}
-        >
-          <svg className="vcs-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              d={STAGE_HISTORY_PATHS[action]}
-              stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"
-            />
-          </svg>
-        </button>
-      </Tooltip>
-      {hasHostTooltip() ? null : <span className="vcs-stage-history-preview" aria-hidden="true">{title}</span>}
-    </span>
+    <Tooltip label={title} side="bottom" align="end" delayMs={250} maxWidth={340}>
+      <button
+        type="button"
+        className="vcs-icon-button vcs-stage-history-button"
+        data-stage-history={action}
+        aria-label={label}
+        aria-description={title}
+        aria-disabled={busy || !available ? true : undefined}
+        onClick={busy || !available ? undefined : event => {
+          event.stopPropagation()
+          event.currentTarget.focus({ preventScroll: true })
+          void onAction(action, entry.id)
+        }}
+      >
+        <svg className="vcs-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path
+            d={STAGE_HISTORY_PATHS[action]}
+            stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+    </Tooltip>
   )
 }
 
