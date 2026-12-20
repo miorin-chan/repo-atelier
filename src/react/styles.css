@@ -181,7 +181,7 @@
 }
 
 /* Menus that open inside the tools row hang out of it while open. */
-.vcs-column-tools:has(.vcs-display-popup) {
+.vcs-column-tools:has(.vcs-render-popup) {
   overflow: visible;
 }
 
@@ -1904,14 +1904,14 @@ select.vcs-dialog-input {
   transform: rotate(90deg);
 }
 
-/* The narrow toolbar's display options open below their button; the toolbar
+/* The Render menu's options open below their button; the toolbar
    lets the menu out while it is open. */
-.vcs-display-menu {
+.vcs-render-menu {
   position: relative;
   display: inline-flex;
 }
 
-.vcs-display-popup {
+.vcs-render-popup {
   position: absolute;
   z-index: 5;
   inset-inline-end: 0;
@@ -1927,13 +1927,13 @@ select.vcs-dialog-input {
   font: var(--atelier-font-xs-13);
 }
 
-.vcs-display-popup .vcs-menu-item {
+.vcs-render-popup .vcs-menu-item {
   height: auto;
   min-height: 28px;
   padding-block: 4px;
 }
 
-.vcs-display-popup .vcs-menu-item-name {
+.vcs-render-popup .vcs-menu-item-name {
   white-space: normal;
 }
 

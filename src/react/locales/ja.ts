@@ -203,7 +203,7 @@ const dictionary: LocaleDict = Object.freeze({
   "timeline.label": "タイムライン",
   "timeline.worktree": "作業ツリー",
   "timeline.worktreeNamed": "作業ツリー · {name}",
-  "detail.display": "表示",
+  "detail.render": "レンダリング",
   "detail.fileCount.other": "{count} ファイル",
   "detail.scope": "表示するファイル",
   "detail.scopeChanged": "変更",

@@ -1,6 +1,6 @@
 /**
- * The Step header's View menu: every display preference of the reading in one
- * place, at every width, so a narrowing header moves no button. The staging
+ * The Step header's Render menu: every rendering preference of the reading in
+ * one place, at every width, so a narrowing header moves no button. The staging
  * layout, whole file, split, wrap, and cursor-in-view options are checkboxes:
  * choosing one toggles it and keeps the menu open.
  */
@@ -9,10 +9,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Translate } from '../translate.js'
 import { Tooltip } from '../primitives.js'
 import { useFloatingMenu } from '../useFloatingMenu.js'
-import { CheckIcon, DisplayOptionsIcon } from '../ui.jsx'
+import { CheckIcon, RenderIcon } from '../ui.jsx'
 
 /** One display option. */
-export interface DisplayOption {
+export interface RenderOption {
   id: string
   label: string
   checked: boolean
@@ -22,13 +22,13 @@ export interface DisplayOption {
 }
 
 /** Props of the display menu. */
-export interface DisplayMenuProps {
-  options: readonly DisplayOption[]
+export interface RenderMenuProps {
+  options: readonly RenderOption[]
   t: Translate
 }
 
 /** The menu button and its checkbox items. */
-export function DisplayMenu({ options, t }: DisplayMenuProps) {
+export function RenderMenu({ options, t }: RenderMenuProps) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -44,9 +44,9 @@ export function DisplayMenu({ options, t }: DisplayMenuProps) {
   useLayoutEffect(() => {
     if (open) menuRef.current?.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus({ preventScroll: true })
   }, [open])
-  const label = t('detail.display')
+  const label = t('detail.render')
   return (
-    <span className="vcs-display-menu">
+    <span className="vcs-render-menu">
       <Tooltip label={label} side="bottom" align="end" disabled={open} delayMs={250}>
         <button
           type="button"
@@ -57,11 +57,11 @@ export function DisplayMenu({ options, t }: DisplayMenuProps) {
           aria-expanded={open}
           onClick={() => { setOpen(value => !value) }}
         >
-          <DisplayOptionsIcon />
+          <RenderIcon />
         </button>
       </Tooltip>
       {open ? (
-        <div ref={menuRef} className="vcs-display-popup" role="menu" aria-label={label} onKeyDown={onKeyDown} onBlur={event => {
+        <div ref={menuRef} className="vcs-render-popup" role="menu" aria-label={label} onKeyDown={onKeyDown} onBlur={event => {
           if (event.relatedTarget !== triggerRef.current) onBlur(event)
         }}>
           {options.map(option => (
@@ -73,7 +73,7 @@ export function DisplayMenu({ options, t }: DisplayMenuProps) {
                 tabIndex={-1}
                 aria-checked={option.checked}
                 aria-description={option.description}
-                data-display-option={option.id}
+                data-render-option={option.id}
                 onClick={option.onToggle}
               >
                 <span className="vcs-menu-item-name">{option.label}</span>

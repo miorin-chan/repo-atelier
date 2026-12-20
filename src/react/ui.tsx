@@ -651,14 +651,12 @@ export function WholeFileIcon({ whole }: { whole?: boolean }) {
   )
 }
 
-/** Three sliders: the display options gathered in one menu. */
-export function DisplayOptionsIcon() {
+/** A paintbrush: how the reading is rendered, gathered in one menu. */
+export function RenderIcon() {
   return (
-    <Icon stroke="currentColor" strokeWidth="1.1" strokeLinecap="round">
-      <path d="M2 4h12M2 8h12M2 12h12" />
-      <circle cx="5" cy="4" r="1.5" fill="currentColor" />
-      <circle cx="11" cy="8" r="1.5" fill="currentColor" />
-      <circle cx="7" cy="12" r="1.5" fill="currentColor" />
+    <Icon stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.5 13.5c2.2 0 2.7-.8 3-2 .3-1.3 1.2-2 2.3-2l1.1 1.1c0 1.6-1 3.4-4.2 3.1" />
+      <path d="M7.8 9.5l1.1 1.1 4.9-6.3a.9.9 0 0 0-1.3-1.3z" />
     </Icon>
   )
 }

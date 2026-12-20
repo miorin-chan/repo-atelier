@@ -1009,9 +1009,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   因此展开不改动行本身的几何，卡片头框只在行下方绘制，不参与布局；
   变更树窄于 640 px（`SPLIT_MIN_WIDTH`）时将 `FileDiff` 的 `split` 置为 `false` 单栏渲染。
   这一步栏头部只外露全部收起；暂存分组、整文件、左右对比、
-  自动换行与光标留在视口始终是 `DisplayMenu`（「显示」）的复选项（`menuitemcheckbox`，
-  `data-display-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
-  整文件由「显示」菜单的默认值 `wholeFile` 与卡片头按钮写入的 `wholeFiles[key]` 决定，菜单切换清空各文件的选择。
+  自动换行与光标留在视口始终是 `RenderMenu`（「渲染」）的复选项（`menuitemcheckbox`，
+  `data-render-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
+  整文件由「渲染」菜单的默认值 `wholeFile` 与卡片头按钮写入的 `wholeFiles[key]` 决定，菜单切换清空各文件的选择。
   `FileBody` 把整文件会补上的上下文行数报给 `ChangeTree`（`wholeFileRanges` 先保留读者展开的区间，
   再按从小到大补整段空隙，不超过单文件上限），`wholeStreamLimits` 按阅读顺序累计打开文件的改动行与这些行数，
   超过 20,000 行的文件只显示 hunk 并带 `context.wholeStream` 说明；这一预算对所有打开的文件生效，

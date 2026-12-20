@@ -216,7 +216,7 @@ const dictionary: LocaleDict = Object.freeze({
   "timeline.label": "Chronologie",
   "timeline.worktree": "Arbre de travail",
   "timeline.worktreeNamed": "Arbre de travail · {name}",
-  "detail.display": "Affichage",
+  "detail.render": "Rendu",
   "detail.fileCount.one": "{count} fichier",
   "detail.fileCount.other": "{count} fichiers",
   "detail.scope": "Fichiers affichés",

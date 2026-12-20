@@ -44,7 +44,7 @@ import { useListings } from './listings.js'
 import { JumpField } from './JumpField.jsx'
 import type { TreeEntry } from '../../core/tree.js'
 import type { FileEntry } from './tree.js'
-import { DisplayMenu } from './DisplayMenu.jsx'
+import { RenderMenu } from './RenderMenu.jsx'
 import { TreeScope } from './TreeScope.jsx'
 import { ColumnHeader } from '../ColumnHeader.jsx'
 import type { FoldedColumn } from '../ColumnHeader.jsx'
@@ -1135,8 +1135,8 @@ export function DetailPane({
                   <StashIcon />
                 </IconButton>
               )}
-              {/* Every display preference is in the one View menu. */}
-              <DisplayMenu
+              {/* Every rendering preference is in the one Render menu. */}
+              <RenderMenu
                 t={t}
                 options={[
                   ...canMergeStaging && onToggleStageLayout !== undefined

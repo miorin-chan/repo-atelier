@@ -4108,11 +4108,11 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'stage-session', t }))
     await harness.settle()
     const body = harness.document.body
-    // The staging layout is a View menu option: each use opens the menu, reads or toggles it, and closes it.
+    // The staging layout is a Render menu option: each use opens the menu, reads or toggles it, and closes it.
     const stagingOption = async run => {
-      harness.mouseClick(body.querySelector('[aria-label="detail.display"]'))
+      harness.mouseClick(body.querySelector('[aria-label="detail.render"]'))
       await harness.settle()
-      const result = run(body.querySelector('[data-display-option="staging"]'))
+      const result = run(body.querySelector('[data-render-option="staging"]'))
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
       return result
@@ -5897,9 +5897,9 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.equal(body.querySelector('.vcs-sha-button').attributes.get('title'), 'status.copied')
     assert.notEqual(harness.document.activeElement?.attributes?.get('data-diff-hunk-header'), undefined)
 
-    // Every display preference is in the one View menu, at every width; only collapse-all stands beside it.
-    const display = () => body.querySelector('[aria-label="detail.display"]')
-    const option = id => body.querySelector(`[data-display-option="${id}"]`)
+    // Every rendering preference is in the one Render menu, at every width; only collapse-all stands beside it.
+    const display = () => body.querySelector('[aria-label="detail.render"]')
+    const option = id => body.querySelector(`[data-render-option="${id}"]`)
     assert.equal(body.querySelector('.vcs-diff-split'), null)
     assert.equal(body.querySelector('.vcs-diff-whole'), null)
     assert.equal(body.querySelector('[aria-label="diff.wrapAria"]'), null, 'no display toggle stands in the header')
@@ -5907,7 +5907,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.equal(display().attributes.get('aria-haspopup'), 'menu')
     harness.mouseClick(display())
     await harness.settle()
-    assert.deepEqual(body.querySelectorAll('[role="menuitemcheckbox"]').map(item => item.attributes.get('data-display-option')),
+    assert.deepEqual(body.querySelectorAll('[role="menuitemcheckbox"]').map(item => item.attributes.get('data-render-option')),
       ['whole', 'split', 'wrap', 'cursor'], 'a commit has no staging layout to offer')
     assert.ok(harness.document.activeElement === option('whole'), 'the menu opens on its first option')
     assert.equal(option('wrap').attributes.get('aria-checked'), 'true')

@@ -167,26 +167,26 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
   })
 })
 
-test('DisplayMenu suppresses trigger tooltip while open and StageHistoryButton omits legacy focus preview under host Tooltip', async () => {
+test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton omits legacy focus preview under host Tooltip', async () => {
   await withHarness(async harness => {
-    const { DisplayMenu } = await loadClientModule('src/react/detail/DisplayMenu.tsx', harness)
+    const { RenderMenu } = await loadClientModule('src/react/detail/RenderMenu.tsx', harness)
     const { DetailPane } = await loadClientModule('src/react/detail/DetailPane.tsx', harness)
     const { react, document } = harness
 
     await withHostTooltip(harness, async () => {
-      harness.mount(react.createElement(DisplayMenu, {
+      harness.mount(react.createElement(RenderMenu, {
         t,
         options: [
           { id: 'split', label: 'Split', checked: false, description: 'Too narrow', onToggle: () => {} },
         ],
       }))
-      const trigger = document.body.querySelector('.vcs-display-menu').querySelector('[type="button"]')
+      const trigger = document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]')
       assert.equal(trigger.attributes.get('title'), undefined)
       assert.equal(trigger.attributes.get('data-host-tip-disabled'), 'false')
       trigger.props.onClick()
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-display-menu').querySelector('[type="button"]').attributes.get('data-host-tip-disabled'), 'true')
-      const opt = document.body.querySelector('[data-display-option="split"]')
+      assert.equal(document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]').attributes.get('data-host-tip-disabled'), 'true')
+      const opt = document.body.querySelector('[data-render-option="split"]')
       assert.equal(opt.attributes.get('title'), undefined)
       assert.equal(opt.attributes.get('data-host-tip-label'), 'Too narrow')
     })

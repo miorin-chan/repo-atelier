@@ -13,6 +13,9 @@
   仓库就在作用域根目录时不再重复写作用域。 面包屑、各栏的折叠按钮与平铺按钮移除，`T`、`←` 与 `Esc` 不变。
 - 宿主接口：`titleJump` 改名 `viewJump`，跨视图跳转成为排版菜单的最后一项，不再贴在标题上；
   `TitleJump` 类型改为 `ViewJump`。 头部新增 `--vcs-tools-height`（默认 36px）定工具行的高度。
+- 这一步栏的「显示」菜单改名「渲染」，图标由三条滑块换成画笔；八种语言同步。
+  组件、词条与选择器随之改名：`RenderMenu`、`detail.render`、`.vcs-render-menu`、
+  `.vcs-render-popup` 与 `data-render-option`。
 
 ## 0.1.2 — 2026-12-19
 
