@@ -2,18 +2,34 @@
  * The Step header's Render menu: every rendering preference of the reading in
  * one place, at every width, so a narrowing header moves no button. The staging
  * layout, whole file, split, wrap, and cursor-in-view options are checkboxes:
- * choosing one toggles it and keeps the menu open.
+ * choosing one toggles it and keeps the menu open. Each option leads with the
+ * icon of what it renders, and the check mark after its name states the choice.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { ComponentType } from 'react'
 import type { Translate } from '../translate.js'
 import { Tooltip } from '../primitives.js'
 import { useFloatingMenu } from '../useFloatingMenu.js'
-import { CheckIcon, RenderIcon } from '../ui.jsx'
+import {
+  CheckIcon, CompareSplitIcon, CursorInViewIcon, RenderIcon, StagingLayersIcon, WholeFileIcon, WrapLinesIcon,
+} from '../ui.jsx'
+
+/** The rendering preferences the menu offers. */
+export type RenderOptionId = 'staging' | 'whole' | 'split' | 'wrap' | 'cursor'
+
+/** The icon each option leads with. */
+const OPTION_ICON: Record<RenderOptionId, ComponentType> = {
+  staging: StagingLayersIcon,
+  whole: () => <WholeFileIcon whole />,
+  split: CompareSplitIcon,
+  wrap: WrapLinesIcon,
+  cursor: CursorInViewIcon,
+}
 
 /** One display option. */
 export interface RenderOption {
-  id: string
+  id: RenderOptionId
   label: string
   checked: boolean
   /** What limits the option right now, when something does. */
@@ -64,23 +80,27 @@ export function RenderMenu({ options, t }: RenderMenuProps) {
         <div ref={menuRef} className="vcs-render-popup" role="menu" aria-label={label} onKeyDown={onKeyDown} onBlur={event => {
           if (event.relatedTarget !== triggerRef.current) onBlur(event)
         }}>
-          {options.map(option => (
-            <Tooltip key={option.id} label={option.description} side="left" delayMs={300} maxWidth={300}>
-              <button
-                type="button"
-                className="vcs-menu-item"
-                role="menuitemcheckbox"
-                tabIndex={-1}
-                aria-checked={option.checked}
-                aria-description={option.description}
-                data-render-option={option.id}
-                onClick={option.onToggle}
-              >
-                <span className="vcs-menu-item-name">{option.label}</span>
-                {option.checked ? <CheckIcon /> : null}
-              </button>
-            </Tooltip>
-          ))}
+          {options.map(option => {
+            const OptionIcon = OPTION_ICON[option.id]
+            return (
+              <Tooltip key={option.id} label={option.description} side="left" delayMs={300} maxWidth={300}>
+                <button
+                  type="button"
+                  className="vcs-menu-item"
+                  role="menuitemcheckbox"
+                  tabIndex={-1}
+                  aria-checked={option.checked}
+                  aria-description={option.description}
+                  data-render-option={option.id}
+                  onClick={option.onToggle}
+                >
+                  <OptionIcon />
+                  <span className="vcs-menu-item-name">{option.label}</span>
+                  {option.checked ? <CheckIcon /> : null}
+                </button>
+              </Tooltip>
+            )
+          })}
         </div>
       ) : null}
     </span>

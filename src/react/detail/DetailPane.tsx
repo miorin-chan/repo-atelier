@@ -1122,10 +1122,10 @@ export function DetailPane({
                 t={t}
                 options={[
                   ...canMergeStaging && onToggleStageLayout !== undefined
-                    ? [{ id: 'staging', label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
+                    ? [{ id: 'staging' as const, label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
                     : [],
                   ...canWhole
-                    ? [{ id: 'whole', label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
+                    ? [{ id: 'whole' as const, label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
                     : [],
                   {
                     id: 'split', label: t('diff.splitAria'), checked: split,

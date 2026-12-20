@@ -39,7 +39,8 @@
 - **请求客户端。** `createApi(scope, { base, fetchImpl, EventSourceImpl, clientId })` 发出下文路由表的请求；
   非浏览器宿主（如编辑器 webview）可用消息通道实现 `fetch` 与 `EventSource`。
 - **原语。** `provideAtelierPrimitives(primitives)` 在面板渲染前装入宿主的控件（含 `Tooltip`）、
-  搜索图标、`languageForPath` 与 `useCodeHighlighter`；
+  `HostIconName` 列出的宿主产品图标（搜索与「渲染」菜单的暂存层、
+  左右对比、自动换行）、`languageForPath` 与 `useCodeHighlighter`；
   缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现（`Tooltip` 缺失时退回锚点原生 `title` 属性）。
   宿主的 `Tooltip` 存在时，所有按钮、菜单触发器、徽章与行项统一走 `portal: true` 的宿主气
   泡并省略原生 `title` 避免双重提示（下拉菜单打开期间经 `disabled` 抑制触发器气泡）；
@@ -1271,6 +1272,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 
 - **宿主基础控件与主题**：`src/react/primitives.ts` 使用宿主经 `provideAtelierPrimitives` 装入的控件（`Button`、
   `Input`、`SegmentedControl`、`Checkbox`、`StateDot`、`Tooltip`、`IconSearchOutlineRegular`、
+  `IconLayersOutlineRegular`、`IconCompareSplitOutlineRegular`、`IconWrapLinesOutlineRegular`、
   `languageForPath`、`useCodeHighlighter`；DSH 插件装入 `@deepseek-ai/dsh-client-ui-primitives`），
   用于三栏头部、仓库管理弹窗、共享操作弹窗、仓库栏与平铺控件、时间线、变更树与 diff 视图，
   并在缺少对应成员时退回至 `[data-vcs-fallback]` 的 `--atelier-*` token 样式实现（`Tooltip` 退回原生 `title`）。

@@ -4,8 +4,9 @@
  * Shared UI atoms (`Button`, `Input`, `SegmentedControl`, `Checkbox`,
  * `StateDot`, `SearchIcon`) delegate to DSH's runtime
  * `@deepseek-ai/dsh-client-ui-primitives` via `./primitives.js` with
- * token-styled local fallbacks; panel-specific badges, sync controls, and
- * domain icons live here.
+ * token-styled local fallbacks; DSH product icons such as `CompareSplitIcon`
+ * draw the host's sprite through `HostIcon` the same way. Panel-specific
+ * badges, sync controls, and domain icons live here.
  */
 
 import { forwardRef, useEffect, useRef, useState } from 'react'
@@ -20,7 +21,9 @@ import { formatCount } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import {
   Button as PrimitiveButton,
+  HostIcon,
   Tooltip,
+  type HostIconName,
   type PrimitiveButtonProps,
   type TooltipSide,
 } from './primitives.js'
@@ -777,6 +780,71 @@ export function RenderIcon() {
     <Icon stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2.5 13.5c2.2 0 2.7-.8 3-2 .3-1.3 1.2-2 2.3-2l1.1 1.1c0 1.6-1 3.4-4.2 3.1" />
       <path d="M7.8 9.5l1.1 1.1 4.9-6.3a.9.9 0 0 0-1.3-1.3z" />
+    </Icon>
+  )
+}
+
+/** A DSH product icon from the host's sprite, or the local copy of its artwork in a panel icon. */
+function HostGlyph({ name, children }: { name: HostIconName; children: ReactNode }) {
+  return <HostIcon name={name} className="vcs-icon" fallback={<Icon>{children}</Icon>} />
+}
+
+/**
+ * Stacked layers: the staged and unstaged changes of a working tree read as
+ * one list, from DSH's `layers-outline` icon (symbol
+ * `dsw-icon-layers-outline-regular`, read from the DSH 0.3.0-rc.4 web client).
+ */
+export function StagingLayersIcon() {
+  return (
+    <HostGlyph name="IconLayersOutlineRegular">
+      <g stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M8.481371 2.304371a1.159971 1.159971 0 0 0-.962742 0L2.547971 4.566371a.580029 .580029 0 0 0 0 1.0614l4.9764 2.267829a1.159971 1.159971 0 0 0 .962829 0l4.9764-2.262a.580029 .580029 0 0 0 0-1.0614Z" />
+        <path d="M2.199971 8a.580029 .580029 0 0 0 .336429 .527829l4.987971 2.267742a1.159971 1.159971 0 0 0 .957 0l4.9764-2.262A.580029 .580029 0 0 0 13.800029 8" />
+        <path d="M2.199971 10.899971a.580029 .580029 0 0 0 .336429 .527829l4.987971 2.267829a1.159971 1.159971 0 0 0 .957 0l4.9764-2.262A.580029 .580029 0 0 0 13.800029 10.899971" />
+      </g>
+    </HostGlyph>
+  )
+}
+
+/**
+ * Two columns side by side, from DSH's `compare-split-outline` icon (symbol
+ * `dsw-icon-compare-split-outline-regular`, read from the DSH 0.3.0-rc.4 web client).
+ */
+export function CompareSplitIcon() {
+  return (
+    <HostGlyph name="IconCompareSplitOutlineRegular">
+      <g stroke="currentColor">
+        <path d="M6 1.5H2.5C1.94772 1.5 1.5 1.94772 1.5 2.5V13.5C1.5 14.0523 1.94772 14.5 2.5 14.5H6C6.55228 14.5 7 14.0523 7 13.5V2.5C7 1.94772 6.55228 1.5 6 1.5Z" />
+        <path d="M13.5 1.5H10C9.44772 1.5 9 1.94772 9 2.5V13.5C9 14.0523 9.44772 14.5 10 14.5H13.5C14.0523 14.5 14.5 14.0523 14.5 13.5V2.5C14.5 1.94772 14.0523 1.5 13.5 1.5Z" />
+      </g>
+    </HostGlyph>
+  )
+}
+
+/**
+ * Lines whose long one turns back under itself, from DSH's `wrap-lines-outline`
+ * icon (symbol `dsw-icon-wrap-lines-outline-regular`, read from the DSH 0.3.0-rc.4 web client).
+ */
+export function WrapLinesIcon() {
+  return (
+    <HostGlyph name="IconWrapLinesOutlineRegular">
+      <g stroke="currentColor">
+        <path d="M2.3457 3.19299H13.6541" />
+        <path d="M2.3457 7.46497H9.19332" />
+        <path d="M2.3457 11.7369H6.4849" />
+        <path d="M9.1936 7.46497H11.5183C12.6981 7.46497 13.6544 8.42132 13.6544 9.60103C13.6544 10.7808 12.6981 11.7371 11.5183 11.7371H9.1936" />
+        <path d="M10.9505 9.7677L9.12262 11.5956C9.04452 11.6737 9.04452 11.8003 9.12262 11.8784L10.9505 13.7063" />
+      </g>
+    </HostGlyph>
+  )
+}
+
+/** The view with the cursor bar held inside it while the reading scrolls. */
+export function CursorInViewIcon() {
+  return (
+    <Icon>
+      <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" stroke="currentColor" />
+      <rect x="5" y="7" width="6" height="2" rx="0.6" fill="currentColor" />
     </Icon>
   )
 }

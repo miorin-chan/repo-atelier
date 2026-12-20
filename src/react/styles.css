@@ -263,18 +263,21 @@
   margin-inline-end: -2px;
 }
 
-/* Items that lead with an icon: the layouts with their frames, the batch sync modes with their glyphs. */
-:is(.vcs-layout-menu, .vcs-ref-ops) .vcs-menu-item .vcs-icon {
+/*
+ * Items that lead with an icon: the layouts with their frames, the batch sync modes with their glyphs,
+ * the rendering preferences with what each one renders.
+ */
+:is(.vcs-layout-menu, .vcs-ref-ops, .vcs-render-popup) .vcs-menu-item .vcs-icon {
   flex: none;
   width: 16px;
   height: 16px;
 }
 
-:is(.vcs-layout-menu, .vcs-ref-ops) .vcs-menu-item .vcs-icon + .vcs-menu-item-name {
+:is(.vcs-layout-menu, .vcs-ref-ops, .vcs-render-popup) .vcs-menu-item .vcs-icon + .vcs-menu-item-name {
   margin-inline-start: 2px;
 }
 
-:is(.vcs-layout-menu, .vcs-ref-ops) .vcs-menu-item-name + .vcs-icon {
+:is(.vcs-layout-menu, .vcs-ref-ops, .vcs-render-popup) .vcs-menu-item-name + .vcs-icon {
   width: 12px;
   height: 12px;
 }

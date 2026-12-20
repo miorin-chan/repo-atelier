@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 「渲染」菜单的每一项以图标开头，与排版菜单一致，见 [DESIGN.md](DESIGN.md#工具栏图标和提示)：暂存分组、
+  左右对比与自动换行直接用 DSH 的 `layers-outline`、`compare-split-outline` 与 `wrap-lines-outline` 产品图标，
+  整文件与光标留在视口用面板的图标。 宿主图标经新的 `HostIcon` 走宿主的图标精灵，宿主未提供时退回本地复刻的同一图形；
+  `AtelierPrimitives` 按 `HostIconName` 接收这些成员，`RenderOption.id` 收窄为 `RenderOptionId`。
 - 批量范围开关新增第三级「干净」：
   在[活跃仓库](DESIGN.md#活跃仓库)里只取同步只有推送或只有拉取的 [干净仓库](DESIGN.md#干净仓库)，
   点击按「全部 → 活跃 → 干净」循环，图标是单向箭头；筛选行在「活跃」后新增同一规则的「干净」筹码，

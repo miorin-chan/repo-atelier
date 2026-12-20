@@ -100,15 +100,26 @@ export interface PrimitiveTooltipProps {
   children?: ReactElement | undefined
 }
 
+/**
+ * The DSH product icons the panel draws through the host, named as
+ * `@deepseek-ai/dsh-client-ui-primitives` exports them. Each one references the
+ * host's icon sprite, so a host theme restyles it; {@link HostIcon} draws a
+ * local copy of the same artwork when the host provides none.
+ */
+export type HostIconName =
+  | 'IconSearchOutlineRegular'
+  | 'IconLayersOutlineRegular'
+  | 'IconCompareSplitOutlineRegular'
+  | 'IconWrapLinesOutlineRegular'
+
 /** The primitives a host may provide; each member is optional and checked before use. */
-export interface AtelierPrimitives {
+export interface AtelierPrimitives extends Partial<Record<HostIconName, unknown>> {
   Button?: unknown
   Input?: unknown
   SegmentedControl?: unknown
   Checkbox?: unknown
   StateDot?: unknown
   Tooltip?: unknown
-  IconSearchOutlineRegular?: unknown
   languageForPath?: (path: string) => string | undefined
   useCodeHighlighter?: (language: string | undefined) => CodeHighlighter
 }
@@ -361,26 +372,43 @@ export function StateDot({ state, size, className, appearance = 'dot' }: Primiti
   })
 }
 
+/** Props of {@link HostIcon}. */
+export interface HostIconProps {
+  name: HostIconName
+  /** Rendered height in CSS px. */
+  size?: number | undefined
+  className?: string | undefined
+  /** The local copy of the artwork, drawn when the host provides no such icon. */
+  fallback: ReactElement
+}
+
+/** The host's product icon `name`, or the local `fallback` when the host draws none. */
+export function HostIcon({ name, size = 16, className, fallback }: HostIconProps): ReactElement {
+  const RuntimeIcon = resolvePrimitives()?.[name]
+  if (!isComponent(RuntimeIcon)) return fallback
+  return h(RuntimeIcon as ComponentType<{ size?: number; className?: string | undefined }>, { size, className })
+}
+
 /** Host search glyph (`IconSearchOutlineRegular`) with a matching 14px SVG fallback. */
 export function SearchIcon({ size = 14, className }: { size?: number; className?: string }) {
-  const RuntimeIcon = resolvePrimitives()?.IconSearchOutlineRegular
-  if (isComponent(RuntimeIcon)) {
-    const Component = RuntimeIcon as ComponentType<{ size?: number; className?: string }>
-    return h(Component, { size, className })
-  }
-  return h(
-    'svg',
-    {
-      className: className ? `vcs-icon ${className}` : 'vcs-icon',
-      width: size,
-      height: size,
-      viewBox: '0 0 16 16',
-      fill: 'none',
-      'aria-hidden': 'true',
-    },
-    h('circle', { cx: '7', cy: '7', r: '4.5', stroke: 'currentColor', strokeWidth: '1.3' }),
-    h('path', { d: 'm10.5 10.5 3.2 3.2', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }),
-  )
+  return h(HostIcon, {
+    name: 'IconSearchOutlineRegular',
+    size,
+    className,
+    fallback: h(
+      'svg',
+      {
+        className: className ? `vcs-icon ${className}` : 'vcs-icon',
+        width: size,
+        height: size,
+        viewBox: '0 0 16 16',
+        fill: 'none',
+        'aria-hidden': 'true',
+      },
+      h('circle', { cx: '7', cy: '7', r: '4.5', stroke: 'currentColor', strokeWidth: '1.3' }),
+      h('path', { d: 'm10.5 10.5 3.2 3.2', stroke: 'currentColor', strokeWidth: '1.3', strokeLinecap: 'round' }),
+    ),
+  })
 }
 
 /** Whether the active host provides a styled `Tooltip` primitive. */
