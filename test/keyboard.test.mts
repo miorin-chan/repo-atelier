@@ -1912,8 +1912,25 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
       assert.equal(item('history').attributes.get('aria-description'), undefined, 'two columns fit in 1000px')
       assert.equal(body.querySelector('.vcs-layout-reading'), null, 'every column of the layout shows, so nothing takes turns')
       assert.equal(body.querySelector('.vcs-view-jump'), null, 'no host jump, no jump item')
+      assert.deepEqual(['repos', 'history', 'step'].map(layout => textOf(item(layout))),
+        ['layout.repos.changes', 'layout.history.changes', 'layout.step.changes'], 'Step is named by what its tree shows')
       harness.mouseClick(body.querySelector('.vcs-layout-button'))
       await harness.settle()
+
+      // Reading the whole file tree renames Step in the menu, and reading changes again names it back.
+      const scope = value => body.querySelector(`.vcs-scope-option[data-scope="${value}"]`)
+      harness.mouseClick(scope('files'))
+      await harness.settle()
+      harness.mouseClick(body.querySelector('.vcs-layout-button'))
+      await harness.settle()
+      assert.deepEqual(['repos', 'history', 'step'].map(layout => textOf(item(layout))),
+        ['layout.repos.files', 'layout.history.files', 'layout.step.files'])
+      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history.files')
+      harness.mouseClick(body.querySelector('.vcs-layout-button'))
+      await harness.settle()
+      harness.mouseClick(scope('changes'))
+      await harness.settle()
+      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history.changes')
 
       // Step only hands History's place to its name at the start of the Step header.
       await chooseLayout(harness, body, 'step')
@@ -3160,7 +3177,7 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     await harness.settle()
     const items = body.querySelectorAll('.vcs-layout-item')
     assert.deepEqual(items.map(item => item.dataset.layout), ['repos', 'history', 'step', 'tiles'])
-    assert.deepEqual(items.map(textOf), ['layout.repos', 'layout.history', 'layout.step', 'layout.tiles'])
+    assert.deepEqual(items.map(textOf), ['layout.repos.changes', 'layout.history.changes', 'layout.step.changes', 'layout.tiles'])
     assert.equal(harness.document.activeElement, items[2], 'the menu opens on the chosen layout')
     // Before the panel is measured no layout is called too wide.
     assert.deepEqual(items.map(item => item.attributes.get('aria-description')), [undefined, undefined, undefined, undefined])
@@ -3188,10 +3205,20 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     const reading = body.querySelectorAll('.vcs-layout-reading')
     assert.deepEqual(reading.map(item => [item.dataset.column, item.attributes.get('aria-checked')]),
       [['repos', 'true'], ['history', 'false'], ['step', 'false']])
+    assert.deepEqual(reading.map(textOf), ['column.repos', 'column.history', 'column.step.changes'])
     harness.mouseClick(reading[2])
     await harness.settle()
     assert.equal(calls.at(-1), 'read:step')
     assert.equal(body.querySelector('.vcs-layout-menu'), null)
+
+    // A Step that shows the whole file tree is named for it, in the layouts and in the columns taking turns.
+    render({ layout: 'step', width: 500, stepScope: 'files', reading: { current: 'step', columns: ['history', 'step'], onRead() {} } })
+    harness.mouseClick(trigger())
+    await harness.settle()
+    assert.deepEqual(body.querySelectorAll('.vcs-layout-item').map(textOf),
+      ['layout.repos.files', 'layout.history.files', 'layout.step.files', 'layout.tiles'])
+    assert.deepEqual(body.querySelectorAll('.vcs-layout-reading').map(textOf), ['column.history', 'column.step.files'])
+    assert.equal(trigger().attributes.get('aria-description'), 'layout.step.files')
   })
 })
 

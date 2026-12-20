@@ -501,3 +501,18 @@ test('a repository that cannot read sources offers no following', async () => {
     assert.equal(body.querySelector('.vcs-follow-chip'), null)
   })
 })
+
+test('a repository that cannot list files names Step by its changes, even when the Session reads all files', async () => {
+  for (const [capabilities, expected] of [[GIT_CAPABILITIES, 'layout.history.files'], [{ ...GIT_CAPABILITIES, browse: false }, 'layout.history.changes']]) {
+    await withHarness({ width: 1200 }, async harness => {
+      const storage = fakeStorage()
+      Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
+      storage.setItem('vcs:step-name', JSON.stringify({ repo: '/repo', node: NEW, nodeChosen: true, detailView: 'files' }))
+      const { fetchImpl } = twoCommits(capabilities)
+      await mountPanel(harness, fetchImpl, 'step-name')
+      const body = harness.document.body
+      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), expected)
+      assert.equal(body.querySelector('[data-scope="files"]') !== null, capabilities.browse)
+    })
+  }
+})

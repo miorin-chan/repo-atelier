@@ -2483,6 +2483,8 @@ export function RepoAtelier({
         },
       } : null}
       jump={viewJump}
+      // DetailPane falls back to changes without a file listing; activity detail has no file tree.
+      stepScope={allScope || capabilities?.browse !== true ? 'changes' : state.detailView}
       t={t}
       locale={locale}
     />

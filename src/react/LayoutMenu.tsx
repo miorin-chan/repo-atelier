@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Translate } from './translate.js'
 import { layoutWidth, PANEL_LAYOUTS } from './columns.js'
 import type { ColumnId, PanelLayout } from './columns.js'
+import type { DetailView } from './state.js'
 import { formatCount } from './format.js'
 import { Tooltip } from './primitives.js'
 import { menuPosition, useFloatingMenu } from './useFloatingMenu.js'
@@ -49,6 +50,8 @@ export interface LayoutMenuProps {
   /** Set while the panel shows fewer columns than the layout keeps open. */
   reading?: LayoutReading | null
   jump?: ViewJump | undefined
+  /** What Step shows, which names it in the menu: the step's changes, or its version's whole file tree. */
+  stepScope?: DetailView
   t: Translate
   locale?: string
 }
@@ -59,16 +62,22 @@ const LAYOUT_MENU_WIDTH = 240
 /** The items the arrow keys walk through. */
 const ITEMS = '[role="menuitemradio"], [role="menuitem"]'
 
-const LAYOUT_LABEL: Readonly<Record<PanelLayout, string>> = {
-  repos: 'layout.repos', history: 'layout.history', step: 'layout.step', tiles: 'layout.tiles',
+const LAYOUT_LABEL: Readonly<Record<DetailView, Readonly<Record<PanelLayout, string>>>> = {
+  changes: {
+    repos: 'layout.repos.changes', history: 'layout.history.changes', step: 'layout.step.changes', tiles: 'layout.tiles',
+  },
+  files: {
+    repos: 'layout.repos.files', history: 'layout.history.files', step: 'layout.step.files', tiles: 'layout.tiles',
+  },
 }
 
-const COLUMN_LABEL: Readonly<Record<ColumnId, string>> = {
-  repos: 'column.repos', history: 'column.history', step: 'column.step',
+const COLUMN_LABEL: Readonly<Record<DetailView, Readonly<Record<ColumnId, string>>>> = {
+  changes: { repos: 'column.repos', history: 'column.history', step: 'column.step.changes' },
+  files: { repos: 'column.repos', history: 'column.history', step: 'column.step.files' },
 }
 
 /** The layout button and its menu. */
-export function LayoutMenu({ layout, width, onLayout, reading = null, jump, t, locale }: LayoutMenuProps) {
+export function LayoutMenu({ layout, width, onLayout, reading = null, jump, stepScope = 'changes', t, locale }: LayoutMenuProps) {
   const [position, setPosition] = useState<MenuPosition | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -98,7 +107,7 @@ export function LayoutMenu({ layout, width, onLayout, reading = null, jump, t, l
   }
 
   const label = t('layout.menu')
-  const current = t(LAYOUT_LABEL[layout])
+  const current = t(LAYOUT_LABEL[stepScope][layout])
   return (
     <div className="vcs-picker-wrap vcs-layout-wrap" onBlur={onBlur}>
       <Tooltip label={`${label} · ${current}`} side="bottom" align="end" delayMs={250} disabled={open}>
@@ -152,7 +161,7 @@ export function LayoutMenu({ layout, width, onLayout, reading = null, jump, t, l
                     onClick={() => { choose(() => { onLayout(option) }) }}
                   >
                     <LayoutIcon layout={option} />
-                    <span className="vcs-menu-item-name">{t(LAYOUT_LABEL[option])}</span>
+                    <span className="vcs-menu-item-name">{t(LAYOUT_LABEL[stepScope][option])}</span>
                     {option === layout ? <CheckIcon /> : null}
                   </button>
                 </Tooltip>
@@ -175,7 +184,7 @@ export function LayoutMenu({ layout, width, onLayout, reading = null, jump, t, l
                     data-column={column}
                     onClick={() => { choose(() => { reading.onRead(column) }) }}
                   >
-                    <span className="vcs-menu-item-name">{t(COLUMN_LABEL[column])}</span>
+                    <span className="vcs-menu-item-name">{t(COLUMN_LABEL[stepScope][column])}</span>
                     {column === reading.current ? <CheckIcon /> : null}
                   </button>
                 ))}
