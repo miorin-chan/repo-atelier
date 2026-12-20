@@ -17,7 +17,7 @@ import { ActivityIcon, AllRepositoriesIcon, OneWayIcon, SyncButton } from '../ui
 import type { MenuPoint, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { BatchSyncResult } from './batchSync.js'
 import { repositoryFetchTargets, repositorySyncTargets } from './directActions.js'
-import { ruleSentences } from './labels.js'
+import { ruleSentence } from './labels.js'
 import type { RepositoryRule, RepositoryView } from './model.js'
 import type { OverviewData } from './useOverview.js'
 
@@ -147,8 +147,8 @@ export function BatchSyncButton({
 const SCOPE_ICONS: Readonly<Record<BatchScope, ComponentType>> = { all: AllRepositoriesIcon, active: ActivityIcon, clean: OneWayIcon }
 
 /**
- * The batch scope: all repositories, the active ones, or the clean ones among
- * those. Each click steps to the next narrower scope and then back to all. Its
+ * The batch scope: all repositories, the active ones, or the clean ones. Each
+ * click steps to the next scope in `BATCH_SCOPES` and then back to all. Its
  * icon and count show the current scope; its tooltip says what a click switches to.
  */
 export function BatchScopeButton({
@@ -160,8 +160,8 @@ export function BatchScopeButton({
     ? formatPlural(t, 'all.scopeAll', count, locale)
     : formatPlural(t, BATCH_RULE_KEYS[scope].scope, count, locale, { total: formatCount(repositories.length, locale) })
   const next = nextBatchScope(scope)
-  // The rules explain this scope and the next one, so they reach the clean rule once either is clean.
-  const rules = ruleSentences(scope === 'all' ? 'active' : 'clean', t, locale)
+  // The tooltip explains the rule of this scope and of the next one.
+  const rules = [scope, next].flatMap(item => item === 'all' ? [] : [ruleSentence(item, t, locale)])
   const tip = [current, ...rules, t(next === 'all' ? 'all.scopeToAll' : BATCH_RULE_KEYS[next].choose)]
   const Glyph = SCOPE_ICONS[scope]
   return (

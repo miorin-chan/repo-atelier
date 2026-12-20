@@ -25,7 +25,7 @@ import {
   byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter,
   matchesSearch, relativeTo,
 } from './model.js'
-import { RULE_CHIPS, ruleSentences, STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
+import { RULE_CHIPS, ruleSentence, STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
 import type { TurnRepository } from '../../core/protocol.js'
 import { repositoryRects } from './motion.js'
@@ -774,7 +774,7 @@ export function OverviewPane({
           leading={(
             <>
               {RULE_CHIPS.map(({ id, label }) => ruled[id].size === 0 && rule !== id ? null : (
-                <Tooltip key={id} label={ruleSentences(id, t, locale).join('\n')} side="bottom" delayMs={350} maxWidth={320}>
+                <Tooltip key={id} label={ruleSentence(id, t, locale)} side="bottom" delayMs={350} maxWidth={320}>
                   <button type="button" className="vcs-state-chip" data-state={id} aria-pressed={!turnFilter && rule === id}
                     onClick={() => {
                       if (turnFilter) onTurnFilter?.(false)

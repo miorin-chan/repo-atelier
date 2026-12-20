@@ -227,8 +227,8 @@ export function repositoryView(repository: OverviewRepository, cwd: string | nul
 }
 
 /**
- * A rule that keeps some repositories, narrowest last: the active ones, and
- * the clean ones among them (DESIGN.md, 活跃仓库 and 干净仓库).
+ * A rule that keeps some repositories: the active ones, or the clean ones
+ * whose sync goes one way (DESIGN.md, 活跃仓库 and 干净仓库).
  */
 export type RepositoryRule = 'active' | 'clean'
 

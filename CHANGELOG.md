@@ -6,12 +6,11 @@
   左右对比与自动换行直接用 DSH 的 `layers-outline`、`compare-split-outline` 与 `wrap-lines-outline` 产品图标，
   整文件与光标留在视口用面板的图标。 宿主图标经新的 `HostIcon` 走宿主的图标精灵，宿主未提供时退回本地复刻的同一图形；
   `AtelierPrimitives` 按 `HostIconName` 接收这些成员，`RenderOption.id` 收窄为 `RenderOptionId`。
-- 批量范围开关新增第三级「干净」：
-  在[活跃仓库](DESIGN.md#活跃仓库)里只取同步只有推送或只有拉取的 [干净仓库](DESIGN.md#干净仓库)，
-  点击按「全部 → 活跃 → 干净」循环，图标是单向箭头；筛选行在「活跃」后新增同一规则的「干净」筹码，
-  两个筹码一次只选一个。 `batchScope` 接受 `clean`；`activeRepositories` 由 `ruledRepositories` 取代；
-  范围开关不再带 `aria-pressed`，改由 `data-scope` 与 `aria-description` 写出当前范围，
-  `all.scopeLabel` 改为「批量范围」；八种语言同步。
+- 批量范围开关新增第三态「干净」：只取同步只有推送或只有拉取的[干净仓库](DESIGN.md#干净仓库)，
+  不要求[活跃](DESIGN.md#活跃仓库)，点击按「全部 → 活跃 → 干净」循环，图标是单向箭头；
+  筛选行在「活跃」后新增同一规则的「干净」筹码，两个筹码一次只选一个。 `batchScope` 接受 `clean`；
+  `activeRepositories` 由 `ruledRepositories` 取代；范围开关不再带 `aria-pressed`，
+  改由 `data-scope` 与 `aria-description` 写出当前范围，`all.scopeLabel` 改为「批量范围」；八种语言同步。
 - 仓库栏头部的批量同步前新增批量范围开关：「全部」或只取[活跃仓库](DESIGN.md#活跃仓库)（近 14 天有本地提交，
   或有未保存、待推送的改动），开关画出当前范围与仓库数；筛选行新增同一规则的「活跃」筹码，两者各自保存，
   互不跟随。 批量同步的右键菜单改为选择记住的左键动作（同步、仅抓取、仅拉取、仅推送），选中只换图标与计数、

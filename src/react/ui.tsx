@@ -620,7 +620,7 @@ export function ActivityIcon() {
   )
 }
 
-/** A one-way arrow: the active repositories whose sync only pushes or only pulls. */
+/** A one-way arrow: the repositories whose sync only pushes or only pulls. */
 export function OneWayIcon() {
   return (
     <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">

@@ -55,8 +55,7 @@ export const RULE_CHIPS: ReadonlyArray<{ readonly id: RepositoryRule, readonly l
   { id: 'clean', label: 'overview.cleanFilter' },
 ])
 
-/** The sentences that explain a rule: the active rule, then the clean rule that narrows it. */
-export function ruleSentences(rule: RepositoryRule, t: Translate, locale?: string): string[] {
-  const active = t('overview.activeRule', { days: formatCount(ACTIVE_DAYS, locale) })
-  return rule === 'active' ? [active] : [active, t('overview.cleanRule')]
+/** The sentence that explains a rule, as its chip and the batch scope's tooltip write it. */
+export function ruleSentence(rule: RepositoryRule, t: Translate, locale?: string): string {
+  return rule === 'active' ? t('overview.activeRule', { days: formatCount(ACTIVE_DAYS, locale) }) : t('overview.cleanRule')
 }

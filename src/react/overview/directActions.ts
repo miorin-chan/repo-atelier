@@ -70,18 +70,18 @@ function syncsOneWay(repository: RepositoryView, capabilities: RepositoryCapabil
 }
 
 /**
- * The paths each repository rule keeps among `views`. Clean narrows active:
- * an active repository whose row's sync only pushes or only pulls.
+ * The paths each repository rule keeps among `views`. The rules are
+ * independent: clean keeps every repository whose row's sync only pushes or
+ * only pulls, dormant ones included.
  */
 export function ruledRepositories(
   views: readonly RepositoryView[],
   capabilities: ReadonlyMap<string, RepositoryCapabilities>,
   now: number,
 ): Readonly<Record<RepositoryRule, ReadonlySet<string>>> {
-  const active = views.filter(view => isActiveRepository(view, now))
   return {
-    active: new Set(active.map(view => view.path)),
-    clean: new Set(active.filter(view => syncsOneWay(view, capabilities.get(view.path))).map(view => view.path)),
+    active: new Set(views.filter(view => isActiveRepository(view, now)).map(view => view.path)),
+    clean: new Set(views.filter(view => syncsOneWay(view, capabilities.get(view.path))).map(view => view.path)),
   }
 }
 

@@ -3875,13 +3875,17 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
 
 test('the batch scope steps from all to active to clean, apart from the rule filter chips', async () => {
   const recent = Math.floor(Date.now() / 1000) - 60
-  // Active and only ahead: clean. Active but diverged: active only. Dormant: neither.
+  const tileGamma = '/fixture/gamma'
+  const tileDelta = '/fixture/delta'
+  // Active and only ahead: both rules. Active but diverged: active only.
+  // Dormant and diverged: neither. Dormant and only behind: clean only.
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 0 })
   alpha.pointers.at(-1).time = recent
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 2, behind: 3 })
-  const gamma = tileRepo('/fixture/gamma', [], undefined, { ahead: 1, behind: 1 })
+  const gamma = tileRepo(tileGamma, [], undefined, { ahead: 1, behind: 1 })
   gamma.pointers.at(-1).time = recent
-  await withGitPanel([alpha, beta, gamma], {
+  const delta = tileRepo(tileDelta, [], undefined, { ahead: 0, behind: 2 })
+  await withGitPanel([alpha, beta, gamma, delta], {
     width: 1200, panelState: { reposFolded: false, historyFolded: false },
     write(path, body, json) {
       assert.equal(path, '/api/vcs.sync')
@@ -3892,6 +3896,7 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     const allSync = () => body.querySelector('.vcs-batch-sync')
     const chip = (rule: string) => body.querySelector(`.vcs-state-chip[data-state="${rule}"]`)
     const row = (path: string) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const shown = () => [tileAlpha, tileBeta, tileGamma, tileDelta].filter(path => row(path) !== null)
     const step = async () => { harness.mouseClick(scope()); await harness.settle() }
 
     // The scope comes before the action in the header's tools.
@@ -3899,9 +3904,9 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     assert.ok(tools.indexOf(scope()) >= 0 && tools.indexOf(scope()) < tools.indexOf(allSync()))
     assert.equal(scope().dataset.scope, 'all')
     assert.equal(scope().attributes.get('aria-label'), 'all.scopeLabel')
-    assert.equal(scope().attributes.get('aria-description'), 'all.scopeAll.other:{"count":"3"}')
-    assert.equal(textOf(scope()), '3')
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"4","behind":"4"}')
+    assert.equal(scope().attributes.get('aria-description'), 'all.scopeAll.other:{"count":"4"}')
+    assert.equal(textOf(scope()), '4')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"4","behind":"6"}')
 
     await step()
     assert.equal(scope().dataset.scope, 'active')
@@ -3909,32 +3914,32 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     assert.equal(persisted().batchScope, 'active')
     assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"2","behind":"1"}')
 
-    // Clean narrows active to the repositories whose sync moves one way.
+    // Clean keeps the repositories whose sync moves one way, dormant or not.
     await step()
     assert.equal(scope().dataset.scope, 'clean')
-    assert.equal(scope().attributes.get('aria-description'), 'all.scopeClean.one:{"total":"3","count":"1"}')
-    assert.equal(textOf(scope()), '1')
+    assert.equal(scope().attributes.get('aria-description'), 'all.scopeClean.other:{"total":"4","count":"2"}')
+    assert.equal(textOf(scope()), '2')
     assert.equal(persisted().batchScope, 'clean')
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"0"}')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
 
     harness.mouseClick(allSync())
     await harness.settle()
-    assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha])
+    assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileDelta])
     // The note names the scope, so the repositories outside it are not counted as skipped.
     assert.match(textOf(body.querySelector('.vcs-batch-note')),
-      /^all\.cleanResult\.one:\{"result":"all\.syncResult:\{\\"succeeded\\":\\"1\\",\\"failed\\":\\"0\\",\\"skipped\\":\\"0\\"\}","count":"1"\}/u)
+      /^all\.cleanResult\.other:\{"result":"all\.syncResult:\{\\"succeeded\\":\\"2\\",\\"failed\\":\\"0\\",\\"skipped\\":\\"0\\"\}","count":"2"\}/u)
 
     // The chips narrow the list with the same rules, one at a time, and leave the scope as it is.
     assert.match(textOf(chip('active')), /overview\.activeFilter\s*2/u)
-    assert.match(textOf(chip('clean')), /overview\.cleanFilter\s*1/u)
+    assert.match(textOf(chip('clean')), /overview\.cleanFilter\s*2/u)
     harness.mouseClick(chip('clean'))
     await harness.settle()
     assert.equal(chip('clean').attributes.get('aria-pressed'), 'true')
-    assert.deepEqual([row(tileAlpha) !== null, row(tileBeta) !== null, row('/fixture/gamma') !== null], [true, false, false])
+    assert.deepEqual(shown(), [tileAlpha, tileDelta])
     harness.mouseClick(chip('active'))
     await harness.settle()
     assert.deepEqual([chip('active').attributes.get('aria-pressed'), chip('clean').attributes.get('aria-pressed')], ['true', 'false'])
-    assert.deepEqual([row(tileAlpha) !== null, row(tileBeta) !== null, row('/fixture/gamma') !== null], [true, false, true])
+    assert.deepEqual(shown(), [tileAlpha, tileGamma])
     await step()
     assert.equal(scope().dataset.scope, 'all')
     assert.equal(persisted().batchScope, 'all')
@@ -3948,11 +3953,11 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
 
 test('a narrowed scope with nothing to sync says so and keeps the batch from running', async () => {
   const recent = Math.floor(Date.now() / 1000) - 60
-  // Active but level with its upstream: nothing moves one way.
+  // Level with its upstream, or diverged from it: nothing moves one way.
   const level = tileRepo(tileAlpha, [], undefined, { ahead: 0, behind: 0 })
   level.pointers.at(-1).time = recent
-  const dormant = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
-  await withGitPanel([level, dormant], {
+  const diverged = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 2 })
+  await withGitPanel([level, diverged], {
     width: 1200, panelState: { reposFolded: false, historyFolded: false, batchScope: 'clean' },
   }, async ({ harness, body, writes }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')

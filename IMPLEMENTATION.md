@@ -1188,9 +1188,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   或某个 `branch` / `detached` 指针 `unique > 0` 或提交者时间在 `ACTIVE_DAYS` 天内；远程、贮藏与标签不参与。
   `now` 由调用方传入，测试因此不依赖时钟。
 - **干净。** `ruledRepositories`（`overview/directActions.ts`）一次算出两条 `RepositoryRule` 各自保留的仓库：
-  `active` 即 `isActiveRepository`，`clean` 在其中再取 `repositorySync` 有上游、
-  且 `ahead > 0` 与 `behind > 0` 恰有一个成立的仓库，实现[干净仓库](DESIGN.md#干净仓库)。 它读发现结果里的能力，
-  所以放在 `repositorySync` 旁边。
+  `active` 即 `isActiveRepository`，`clean` 是 `repositorySync` 有上游、
+  且 `ahead > 0` 与 `behind > 0` 恰有一个成立的仓库，不要求活跃，
+  实现[干净仓库](DESIGN.md#干净仓库)。 它读发现结果里的能力，所以放在 `repositorySync` 旁边。
 - **刻度。** 以基线为中心，每侧 29px，宽度取 `log10(1 + n) / log10(301)`，独有段至少 3px。
 - **骨架。** `buildSkeleton` 用一列的已加载历史（`/api/vcs.log` 的 `all` 首页 300 个提交）保留指针所在的提交，
   以及沿第一父提交有两条以上通向指针的线经过的提交；之间的提交折成计数，连续的仅含标签的行合为一行，
@@ -1215,7 +1215,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 头部用 `ruledRepositories` 算一次两条规则的仓库，交给范围开关与批量按钮；
 范围决定 `repositorySyncTargets` 与 `repositoryFetchTargets` 的输入，
 以及结果里的总数。 范围开关按 `BATCH_SCOPES` 的顺序由 `nextBatchScope` 循环，
-`data-scope` 写出当前范围，悬停的规则句由 `ruleSentences` 给出。 批量按钮按 `batchMode` 画 `ModeGlyph`，
+`data-scope` 写出当前范围，悬停的规则句由 `ruleSentence` 给出。 批量按钮按 `batchMode` 画 `ModeGlyph`，
 用 `batchModeCounts` 只留这一下会动的一侧计数；左键的 `fetch` 走 `fetchRepositories`，其余走 `syncRepositories`。
 批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，放在以 `all.modeHeading` 命名、
 没有可见标题的 `role="group"` 里，选中经 `onBatchMode` 写回面板状态而不写仓库，批量进行中也可选；
