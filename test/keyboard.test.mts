@@ -2114,6 +2114,7 @@ function overviewResponse(repositories, cwd = '/fixture') {
 /** Exercise the real panel and route payloads with controllable discovery, status, writes, and rereads. */
 async function withGitPanel(repositories, {
   width = 1000, panelState = {}, initialWorktrees = [], expanded = [], commits = [tileTopic, tileMain, tileLoose],
+  batchScope = 'all',
   activity = () => ({ entries: [], next: null, failures: [] }),
   read = () => ({}), stashes = new Map(),
   write = () => assert.fail('unexpected write'),
@@ -2131,7 +2132,7 @@ async function withGitPanel(repositories, {
   const reads = { overview: [], log: [], status: [], activity: [] }
   const writes = []
   const waits = { status: new Map(), overview: null, repositories: null }
-  const discovery = { repositories }
+  const discovery = { repositories, batchScope, configRevision: 'rev-1' }
 
   globalThis.fetch = async (url, init) => {
     const query = new URL(url, 'http://127.0.0.1')
@@ -2141,7 +2142,7 @@ async function withGitPanel(repositories, {
     if (init?.method === 'POST') {
       const body = JSON.parse(init.body)
       writes.push([query.pathname, body])
-      return write(query.pathname, body, json)
+      return write(query.pathname, body, json, discovery)
     }
     switch (query.pathname) {
       case '/api/vcs.repositories':
@@ -2151,7 +2152,12 @@ async function withGitPanel(repositories, {
           enclosing: repo.enclosing,
           worktrees: repo.checkouts.filter(tree => tree.path === repo.path || !discovery.missingWorktrees?.has(tree.path))
             .map(tree => ({ ...tree, name: tree.path.split('/').at(-1), canRemove: !tree.primary })),
-        })) })
+        })), batchScope: discovery.batchScope, configRevision: discovery.configRevision })
+      case '/api/vcs.repository-config':
+        return json({
+          revision: discovery.configRevision, batchScope: discovery.batchScope,
+          scanDirectories: [], repositories: [], repositoryLimit: 50, backends: [],
+        })
       case '/api/vcs.overview': {
         reads.overview.push(path)
         await waits.overview
@@ -3887,9 +3893,17 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
   const gamma = tileRepo(tileGamma, [], undefined, { ahead: 1, behind: 1 })
   gamma.pointers.at(-1).time = recent
   const delta = tileRepo(tileDelta, [], undefined, { ahead: 0, behind: 2 })
+  let scopeRevision = 1
   await withGitPanel([alpha, beta, gamma, delta], {
     width: 1200, panelState: { reposFolded: false, historyFolded: false },
-    write(path, body, json) {
+    write(path, body, json, discovery) {
+      if (path === '/api/vcs.batch-scope') {
+        assert.equal(body.scopeId, 'tiled-git')
+        assert.equal(body.revision, discovery.configRevision)
+        discovery.batchScope = body.batchScope
+        discovery.configRevision = `rev-${++scopeRevision}`
+        return json({ batchScope: discovery.batchScope, revision: discovery.configRevision })
+      }
       assert.equal(path, '/api/vcs.sync')
       return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
     },
@@ -3900,6 +3914,7 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     const row = (path: string) => body.querySelector(`[data-overview-key="repo:${path}"]`)
     const shown = () => [tileAlpha, tileBeta, tileGamma, tileDelta].filter(path => row(path) !== null)
     const step = async () => { harness.mouseClick(scope()); await harness.settle() }
+    const scopeWrites = () => writes.filter(([path]) => path === '/api/vcs.batch-scope').map(([, payload]) => payload.batchScope)
 
     // The scope comes before the action in the header's tools.
     const tools = [...allSync().parentElement.children]
@@ -3913,7 +3928,8 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     await step()
     assert.equal(scope().dataset.scope, 'active')
     assert.equal(textOf(scope()), '2')
-    assert.equal(persisted().batchScope, 'active')
+    assert.equal(persisted().batchScope, undefined, 'the batch scope lives in the workspace config, not sessionStorage')
+    assert.deepEqual(scopeWrites(), ['active'])
     assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"2","behind":"1"}')
 
     // Clean keeps the repositories whose sync moves one way, dormant or not.
@@ -3921,12 +3937,15 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     assert.equal(scope().dataset.scope, 'clean')
     assert.equal(scope().attributes.get('aria-description'), 'all.scopeClean.other:{"total":"4","count":"2"}')
     assert.equal(textOf(scope()), '2')
-    assert.equal(persisted().batchScope, 'clean')
+    assert.deepEqual(scopeWrites(), ['active', 'clean'])
     assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
 
     harness.mouseClick(allSync())
     await harness.settle()
-    assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileDelta])
+    assert.deepEqual(
+      writes.filter(([path]) => path === '/api/vcs.sync').map(([, payload]) => payload.repo),
+      [tileAlpha, tileDelta],
+    )
     // The note names the scope, so the repositories outside it are not counted as skipped.
     assert.match(textOf(body.querySelector('.vcs-batch-note')),
       /^all\.cleanResult\.other:\{"result":"all\.syncResult:\{\\"succeeded\\":\\"2\\",\\"failed\\":\\"0\\",\\"skipped\\":\\"0\\"\}","count":"2"\}/u)
@@ -3944,7 +3963,7 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     assert.deepEqual(shown(), [tileAlpha, tileGamma])
     await step()
     assert.equal(scope().dataset.scope, 'all')
-    assert.equal(persisted().batchScope, 'all')
+    assert.deepEqual(scopeWrites(), ['active', 'clean', 'all'])
     assert.equal(chip('active').attributes.get('aria-pressed'), 'true')
     harness.mouseClick(chip('active'))
     await harness.settle()
@@ -3960,7 +3979,7 @@ test('a narrowed scope with nothing to sync says so and keeps the batch from run
   level.pointers.at(-1).time = recent
   const diverged = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 2 })
   await withGitPanel([level, diverged], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false, batchScope: 'clean' },
+    width: 1200, panelState: { reposFolded: false, historyFolded: false }, batchScope: 'clean',
   }, async ({ harness, body, writes }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')
     const allSync = () => body.querySelector('.vcs-batch-sync')
@@ -3971,6 +3990,55 @@ test('a narrowed scope with nothing to sync says so and keeps the batch from run
     harness.mouseClick(allSync())
     await harness.settle()
     assert.deepEqual(writes, [])
+  })
+})
+
+test('a batch scope save retries after another window edits the workspace configuration', async () => {
+  const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 0 })
+  const beta = tileRepo(tileBeta, [])
+  let attempts = 0
+  await withGitPanel([alpha, beta], {
+    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    write(path, body, json, discovery) {
+      assert.equal(path, '/api/vcs.batch-scope')
+      attempts += 1
+      if (attempts === 1) {
+        assert.equal(body.revision, 'rev-1')
+        discovery.configRevision = 'rev-2'
+        return json({ error: { code: 'repository-config-conflict', message: 'Changed on disk.' } }, 409)
+      }
+      assert.equal(body.revision, 'rev-2')
+      assert.equal(body.batchScope, 'active')
+      discovery.batchScope = body.batchScope
+      discovery.configRevision = 'rev-3'
+      return json({ batchScope: discovery.batchScope, revision: discovery.configRevision })
+    },
+  }, async ({ harness, body }) => {
+    const scope = () => body.querySelector('.vcs-batch-scope')
+    assert.equal(scope().dataset.scope, 'all')
+    harness.mouseClick(scope())
+    await harness.settle()
+    assert.equal(attempts, 2)
+    assert.equal(scope().dataset.scope, 'active')
+  })
+})
+
+test('a failed batch scope save reverts the displayed scope and reports the failure', async () => {
+  const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 0 })
+  const beta = tileRepo(tileBeta, [])
+  await withGitPanel([alpha, beta], {
+    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    write(path, body, json) {
+      assert.equal(path, '/api/vcs.batch-scope')
+      assert.equal(body.batchScope, 'active')
+      return json({ error: { code: 'repository-config-write-failed', message: 'Disk is full.' } }, 500)
+    },
+  }, async ({ harness, body }) => {
+    const scope = () => body.querySelector('.vcs-batch-scope')
+    harness.mouseClick(scope())
+    await harness.settle()
+    assert.equal(scope().dataset.scope, 'all')
+    assert.match(textOf(body), /error\.repositoryConfigWriteFailed/u)
   })
 })
 

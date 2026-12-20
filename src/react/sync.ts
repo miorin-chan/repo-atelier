@@ -5,6 +5,9 @@
 
 import type { RepositoryRule } from './overview/model.js'
 
+export type { BatchScope } from '../core/batch-scope.js'
+export { BATCH_SCOPES, isBatchScope, nextBatchScope } from '../core/batch-scope.js'
+
 /** Operation modes accepted by `POST /api/vcs.sync`. */
 export type SyncMode = 'sync' | 'pull' | 'pull-rebase' | 'push'
 
@@ -19,22 +22,6 @@ export type BatchSyncAction = 'sync' | SyncMenuAction
  * Rebase rewrites local commits, so it only ever runs once from the menu.
  */
 export type BatchSyncMode = 'sync' | 'fetch' | 'pull' | 'push'
-
-/** Which repositories a batch reaches: all of them, or those one repository rule keeps. */
-export type BatchScope = 'all' | RepositoryRule
-
-/** The scopes in the order the scope toggle steps through them: all, then each rule. */
-export const BATCH_SCOPES: readonly BatchScope[] = Object.freeze(['all', 'active', 'clean'])
-
-/** Whether a stored value names a batch scope. */
-export function isBatchScope(value: unknown): value is BatchScope {
-  return (BATCH_SCOPES as readonly unknown[]).includes(value)
-}
-
-/** The scope one click on the toggle switches to: the next one, then all again. */
-export function nextBatchScope(scope: BatchScope): BatchScope {
-  return BATCH_SCOPES[(BATCH_SCOPES.indexOf(scope) + 1) % BATCH_SCOPES.length]
-}
 
 /** Locale keys of one narrowed scope. */
 export interface BatchRuleKeys {

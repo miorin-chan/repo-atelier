@@ -23,6 +23,7 @@ type RouteHandlers = Readonly<Partial<Record<RouteMethod, keyof VcsRouteHandlers
 export const ATELIER_ROUTES: readonly (readonly [string, RouteHandlers])[] = [
   ['/api/vcs.repositories', { GET: 'repositories' }],
   ['/api/vcs.repository-config', { GET: 'repositoryConfig', POST: 'saveRepositoryConfig' }],
+  ['/api/vcs.batch-scope', { POST: 'saveBatchScope' }],
   ['/api/vcs.repository-preview', { GET: 'repositoryPreview' }],
   ['/api/vcs.repository-scan', { GET: 'repositoryScan' }],
   ['/api/vcs.overview', { GET: 'overview' }],

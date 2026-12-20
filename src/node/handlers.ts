@@ -40,7 +40,7 @@ import { STASH_MESSAGE_MAX } from '../core/stash-types.js'
 import type { StashRequest } from '../core/stash-types.js'
 import {
   discoverRepositories, previewRepositoryConfig, repositoryConfig as readRepositoryConfig, resolveSessionRepository,
-  saveRepositoryConfig as persistRepositoryConfig,
+  saveBatchScope as persistBatchScope, saveRepositoryConfig as persistRepositoryConfig,
 } from './repositories.js'
 import type { DiscoveredRepository } from './repositories.js'
 import { DIFF_MAX_LINES } from '../core/diff.js'
@@ -91,6 +91,7 @@ export interface VcsRouteHandlers {
   repositoryPreview: RouteHandler
   repositoryScan: RouteHandler
   saveRepositoryConfig: RouteHandler
+  saveBatchScope: RouteHandler
   overview: RouteHandler
   activity: RouteHandler
   watch: RouteHandler
@@ -549,6 +550,18 @@ export function createHandlers(ctx: AtelierHost, {
       repositories: body.repositories,
       repositoryLimit: body.repositoryLimit,
       backends: body.backends,
+    }, request.signal)
+    const canonical = await invalidateDiscovery(cwd, request.signal)
+    watchHub.repositoryConfigChanged(scopeId, origin, canonical ?? cwd)
+    return json(result)
+  }
+
+  async function saveBatchScope(request: Request): Promise<Response> {
+    const { body, query, origin } = await readWrite(request, 'Batch scope')
+    const { scopeId, cwd } = await requireScope(query)
+    const result = await persistBatchScope(ctx, cwd, scopeId, {
+      revision: body.revision,
+      batchScope: body.batchScope,
     }, request.signal)
     const canonical = await invalidateDiscovery(cwd, request.signal)
     watchHub.repositoryConfigChanged(scopeId, origin, canonical ?? cwd)
@@ -1536,6 +1549,7 @@ export function createHandlers(ctx: AtelierHost, {
 
   const raw: VcsRouteHandlers = {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
+    saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, tree, treeSearch, compare, log, commit, stash, stashCheck, stashOp,
     turn, fetch, sync, branches, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
     stage, stageHistory,

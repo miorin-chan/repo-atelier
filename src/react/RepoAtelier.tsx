@@ -59,6 +59,8 @@ import type { ActivityReading } from './history/ActivityDetail.jsx'
 import { activityCommitKey, activityNode, activitySelection, buildActivity, entryKey } from './history/activity-model.js'
 import type { ActivityStop } from './history/activity-model.js'
 import { useActivity } from './history/useActivity.js'
+import { isBatchScope } from './sync.js'
+import type { BatchScope } from './sync.js'
 import { DetailPane, detailCacheKey } from './detail/DetailPane.jsx'
 import { HistoryHeader } from './HistoryHeader.jsx'
 import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
@@ -323,6 +325,7 @@ interface HydratedPanel {
 
 const EMPTY_REPOSITORIES: RepositoryListingState = Object.freeze({
   status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null,
+  batchScope: 'all', configRevision: null,
 })
 
 function computeReadKeys(
@@ -473,6 +476,11 @@ export function RepoAtelier({
     ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''))
   const api = useMemo(() => createApi(scopeId, { clientId }), [clientId, scopeId])
   const [repositories, setRepositories] = useState<RepositoryListingState>(initial.repositories)
+  const repositoriesRef = useRef(repositories)
+  repositoriesRef.current = repositories
+  const [pendingBatchScope, setPendingBatchScope] = useState<BatchScope | null>(null)
+  const pendingBatchScopeRef = useRef<BatchScope | null>(null)
+  const savingBatchScopeRef = useRef(false)
   const [repositoryManagement, setRepositoryManagement] = useState<RepositoryManagement | null>(null)
   const [turnGraphs, setTurnGraphs] = useState<TurnGraphs>([])
   const [turnFilter, setTurnFilter] = useState(false)
@@ -532,6 +540,77 @@ export function RepoAtelier({
       return updated
     })
   }, [])
+  /** Apply a committed workspace configuration revision and batch scope to state and cache. */
+  const applyBatchScope = useCallback((batchScope: BatchScope, configRevision: string) => {
+    const next = { ...repositoriesRef.current, batchScope, configRevision }
+    repositoriesRef.current = next
+    setRepositories(previous => ({ ...previous, batchScope, configRevision }))
+    const entry = workspaceEntryRef.current
+    if (entry !== null && entry.repositories !== null) {
+      entry.repositories = { ...entry.repositories, batchScope, configRevision }
+    }
+  }, [])
+  /**
+   * Show the next batch scope immediately and persist the latest click through
+   * the workspace configuration. Saves run one at a time; clicks made while a
+   * save is in flight coalesce into the target sent after it.
+   */
+  const changeBatchScope = useCallback((next: BatchScope) => {
+    pendingBatchScopeRef.current = next
+    setPendingBatchScope(next)
+    if (savingBatchScopeRef.current) return
+    savingBatchScopeRef.current = true
+    void (async () => {
+      try {
+        let retried = false
+        for (;;) {
+          const desired = pendingBatchScopeRef.current
+          if (desired === null) break
+          const listing = repositoriesRef.current
+          if (listing.configRevision === null) {
+            const fresh = await api.repositoryConfig()
+            applyBatchScope(isBatchScope(fresh.batchScope) ? fresh.batchScope : 'all', fresh.revision)
+            continue
+          }
+          if (listing.batchScope === desired) {
+            if (pendingBatchScopeRef.current === desired) {
+              pendingBatchScopeRef.current = null
+              setPendingBatchScope(null)
+            }
+            continue
+          }
+          try {
+            const answer = await api.saveBatchScope(listing.configRevision, desired)
+            applyBatchScope(answer.batchScope, answer.revision)
+            retried = false
+          } catch (error) {
+            const failure = failureOf(error)
+            if (failure.code === 'repository-config-conflict' && !retried) {
+              retried = true
+              const fresh = await api.repositoryConfig()
+              applyBatchScope(isBatchScope(fresh.batchScope) ? fresh.batchScope : 'all', fresh.revision)
+              continue
+            }
+            throw error
+          }
+          if (pendingBatchScopeRef.current === desired) {
+            pendingBatchScopeRef.current = null
+            setPendingBatchScope(null)
+          }
+        }
+      } catch (error) {
+        const failure = failureOf(error)
+        pendingBatchScopeRef.current = null
+        setPendingBatchScope(null)
+        if (failure.name !== 'AbortError') {
+          setNotice({ tone: 'error', text: errorMessage(t, failure) })
+          advanceBackground(['repositories'])
+        }
+      } finally {
+        savingBatchScopeRef.current = false
+      }
+    })()
+  }, [advanceBackground, api, applyBatchScope, setNotice, t])
   // Local branches for the header menu, loaded when the menu opens.
   const [branches, setBranches] = useState<BranchListingState>({ status: 'idle', list: [], truncated: false, error: null })
   // Bumped after the Sidebar host focuses its pane, so the settle effect retries.
@@ -1505,8 +1584,6 @@ export function RepoAtelier({
   }), [scopeId, setTiled, toggleRepos])
 
   // Expose live reading state for cross-view handoff and accept incoming handoffs.
-  const repositoriesRef = useRef(repositories)
-  repositoriesRef.current = repositories
   useEffect(() => registerReadingReader(scopeId, () => extractReadingSnapshot(persisted())), [persisted, scopeId])
   useEffect(() => onReadingHandoff(scopeId, ({ snapshot, preserveTiled }) => {
     const current = persisted()
@@ -1581,7 +1658,10 @@ export function RepoAtelier({
         status: 'ready', list, truncation: parseDiscoveryTruncation(answer?.truncation), worktreesTruncated: answer?.worktreesTruncated === true,
         error: null, cwd: typeof answer?.cwd === 'string' ? answer.cwd : null,
         configError: typeof answer?.configError === 'string' ? answer.configError : null,
+        batchScope: isBatchScope(answer?.batchScope) ? answer.batchScope : 'all',
+        configRevision: typeof answer?.configRevision === 'string' ? answer.configRevision : null,
       }
+      repositoriesRef.current = nextListing
       setRepositories(nextListing)
       if (cacheRef.current !== undefined && nextListing.cwd != null && nextListing.cwd !== '') {
         const entry = cacheRef.current.bind(scopeId, workspaceKeyRef.current, nextListing.cwd)
@@ -1630,7 +1710,12 @@ export function RepoAtelier({
         workspaceEntryRef.current = null
       }
       if (foreground) {
-        setRepositories({ status: 'error', list: [], truncation: null, worktreesTruncated: false, error: failure })
+        const failed: RepositoryListingState = {
+          status: 'error', list: [], truncation: null, worktreesTruncated: false, error: failure,
+          batchScope: 'all', configRevision: null,
+        }
+        repositoriesRef.current = failed
+        setRepositories(failed)
         setRefreshing(null)
       }
     }).finally(() => {
@@ -1880,7 +1965,11 @@ export function RepoAtelier({
     setState(nextHydrated.state)
     setManual(nextHydrated.manual)
     setBackground(nextHydrated.background)
+    repositoriesRef.current = nextHydrated.repositories
     setRepositories(nextHydrated.repositories)
+    pendingBatchScopeRef.current = null
+    setPendingBatchScope(null)
+    savingBatchScopeRef.current = false
     setStatuses(nextHydrated.statuses)
     setLog(nextHydrated.log)
     logKeyRef.current = nextHydrated.settledHistoryKey ?? ''
@@ -2835,6 +2924,7 @@ export function RepoAtelier({
     </>
   )
 
+  const batchScope = pendingBatchScope ?? repositories.batchScope
   const reposColumn = (width: number | null) => (
     <section
       key="repos"
@@ -2857,16 +2947,16 @@ export function RepoAtelier({
             data: overviewData,
             repositories: repositories.list,
             views: overviewViews,
-            scope: state.batchScope,
+            scope: batchScope,
             mode: state.batchMode,
             syncing: actions.batchSyncing,
             action: actions.batchAction,
             range: actions.batchRange,
             result: actions.batchSyncResult,
-            onScope: batchScope => { update({ batchScope }) },
+            onScope: changeBatchScope,
             onSync: (mode, paths, total) => {
-              void (mode === 'fetch' ? actions.fetchRepositories(paths, total, state.batchScope)
-                : actions.syncRepositories(paths, total, mode, state.batchScope))
+              void (mode === 'fetch' ? actions.fetchRepositories(paths, total, batchScope)
+                : actions.syncRepositories(paths, total, mode, batchScope))
             },
             onMenu: (target, point, restore) => { actions.openSyncActions(target, point, { restore }) },
             t,

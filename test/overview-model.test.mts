@@ -368,15 +368,13 @@ test('panel state keeps the column folds and tile settings, clamping and droppin
   assert.equal(sanitizeState({}).reposOrder, 'attention')
 })
 
-test('panel state keeps the batch scope and click action, dropping a rebase or unknown value', () => {
-  assert.deepEqual([sanitizeState({}).batchScope, sanitizeState({}).batchMode], ['all', 'sync'])
-  assert.deepEqual([sanitizeState({ batchScope: 'active', batchMode: 'push' }).batchScope, sanitizeState({ batchMode: 'push' }).batchMode],
-    ['active', 'push'])
-  assert.equal(sanitizeState({ batchScope: 'clean' }).batchScope, 'clean')
+test('panel state keeps the click action, drops a rebase or unknown value, and leaves the batch scope to the workspace config', () => {
+  assert.equal(sanitizeState({}).batchMode, 'sync')
+  assert.equal(sanitizeState({ batchMode: 'push' }).batchMode, 'push')
   for (const mode of ['fetch', 'pull']) assert.equal(sanitizeState({ batchMode: mode }).batchMode, mode)
   // Rebase rewrites commits, so it never comes back as the remembered click.
   for (const mode of ['pull-rebase', 'merge', 7, null]) assert.equal(sanitizeState({ batchMode: mode }).batchMode, 'sync')
-  for (const scope of ['dormant', 'Clean', true, null]) assert.equal(sanitizeState({ batchScope: scope }).batchScope, 'all')
+  assert.equal('batchScope' in sanitizeState({ batchScope: 'clean' }), false)
 })
 
 test('panel commands reach the Session they name, and wait for a panel that has not mounted', () => {

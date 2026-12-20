@@ -1141,6 +1141,99 @@ test('an outward configuration symlink cannot contribute rules or change its tar
   assert.equal(await readFile(outsidePath, 'utf8'), outsideContents)
 })
 
+test('batch scope persists in workspace configuration beside discovery rules', async t => {
+  const f = repositoryDiscoveryFixture(t)
+  f.writeConfig({
+    scanDirectories: ['plugins'],
+    repositories: ['plugins/one'],
+    backends: [{ path: 'plugins/one', vcs: 'git' }],
+    batchScope: 'active',
+  })
+  const listing = await f.get('/api/vcs.repositories')
+  assert.equal(listing.status, 200)
+  assert.equal(listing.body.batchScope, 'active')
+  assert.equal(typeof listing.body.configRevision, 'string')
+  const config = await f.get(REPOSITORY_CONFIG_ROUTE)
+  assert.equal(config.body.batchScope, 'active')
+  assert.equal(config.body.revision, listing.body.configRevision)
+
+  // Editing discovery rules leaves the saved batch scope alone.
+  const saved = await f.post(REPOSITORY_CONFIG_ROUTE, {
+    revision: config.body.revision,
+    scanDirectories: ['plugins'],
+    repositories: ['plugins/one', 'plugins/archive/two'],
+    backends: [{ path: 'plugins/one', vcs: 'git' }],
+  })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.batchScope, 'active')
+  assert.equal(JSON.parse(await readFile(f.configPath, 'utf8')).batchScope, 'active')
+
+  const narrowed = await f.post('/api/vcs.batch-scope', {
+    revision: saved.body.revision,
+    batchScope: 'clean',
+  })
+  assert.equal(narrowed.status, 200)
+  assert.equal(narrowed.body.batchScope, 'clean')
+  assert.notEqual(narrowed.body.revision, saved.body.revision)
+  const stored = JSON.parse(await readFile(f.configPath, 'utf8'))
+  assert.deepEqual(stored.scanDirectories, ['plugins'])
+  assert.deepEqual(stored.repositories, ['plugins/one', 'plugins/archive/two'])
+  assert.deepEqual(stored.backends, [{ path: 'plugins/one', vcs: 'git' }])
+  assert.equal(stored.batchScope, 'clean')
+  const refreshed = await f.get('/api/vcs.repositories')
+  assert.equal(refreshed.body.batchScope, 'clean')
+  assert.equal(refreshed.body.configRevision, narrowed.body.revision)
+  assert.equal((await f.get(REPOSITORY_CONFIG_ROUTE)).body.batchScope, 'clean')
+
+  // Choosing the default again omits the field without losing the other rules.
+  const back = await f.post('/api/vcs.batch-scope', {
+    revision: narrowed.body.revision,
+    batchScope: 'all',
+  })
+  assert.equal(back.status, 200)
+  const allStored = JSON.parse(await readFile(f.configPath, 'utf8'))
+  assert.equal(Object.hasOwn(allStored, 'batchScope'), false)
+  assert.deepEqual(allStored.scanDirectories, ['plugins'])
+  assert.deepEqual(allStored.repositories, ['plugins/one', 'plugins/archive/two'])
+  assert.equal((await f.get('/api/vcs.repositories')).body.batchScope, 'all')
+
+  const missing = await f.post('/api/vcs.batch-scope', {
+    revision: back.body.revision, batchScope: 'all',
+  })
+  assert.deepEqual(missing, { status: 200, body: { batchScope: 'all', revision: back.body.revision } })
+})
+
+test('batch scope rejects invalid values, stale revisions, and an invalid configuration file', async t => {
+  const f = repositoryDiscoveryFixture(t)
+  f.writeConfig({ scanDirectories: ['plugins'], batchScope: 'active' })
+  const before = await readFile(f.configPath, 'utf8')
+  const listing = await f.get('/api/vcs.repositories')
+  const revision = listing.body.configRevision
+  for (const batchScope of ['dormant', 'Clean', true, null, 1]) {
+    const rejected = await f.post('/api/vcs.batch-scope', { revision, batchScope })
+    assert.equal(rejected.status, 400, String(batchScope))
+    assert.equal(rejected.body.error.code, 'repository-config-invalid')
+  }
+  const missingRevision = await f.post('/api/vcs.batch-scope', { batchScope: 'clean' })
+  assert.equal(missingRevision.status, 400)
+  assert.equal(missingRevision.body.error.code, 'repository-config-invalid')
+  const stale = await f.post('/api/vcs.batch-scope', { revision: 'stale', batchScope: 'clean' })
+  assert.equal(stale.status, 409)
+  assert.equal(stale.body.error.code, 'repository-config-conflict')
+  assert.equal(await readFile(f.configPath, 'utf8'), before)
+
+  f.writeConfig({ batchScope: 'dormant' })
+  const invalid = await f.get('/api/vcs.repositories')
+  assert.equal(invalid.body.batchScope, 'all')
+  assert.equal(invalid.body.configError, 'repository-config-invalid')
+  const rejectedInvalidFile = await f.post('/api/vcs.batch-scope', {
+    revision: invalid.body.configRevision,
+    batchScope: 'clean',
+  })
+  assert.equal(rejectedInvalidFile.status, 400)
+  assert.equal(rejectedInvalidFile.body.error.code, 'repository-config-invalid')
+})
+
 test('a dangling settings directory symlink cannot publish configuration outside the session', async t => {
   const f = repositoryDiscoveryFixture(t)
   const destination = join(f.outside, 'absent')

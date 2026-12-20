@@ -7,6 +7,7 @@
  */
 
 import type { ActivityAnswer } from '../core/activity.js'
+import type { BatchScope } from '../core/batch-scope.js'
 import type { DiscoveryTruncation } from '../core/repository-config-limits.js'
 import type { StashEntry } from '../core/stash-types.js'
 import type { ApiFailure, CommitNode, LogAnswer, RepositoryInfo, StatusData } from './api.js'
@@ -66,6 +67,8 @@ export interface CachedRepositoryListing {
   error: ApiFailure | null
   cwd?: string | null
   configError?: string | null
+  batchScope: BatchScope
+  configRevision: string | null
 }
 
 export type CachedRepoSelection = Pick<

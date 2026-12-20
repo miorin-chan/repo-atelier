@@ -10,7 +10,7 @@
  */
 
 import type { BranchOpAction } from './branch.js'
-import type { SyncMode } from './sync.js'
+import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
 import type {
   BranchListing as BranchesAnswer,
@@ -184,10 +184,20 @@ export interface RepositoryConfigRules {
   backends: Array<{ path: string; vcs: string }>
 }
 
+/** The batch scope a save committed and the configuration revision it produced. */
+export interface BatchScopeAnswer {
+  batchScope: BatchScope
+  revision: string
+}
+
 /** The repositories a Session may show. */
 export interface RepositoriesAnswer {
   repositories: RepositoryInfo[]
   cwd: string
+  /** The workspace's saved batch scope; absent answers read as `all`. */
+  batchScope?: BatchScope
+  /** The workspace configuration revision the batch scope saves against. */
+  configRevision?: string
   /** The bound that stopped discovery before it listed every repository. */
   truncation: DiscoveryTruncation | null
   worktreesTruncated: boolean
@@ -470,6 +480,8 @@ export interface Api {
   repositoryScan(signal?: AbortSignal): Promise<RepositoryScanAnswer>
   /** Persist one discovery configuration. */
   saveRepositoryConfig(revision: string, rules: RepositoryConfigRules): Promise<RepositoryConfigAnswer>
+  /** Persist the batch scope in the workspace configuration. */
+  saveBatchScope(revision: string, batchScope: BatchScope): Promise<BatchScopeAnswer>
   /** Branch facts and the working-tree groups. */
   status(repo: string, signal?: AbortSignal, options?: { readOnly?: boolean }): Promise<StatusData>
   /** Direct children of one untracked directory. */
@@ -714,6 +726,10 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
     saveRepositoryConfig(revision, rules) {
       return post('/api/vcs.repository-config', { revision, ...rules })
+    },
+
+    saveBatchScope(revision, batchScope) {
+      return post('/api/vcs.batch-scope', { revision, batchScope })
     },
 
     status(repo, signal, { readOnly = false } = {}) {

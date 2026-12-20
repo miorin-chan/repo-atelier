@@ -4,6 +4,7 @@
  */
 
 export * from './activity.js'
+export * from './batch-scope.js'
 export * from './capabilities.js'
 export * from './diff.js'
 export * from './errors.js'

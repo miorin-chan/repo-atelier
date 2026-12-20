@@ -90,10 +90,11 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 | 路由 | 查询参数 | 应答字段 |
 | --- | --- | --- |
-| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`configError?` |
-| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`error?` |
+| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`configRevision`、`configError?` |
+| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`batchScope`（`all`、`active` 或 `clean`）、`error?` |
 | `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
-| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends? }`（两个路径数组、仓库上限，以及 `{ path, vcs }` 偏好数组；省略的上限按默认 50 保存） | 同配置 GET |
+| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends? }`（两个路径数组、仓库上限，以及 `{ path, vcs }` 偏好数组；省略的上限按默认 50 保存；保留已存的批量范围） | 同配置 GET |
+| `POST /api/vcs.batch-scope` | JSON `{ scopeId, revision, batchScope }`（范围值为 `all`、`active` 或 `clean`；省略默认值时不写 `batchScope` 字段） | `{ batchScope, revision }` |
 | `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], truncated }`，路径相对会话目录；仅由设置中的扫描按钮触发 |
 | `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
 | `GET /api/vcs.activity` | `scopeId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
@@ -190,6 +191,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `backends` 的 `path` 接受相对路径或表示会话根的 `"."`，`vcs` 只接受 `git` 与 `jujutsu`；
   重复路径、未知后端、增改条目的标记缺失都在保存时拒绝。
   已保存条目在新标记消失后可原样保留，读取时回退到标记优先级。
+  `batchScope` 只接受 `all`、`active` 或 `clean`，省略为 `all`；
+  `POST /api/vcs.batch-scope` 在版本匹配时只写这一项并保留其余规则，默认值不写入文件，
+  保存后同样失效仓库发现的合并读取并通知同工作区的观察流。
   `repository-config-invalid`、`repository-config-conflict`、
   `repository-config-write-failed` 和 `repository-path-unavailable` 分别表示无效、冲突、保存失败和路径不可用。
 - **仓库分组与工作树白名单**：`groupRepositories` 以 8 路并发探测各发现根的后端能力与工作树（`mapLimited`），
@@ -929,10 +933,11 @@ CSS 类名统一使用 `vcs-` 前缀。
 `split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
 `mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
 以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、`overviewWidth`（仓库栏宽度，
-280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量范围 `batchScope`（默认 `all`，
-只保留 `isBatchScope` 认可的 `active` 与 `clean`）、批量左键动作 `batchMode`（默认 `sync`，
+280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量左键动作 `batchMode`（默认 `sync`，
 只接受 `isBatchSyncMode` 认可的四种，`pull-rebase` 与未知值回到默认）与展开的窄条 `tileExpanded`。
 平铺不单独保存，由 `isTiled`（仓库栏展开且历史栏折叠）推出；`tilePatch` 是进入与退出平铺的折叠补丁。
+批量范围不在这里：它保存在工作区的 `.dsh/vcs-panel.json`，
+面板从 `vcs.repositories` 的 `batchScope` 与 `configRevision` 读取，旧会话存储中的同名字段按未知字段丢弃。
 旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder` 与 `browse` 的 `cursor`、
 `anchor` 按未知字段丢弃，不做迁移。
 全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
@@ -1235,8 +1240,14 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 收窄时以 `BATCH_RULE_KEYS` 中该规则的 `result` 词条写出范围内的仓库数。
 头部用 `ruledRepositories` 算一次两条规则的仓库，交给范围开关与批量按钮；
 范围决定 `repositorySyncTargets` 与 `repositoryFetchTargets` 的输入，
-以及结果里的总数。 范围开关按 `BATCH_SCOPES` 的顺序由 `nextBatchScope` 循环，
-`data-scope` 写出当前范围，悬停的规则句由 `ruleSentence` 给出。 批量按钮按 `batchMode` 画 `ModeGlyph`，
+以及结果里的总数。 范围开关按 `BATCH_SCOPES` 的顺序由 `nextBatchScope` 循环，`data-scope` 写出当前范围，
+悬停的规则句由 `ruleSentence` 给出；`BATCH_SCOPES`、`isBatchScope` 与 `nextBatchScope` 在 `core/batch-scope.ts`，
+由 Host 配置校验与面板共用。 点击范围开关先乐观显示目标范围，
+再以 `vcs.repositories` 给出的 `configRevision` 调用 `saveBatchScope`；
+保存请求串行发出，期间的重复点击合并为下一次目标。
+成功应答把 `batchScope` 与新的 `configRevision` 写回面板状态和共享工作区缓存；
+`repository-config-conflict` 会先重读 `repositoryConfig` 再重试一次，
+其他失败恢复为服务端范围并写入错误提示。 批量按钮按 `batchMode` 画 `ModeGlyph`，
 用 `batchModeCounts` 只留这一下会动的一侧计数；左键的 `fetch` 走 `fetchRepositories`，其余走 `syncRepositories`。
 批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，放在以 `all.modeHeading` 命名、
 没有可见标题的 `role="group"` 里，选中经 `onBatchMode` 写回面板状态而不写仓库，批量进行中也可选；

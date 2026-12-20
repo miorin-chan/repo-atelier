@@ -2,6 +2,13 @@
 
 ## 未发布
 
+- 批量范围（全部 / 活跃 / 干净）改存于工作区的 `.dsh/vcs-panel.json`，不再随会话写入 `sessionStorage`；
+  同一工作区的会话右侧栏与全局版本工作台共用并跨重启保留，见 [DESIGN.md](DESIGN.md#仓库发现与工作区配置)。
+  新增 `POST /api/vcs.batch-scope`（请求 `{ scopeId, revision, batchScope }`，
+  应答 `{ batchScope, revision }`）；`GET /api/vcs.repositories` 新增 `batchScope` 与 `configRevision`，
+  `GET /api/vcs.repository-config` 新增 `batchScope`；保存发现规则保留已存批量范围，
+  `batchScope` 默认值不写入文件。 `BatchScope`、`BATCH_SCOPES`、
+  `isBatchScope` 与 `nextBatchScope` 移到 `core/batch-scope.ts`，由 Host 与面板共用。
 - 平铺仓库时不再显示这一步栏的改动与 diff：仓库栏独占面板，排版按钮留在它的标题行末端，
   排版图标改画铺满整框的列，见 [DESIGN.md](DESIGN.md#平铺)。 `columnLayout` 以 `alone` 取代 `widen`，
   `LAYOUT_COLUMNS.tiles` 只含 `repos`，`layoutWidth('tiles')` 随之降为仓库栏的最小宽度 280px。

@@ -12,6 +12,8 @@
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 
 import type { AtelierHost, AtelierFileSystem, AtelierFsTarget } from './host.js'
+import { isBatchScope } from '../core/batch-scope.js'
+import type { BatchScope } from '../core/batch-scope.js'
 
 import { isAbortError, VcsError } from '../core/errors.js'
 import { isPathWithin, repositoryName, sameRepoPath, validateRelPath } from './paths.js'
@@ -71,6 +73,8 @@ export interface RepositoryListing {
   repositories: DiscoveredRepository[]
   truncation: DiscoveryTruncation | null
   cwd: string
+  batchScope: BatchScope
+  configRevision: string
   configError?: string
 }
 
@@ -95,6 +99,12 @@ export interface SaveRepositoryConfigBody {
   repositories: unknown
   repositoryLimit: unknown
   backends: unknown
+}
+
+/** The batch-scope save request body; each field is validated here rather than by the caller. */
+export interface SaveBatchScopeBody {
+  revision: unknown
+  batchScope: unknown
 }
 
 /** The counters one discovery pass keeps while it scans. */
@@ -296,7 +306,7 @@ export async function discoverRepositories(ctx: AtelierHost, cwd: string, signal
   const fs = ctx.fs
   const cwdTarget = await requireCwdTarget(fs, cwd, signal)
   const canonicalCwd = fs.processPath(cwdTarget)
-  const { rules, error } = await loadDiscoveryConfig(fs, cwdTarget, signal)
+  const { rules, revision, error } = await loadDiscoveryConfig(fs, cwdTarget, signal)
   const prefer = backendPreferences(rules.backends, canonicalCwd)
   const list = collectRepositories(ctx, signal, prefer, rules.repositoryLimit)
   const enclosing = await enclosingRepository(ctx, canonicalCwd, signal, prefer)
@@ -315,7 +325,10 @@ export async function discoverRepositories(ctx: AtelierHost, cwd: string, signal
     if (!await list.inspect(fs.processPath(target), source)) break
     await list.scan(target, source)
   }
-  return { ...list.result(), cwd: canonicalCwd, ...error && { configError: error } }
+  return {
+    ...list.result(), cwd: canonicalCwd, batchScope: rules.batchScope, configRevision: revision,
+    ...error && { configError: error },
+  }
 }
 
 /** Check repository eligibility without listing candidates or trusting the browser. */
@@ -393,6 +406,7 @@ async function describeConfig(
     repositories: await describe(rules.repositories, true),
     repositoryLimit: rules.repositoryLimit,
     backends,
+    batchScope: rules.batchScope,
     revision,
     ...error && { error },
   }
@@ -470,6 +484,37 @@ export async function saveRepositoryConfig(
   // An existing choice stays configured when its repository or marker is
   // temporarily unavailable; the panel falls back to marker precedence.
   if (draft.backends.some(entry => !entry.available && previous.get(entry.path) !== entry.vcs)) throw unavailablePath()
-  await writeDiscoveryConfig(fs, target, current, rules, scopeId, signal)
+  // The dialog edits discovery rules only; a stored batch scope stays untouched.
+  const savedRules = { ...rules, batchScope: current.rules.batchScope }
+  await writeDiscoveryConfig(fs, target, current, savedRules, scopeId, signal)
   return describeConfig(ctx, target, await loadDiscoveryConfig(fs, target, signal), signal)
+}
+
+/** Save the batch scope into the workspace configuration without touching discovery rules. */
+export async function saveBatchScope(
+  ctx: AtelierHost,
+  cwd: string,
+  scopeId: string | null,
+  { revision, batchScope }: SaveBatchScopeBody,
+  signal: AbortSignal,
+): Promise<{ batchScope: BatchScope, revision: string }> {
+  if (typeof revision !== 'string' || !isBatchScope(batchScope)) {
+    throw new VcsError('repository-config-invalid', 'The batch scope save requires a revision and all, active, or clean.')
+  }
+  const fs = ctx.fs
+  const target = await requireCwdTarget(fs, cwd, signal)
+  const current = await loadDiscoveryConfig(fs, target, signal)
+  if (current.error === 'repository-path-unavailable') throw unavailablePath()
+  if (revision !== current.revision || current.error === 'repository-config-conflict') {
+    throw new VcsError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
+  }
+  if (current.error !== undefined) {
+    throw new VcsError('repository-config-invalid', 'Correct the repository configuration file before saving.')
+  }
+  if (current.rules.batchScope === batchScope) {
+    return { batchScope: current.rules.batchScope, revision: current.revision }
+  }
+  await writeDiscoveryConfig(fs, target, current, { ...current.rules, batchScope }, scopeId, signal)
+  const loaded = await loadDiscoveryConfig(fs, target, signal)
+  return { batchScope: loaded.rules.batchScope, revision: loaded.revision }
 }

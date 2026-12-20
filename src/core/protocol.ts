@@ -6,6 +6,7 @@
  */
 
 import type { RepositoryLimit } from './repository-config-limits.js'
+import type { BatchScope } from './batch-scope.js'
 
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
@@ -199,6 +200,7 @@ export interface RepositoryConfigDescription {
   repositories: ConfigPathEntry[]
   repositoryLimit: RepositoryLimit
   backends: ConfigBackendEntry[]
+  batchScope: BatchScope
   revision: string
   error?: string
 }
