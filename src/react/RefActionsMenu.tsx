@@ -247,9 +247,9 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         )
       }) : (
         <>
-          {/* The modes pick the next left click; the one-off commands below run now. */}
+          {/* The modes pick the next left click; the one-off commands below run now. The group is named
+              for assistive tech only: a visible heading would stack under the menu's own title. */}
           <div role="group" aria-label={t('all.modeHeading')}>
-            <div className="vcs-picker-section-header vcs-picker-header-title" aria-hidden="true">{t('all.modeHeading')}</div>
             {target.actions.filter(isBatchSyncMode).map(action => <div key={action}>{item(action)}</div>)}
           </div>
           <div className="vcs-ref-ops-sep" role="separator" />

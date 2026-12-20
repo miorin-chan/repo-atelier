@@ -1211,8 +1211,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 范围决定 `repositorySyncTargets` 与 `repositoryFetchTargets` 的输入，
 以及结果里的总数。 批量按钮按 `batchMode` 画 `ModeGlyph`，用 `batchModeCounts` 只留这一下会动的一侧计数；
 左键的 `fetch` 走 `fetchRepositories`，其余走 `syncRepositories`。
-批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，选中经 `onBatchMode` 写回面板状态而不写仓库，
-批量进行中也可选；分隔线下的 `pull-rebase` 是唯一立即执行的项，不可用原因只落在它上面。
+批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，放在以 `all.modeHeading` 命名、
+没有可见标题的 `role="group"` 里，选中经 `onBatchMode` 写回面板状态而不写仓库，批量进行中也可选；
+分隔线下的 `pull-rebase` 是唯一立即执行的项，不可用原因只落在它上面。
 筛选行的「活跃」筹码放在 `StateChips` 的 `leading` 里，排在本轮筹码之前；它是 `OverviewPane` 自己的状态，
 只按 `activeRepositories` 筛仓库行，不进入 `narrowed`，因此分组与指针行照旧，本轮筛选打开时清除。
 筛选行的筹码与平铺的遍历是同一个 `overview/StateChips.tsx`：`mode: 'filter'` 隐藏零计数（选中的除外）、

@@ -3830,6 +3830,11 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
     assert.deepEqual(items.map(textOf), ['all.modeSync', 'all.modeFetch', 'all.modePull', 'all.modePush', 'all.menuPullRebaseOnce'])
     assert.deepEqual(items.map(item => item.attributes.get('role')), ['menuitemradio', 'menuitemradio', 'menuitemradio', 'menuitemradio', 'menuitem'])
     assert.deepEqual(items.map(item => item.attributes.get('aria-checked')), ['true', 'false', 'false', 'false', undefined])
+    // The modes form a named group with no visible heading of their own, under the menu's title.
+    const group = items[0].parentElement.parentElement
+    assert.equal(group.attributes.get('role'), 'group')
+    assert.equal(group.attributes.get('aria-label'), 'all.modeHeading')
+    assert.equal(group.querySelector('.vcs-picker-section-header'), null)
 
     // Choosing a mode writes nothing: it only becomes the next click.
     harness.mouseClick(items[1])
