@@ -177,9 +177,17 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
   await withHarness({ width: 1000 }, async harness => {
     await mountPanel(harness, fetchImpl, 'session-jump')
     const body = harness.document.body
+    const magnifier = () => body.querySelector('.vcs-detail-toolbar').querySelector('.vcs-jump-open')
+    const jump = () => body.querySelector('.vcs-jump')
 
-    // `/` from the tree focuses the box.
+    // Only the magnifier stands in the Step tools row until the box opens.
+    assert.ok(magnifier() !== null)
+    assert.equal(jump(), null)
+
+    // `/` from the tree opens the box over the tools row and focuses it.
     harness.keyDown(headOf(harness, 'merged|README.md'), '/')
+    assert.equal(magnifier(), null)
+    assert.ok(body.querySelector('.vcs-detail-toolbar').querySelector('.vcs-column-tools').contains(jump()))
     assert.equal(harness.document.activeElement?.tagName, 'INPUT')
     const field = harness.document.activeElement
 
@@ -213,13 +221,36 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
     assert.deepEqual(reads.tree.map(([, path]) => path), ['', 'src/', 'src/deep/'])
     assert.equal(String(fileRow(harness, 'tree|src/deep/x.js').getAttribute('data-open')), 'true')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'tree|src/deep/x.js')
+    assert.equal(jump(), null, 'choosing a match closes the box')
+    assert.ok(magnifier() !== null)
 
-    // Escape in an empty box returns to the tree.
-    const box = body.querySelector('.vcs-jump').querySelector('input')
-    harness.document.activeElement = box
+    // The magnifier opens an empty box; Escape in it closes the box and returns to the tree.
+    harness.mouseClick(magnifier())
+    await harness.settle()
+    const box = harness.document.activeElement
+    assert.equal(box?.attributes.get('aria-label'), 'browse.jump', 'opening focuses the box')
+    assert.equal(box.props.value, '')
     harness.keyDown(box, 'Escape')
     await harness.settle()
+    assert.equal(jump(), null)
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'tree|src/deep/x.js')
+
+    // Focus moving within the box keeps it open; focus leaving it closes it and forgets the query.
+    harness.mouseClick(magnifier())
+    await harness.settle()
+    harness.document.activeElement.props.onChange({ currentTarget: { value: 'x.js' } })
+    await new Promise(resolve => { setTimeout(resolve, 200) })
+    await harness.settle()
+    const option = jump().querySelector('[data-jump-match="src/deep/x.js"]')
+    jump().props.onBlur({ currentTarget: jump(), relatedTarget: option })
+    await harness.settle()
+    assert.ok(jump() !== null)
+    jump().props.onBlur({ currentTarget: jump(), relatedTarget: null })
+    await harness.settle()
+    assert.equal(jump(), null)
+    harness.mouseClick(magnifier())
+    await harness.settle()
+    assert.equal(harness.document.activeElement.props.value, '', 'reopening starts empty')
   })
 })
 

@@ -16,6 +16,11 @@
 - 这一步栏的「显示」菜单改名「渲染」，图标由三条滑块换成画笔；八种语言同步。
   组件、词条与选择器随之改名：`RenderMenu`、`detail.render`、`.vcs-render-menu`、
   `.vcs-render-popup` 与 `data-render-option`。
+- 树的范围「改动 N ⇄ 全部文件」与跟随筹码移到这一步栏工具行的左端，不再是树顶随滚动离开的一行；
+  「跳到文件」收成工具行右端的放大镜，点击或按 `/` 时输入框盖住工具行，选中、`Esc` 或焦点离开后收起。
+  树顶的范围行（`.vcs-tree-scope-row`、`.vcs-tree-scope-choices`）与跟随筹码随滚动搬家的逻辑移除；
+  `TreeScope` 不再接受 `children`，`JumpField` 以 `control`（`JumpControl`）取代 `inputRef`。
+  跟随筹码只写文件名，由图钉表明跟随，「跟随 {name}」改作按钮的无障碍名称，窄工具行里也读得出文件。
 
 ## 0.1.2 — 2026-12-19
 

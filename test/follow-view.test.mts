@@ -382,7 +382,9 @@ test('a followed file stays open and keeps its reading on every node, until the 
     harness.mouseClick(pin('commit|a.js'))
     await arrive(harness)
     assert.equal(String(pin('commit|a.js').getAttribute('aria-pressed')), 'true')
-    assert.match(textOf(chip()), /follow\.chip:\{"name":"a\.js"\}/u)
+    // The pin marks the follow, so the chip shows the bare file name and its button's name says the rest.
+    assert.equal(textOf(chip().querySelector('.vcs-follow-chip-name')).trim(), 'a.js')
+    assert.equal(chip().querySelector('.vcs-follow-chip-name').attributes.get('aria-label'), 'follow.chip:{"name":"a.js"}')
 
     // On a node that left it alone, it joins the tree as an open unchanged card read as source.
     await select('notes')
@@ -391,23 +393,19 @@ test('a followed file stays open and keeps its reading on every node, until the 
     assert.equal(card('tree|a.js').querySelectorAll('[data-file-line]').length, 3)
     assert.equal(open('commit|README.md'), false, 'the node\'s own changes still start folded')
     assert.ok(chip() !== null)
+    // The chip stays in the Step tools row while the tree scrolls, and its name returns to the card.
     const tree = body.querySelector('.vcs-tree')
-    const scope = tree.querySelector('.vcs-tree-scope-row')
-    scope.offsetHeight = 40
-    const scrollTo = async offset => {
-      tree.scrollTop = offset
-      tree.props.onScroll({ currentTarget: tree })
-      await harness.settle()
-    }
-    await scrollTo(100)
+    const tools = body.querySelector('.vcs-detail-toolbar').querySelector('.vcs-column-tools')
+    tree.scrollTop = 100
+    tree.props.onScroll({ currentTarget: tree })
+    await harness.settle()
     assert.equal(body.querySelectorAll('.vcs-follow-chip').length, 1)
-    assert.ok(body.querySelector('.vcs-detail-toolbar').contains(chip()))
+    assert.ok(tools.contains(chip()))
+    assert.equal(tree.contains(chip()), false, 'the tree holds no scope row of its own')
     harness.mouseClick(chip().querySelector('.vcs-follow-chip-name'))
     await arrive(harness)
     assert.equal(harness.document.activeElement.dataset.rowKey, 'tree|a.js')
-    await scrollTo(0)
-    assert.ok(scope.contains(chip()))
-    assert.equal(body.querySelectorAll('.vcs-follow-chip').length, 1)
+    assert.ok(tools.contains(chip()))
 
     // Back on a node that changed it, it is the changed row, open in its remembered reading.
     await select('theme')
@@ -442,7 +440,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     harness.keyDown(harness.document.activeElement, 'p')
     await arrive(harness)
     assert.ok(open('commit|src/b.js'))
-    assert.match(textOf(chip()), /"name":"b\.js"/u)
+    assert.equal(textOf(chip().querySelector('.vcs-follow-chip-name')).trim(), 'b.js')
     harness.mouseClick(head('commit|src/b.js'))
     await arrive(harness)
     assert.equal(chip(), null)
@@ -472,7 +470,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     await harness.settle()
     harness.keyDown(harness.document.activeElement, 'p')
     await arrive(harness)
-    assert.match(textOf(chip()), /"name":"a\.js"/u)
+    assert.equal(textOf(chip().querySelector('.vcs-follow-chip-name')).trim(), 'a.js')
     assert.equal(String(pin('commit|src/b.js').getAttribute('aria-pressed')), 'false')
 
     // Rejected: `p` on a directory row follows nothing.

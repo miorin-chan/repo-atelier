@@ -1059,9 +1059,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   滚动或点击 hunk 与无选区 diff 正文时同步光标、焦点与吸顶阅读位置；横向滚动保持 `overflow-x: auto` 零跳动，
   通过默认透明滑块与 `:hover` / `data-h-scrolling` 仅在悬停或横滚时显露滚动条。
   键盘匹配排除 `AltGraph`，保证需要 AltGr 输入括号的键盘布局可用。
-- **树的范围**：`detail/TreeScope.tsx` 在节点信息之后画「改动 N ⇄ 全部文件」的单选对（`.vcs-tree-scope-choices`，
-  `role=radiogroup`，`←`/`→` 切换），`JumpField` 作为它的子元素并排；
-  整行 `.vcs-tree-scope-row` 是 `ChangeTree` 的 `before`，随树滚动。 `capabilities.browse` 为假时只有「改动」。
+- **树的范围**：`detail/TreeScope.tsx` 在这一步栏工具行左端、
+  全部收起之后画「改动 N ⇄ 全部文件」的单选对（`.vcs-tree-scope`，`role=radiogroup`，`←`/`→` 切换），不随树滚动。
+  `capabilities.browse` 为假时只有「改动」，工具行里也没有范围与「跳到文件」。
   `detailView` 为 `files` 时，`DetailPane` 用 `detail/listings.ts` 的 `useListings` 读目录：
   `neededListings(rows, group)` 给出根目录与展开着的未改动目录，`request` 排进最多 4 个并发的 `vcs.tree` 读取，
   进行中的读取按版本记在 ref 里，换版本时全部中止；提交与贮藏的应答按仓库、版本与目录进 LRU 缓存。
@@ -1076,9 +1076,12 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   - 未改动行：`rowStaging` 返回 `null`，所以没有暂存复选框；行与卡片带 `data-unchanged`，读屏文本补 `tree.unchanged`。
     它们的打开状态写进 `browse`（`withPaths`，上限 `BROWSE_DIRS_MAX` / `BROWSE_FILES_MAX`），
     `treeFolds` 把 `browse.files` 读成 `tree|<path>` 的展开；全部收起同时清空 `browse.files`。
-  - 跳到文件：`detail/JumpField.tsx` 以 150 ms 防抖调用 `vcs.tree-search`，`↑`/`↓`、`Enter` 与 `Esc` 在结果里移动、
-    选中与清空，空输入时 `Esc` 回到树；`/` 由 `DetailPane` 聚焦它（`isJumpKey`）。 选中改动过的文件时 `jumpTo` 展
-    开它的改动祖先与文件并 `focusRow(section.key)`；选中未改动的文件时用 `revealPath` 打开祖先目录与文件，
+  - 跳到文件：`detail/JumpField.tsx` 收起时是工具行右端的放大镜（`.vcs-jump-open`）；
+    打开后 `.vcs-jump` 以绝对定位盖住整条 `.vcs-column-tools`，`.vcs-jump-results` 悬在它下方。
+    输入以 150 ms 防抖调用 `vcs.tree-search`，`↑`/`↓`、`Enter` 与 `Esc` 在结果里移动、选中与清空；
+    空输入时 `Esc` 收起并回到树，选中结果或焦点离开 `.vcs-jump` 时收起并清空查询。
+    `/` 由 `DetailPane` 经 `JumpControl.open()` 打开它（`isJumpKey`）。 选中改动过的文件时 `jumpTo` 展开
+    它的改动祖先与文件并 `focusRow(section.key)`；选中未改动的文件时用 `revealPath` 打开祖先目录与文件，
     切到 `files` 并 `focusRow('tree|<path>')`。 `focusRow` 等行出现再聚焦，至多 `REVEAL_WAIT_MS`。
     光标跟着行键走（`cursorRowKey`），所以行表变化时光标不跳到别的行。
 - **文件的读法**：
@@ -1110,7 +1113,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
     没有改动行时，`tree.ts` 以 `tree|` 行键补入路径和未改动祖先，沿用 `browse.dirs`。
     补入的未改动行不参与计数或暂存。`treeFolds` 只覆盖传给树的折叠状态。
     主动取消跟随时把展开和读法留在当前节点，收起则同时清除跟随。
-  - `FollowChip` 在范围行与这一步栏头部之间随可见性移动。
+  - `FollowChip` 常驻这一步栏工具行，在树的范围之后。
     点击名称先打开必要的分组和目录，再把焦点交给卡片头。
   - 离开节点和保存时，`liveFollow` 优先取卡片的光标行，否则取吸顶区下方首条可见行。
     删除、缺失或定位尚未完成时保留上一次的锚点。

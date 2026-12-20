@@ -42,6 +42,7 @@ import { FollowChip } from './FollowChip.jsx'
 import type { BrowseState, FileVersion } from './browse.js'
 import { useListings } from './listings.js'
 import { JumpField } from './JumpField.jsx'
+import type { JumpControl } from './JumpField.jsx'
 import type { TreeEntry } from '../../core/tree.js'
 import type { FileEntry } from './tree.js'
 import { RenderMenu } from './RenderMenu.jsx'
@@ -745,7 +746,7 @@ export function DetailPane({
   /** `f` reads the cursor's changed file as its diff or its source. */
   const readingKey = (): boolean => treeControl.current?.toggleReading() === true
   // `/` outside text input goes to jump to file.
-  const jumpRef = useRef<HTMLInputElement | null>(null)
+  const jumpRef = useRef<JumpControl | null>(null)
   const isJumpKey = (event: ReactKeyboardEvent<HTMLElement>) => (
     jumpRef.current !== null && event.key === '/' && unmodified(event) && !event.defaultPrevented && !isEditableTarget(event.target)
   )
@@ -883,7 +884,7 @@ export function DetailPane({
         }
         if (isJumpKey(event)) {
           event.preventDefault()
-          jumpRef.current?.focus()
+          jumpRef.current?.open()
           return true
         }
         return treeControl.current?.handleKeyDown(event) === true
@@ -972,51 +973,12 @@ export function DetailPane({
           ? t('commit.baseMerge', { sha: shortSha(comparison.parent!) })
           : t('commit.baseParent', { sha: shortSha(comparison.parent!) })
 
-  // Measure the scope with the tree's existing scroll and resize reports, so
-  // the one chip also returns to its row after a handoff or a layout change.
-  const [scopeAway, setScopeAway] = useState(false)
-  const scopeRef = useRef<HTMLDivElement | null>(null)
-  const reportFollowReading = useCallback((position: ReadingAnchor | null) => {
-    const row = scopeRef.current
-    const tree = row?.parentElement
-    if (row !== null && tree != null) {
-      const top = row.offsetTop - tree.scrollTop
-      const visible = Math.min(top + row.offsetHeight, tree.clientHeight) - Math.max(top, 0)
-      setScopeAway(visible < row.offsetHeight * 0.75)
-    }
-    onReading(position)
-  }, [onReading])
-  const chip = followPath === null ? null : (
-    <FollowChip path={followPath} onJump={() => { setJump(followPath) }} onStop={stopFollowing} t={t} />
-  )
-  const scopeRow = canBrowse ? (
-    <TreeScope
-      scope={view}
-      changed={summaryCounts?.changed ?? counts?.count ?? 0}
-      onScope={setScope}
-      t={t}
-      locale={locale}
-    >
-      {scopeAway ? null : chip}
-      <JumpField
-        api={api}
-        repo={repo}
-        version={version}
-        onChoose={jumpTo}
-        onLeave={() => { treeControl.current?.focusReading() }}
-        inputRef={jumpRef}
-        t={t}
-        locale={locale}
-      />
-    </TreeScope>
-  ) : null
 
   return (
     <div
       className="vcs-detail"
       ref={rootRef}
       data-stage-tools={stageHistory !== undefined ? '' : undefined}
-      data-following={followPath === null ? undefined : ''}
       onPointerDownCapture={arriving ? onArrived : undefined}
       onKeyDownCapture={arriving ? onArrived : undefined}
       onWheelCapture={arriving ? onArrived : undefined}
@@ -1025,7 +987,7 @@ export function DetailPane({
         else if (isFollowKey(event) && followFromKey.current()) event.preventDefault()
         else if (isJumpKey(event)) {
           event.preventDefault()
-          jumpRef.current?.focus()
+          jumpRef.current?.open()
         }
       }}
     >
@@ -1115,11 +1077,34 @@ export function DetailPane({
               >
                 <FoldIcon expanded={someUnfolded} />
               </IconButton>
-              {scopeAway ? chip : null}
+              {canBrowse ? (
+                <TreeScope
+                  scope={view}
+                  changed={summaryCounts?.changed ?? counts?.count ?? 0}
+                  onScope={setScope}
+                  t={t}
+                  locale={locale}
+                />
+              ) : null}
+              {followPath === null ? null : (
+                <FollowChip path={followPath} onJump={() => { setJump(followPath) }} onStop={stopFollowing} t={t} />
+              )}
             </>
           ),
           end: (
             <>
+              {canBrowse ? (
+                <JumpField
+                  api={api}
+                  repo={repo}
+                  version={version}
+                  onChoose={jumpTo}
+                  onLeave={() => { treeControl.current?.focusReading() }}
+                  control={jumpRef}
+                  t={t}
+                  locale={locale}
+                />
+              ) : null}
               {stageHistory === undefined || onSaveStash === undefined ? null : (
                 <IconButton
                   className="vcs-diff-tool vcs-stash-save"
@@ -1192,7 +1177,7 @@ export function DetailPane({
         backgroundDiffRevision={backgroundDiffRevision}
         cache={cache}
         initialAnchor={initialAnchor}
-        onReading={followPath === null ? onReading : reportFollowReading}
+        onReading={onReading}
         onToggleRow={toggleRow}
         onBulkFold={bulkFold}
         onLeave={onLeaveNav}
@@ -1201,10 +1186,7 @@ export function DetailPane({
         onStage={isWorktree ? onStage : undefined}
         stageDisabled={stageDisabled}
         onInteractionChange={onInteractionChange}
-        before={scopeRow === null ? before : <>
-          {before}
-          <div ref={scopeRef} className="vcs-tree-scope-row" data-following={followPath === null ? undefined : ''}>{scopeRow}</div>
-        </>}
+        before={before}
         t={t}
         locale={locale}
       />

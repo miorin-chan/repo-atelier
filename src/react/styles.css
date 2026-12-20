@@ -180,8 +180,8 @@
   margin-inline-start: auto;
 }
 
-/* Menus that open inside the tools row hang out of it while open. */
-.vcs-column-tools:has(.vcs-render-popup) {
+/* Menus and matches that open inside the tools row hang out of it while open. */
+.vcs-column-tools:has(.vcs-render-popup, .vcs-jump-results) {
   overflow: visible;
 }
 
@@ -2477,19 +2477,12 @@ select.vcs-dialog-input {
 }
 
 /* Tree scope -----------------------------------------------------------------
-   The files the step changed, or every file of its version; it heads the tree. */
+   The files the step changed, or every file of its version, in the Step tools row. */
 .vcs-tree-scope {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  height: 100%;
-}
-
-.vcs-tree-scope-choices {
   display: inline-flex;
   flex: none;
   gap: 2px;
+  margin-inline: 4px;
   padding: 2px;
   border-radius: var(--atelier-radius-sm, 8px);
   background: var(--atelier-alias-interactive-bg-hover);
@@ -2522,19 +2515,13 @@ select.vcs-dialog-input {
   box-shadow: var(--atelier-elevation-soft);
 }
 
-.vcs-tree-scope-row {
-  box-sizing: border-box;
-  height: 40px;
-  padding: 4px 8px;
-}
-
-/* The followed file, named beside the scope so the follow stays in sight while its card is away. */
+/* The followed file, named after the scope so the follow stays in sight while its card is away.
+   It takes the tools row's free width and gives it up first, down to a stub. */
 .vcs-follow-chip {
   display: inline-flex;
   flex: 0 1 auto;
   align-items: center;
-  min-width: 0;
-  max-width: 45%;
+  min-width: 56px;
   height: 28px;
   border-radius: var(--atelier-radius-sm, 8px);
   color: var(--atelier-alias-brand-primary);
@@ -2582,35 +2569,22 @@ select.vcs-dialog-input {
   height: 10px;
 }
 
-/* Retain the same height when the chip moves between the row and the toolbar. */
-@container vcs-detail (max-width: 500px) {
-  .vcs-tree-scope-row[data-following] {
-    height: 74px;
-  }
-
-  .vcs-tree-scope-row[data-following] .vcs-tree-scope {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 4px 8px;
-  }
-
-  .vcs-tree-scope .vcs-follow-chip {
-    max-width: 100%;
-    justify-self: start;
-  }
-
-  .vcs-tree-scope-row[data-following] .vcs-jump {
-    grid-column: 1 / -1;
-  }
-}
-
-.vcs-detail-toolbar .vcs-follow-chip {
-  min-width: 56px;
-}
-
-/* Jump to file: a path search beside the scope; its matches drop below it. */
-.vcs-jump {
+/* Jump to file: the magnifier opens a box laid over the whole tools row; its matches drop below it. */
+.vcs-column-tools:has(.vcs-jump) {
   position: relative;
+}
+
+.vcs-jump {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-jump > :first-child {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -2652,12 +2626,6 @@ select.vcs-dialog-input {
 .vcs-jump-match[data-active],
 .vcs-jump-match:hover {
   background: var(--atelier-alias-interactive-bg-hover);
-}
-
-/* The scope row opens matches over the tree below it. */
-.vcs-tree-scope-row:has(.vcs-jump-results) {
-  position: relative;
-  z-index: 5;
 }
 
 /* Source ----------------------------------------------------------------------
