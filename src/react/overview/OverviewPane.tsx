@@ -19,13 +19,13 @@ import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
-import type { FilterId, OverviewRepository, PointerView, RepositoryView } from './model.js'
-import { repositorySync, writeReason } from './directActions.js'
+import type { FilterId, OverviewRepository, PointerView, RepositoryRule, RepositoryView } from './model.js'
+import { repositorySync, ruledRepositories, writeReason } from './directActions.js'
 import {
-  ACTIVE_DAYS, activeRepositories, byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter,
+  byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter,
   matchesSearch, relativeTo,
 } from './model.js'
-import { STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
+import { RULE_CHIPS, ruleSentences, STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
 import type { TurnRepository } from '../../core/protocol.js'
 import { repositoryRects } from './motion.js'
@@ -247,14 +247,14 @@ export function OverviewPane({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const focusAfterFilterRef = useRef(false)
   const [filter, setFilter] = useState<FilterId | null>(null)
-  // The active filter narrows repositories, not pointers, so it keeps the sections and the pointer rows.
-  const [activeOnly, setActiveOnly] = useState(false)
+  // The active and clean filters narrow repositories, not pointers, so they keep the sections and the pointer rows.
+  const [rule, setRule] = useState<RepositoryRule | null>(null)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [quietGroup, setQuietGroup] = useState<QuietGroup>({ open: false, foldedFor: null })
   const [cursor, setCursor] = useState<string | null>(null)
   useLayoutEffect(() => {
-    if (turnFilter) { setQuery(''); setCursor(null); setFilter(null); setActiveOnly(false) }
+    if (turnFilter) { setQuery(''); setCursor(null); setFilter(null); setRule(null) }
   }, [turnFilter, turnRevision])
   const capabilities = useMemo(
     () => new Map<string, RepositoryCapabilities>(repositories.map(entry => [entry.path, entry.capabilities])),
@@ -264,7 +264,7 @@ export function OverviewPane({
   const syncing = useSyncing(writes, data, fetchUpdates)
   const registered = useMemo(() => views.filter(view => view.registered && discovered.has(view.path)), [discovered, views])
   const counts = useMemo(() => filterCounts(registered), [registered])
-  const activePaths = useMemo(() => activeRepositories(registered, Date.now()), [registered])
+  const ruled = useMemo(() => ruledRepositories(registered, capabilities, Date.now()), [capabilities, registered])
   const summarized = useMemo(() => new Set(registered.map(view => view.path)), [registered])
   const unread = repositories.filter(entry => !summarized.has(entry.path))
   const reading = data.status === 'idle' || data.status === 'loading'
@@ -274,7 +274,7 @@ export function OverviewPane({
     return error === null ? [] : [{ entry, error }]
   })
   const pointerOn = (pointer: PointerView) => (filter === null || matchesFilter(pointer, filter)) && matchesSearch(pointer, query, cwd)
-  const repositoryOn = (view: RepositoryView) => (!activeOnly || activePaths.has(view.path))
+  const repositoryOn = (view: RepositoryView) => (rule === null || ruled[rule].has(view.path))
     && (filter === null || view.list.some(pointer => matchesFilter(pointer, filter)))
     && (query === '' || view.list.some(pointer => matchesSearch(pointer, query, cwd)) || view.relativePath.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   const narrowed = filter !== null || query !== ''
@@ -358,11 +358,11 @@ export function OverviewPane({
   useImperativeHandle(control, () => ({
     focus: () => focusRow(activeKey),
     focusCurrent: () => {
-      if (!turnFilter && currentKey !== null && !hasRow(currentKey) && (narrowed || activeOnly)) {
+      if (!turnFilter && currentKey !== null && !hasRow(currentKey) && (narrowed || rule !== null)) {
         // A quick close and reopen can reuse a pane that still has a filter.
         focusAfterFilterRef.current = true
         setFilter(null)
-        setActiveOnly(false)
+        setRule(null)
         setQuery('')
       } else focusDefault()
     },
@@ -377,7 +377,7 @@ export function OverviewPane({
   }))
 
   useLayoutEffect(() => {
-    if (focusAfterFilterRef.current && !narrowed && !activeOnly) {
+    if (focusAfterFilterRef.current && !narrowed && rule === null) {
       focusAfterFilterRef.current = false
       focusDefault()
     } else if (focusedKey !== undefined) {
@@ -773,17 +773,17 @@ export function OverviewPane({
           }}
           leading={(
             <>
-              {activePaths.size === 0 && !activeOnly ? null : (
-                <Tooltip label={t('overview.activeRule', { days: formatCount(ACTIVE_DAYS, locale) })} side="bottom" delayMs={350} maxWidth={320}>
-                  <button type="button" className="vcs-state-chip" data-state="active" aria-pressed={!turnFilter && activeOnly}
+              {RULE_CHIPS.map(({ id, label }) => ruled[id].size === 0 && rule !== id ? null : (
+                <Tooltip key={id} label={ruleSentences(id, t, locale).join('\n')} side="bottom" delayMs={350} maxWidth={320}>
+                  <button type="button" className="vcs-state-chip" data-state={id} aria-pressed={!turnFilter && rule === id}
                     onClick={() => {
                       if (turnFilter) onTurnFilter?.(false)
-                      setActiveOnly(previous => turnFilter || !previous)
+                      setRule(previous => !turnFilter && previous === id ? null : id)
                     }}>
-                    {t('overview.activeFilter')} <b>{formatCount(activePaths.size, locale)}</b>
+                    {t(label)} <b>{formatCount(ruled[id].size, locale)}</b>
                   </button>
                 </Tooltip>
-              )}
+              ))}
               {turnGraphs.length === 0 ? null : (
                 <Tooltip label={t('turn.graphFilter')} side="bottom" delayMs={350}>
                   <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}

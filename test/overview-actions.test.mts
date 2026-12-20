@@ -1,9 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { repositoryFetchTargets, repositorySync, repositorySyncTargets, tileDirectActions, writeReason } from '../dist/react/overview/directActions.js'
+import {
+  repositoryFetchTargets, repositorySync, repositorySyncTargets, ruledRepositories, tileDirectActions, writeReason,
+} from '../dist/react/overview/directActions.js'
 import { runBatchFetch, runBatchSync } from '../dist/react/overview/batchSync.js'
-import { batchModeCounts, BATCH_SYNC_MODES, isBatchSyncMode } from '../dist/react/sync.js'
+import { batchModeCounts, BATCH_SCOPES, BATCH_SYNC_MODES, isBatchScope, isBatchSyncMode, nextBatchScope } from '../dist/react/sync.js'
 import { repositoryView } from '../dist/react/overview/model.js'
 import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import type { RepositoryCapabilities, WorktreeInfo } from '../src/react/api.ts'
@@ -278,6 +280,39 @@ test('another write on the repository blocks its row sync, while a running sync 
   assert.equal(writeReason({ domain: 'sync', action: 'pull-rebase' }), 'sync.rebasing')
   assert.equal(writeReason({ domain: 'sync', action: 'push' }), 'sync.pushing')
   assert.equal(writeReason({ domain: 'fetch', action: 'fetch' }), 'fetch.working')
+})
+
+test('the clean rule keeps active repositories whose row sync only pushes or only pulls', () => {
+  const now = 1_800_000_000_000
+  const recent = now / 1000 - 60
+  const rules = (view: ReturnType<typeof syncRow>, capabilities: RepositoryCapabilities = GIT_CAPABILITIES) => {
+    const ruled = ruledRepositories([view], new Map([[view.path, capabilities]]), now)
+    return [ruled.active.has(view.path), ruled.clean.has(view.path)]
+  }
+  // A push alone, a fast-forward alone, and a fast-forward under unsaved changes (active through them) are clean.
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 2, behind: 0 }, unique: 2 } })), [true, true])
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 0, behind: 3 }, time: recent } })), [true, true])
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 0, behind: 3 } }, primary: { dirty: 1 } })), [true, true])
+  // Active, but a sync that moves both ways, nothing, or without an upstream is not.
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 1, behind: 2 }, unique: 1 } })), [true, false])
+  assert.deepEqual(rules(syncRow({ main: { time: recent } })), [true, false])
+  assert.deepEqual(rules(syncRow({ main: { upstream: null, track: null, unique: 2 } })), [true, false])
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 2, behind: 0 }, unique: 2 } }), JUJUTSU_CAPABILITIES), [true, false])
+  // Clean narrows active: a dormant repository is left out even when it would only fast-forward.
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 0, behind: 3 } } })), [false, false])
+  // Another checkout's one-way branch does not make the entry's sync clean.
+  assert.deepEqual(rules(syncRow({ main: { track: { ahead: 1, behind: 1 }, unique: 1 } })), [true, false])
+
+  const views = [syncRow({ main: { track: { ahead: 0, behind: 2 }, time: recent } }), syncRow({ path: sibling })]
+  const ruled = ruledRepositories(views, new Map([[root, GIT_CAPABILITIES], [sibling, GIT_CAPABILITIES]]), now)
+  assert.deepEqual([[...ruled.active], [...ruled.clean]], [[root], [root]])
+})
+
+test('the batch scope steps from all through active to clean and back, rejecting unknown values', () => {
+  assert.deepEqual(BATCH_SCOPES, ['all', 'active', 'clean'])
+  assert.deepEqual(BATCH_SCOPES.map(nextBatchScope), ['active', 'clean', 'all'])
+  assert.deepEqual(BATCH_SCOPES.filter(isBatchScope), [...BATCH_SCOPES])
+  for (const value of ['dormant', 'Clean', '', null, undefined, 1]) assert.equal(isBatchScope(value), false)
 })
 
 test('batch targets include quiet repositories and tracking branches, but not ineligible entries', () => {

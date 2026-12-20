@@ -23,7 +23,7 @@ import { worktreeActionReason } from './worktrees.js'
 import { branchActions, remoteBranchActions, type BranchMenuAction, type BranchOpAction } from './branch.js'
 import { COMMIT_ACTION_META, commitActions, type CommitAction, type CommitDialogKind } from './commit.js'
 import {
-  BATCH_SYNC_MODES, isBatchSyncMode, SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS,
+  BATCH_RULE_KEYS, BATCH_SYNC_MODES, isBatchSyncMode, SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS,
   type BatchScope, type BatchSyncAction, type BatchSyncMode, type SyncMode,
 } from './sync.js'
 import { tagActions, type TagAction } from './tag.js'
@@ -662,7 +662,7 @@ export function useRepoActions({
       disabledActions['pull-rebase'] = t(action !== null && SYNC_BUSY_KEYS[action] !== undefined ? SYNC_BUSY_KEYS[action] : 'top.syncing')
     } else if (target.pendingSync) disabledActions['pull-rebase'] = t('loading.repositories')
     else if (target.syncPaths.length === 0) {
-      disabledActions['pull-rebase'] = t(target.range === 'active' ? 'all.noActiveTargets' : 'all.syncUnavailable')
+      disabledActions['pull-rebase'] = t(target.range === 'all' ? 'all.syncUnavailable' : BATCH_RULE_KEYS[target.range].empty)
     }
     menuReturnRef.current = { element: options?.element ?? null, domain: 'sync', restore: options?.restore }
     setMenu({
@@ -671,7 +671,7 @@ export function useRepoActions({
       scope: 'all',
       repo: null,
       name: t('all.title'),
-      detail: target.range === 'active' ? formatPlural(t, 'all.menuScopeActive', target.total, locale) : undefined,
+      detail: target.range === 'all' ? undefined : formatPlural(t, BATCH_RULE_KEYS[target.range].menu, target.total, locale),
       batch: { mode: target.mode, range: target.range, total: target.total, syncPaths: target.syncPaths },
       actions: [...BATCH_SYNC_MODES, 'pull-rebase'],
       disabledActions,

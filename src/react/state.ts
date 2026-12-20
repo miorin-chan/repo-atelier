@@ -17,7 +17,7 @@ import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from './diff/c
 import type { LineRange } from './diff/context.js'
 import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './history/activity-model.js'
 import { stashSha } from './stash.js'
-import { isBatchSyncMode } from './sync.js'
+import { isBatchScope, isBatchSyncMode } from './sync.js'
 import type { BatchScope, BatchSyncMode } from './sync.js'
 import { COLUMN_MIN } from './columns.js'
 import type { PanelLayout } from './columns.js'
@@ -322,7 +322,7 @@ export function sanitizeState(raw: unknown): PanelState {
     state.overviewWidth = clamp(Math.round(stored.overviewWidth), OVERVIEW_MIN, OVERVIEW_MAX)
   }
   if (stored.reposOrder === 'directory') state.reposOrder = 'directory'
-  if (stored.batchScope === 'active') state.batchScope = 'active'
+  if (isBatchScope(stored.batchScope)) state.batchScope = stored.batchScope
   if (typeof stored.batchMode === 'string' && isBatchSyncMode(stored.batchMode)) state.batchMode = stored.batchMode
   return state
 }

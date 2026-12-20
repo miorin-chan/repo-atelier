@@ -905,12 +905,12 @@ CSS 类名统一使用 `vcs-` 前缀。
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
 `wholeFiles`（行键到文件自己的整文件选择）、`anchor`（`{ key, offset }`）、
 `detailView`（树的范围：`changes` 即「改动」，`files` 即「全部文件」，默认 `changes`）、
-`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`follow`（跟随的文件，
-默认 `null`）、`split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、
-`cursorInView`、`mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、
-`timelineScroll`，以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、
-`overviewWidth`（仓库栏宽度，280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、
-批量范围 `batchScope`（默认 `all`，保留已保存的 `active`）、批量左键动作 `batchMode`（默认 `sync`，
+`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`follow`（跟随的文件，默认 `null`）、
+`split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
+`mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
+以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、`overviewWidth`（仓库栏宽度，
+280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量范围 `batchScope`（默认 `all`，
+只保留 `isBatchScope` 认可的 `active` 与 `clean`）、批量左键动作 `batchMode`（默认 `sync`，
 只接受 `isBatchSyncMode` 认可的四种，`pull-rebase` 与未知值回到默认）与展开的窄条 `tileExpanded`。
 平铺不单独保存，由 `isTiled`（仓库栏展开且历史栏折叠）推出；`tilePatch` 是进入与退出平铺的折叠补丁。
 旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder` 与 `browse` 的 `cursor`、
@@ -1186,6 +1186,10 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 - **活跃。** `isActiveRepository` 实现[活跃仓库](DESIGN.md#活跃仓库)：任一检出 `dirty > 0`，
   或某个 `branch` / `detached` 指针 `unique > 0` 或提交者时间在 `ACTIVE_DAYS` 天内；远程、贮藏与标签不参与。
   `now` 由调用方传入，测试因此不依赖时钟。
+- **干净。** `ruledRepositories`（`overview/directActions.ts`）一次算出两条 `RepositoryRule` 各自保留的仓库：
+  `active` 即 `isActiveRepository`，`clean` 在其中再取 `repositorySync` 有上游、
+  且 `ahead > 0` 与 `behind > 0` 恰有一个成立的仓库，实现[干净仓库](DESIGN.md#干净仓库)。 它读发现结果里的能力，
+  所以放在 `repositorySync` 旁边。
 - **刻度。** 以基线为中心，每侧 29px，宽度取 `log10(1 + n) / log10(301)`，独有段至少 3px。
 - **骨架。** `buildSkeleton` 用一列的已加载历史（`/api/vcs.log` 的 `all` 首页 300 个提交）保留指针所在的提交，
   以及沿第一父提交有两条以上通向指针的线经过的提交；之间的提交折成计数，连续的仅含标签的行合为一行，
@@ -1205,17 +1209,19 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 单仓库时间线独立报告历史与工作树的读取结果。 仓库栏头部（`overview/ReposHeader.tsx`）只用发现列表计数，
 工具行左端依次是 `BatchScopeButton`、`BatchSyncButton` 与 `OrderMenu`，
 右端是齿轮；齿轮打开同一个 `RepositoryConfigDialog`，没有仓库时仍可进入，
-关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 写在仓库数后面，
-`batchRange` 是那一批的范围，`active` 时以 `all.activeResult` 写出范围内的仓库数。
-头部用 `activeRepositories` 算一次活跃仓库，交给范围开关与批量按钮；
+关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 写在仓库数后面，`batchRange` 是那一批的范围，
+收窄时以 `BATCH_RULE_KEYS` 中该规则的 `result` 词条写出范围内的仓库数。
+头部用 `ruledRepositories` 算一次两条规则的仓库，交给范围开关与批量按钮；
 范围决定 `repositorySyncTargets` 与 `repositoryFetchTargets` 的输入，
-以及结果里的总数。 批量按钮按 `batchMode` 画 `ModeGlyph`，用 `batchModeCounts` 只留这一下会动的一侧计数；
-左键的 `fetch` 走 `fetchRepositories`，其余走 `syncRepositories`。
+以及结果里的总数。 范围开关按 `BATCH_SCOPES` 的顺序由 `nextBatchScope` 循环，
+`data-scope` 写出当前范围，悬停的规则句由 `ruleSentences` 给出。 批量按钮按 `batchMode` 画 `ModeGlyph`，
+用 `batchModeCounts` 只留这一下会动的一侧计数；左键的 `fetch` 走 `fetchRepositories`，其余走 `syncRepositories`。
 批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，放在以 `all.modeHeading` 命名、
 没有可见标题的 `role="group"` 里，选中经 `onBatchMode` 写回面板状态而不写仓库，批量进行中也可选；
 分隔线下的 `pull-rebase` 是唯一立即执行的项，不可用原因只落在它上面。
-筛选行的「活跃」筹码放在 `StateChips` 的 `leading` 里，排在本轮筹码之前；它是 `OverviewPane` 自己的状态，
-只按 `activeRepositories` 筛仓库行，不进入 `narrowed`，因此分组与指针行照旧，本轮筛选打开时清除。
+筛选行的「活跃」与「干净」筹码按 `RULE_CHIPS` 放在 `StateChips` 的 `leading` 里，排在本轮筹码之前；
+它们共用 `OverviewPane` 自己的一个 `RepositoryRule | null` 状态，只按 `ruledRepositories` 筛仓库行，
+不进入 `narrowed`，因此分组与指针行照旧，本轮筛选打开时清除。
 筛选行的筹码与平铺的遍历是同一个 `overview/StateChips.tsx`：`mode: 'filter'` 隐藏零计数（选中的除外）、
 不显示数字键，`mode: 'traverse'` 七个都在并带位置（`3/9`）。
 仓库行以 `repo:<path>` 为键，流式读取重排时光标与焦点留在原行；

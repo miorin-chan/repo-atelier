@@ -1,6 +1,8 @@
 /** Locale keys of the overview's states and filters, spelled out so every key stays a literal. */
 
-import type { FilterId, PointerState } from './model.js'
+import type { Translate } from '../translate.js'
+import { formatCount } from '../format.js'
+import { ACTIVE_DAYS, type FilterId, type PointerState, type RepositoryRule } from './model.js'
 import type { OverviewOperation } from '../../core/protocol.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
 
@@ -46,3 +48,15 @@ export const UNLISTED_HINT_KEYS: Readonly<Record<DiscoveryTruncation, string>> =
   'repository-limit': 'overview.unlistedRepositoryLimit',
   'directory-limit': 'overview.unlistedDirectoryLimit',
 })
+
+/** The repository rules in the filter row's order, each with its chip label. */
+export const RULE_CHIPS: ReadonlyArray<{ readonly id: RepositoryRule, readonly label: string }> = Object.freeze([
+  { id: 'active', label: 'overview.activeFilter' },
+  { id: 'clean', label: 'overview.cleanFilter' },
+])
+
+/** The sentences that explain a rule: the active rule, then the clean rule that narrows it. */
+export function ruleSentences(rule: RepositoryRule, t: Translate, locale?: string): string[] {
+  const active = t('overview.activeRule', { days: formatCount(ACTIVE_DAYS, locale) })
+  return rule === 'active' ? [active] : [active, t('overview.cleanRule')]
+}

@@ -1,6 +1,7 @@
 /**
- * The tiled pointer's usual next steps (DESIGN.md, 操作条的直接按钮), and the
- * sync on each overview repository row (DESIGN.md, 全景栏).
+ * The tiled pointer's usual next steps (DESIGN.md, 操作条的直接按钮), the
+ * sync on each overview repository row (DESIGN.md, 全景栏), and the
+ * repository rules that read that sync (DESIGN.md, 干净仓库).
  */
 
 import type { RepositoryCapabilities, WorktreeInfo } from '../api.js'
@@ -11,8 +12,8 @@ import { SYNC_BUSY_KEYS } from '../sync.js'
 import { TAG_BUSY_KEYS } from '../tag.js'
 import type { RepoAction, RepoWrite } from '../useRepoActions.js'
 import { worktreeActionReason } from '../worktrees.js'
-import type { PointerView, RepositoryView } from './model.js'
-import { stashPointerTarget } from './model.js'
+import type { PointerView, RepositoryRule, RepositoryView } from './model.js'
+import { isActiveRepository, stashPointerTarget } from './model.js'
 
 export interface TileDirectAction {
   action: Exclude<RepoAction, { domain: 'tag' }>
@@ -59,6 +60,28 @@ export function repositorySync(
     ahead: pointer.track?.ahead ?? 0,
     behind: pointer.track?.behind ?? 0,
     ...(busy === undefined || busy.domain === 'sync' || busy.domain === 'fetch' ? {} : { blockedReason: writeReason(busy) }),
+  }
+}
+
+/** Whether a repository row's sync goes one way against the last fetch: a push alone or a fast-forward alone. */
+function syncsOneWay(repository: RepositoryView, capabilities: RepositoryCapabilities | null | undefined): boolean {
+  const sync = repositorySync(repository, capabilities, undefined)
+  return sync !== null && sync.upstream !== null && (sync.ahead > 0) !== (sync.behind > 0)
+}
+
+/**
+ * The paths each repository rule keeps among `views`. Clean narrows active:
+ * an active repository whose row's sync only pushes or only pulls.
+ */
+export function ruledRepositories(
+  views: readonly RepositoryView[],
+  capabilities: ReadonlyMap<string, RepositoryCapabilities>,
+  now: number,
+): Readonly<Record<RepositoryRule, ReadonlySet<string>>> {
+  const active = views.filter(view => isActiveRepository(view, now))
+  return {
+    active: new Set(active.map(view => view.path)),
+    clean: new Set(active.filter(view => syncsOneWay(view, capabilities.get(view.path))).map(view => view.path)),
   }
 }
 

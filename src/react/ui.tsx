@@ -617,6 +617,15 @@ export function ActivityIcon() {
   )
 }
 
+/** A one-way arrow: the active repositories whose sync only pushes or only pulls. */
+export function OneWayIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2.2 8h11M10.2 5l3 3-3 3" />
+    </Icon>
+  )
+}
+
 /** Ahead/behind counts as two small arrows; zero sides are left out. */
 export function AheadBehind({ ahead, behind }: { ahead: number; behind: number }) {
   return (

@@ -3,6 +3,8 @@
  * context menu (header, overview rows, All repositories row, and tiled columns).
  */
 
+import type { RepositoryRule } from './overview/model.js'
+
 /** Operation modes accepted by `POST /api/vcs.sync`. */
 export type SyncMode = 'sync' | 'pull' | 'pull-rebase' | 'push'
 
@@ -18,8 +20,45 @@ export type BatchSyncAction = 'sync' | SyncMenuAction
  */
 export type BatchSyncMode = 'sync' | 'fetch' | 'pull' | 'push'
 
-/** Which repositories a batch reaches: all of them, or only the active ones. */
-export type BatchScope = 'all' | 'active'
+/** Which repositories a batch reaches: all of them, or those one repository rule keeps. */
+export type BatchScope = 'all' | RepositoryRule
+
+/** The scopes in the order the scope toggle steps through them, widest first. */
+export const BATCH_SCOPES: readonly BatchScope[] = Object.freeze(['all', 'active', 'clean'])
+
+/** Whether a stored value names a batch scope. */
+export function isBatchScope(value: unknown): value is BatchScope {
+  return (BATCH_SCOPES as readonly unknown[]).includes(value)
+}
+
+/** The scope one click on the toggle switches to: the next narrower one, then all again. */
+export function nextBatchScope(scope: BatchScope): BatchScope {
+  return BATCH_SCOPES[(BATCH_SCOPES.indexOf(scope) + 1) % BATCH_SCOPES.length]
+}
+
+/** Locale keys of one narrowed scope. */
+export interface BatchRuleKeys {
+  /** The toggle's current scope, plural with `count` and `total`. */
+  readonly scope: string
+  /** The tooltip's hint for a click that switches to this scope. */
+  readonly choose: string
+  /** The result prefix, plural with `count` and `result`. */
+  readonly result: string
+  /** The batch menu's detail, plural with `count`. */
+  readonly menu: string
+  /** Why the batch has nothing to act on in this scope. */
+  readonly empty: string
+}
+
+/** The locale keys of each narrowed scope. */
+export const BATCH_RULE_KEYS: Readonly<Record<RepositoryRule, BatchRuleKeys>> = Object.freeze({
+  active: {
+    scope: 'all.scopeActive', choose: 'all.scopeToActive', result: 'all.activeResult', menu: 'all.menuScopeActive', empty: 'all.noActiveTargets',
+  },
+  clean: {
+    scope: 'all.scopeClean', choose: 'all.scopeToClean', result: 'all.cleanResult', menu: 'all.menuScopeClean', empty: 'all.noCleanTargets',
+  },
+})
 
 /** The left-click actions in the batch menu's order. */
 export const BATCH_SYNC_MODES: readonly BatchSyncMode[] = Object.freeze(['sync', 'fetch', 'pull', 'push'])

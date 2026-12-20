@@ -5,17 +5,20 @@
  * and the tiles alike (DESIGN.md, 仓库行的同步与平铺列同步).
  */
 
-import { useMemo } from 'react'
+import { useMemo, type ComponentType } from 'react'
 import type { Translate } from '../translate.js'
 import type { RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import { formatCount, formatPlural } from '../format.js'
 import { Tooltip } from '../primitives.js'
-import { batchModeCounts, SYNC_BUSY_KEYS, type BatchScope, type BatchSyncAction, type BatchSyncMode } from '../sync.js'
-import { ActivityIcon, AllRepositoriesIcon, SyncButton } from '../ui.jsx'
+import {
+  BATCH_RULE_KEYS, batchModeCounts, nextBatchScope, SYNC_BUSY_KEYS, type BatchScope, type BatchSyncAction, type BatchSyncMode,
+} from '../sync.js'
+import { ActivityIcon, AllRepositoriesIcon, OneWayIcon, SyncButton } from '../ui.jsx'
 import type { MenuPoint, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { BatchSyncResult } from './batchSync.js'
 import { repositoryFetchTargets, repositorySyncTargets } from './directActions.js'
-import { ACTIVE_DAYS, type RepositoryView } from './model.js'
+import { ruleSentences } from './labels.js'
+import type { RepositoryRule, RepositoryView } from './model.js'
 import type { OverviewData } from './useOverview.js'
 
 export interface BatchSyncProps {
@@ -63,9 +66,9 @@ function outcome({ syncing, action, range, result, t, locale }: Pick<BatchSyncPr
     failed: formatCount(result.failed.length, locale),
     skipped: formatCount(result.skipped, locale),
   })
-  // An active-only batch names its scope, so its skipped count reads as part of that scope.
+  // A narrowed batch names its scope, so its skipped count reads as part of that scope.
   const reached = result.succeeded + result.failed.length + result.skipped
-  const note = range === 'active' ? formatPlural(t, 'all.activeResult', reached, locale, { result: counts }) : counts
+  const note = range === null || range === 'all' ? counts : formatPlural(t, BATCH_RULE_KEYS[range].result, reached, locale, { result: counts })
   const commits = result.succeeded === 0 || action === 'fetch' ? null
     : action === 'pull' || action === 'pull-rebase' ? formatPlural(t, 'all.pulledCommits', result.pulled, locale)
       : action === 'push' ? formatPlural(t, 'all.pushedCommits', result.pushed, locale)
@@ -73,31 +76,34 @@ function outcome({ syncing, action, range, result, t, locale }: Pick<BatchSyncPr
   return { note, commits }
 }
 
+/** The paths each repository rule keeps, as the header computes them once for the scope and the batch. */
+export type RuledRepositories = Readonly<Record<RepositoryRule, ReadonlySet<string>>>
+
 /** The paths, counts, and total one batch would reach in its scope. */
 function useBatchTargets(
   repositories: readonly RepositoryInfo[],
   views: readonly RepositoryView[],
   scope: BatchScope,
-  active: ReadonlySet<string>,
+  ruled: RuledRepositories,
 ) {
   return useMemo(() => {
     const capabilities = new Map<string, RepositoryCapabilities>(repositories.map(entry => [entry.path, entry.capabilities]))
     const listed = batchRepositories(repositories, views)
-    const reached = scope === 'active' ? listed.filter(view => active.has(view.path)) : listed
+    const reached = scope === 'all' ? listed : listed.filter(view => ruled[scope].has(view.path))
     return {
       sync: repositorySyncTargets(reached, capabilities),
       fetch: repositoryFetchTargets(reached, capabilities),
       summarized: new Set(listed.map(view => view.path)),
-      total: scope === 'active' ? reached.length : repositories.length,
+      total: scope === 'all' ? repositories.length : reached.length,
     }
-  }, [active, repositories, scope, views])
+  }, [repositories, ruled, scope, views])
 }
 
 /** The batch sync button, for the Repositories header's actions. */
 export function BatchSyncButton({
-  data, repositories, views, scope, mode, active, syncing, action, onSync, onMenu, t, locale,
-}: BatchSyncProps & { active: ReadonlySet<string> }) {
-  const targets = useBatchTargets(repositories, views, scope, active)
+  data, repositories, views, scope, mode, ruled, syncing, action, onSync, onMenu, t, locale,
+}: BatchSyncProps & { ruled: RuledRepositories }) {
+  const targets = useBatchTargets(repositories, views, scope, ruled)
   // Repositories still being read may yet join the batch, so the batch waits for them.
   const reading = data.status === 'idle' || data.status === 'loading'
   const pending = reading ? repositories.filter(entry => !targets.summarized.has(entry.path) && !data.failures.has(entry.path)) : []
@@ -105,7 +111,7 @@ export function BatchSyncButton({
   const waiting = pending.some(entry => mode === 'fetch' ? entry.vcs === 'git' : entry.capabilities.sync)
   const blocked = waiting ? t('loading.repositories')
     : paths.length > 0 ? undefined
-      : scope === 'active' ? t('all.noActiveTargets')
+      : scope !== 'all' ? t(BATCH_RULE_KEYS[scope].empty)
         : t(mode === 'fetch' ? 'all.fetchUnavailable' : 'all.syncUnavailable')
   const counts = batchModeCounts(mode, targets.sync.ahead, targets.sync.behind)
   return (
@@ -138,32 +144,38 @@ export function BatchSyncButton({
   )
 }
 
+const SCOPE_ICONS: Readonly<Record<BatchScope, ComponentType>> = { all: AllRepositoriesIcon, active: ActivityIcon, clean: OneWayIcon }
+
 /**
- * The batch scope: all repositories, or only the active ones. Its icon and
- * count show the current scope; its tooltip says what a click switches to.
+ * The batch scope: all repositories, the active ones, or the clean ones among
+ * those. Each click steps to the next narrower scope and then back to all. Its
+ * icon and count show the current scope; its tooltip says what a click switches to.
  */
 export function BatchScopeButton({
-  repositories, views, scope, active, onScope, t, locale,
-}: Pick<BatchSyncProps, 'repositories' | 'views' | 'scope' | 'onScope' | 't' | 'locale'> & { active: ReadonlySet<string> }) {
+  repositories, views, scope, ruled, onScope, t, locale,
+}: Pick<BatchSyncProps, 'repositories' | 'views' | 'scope' | 'onScope' | 't' | 'locale'> & { ruled: RuledRepositories }) {
   const listed = batchRepositories(repositories, views)
-  const activeCount = listed.filter(view => active.has(view.path)).length
-  const activeOnly = scope === 'active'
-  const current = activeOnly
-    ? formatPlural(t, 'all.scopeActive', activeCount, locale, { total: formatCount(repositories.length, locale) })
-    : formatPlural(t, 'all.scopeAll', repositories.length, locale)
-  const tip = [current, t('overview.activeRule', { days: formatCount(ACTIVE_DAYS, locale) }), t(activeOnly ? 'all.scopeToAll' : 'all.scopeToActive')]
+  const count = scope === 'all' ? repositories.length : listed.filter(view => ruled[scope].has(view.path)).length
+  const current = scope === 'all'
+    ? formatPlural(t, 'all.scopeAll', count, locale)
+    : formatPlural(t, BATCH_RULE_KEYS[scope].scope, count, locale, { total: formatCount(repositories.length, locale) })
+  const next = nextBatchScope(scope)
+  // The rules explain this scope and the next one, so they reach the clean rule once either is clean.
+  const rules = ruleSentences(scope === 'all' ? 'active' : 'clean', t, locale)
+  const tip = [current, ...rules, t(next === 'all' ? 'all.scopeToAll' : BATCH_RULE_KEYS[next].choose)]
+  const Glyph = SCOPE_ICONS[scope]
   return (
     <Tooltip label={tip.join('\n')} side="bottom" delayMs={250} maxWidth={360}>
       <button
         type="button"
         className="vcs-sync vcs-batch-scope"
+        data-scope={scope}
         aria-label={t('all.scopeLabel')}
-        aria-pressed={activeOnly}
         aria-description={current}
-        onClick={() => { onScope(activeOnly ? 'all' : 'active') }}
+        onClick={() => { onScope(next) }}
       >
-        {activeOnly ? <ActivityIcon /> : <AllRepositoriesIcon />}
-        <span className="vcs-batch-scope-count">{formatCount(activeOnly ? activeCount : repositories.length, locale)}</span>
+        <Glyph />
+        <span className="vcs-batch-scope-count">{formatCount(count, locale)}</span>
       </button>
     </Tooltip>
   )

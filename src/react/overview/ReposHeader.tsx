@@ -9,7 +9,7 @@
 
 import type { ReactNode } from 'react'
 import type { Translate } from '../translate.js'
-import type { RepositoryInfo } from '../api.js'
+import type { RepositoryCapabilities, RepositoryInfo } from '../api.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
 import { formatCommitTime, formatPlural } from '../format.js'
 import { Tooltip } from '../primitives.js'
@@ -18,7 +18,8 @@ import { ColumnHeader } from '../ColumnHeader.jsx'
 import type { ReposOrder } from '../state.js'
 import { OrderMenu } from './OrderMenu.jsx'
 import { BatchScopeButton, BatchSyncButton, BatchSyncNote, type BatchSyncProps } from './BatchSyncButton.jsx'
-import { activeRepositories, type RepositoryView } from './model.js'
+import { ruledRepositories } from './directActions.js'
+import type { RepositoryView } from './model.js'
 
 export interface ReposHeaderProps {
   /**
@@ -73,14 +74,15 @@ export function ReposHeader({
       {batchSync === null ? null : <BatchSyncNote {...batchSync} />}
     </>
   )
-  // One rule decides the active repositories for the scope and its count alike.
-  const active = activeRepositories(registered, Date.now())
+  // One set of rules decides each scope's repositories for the toggle's count and the batch alike.
+  const capabilities = new Map<string, RepositoryCapabilities>(repositories.map(entry => [entry.path, entry.capabilities]))
+  const ruled = ruledRepositories(registered, capabilities, Date.now())
   const start = (
     <>
       {batchSync === null ? null : (
         <>
-          <BatchScopeButton {...batchSync} active={active} />
-          <BatchSyncButton {...batchSync} active={active} />
+          <BatchScopeButton {...batchSync} ruled={ruled} />
+          <BatchSyncButton {...batchSync} ruled={ruled} />
         </>
       )}
       <OrderMenu order={order} onOrder={onOrder} t={t} />

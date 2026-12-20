@@ -226,6 +226,12 @@ export function repositoryView(repository: OverviewRepository, cwd: string | nul
   }
 }
 
+/**
+ * A rule that keeps some repositories, narrowest last: the active ones, and
+ * the clean ones among them (DESIGN.md, 活跃仓库 and 干净仓库).
+ */
+export type RepositoryRule = 'active' | 'clean'
+
 /** Days within which a local commit keeps a repository active (DESIGN.md, 活跃仓库). */
 export const ACTIVE_DAYS = 14
 
@@ -240,10 +246,6 @@ export function isActiveRepository(view: RepositoryView, now: number): boolean {
     && (pointer.unique > 0 || (pointer.time !== null && pointer.time >= since)))
 }
 
-/** The paths of the active repositories among `views`. */
-export function activeRepositories(views: readonly RepositoryView[], now: number): ReadonlySet<string> {
-  return new Set(views.filter(view => isActiveRepository(view, now)).map(view => view.path))
-}
 
 /** Count the listed pointers of each filter across repositories. */
 export function filterCounts(repositories: readonly RepositoryView[]): Record<FilterId, number> {

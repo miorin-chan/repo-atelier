@@ -1362,7 +1362,7 @@ select.vcs-dialog-input {
 }
 
 /* The batch scope shares the sync's frame; its icon and count name the repositories the sync reaches. */
-.vcs-batch-scope[aria-pressed='true'] {
+.vcs-batch-scope:not([data-scope='all']) {
   color: var(--atelier-alias-label-primary);
 }
 
@@ -3591,7 +3591,7 @@ button.vcs-file-mark:hover::after {
 }
 
 .vcs-root [data-state='turn'] { --vcs-chip-color: var(--atelier-alias-state-business-primary); }
-.vcs-root [data-state='active'] { --vcs-chip-color: var(--atelier-alias-state-success-primary); }
+.vcs-root :is([data-state='active'], [data-state='clean']) { --vcs-chip-color: var(--atelier-alias-state-success-primary); }
 .vcs-root [data-state='op'] { --vcs-chip-color: var(--vcs-state-op); }
 .vcs-root [data-state='unsaved'] { --vcs-chip-color: var(--vcs-state-unsaved); }
 .vcs-root [data-state='unique'] { --vcs-chip-color: var(--vcs-state-unique); }

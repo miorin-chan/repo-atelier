@@ -3873,11 +3873,15 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
   })
 })
 
-test('the batch scope reaches only active repositories, apart from the active filter chip', async () => {
+test('the batch scope steps from all to active to clean, apart from the rule filter chips', async () => {
+  const recent = Math.floor(Date.now() / 1000) - 60
+  // Active and only ahead: clean. Active but diverged: active only. Dormant: neither.
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 0 })
-  alpha.pointers.at(-1).time = Math.floor(Date.now() / 1000) - 60
+  alpha.pointers.at(-1).time = recent
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 2, behind: 3 })
-  await withGitPanel([alpha, beta], {
+  const gamma = tileRepo('/fixture/gamma', [], undefined, { ahead: 1, behind: 1 })
+  gamma.pointers.at(-1).time = recent
+  await withGitPanel([alpha, beta, gamma], {
     width: 1200, panelState: { reposFolded: false, historyFolded: false },
     write(path, body, json) {
       assert.equal(path, '/api/vcs.sync')
@@ -3886,42 +3890,80 @@ test('the batch scope reaches only active repositories, apart from the active fi
   }, async ({ harness, body, writes, persisted }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')
     const allSync = () => body.querySelector('.vcs-batch-sync')
-    const chip = () => body.querySelector('.vcs-state-chip[data-state="active"]')
+    const chip = (rule: string) => body.querySelector(`.vcs-state-chip[data-state="${rule}"]`)
     const row = (path: string) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const step = async () => { harness.mouseClick(scope()); await harness.settle() }
 
     // The scope comes before the action in the header's tools.
     const tools = [...allSync().parentElement.children]
     assert.ok(tools.indexOf(scope()) >= 0 && tools.indexOf(scope()) < tools.indexOf(allSync()))
-    assert.equal(scope().attributes.get('aria-pressed'), 'false')
-    assert.equal(textOf(scope()), '2')
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"3"}')
+    assert.equal(scope().dataset.scope, 'all')
+    assert.equal(scope().attributes.get('aria-label'), 'all.scopeLabel')
+    assert.equal(scope().attributes.get('aria-description'), 'all.scopeAll.other:{"count":"3"}')
+    assert.equal(textOf(scope()), '3')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"4","behind":"4"}')
 
-    harness.mouseClick(scope())
-    await harness.settle()
-    assert.equal(scope().attributes.get('aria-pressed'), 'true')
-    assert.equal(textOf(scope()), '1')
+    await step()
+    assert.equal(scope().dataset.scope, 'active')
+    assert.equal(textOf(scope()), '2')
     assert.equal(persisted().batchScope, 'active')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"2","behind":"1"}')
+
+    // Clean narrows active to the repositories whose sync moves one way.
+    await step()
+    assert.equal(scope().dataset.scope, 'clean')
+    assert.equal(scope().attributes.get('aria-description'), 'all.scopeClean.one:{"total":"3","count":"1"}')
+    assert.equal(textOf(scope()), '1')
+    assert.equal(persisted().batchScope, 'clean')
     assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"0"}')
 
     harness.mouseClick(allSync())
     await harness.settle()
     assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha])
-    // The note names the scope, so the dormant repository is not counted as skipped.
+    // The note names the scope, so the repositories outside it are not counted as skipped.
     assert.match(textOf(body.querySelector('.vcs-batch-note')),
-      /^all\.activeResult\.one:\{"result":"all\.syncResult:\{\\"succeeded\\":\\"1\\",\\"failed\\":\\"0\\",\\"skipped\\":\\"0\\"\}","count":"1"\}/u)
+      /^all\.cleanResult\.one:\{"result":"all\.syncResult:\{\\"succeeded\\":\\"1\\",\\"failed\\":\\"0\\",\\"skipped\\":\\"0\\"\}","count":"1"\}/u)
 
-    // The chip narrows the list with the same rule and leaves the scope as it is.
-    assert.match(textOf(chip()), /overview\.activeFilter\s*1/u)
+    // The chips narrow the list with the same rules, one at a time, and leave the scope as it is.
+    assert.match(textOf(chip('active')), /overview\.activeFilter\s*2/u)
+    assert.match(textOf(chip('clean')), /overview\.cleanFilter\s*1/u)
+    harness.mouseClick(chip('clean'))
+    await harness.settle()
+    assert.equal(chip('clean').attributes.get('aria-pressed'), 'true')
+    assert.deepEqual([row(tileAlpha) !== null, row(tileBeta) !== null, row('/fixture/gamma') !== null], [true, false, false])
+    harness.mouseClick(chip('active'))
+    await harness.settle()
+    assert.deepEqual([chip('active').attributes.get('aria-pressed'), chip('clean').attributes.get('aria-pressed')], ['true', 'false'])
+    assert.deepEqual([row(tileAlpha) !== null, row(tileBeta) !== null, row('/fixture/gamma') !== null], [true, false, true])
+    await step()
+    assert.equal(scope().dataset.scope, 'all')
+    assert.equal(persisted().batchScope, 'all')
+    assert.equal(chip('active').attributes.get('aria-pressed'), 'true')
+    harness.mouseClick(chip('active'))
+    await harness.settle()
+    assert.equal(chip('active').attributes.get('aria-pressed'), 'false')
     assert.ok(row(tileBeta) !== null)
-    harness.mouseClick(chip())
+  })
+})
+
+test('a narrowed scope with nothing to sync says so and keeps the batch from running', async () => {
+  const recent = Math.floor(Date.now() / 1000) - 60
+  // Active but level with its upstream: nothing moves one way.
+  const level = tileRepo(tileAlpha, [], undefined, { ahead: 0, behind: 0 })
+  level.pointers.at(-1).time = recent
+  const dormant = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
+  await withGitPanel([level, dormant], {
+    width: 1200, panelState: { reposFolded: false, historyFolded: false, batchScope: 'clean' },
+  }, async ({ harness, body, writes }) => {
+    const scope = () => body.querySelector('.vcs-batch-scope')
+    const allSync = () => body.querySelector('.vcs-batch-sync')
+    assert.equal(scope().dataset.scope, 'clean')
+    assert.equal(textOf(scope()), '0')
+    assert.equal(body.querySelector('.vcs-state-chip[data-state="clean"]'), null, 'a zero clean chip hides')
+    assert.equal(allSync().attributes.get('aria-description'), 'all.noCleanTargets')
+    harness.mouseClick(allSync())
     await harness.settle()
-    assert.equal(chip().attributes.get('aria-pressed'), 'true')
-    assert.ok(row(tileAlpha) !== null)
-    assert.equal(row(tileBeta), null)
-    harness.mouseClick(scope())
-    await harness.settle()
-    assert.equal(scope().attributes.get('aria-pressed'), 'false')
-    assert.equal(chip().attributes.get('aria-pressed'), 'true')
+    assert.deepEqual(writes, [])
   })
 })
 

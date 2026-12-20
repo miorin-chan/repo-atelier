@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  ACTIVE_DAYS, activeRepositories, buildSkeleton, columnOrder, filterCounts, isActiveRepository, gauge, headline, matchesSearch, pointerTarget, relativeTo, repositoryView,
+  ACTIVE_DAYS, buildSkeleton, columnOrder, filterCounts, isActiveRepository, gauge, headline, matchesSearch, pointerTarget, relativeTo, repositoryView,
   stepIndex, orderTiles, traversal,
 } from '../dist/react/overview/model.js'
 import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
@@ -131,8 +131,6 @@ test('a repository is active with a recent local commit, unsaved changes, or unp
     quiet([pointer('branch', 'main', old), pointer('stash', 'stash@{0}', { time: now / 1000, unique: 1 })]),
   ]
   for (const view of dormant) assert.equal(isActiveRepository(view, now), false)
-  const named = [quiet([pointer('branch', 'main', old)], undefined, '/w/a'), quiet([pointer('branch', 'main', { time: since })], undefined, '/w/b')]
-  assert.deepEqual([...activeRepositories(named, now)], ['/w/b'])
 })
 
 test('search matches names, subjects, checkout paths, and upstreams; empty search matches all', () => {
@@ -374,10 +372,11 @@ test('panel state keeps the batch scope and click action, dropping a rebase or u
   assert.deepEqual([sanitizeState({}).batchScope, sanitizeState({}).batchMode], ['all', 'sync'])
   assert.deepEqual([sanitizeState({ batchScope: 'active', batchMode: 'push' }).batchScope, sanitizeState({ batchMode: 'push' }).batchMode],
     ['active', 'push'])
+  assert.equal(sanitizeState({ batchScope: 'clean' }).batchScope, 'clean')
   for (const mode of ['fetch', 'pull']) assert.equal(sanitizeState({ batchMode: mode }).batchMode, mode)
   // Rebase rewrites commits, so it never comes back as the remembered click.
   for (const mode of ['pull-rebase', 'merge', 7, null]) assert.equal(sanitizeState({ batchMode: mode }).batchMode, 'sync')
-  for (const scope of ['dormant', true, null]) assert.equal(sanitizeState({ batchScope: scope }).batchScope, 'all')
+  for (const scope of ['dormant', 'Clean', true, null]) assert.equal(sanitizeState({ batchScope: scope }).batchScope, 'all')
 })
 
 test('panel commands reach the Session they name, and wait for a panel that has not mounted', () => {
