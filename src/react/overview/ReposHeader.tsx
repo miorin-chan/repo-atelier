@@ -2,7 +2,8 @@
  * The Repositories column's header. Its title row names the scope the
  * repositories were discovered in (or holds the host's own scope control),
  * how many there are, and the last sync of all of them. Its tools row starts
- * with that sync and the column's order, and ends with repository management.
+ * with that sync's scope, the sync, and the column's order, and ends with
+ * repository management.
  * Tiling and folding belong to the panel's layout menu.
  */
 
@@ -16,8 +17,8 @@ import { IconButton, SettingsIcon } from '../ui.jsx'
 import { ColumnHeader } from '../ColumnHeader.jsx'
 import type { ReposOrder } from '../state.js'
 import { OrderMenu } from './OrderMenu.jsx'
-import { BatchSyncButton, BatchSyncNote, type BatchSyncProps } from './BatchSyncButton.jsx'
-import type { RepositoryView } from './model.js'
+import { BatchScopeButton, BatchSyncButton, BatchSyncNote, type BatchSyncProps } from './BatchSyncButton.jsx'
+import { activeRepositories, type RepositoryView } from './model.js'
 
 export interface ReposHeaderProps {
   /**
@@ -72,9 +73,16 @@ export function ReposHeader({
       {batchSync === null ? null : <BatchSyncNote {...batchSync} />}
     </>
   )
+  // One rule decides the active repositories for the scope and its count alike.
+  const active = activeRepositories(registered, Date.now())
   const start = (
     <>
-      {batchSync === null ? null : <BatchSyncButton {...batchSync} />}
+      {batchSync === null ? null : (
+        <>
+          <BatchScopeButton {...batchSync} active={active} />
+          <BatchSyncButton {...batchSync} active={active} />
+        </>
+      )}
       <OrderMenu order={order} onOrder={onOrder} t={t} />
     </>
   )

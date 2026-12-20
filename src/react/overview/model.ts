@@ -226,6 +226,25 @@ export function repositoryView(repository: OverviewRepository, cwd: string | nul
   }
 }
 
+/** Days within which a local commit keeps a repository active (DESIGN.md, 活跃仓库). */
+export const ACTIVE_DAYS = 14
+
+/**
+ * Whether a repository is active: a local commit in the last `ACTIVE_DAYS`,
+ * or unsaved or unpushed work. Local means a branch or a detached head; a
+ * remote-tracking ref moving on its own and a stash do not count.
+ */
+export function isActiveRepository(view: RepositoryView, now: number): boolean {
+  const since = now / 1000 - ACTIVE_DAYS * 24 * 60 * 60
+  return view.dirty > 0 || view.pointers.some(pointer => (pointer.kind === 'branch' || pointer.kind === 'detached')
+    && (pointer.unique > 0 || (pointer.time !== null && pointer.time >= since)))
+}
+
+/** The paths of the active repositories among `views`. */
+export function activeRepositories(views: readonly RepositoryView[], now: number): ReadonlySet<string> {
+  return new Set(views.filter(view => isActiveRepository(view, now)).map(view => view.path))
+}
+
 /** Count the listed pointers of each filter across repositories. */
 export function filterCounts(repositories: readonly RepositoryView[]): Record<FilterId, number> {
   return Object.fromEntries(FILTERS.map(filter => [

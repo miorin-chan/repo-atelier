@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { repositoryFetchTargets, repositorySync, repositorySyncTargets, tileDirectActions, writeReason } from '../dist/react/overview/directActions.js'
 import { runBatchFetch, runBatchSync } from '../dist/react/overview/batchSync.js'
+import { batchModeCounts, BATCH_SYNC_MODES, isBatchSyncMode } from '../dist/react/sync.js'
 import { repositoryView } from '../dist/react/overview/model.js'
 import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import type { RepositoryCapabilities, WorktreeInfo } from '../src/react/api.ts'
@@ -341,4 +342,13 @@ test('batch fetch tracks fetched, skipped, failed, and busy repositories cleanly
   })
   assert.deepEqual(visited, ['fetched', 'skipped', 'failed', 'busy'])
   assert.deepEqual(result, { succeeded: 1, failed: ['failed'], skipped: 3, pushed: 0, pulled: 0 })
+})
+
+test('each click action shows only the side of the counts it would move', () => {
+  assert.deepEqual(BATCH_SYNC_MODES.map(mode => batchModeCounts(mode, 2, 5)), [
+    { ahead: 2, behind: 5 }, { ahead: 0, behind: 0 }, { ahead: 0, behind: 5 }, { ahead: 2, behind: 0 },
+  ])
+  assert.deepEqual(BATCH_SYNC_MODES.filter(isBatchSyncMode), [...BATCH_SYNC_MODES])
+  // The one-off rebase and unknown menu ids are never a remembered click.
+  for (const action of ['pull-rebase', 'merge', '']) assert.equal(isBatchSyncMode(action), false)
 })

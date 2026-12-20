@@ -23,12 +23,13 @@ import { worktreeActionReason } from './worktrees.js'
 import { branchActions, remoteBranchActions, type BranchMenuAction, type BranchOpAction } from './branch.js'
 import { COMMIT_ACTION_META, commitActions, type CommitAction, type CommitDialogKind } from './commit.js'
 import {
-  SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS, type BatchSyncAction, type SyncMenuAction, type SyncMode,
+  BATCH_SYNC_MODES, isBatchSyncMode, SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS,
+  type BatchScope, type BatchSyncAction, type BatchSyncMode, type SyncMode,
 } from './sync.js'
 import { tagActions, type TagAction } from './tag.js'
 import { commitBranchRelation, reachableCommits } from './history/commits.js'
 import {
-  branchOpMessage, commitOpMessage, errorMessage, shortSha, switchMessage, syncMessage, tagOpMessage,
+  branchOpMessage, commitOpMessage, errorMessage, formatPlural, shortSha, switchMessage, syncMessage, tagOpMessage,
 } from './format.js'
 import { hasClass } from './keys.js'
 import type { PanelState } from './state.js'
@@ -152,6 +153,10 @@ export type SyncMenuOpenRequest =
   }
   | {
     scope: 'all'
+    /** The left-click action the menu marks as chosen. */
+    mode: BatchSyncMode
+    /** The batch scope the paths and total were taken from. */
+    range: BatchScope
     total: number
     fetchPaths: readonly string[]
     syncPaths: readonly string[]
@@ -166,12 +171,13 @@ export interface SyncMenuTarget extends RefMenuTargetBase {
   scope: 'repository' | 'all'
   repo: string | null
   batch?: {
+    /** The chosen left-click action; the menu lists the modes as radio items. */
+    mode: BatchSyncMode
+    range: BatchScope
     total: number
-    fetchPaths: readonly string[]
-    pullPaths: readonly string[]
-    pushPaths: readonly string[]
+    syncPaths: readonly string[]
   }
-  actions: SyncMenuAction[]
+  actions: BatchSyncAction[]
 }
 
 /** The open actions menu. */
@@ -294,6 +300,8 @@ export interface UseRepoActionsParams {
   onFetched: (repo: string) => void
   /** Ask the panel to re-read after a write. */
   refresh: (requester: string, repo: string | null, keepNotice?: boolean) => void
+  /** Remember the batch sync's left-click action chosen from its menu. */
+  onBatchMode: (mode: BatchSyncMode) => void
   onWorktreeChange: (repo: string, createdPath?: string) => void
   /** Reset the reading position after the checked-out commit moved. */
   resetReadingForNewHead: () => void
@@ -322,14 +330,16 @@ export interface RepoActions {
   sync: () => Promise<void>
   isRepoWriting: (repo: string) => boolean
   fetchRepository: (repo: string) => Promise<RepoWriteResult<FetchAnswer>>
-  fetchRepositories: (repos: readonly string[], total: number) => Promise<void>
+  fetchRepositories: (repos: readonly string[], total: number, range?: BatchScope) => Promise<void>
   openSyncActions: (target: SyncMenuOpenRequest, point: MenuPoint, options?: { element?: HTMLElement | null; restore?: () => void }) => void
   /** Sync, pull, pull-rebase, or push any discovered repository's checked-out branch. */
   syncRepository: (repo: string, mode?: SyncMode) => Promise<RepoWriteResult<SyncAnswer>>
   batchSyncing: boolean
   batchAction: BatchSyncAction | null
+  /** The scope the running or last batch reached. */
+  batchRange: BatchScope | null
   batchSyncResult: BatchSyncResult | null
-  syncRepositories: (repos: readonly string[], total: number, mode?: SyncMode) => Promise<void>
+  syncRepositories: (repos: readonly string[], total: number, mode?: SyncMode, range?: BatchScope) => Promise<void>
   stage: (target: StageRequest) => Promise<boolean>
   stageHistory: (action: string, id: string) => Promise<boolean>
   switchBranch: (branch: string) => Promise<void>
@@ -366,13 +376,15 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
 export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
-  refresh, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
+  refresh, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
   const [inFlight, setInFlight] = useState<ReadonlyMap<string, RepoWrite>>(new Map())
   const inFlightRef = useRef<Map<string, RepoWrite>>(new Map())
   const batchRunning = useRef(false)
   const batchActionRef = useRef<BatchSyncAction | null>(null)
-  const [batch, setBatch] = useState<{ scopeId: string; action: BatchSyncAction; result: BatchSyncResult | null } | null>(null)
+  const [batch, setBatch] = useState<{
+    scopeId: string; action: BatchSyncAction; range: BatchScope; result: BatchSyncResult | null
+  } | null>(null)
   const [menu, setMenu] = useState<RefMenuTarget | null>(null)
   const [dialog, setDialog] = useState<RepoDialogRequest | null>(null)
   const [dialogError, setDialogError] = useState<ReturnType<typeof failureOf> | null>(null)
@@ -538,13 +550,14 @@ export function useRepoActions({
   /** Run one sequential batch action under the overview's shared single-flight batch guard. */
   const runBatchAction = useCallback(async (
     action: BatchSyncAction,
+    range: BatchScope,
     repos: readonly string[],
     execute: (targets: string[]) => Promise<BatchSyncResult>,
   ): Promise<void> => {
     if (sessionRef.current !== scopeId || batchRunning.current || repos.length === 0) return
     batchRunning.current = true
     batchActionRef.current = action
-    setBatch({ scopeId, action, result: null })
+    setBatch({ scopeId, action, range, result: null })
     let result: BatchSyncResult | null = null
     try {
       // A repository already writing when the user clicks stays skipped even if its turn comes later.
@@ -552,7 +565,7 @@ export function useRepoActions({
     } finally {
       batchRunning.current = false
       batchActionRef.current = null
-      setBatch(result === null ? null : { scopeId, action, result })
+      setBatch(result === null ? null : { scopeId, action, range, result })
     }
   }, [scopeId, sessionRef])
 
@@ -561,7 +574,8 @@ export function useRepoActions({
     repos: readonly string[],
     total: number,
     mode: SyncMode = 'sync',
-  ): Promise<void> => runBatchAction(mode, repos, async targets => {
+    range: BatchScope = 'all',
+  ): Promise<void> => runBatchAction(mode, range, repos, async targets => {
     const result = await runBatchSync(targets, total, repo => syncRepository(repo, mode, true))
     // One reread settles the whole batch, without clearing the per-repository outcomes.
     if (sessionRef.current === scopeId && result.skipped < total) refresh('sync', stateRef.current.repo, true)
@@ -600,8 +614,8 @@ export function useRepoActions({
   }, [api, onFetched, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
   /** Fetch remotes sequentially across eligible overview repositories. */
-  const fetchRepositories = useCallback(async (repos: readonly string[], total: number): Promise<void> => (
-    runBatchAction('fetch', repos, targets => runBatchFetch(targets, total, repo => fetchRepository(repo)))
+  const fetchRepositories = useCallback(async (repos: readonly string[], total: number, range: BatchScope = 'all'): Promise<void> => (
+    runBatchAction('fetch', range, repos, targets => runBatchFetch(targets, total, repo => fetchRepository(repo)))
   ), [fetchRepository, runBatchAction])
 
   /** Open the context menu for one Sync button (repository or All repositories). */
@@ -642,21 +656,13 @@ export function useRepoActions({
       })
       return
     }
+    // The modes only change what a left click does, so only the one-off rebase can be unavailable.
     if (batchRunning.current) {
       const action = batchActionRef.current
-      const reason = t(action !== null && SYNC_BUSY_KEYS[action] !== undefined ? SYNC_BUSY_KEYS[action] : 'top.syncing')
-      for (const item of SYNC_MENU_ACTIONS) disabledActions[item] = reason
-    } else {
-      if (target.pendingFetch) disabledActions.fetch = t('loading.repositories')
-      else if (target.fetchPaths.length === 0) disabledActions.fetch = t('all.fetchUnavailable')
-      const syncReason = target.pendingSync
-        ? t('loading.repositories')
-        : target.syncPaths.length === 0 ? t('all.syncUnavailable') : undefined
-      if (syncReason !== undefined) {
-        disabledActions.pull = syncReason
-        disabledActions['pull-rebase'] = syncReason
-        disabledActions.push = syncReason
-      }
+      disabledActions['pull-rebase'] = t(action !== null && SYNC_BUSY_KEYS[action] !== undefined ? SYNC_BUSY_KEYS[action] : 'top.syncing')
+    } else if (target.pendingSync) disabledActions['pull-rebase'] = t('loading.repositories')
+    else if (target.syncPaths.length === 0) {
+      disabledActions['pull-rebase'] = t(target.range === 'active' ? 'all.noActiveTargets' : 'all.syncUnavailable')
     }
     menuReturnRef.current = { element: options?.element ?? null, domain: 'sync', restore: options?.restore }
     setMenu({
@@ -665,18 +671,14 @@ export function useRepoActions({
       scope: 'all',
       repo: null,
       name: t('all.title'),
-      batch: {
-        total: target.total,
-        fetchPaths: target.fetchPaths,
-        pullPaths: target.syncPaths,
-        pushPaths: target.syncPaths,
-      },
-      actions: [...SYNC_MENU_ACTIONS],
+      detail: target.range === 'active' ? formatPlural(t, 'all.menuScopeActive', target.total, locale) : undefined,
+      batch: { mode: target.mode, range: target.range, total: target.total, syncPaths: target.syncPaths },
+      actions: [...BATCH_SYNC_MODES, 'pull-rebase'],
       disabledActions,
       x: point.clientX,
       y: point.clientY,
     })
-  }, [scopeId, sessionRef, t])
+  }, [locale, scopeId, sessionRef, t])
 
   /** Check out one local branch, resetting reading state on success. */
   const switchBranch = useCallback(async (branch: string): Promise<void> => {
@@ -1062,18 +1064,24 @@ export function useRepoActions({
         const kind = chosen(menu.actions)
         if (kind === undefined) break
         setMenu(null)
-        restoreFocus(false)
         if (menu.scope === 'all' && menu.batch !== undefined) {
-          if (kind === 'fetch') void fetchRepositories(menu.batch.fetchPaths, menu.batch.total)
-          else void syncRepositories(kind === 'push' ? menu.batch.pushPaths : menu.batch.pullPaths, menu.batch.total, kind)
-        } else if (menu.repo !== null) {
+          // A mode only becomes the next left click; the button's new icon is the feedback.
+          if (isBatchSyncMode(kind)) {
+            restoreFocus(true)
+            onBatchMode(kind)
+          } else {
+            restoreFocus(false)
+            void syncRepositories(menu.batch.syncPaths, menu.batch.total, kind, menu.batch.range)
+          }
+        } else if (menu.repo !== null && kind !== 'sync') {
+          restoreFocus(false)
           if (kind === 'fetch') void fetchRepository(menu.repo)
           else void syncRepository(menu.repo, kind)
         }
         break
       }
     }
-  }, [fetchRepositories, fetchRepository, menu, openAction, restoreFocus, syncRepositories, syncRepository])
+  }, [fetchRepository, menu, onBatchMode, openAction, restoreFocus, syncRepositories, syncRepository])
 
   /** Submit the open confirmation dialog. */
   const confirmDialog = useCallback((values: DialogConfirmValues): void => {
@@ -1217,6 +1225,7 @@ export function useRepoActions({
     syncRepository,
     batchSyncing: batch !== null && batch.result === null,
     batchAction: batch?.scopeId === scopeId ? batch.action : null,
+    batchRange: batch?.scopeId === scopeId ? batch.range : null,
     batchSyncResult: batch?.scopeId === scopeId ? batch.result : null,
     syncRepositories,
     stage,

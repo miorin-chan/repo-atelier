@@ -12,7 +12,7 @@ import type { KeyboardEvent, MouseEvent as ReactMouseEvent, Ref } from 'react'
 import type { Translate } from '../translate.js'
 
 import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.js'
-import { errorMessage, formatCommitTime, formatPlural } from '../format.js'
+import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
 import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
 import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
@@ -22,7 +22,8 @@ import type { OverviewData } from './useOverview.js'
 import type { FilterId, OverviewRepository, PointerView, RepositoryView } from './model.js'
 import { repositorySync, writeReason } from './directActions.js'
 import {
-  byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter, matchesSearch, relativeTo,
+  ACTIVE_DAYS, activeRepositories, byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter,
+  matchesSearch, relativeTo,
 } from './model.js'
 import { STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
@@ -246,12 +247,14 @@ export function OverviewPane({
   const searchRef = useRef<HTMLInputElement | null>(null)
   const focusAfterFilterRef = useRef(false)
   const [filter, setFilter] = useState<FilterId | null>(null)
+  // The active filter narrows repositories, not pointers, so it keeps the sections and the pointer rows.
+  const [activeOnly, setActiveOnly] = useState(false)
   const [query, setQuery] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [quietGroup, setQuietGroup] = useState<QuietGroup>({ open: false, foldedFor: null })
   const [cursor, setCursor] = useState<string | null>(null)
   useLayoutEffect(() => {
-    if (turnFilter) { setQuery(''); setCursor(null); setFilter(null) }
+    if (turnFilter) { setQuery(''); setCursor(null); setFilter(null); setActiveOnly(false) }
   }, [turnFilter, turnRevision])
   const capabilities = useMemo(
     () => new Map<string, RepositoryCapabilities>(repositories.map(entry => [entry.path, entry.capabilities])),
@@ -261,6 +264,7 @@ export function OverviewPane({
   const syncing = useSyncing(writes, data, fetchUpdates)
   const registered = useMemo(() => views.filter(view => view.registered && discovered.has(view.path)), [discovered, views])
   const counts = useMemo(() => filterCounts(registered), [registered])
+  const activePaths = useMemo(() => activeRepositories(registered, Date.now()), [registered])
   const summarized = useMemo(() => new Set(registered.map(view => view.path)), [registered])
   const unread = repositories.filter(entry => !summarized.has(entry.path))
   const reading = data.status === 'idle' || data.status === 'loading'
@@ -270,7 +274,8 @@ export function OverviewPane({
     return error === null ? [] : [{ entry, error }]
   })
   const pointerOn = (pointer: PointerView) => (filter === null || matchesFilter(pointer, filter)) && matchesSearch(pointer, query, cwd)
-  const repositoryOn = (view: RepositoryView) => (filter === null || view.list.some(pointer => matchesFilter(pointer, filter)))
+  const repositoryOn = (view: RepositoryView) => (!activeOnly || activePaths.has(view.path))
+    && (filter === null || view.list.some(pointer => matchesFilter(pointer, filter)))
     && (query === '' || view.list.some(pointer => matchesSearch(pointer, query, cwd)) || view.relativePath.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   const narrowed = filter !== null || query !== ''
   const discoveryIndex = new Map(repositories.map((entry, index) => [entry.path, index]))
@@ -353,10 +358,11 @@ export function OverviewPane({
   useImperativeHandle(control, () => ({
     focus: () => focusRow(activeKey),
     focusCurrent: () => {
-      if (!turnFilter && currentKey !== null && !hasRow(currentKey) && narrowed) {
+      if (!turnFilter && currentKey !== null && !hasRow(currentKey) && (narrowed || activeOnly)) {
         // A quick close and reopen can reuse a pane that still has a filter.
         focusAfterFilterRef.current = true
         setFilter(null)
+        setActiveOnly(false)
         setQuery('')
       } else focusDefault()
     },
@@ -371,7 +377,7 @@ export function OverviewPane({
   }))
 
   useLayoutEffect(() => {
-    if (focusAfterFilterRef.current && !narrowed) {
+    if (focusAfterFilterRef.current && !narrowed && !activeOnly) {
       focusAfterFilterRef.current = false
       focusDefault()
     } else if (focusedKey !== undefined) {
@@ -765,13 +771,28 @@ export function OverviewPane({
               setFilter(previous => !turnFilter && previous === id ? null : id)
             },
           }}
-          leading={turnGraphs.length === 0 ? null : (
-            <Tooltip label={t('turn.graphFilter')} side="bottom" delayMs={350}>
-              <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}
-                onClick={() => { setQuery(''); onTurnFilter?.(!turnFilter) }}>
-                {t('turn.graphFilter')} <b>{turnGraphs.length}</b>
-              </button>
-            </Tooltip>
+          leading={(
+            <>
+              {activePaths.size === 0 && !activeOnly ? null : (
+                <Tooltip label={t('overview.activeRule', { days: formatCount(ACTIVE_DAYS, locale) })} side="bottom" delayMs={350} maxWidth={320}>
+                  <button type="button" className="vcs-state-chip" data-state="active" aria-pressed={!turnFilter && activeOnly}
+                    onClick={() => {
+                      if (turnFilter) onTurnFilter?.(false)
+                      setActiveOnly(previous => turnFilter || !previous)
+                    }}>
+                    {t('overview.activeFilter')} <b>{formatCount(activePaths.size, locale)}</b>
+                  </button>
+                </Tooltip>
+              )}
+              {turnGraphs.length === 0 ? null : (
+                <Tooltip label={t('turn.graphFilter')} side="bottom" delayMs={350}>
+                  <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}
+                    onClick={() => { setQuery(''); onTurnFilter?.(!turnFilter) }}>
+                    {t('turn.graphFilter')} <b>{turnGraphs.length}</b>
+                  </button>
+                </Tooltip>
+              )}
+            </>
           )}
           t={t}
           locale={locale}

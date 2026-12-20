@@ -263,17 +263,18 @@
   margin-inline-end: -2px;
 }
 
-.vcs-layout-menu .vcs-menu-item .vcs-icon {
+/* Items that lead with an icon: the layouts with their frames, the batch sync modes with their glyphs. */
+:is(.vcs-layout-menu, .vcs-ref-ops) .vcs-menu-item .vcs-icon {
   flex: none;
   width: 16px;
   height: 16px;
 }
 
-.vcs-layout-menu .vcs-menu-item .vcs-icon + .vcs-menu-item-name {
+:is(.vcs-layout-menu, .vcs-ref-ops) .vcs-menu-item .vcs-icon + .vcs-menu-item-name {
   margin-inline-start: 2px;
 }
 
-.vcs-layout-menu .vcs-menu-item-name + .vcs-icon {
+:is(.vcs-layout-menu, .vcs-ref-ops) .vcs-menu-item-name + .vcs-icon {
   width: 12px;
   height: 12px;
 }
@@ -1358,6 +1359,15 @@ select.vcs-dialog-input {
 /* Running is not unavailable: keep full contrast and the hover look while the icon turns. */
 .vcs-sync[aria-busy='true'] {
   opacity: 1;
+}
+
+/* The batch scope shares the sync's frame; its icon and count name the repositories the sync reaches. */
+.vcs-batch-scope[aria-pressed='true'] {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-batch-scope-count {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Columns ------------------------------------------------------------------
@@ -3581,6 +3591,7 @@ button.vcs-file-mark:hover::after {
 }
 
 .vcs-root [data-state='turn'] { --vcs-chip-color: var(--atelier-alias-state-business-primary); }
+.vcs-root [data-state='active'] { --vcs-chip-color: var(--atelier-alias-state-success-primary); }
 .vcs-root [data-state='op'] { --vcs-chip-color: var(--vcs-state-op); }
 .vcs-root [data-state='unsaved'] { --vcs-chip-color: var(--vcs-state-unsaved); }
 .vcs-root [data-state='unique'] { --vcs-chip-color: var(--vcs-state-unique); }

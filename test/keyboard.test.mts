@@ -3798,7 +3798,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
   }
 })
 
-test('All repositories sync button context menu fetches detached repos and runs batch pull, rebase, and push', async () => {
+test('the batch sync menu picks the remembered click action, and runs rebase only once', async () => {
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 2 })
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
   await withGitPanel([alpha, detached], {
@@ -3809,40 +3809,114 @@ test('All repositories sync button context menu fetches detached repos and runs 
       if (body.mode === 'pull-rebase') return json({ upstream: 'origin/main', pulled: 2, pushed: 0, rebased: true })
       return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
     },
-  }, async ({ harness, body, writes }) => {
+  }, async ({ harness, body, writes, persisted }) => {
     const allSync = () => body.querySelector('.vcs-batch-sync')
     const summary = () => body.querySelector('.vcs-batch-note')
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
+    const chooseFromMenu = async (index: number) => {
+      openContextMenu(allSync(), 20, 20)
+      await harness.settle()
+      harness.mouseClick(menuItems()[index])
+      await harness.settle()
+    }
 
     assert.equal(allSync().attributes.get('aria-haspopup'), undefined)
+    assert.equal(allSync().dataset.mode, 'sync')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
     allSync().focus()
     harness.keyDown(allSync(), 'F10', { shiftKey: true })
     await harness.settle()
     const items = menuItems()
-    assert.deepEqual(items.map(textOf), ['all.menuFetch', 'all.menuPull', 'all.menuPullRebase', 'all.menuPush'])
-    harness.mouseClick(items[0])
+    assert.deepEqual(items.map(textOf), ['all.modeSync', 'all.modeFetch', 'all.modePull', 'all.modePush', 'all.menuPullRebaseOnce'])
+    assert.deepEqual(items.map(item => item.attributes.get('role')), ['menuitemradio', 'menuitemradio', 'menuitemradio', 'menuitemradio', 'menuitem'])
+    assert.deepEqual(items.map(item => item.attributes.get('aria-checked')), ['true', 'false', 'false', 'false', undefined])
+
+    // Choosing a mode writes nothing: it only becomes the next click.
+    harness.mouseClick(items[1])
+    await harness.settle()
+    assert.equal(body.querySelector('.vcs-ref-ops'), null)
+    assert.deepEqual(writes, [])
+    assert.equal(allSync().dataset.mode, 'fetch')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.fetch:{"ahead":"0","behind":"0"}')
+    assert.ok(harness.document.activeElement === allSync(), 'focus returns to the batch sync button')
+    assert.equal(persisted().batchMode, 'fetch')
+
+    harness.mouseClick(allSync())
     await harness.settle()
     assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.fetch').map(([, payload]) => payload.repo),
       [tileAlpha, '/fixture/detached'])
-    assert.ok(harness.document.activeElement === allSync(), 'focus returns to All repositories Sync button')
     assert.match(textOf(summary()), /all\.fetchResult:\{"succeeded":"2","failed":"0","skipped":"0"\}/u)
 
-    openContextMenu(allSync(), 20, 20)
-    await harness.settle()
-    harness.mouseClick(menuItems()[2])
-    await harness.settle()
+    // Rebase runs once and leaves the click action alone.
+    await chooseFromMenu(4)
     assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.sync').map(([, payload]) => [payload.repo, payload.mode]),
       [[tileAlpha, 'pull-rebase']])
     assert.match(textOf(summary()), /all\.pullRebaseResult:\{"succeeded":"1","failed":"0","skipped":"1"\}/u)
     assert.match(textOf(summary()), /all\.pulledCommits\.other:\{"count":"2"\}/u)
+    assert.equal(allSync().dataset.mode, 'fetch')
 
-    openContextMenu(allSync(), 20, 20)
-    await harness.settle()
-    harness.mouseClick(menuItems()[3])
+    // A pull or push mode shows only the side it would move.
+    await chooseFromMenu(2)
+    assert.equal(allSync().attributes.get('aria-label'), 'all.pull:{"ahead":"0","behind":"2"}')
+    await chooseFromMenu(3)
+    assert.equal(allSync().attributes.get('aria-label'), 'all.push:{"ahead":"1","behind":"0"}')
+    harness.mouseClick(allSync())
     await harness.settle()
     assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.sync').at(-1)?.[1].mode, 'push')
     assert.match(textOf(summary()), /all\.pushResult:\{"succeeded":"1","failed":"0","skipped":"1"\}/u)
     assert.match(textOf(summary()), /all\.pushedCommits\.one:\{"count":"1"\}/u)
+  })
+})
+
+test('the batch scope reaches only active repositories, apart from the active filter chip', async () => {
+  const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 0 })
+  alpha.pointers.at(-1).time = Math.floor(Date.now() / 1000) - 60
+  const beta = tileRepo(tileBeta, [], undefined, { ahead: 2, behind: 3 })
+  await withGitPanel([alpha, beta], {
+    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    write(path, body, json) {
+      assert.equal(path, '/api/vcs.sync')
+      return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
+    },
+  }, async ({ harness, body, writes, persisted }) => {
+    const scope = () => body.querySelector('.vcs-batch-scope')
+    const allSync = () => body.querySelector('.vcs-batch-sync')
+    const chip = () => body.querySelector('.vcs-state-chip[data-state="active"]')
+    const row = (path: string) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+
+    // The scope comes before the action in the header's tools.
+    const tools = [...allSync().parentElement.children]
+    assert.ok(tools.indexOf(scope()) >= 0 && tools.indexOf(scope()) < tools.indexOf(allSync()))
+    assert.equal(scope().attributes.get('aria-pressed'), 'false')
+    assert.equal(textOf(scope()), '2')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"3"}')
+
+    harness.mouseClick(scope())
+    await harness.settle()
+    assert.equal(scope().attributes.get('aria-pressed'), 'true')
+    assert.equal(textOf(scope()), '1')
+    assert.equal(persisted().batchScope, 'active')
+    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"0"}')
+
+    harness.mouseClick(allSync())
+    await harness.settle()
+    assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha])
+    // The note names the scope, so the dormant repository is not counted as skipped.
+    assert.match(textOf(body.querySelector('.vcs-batch-note')),
+      /^all\.activeResult\.one:\{"result":"all\.syncResult:\{\\"succeeded\\":\\"1\\",\\"failed\\":\\"0\\",\\"skipped\\":\\"0\\"\}","count":"1"\}/u)
+
+    // The chip narrows the list with the same rule and leaves the scope as it is.
+    assert.match(textOf(chip()), /overview\.activeFilter\s*1/u)
+    assert.ok(row(tileBeta) !== null)
+    harness.mouseClick(chip())
+    await harness.settle()
+    assert.equal(chip().attributes.get('aria-pressed'), 'true')
+    assert.ok(row(tileAlpha) !== null)
+    assert.equal(row(tileBeta), null)
+    harness.mouseClick(scope())
+    await harness.settle()
+    assert.equal(scope().attributes.get('aria-pressed'), 'false')
+    assert.equal(chip().attributes.get('aria-pressed'), 'true')
   })
 })
 

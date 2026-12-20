@@ -772,6 +772,7 @@ export function RepoAtelier({
     t,
     locale,
     refresh,
+    onBatchMode: batchMode => { update({ batchMode }) },
     onFetched,
     onWorktreeChange,
     resetReadingForNewHead,
@@ -2538,10 +2539,17 @@ export function RepoAtelier({
             data: overviewData,
             repositories: repositories.list,
             views: overviewViews,
+            scope: state.batchScope,
+            mode: state.batchMode,
             syncing: actions.batchSyncing,
             action: actions.batchAction,
+            range: actions.batchRange,
             result: actions.batchSyncResult,
-            onSync: (paths, total) => { void actions.syncRepositories(paths, total) },
+            onScope: batchScope => { update({ batchScope }) },
+            onSync: (mode, paths, total) => {
+              void (mode === 'fetch' ? actions.fetchRepositories(paths, total, state.batchScope)
+                : actions.syncRepositories(paths, total, mode, state.batchScope))
+            },
             onMenu: (target, point, restore) => { actions.openSyncActions(target, point, { restore }) },
             t,
             locale,

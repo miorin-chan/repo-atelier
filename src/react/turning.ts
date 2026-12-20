@@ -149,3 +149,29 @@ export function stopTurning(state: MotionSample, restEvery: number): Motion | nu
     glide: { from: angle, to: target, duration, startSpeed: moving, endSpeed: 0 },
   }
 }
+
+/** One frame of an arrow sliding out along its direction and back in from behind. */
+export interface SlideFrame {
+  transform: string
+  opacity: number
+  offset: number
+}
+
+/** How far, in icon units, an arrow travels before it fades out and comes back. */
+const SLIDE_DISTANCE = 3
+
+/**
+ * One stroke of an arrow that slides while its control works: out along its
+ * direction, fading, then back in from the other side to its rest pose. The
+ * stroke starts and ends at rest, so stopping after a whole number of strokes
+ * leaves the arrow exactly where it sits when idle.
+ */
+export function slideFrames(direction: 'up' | 'down'): SlideFrame[] {
+  const out = direction === 'down' ? SLIDE_DISTANCE : -SLIDE_DISTANCE
+  return [
+    { transform: 'translateY(0px)', opacity: 1, offset: 0 },
+    { transform: `translateY(${out}px)`, opacity: 0, offset: 0.45 },
+    { transform: `translateY(${-out}px)`, opacity: 0, offset: 0.55 },
+    { transform: 'translateY(0px)', opacity: 1, offset: 1 },
+  ]
+}

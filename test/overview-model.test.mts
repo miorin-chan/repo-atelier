@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  buildSkeleton, columnOrder, filterCounts, gauge, headline, matchesSearch, pointerTarget, relativeTo, repositoryView,
+  ACTIVE_DAYS, activeRepositories, buildSkeleton, columnOrder, filterCounts, isActiveRepository, gauge, headline, matchesSearch, pointerTarget, relativeTo, repositoryView,
   stepIndex, orderTiles, traversal,
 } from '../dist/react/overview/model.js'
 import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
@@ -106,6 +106,33 @@ test('filters count the listed pointers, and a quiet repository has only level p
   }) as never, '/w')
   assert.equal(local.relativePath, '.')
   assert.equal(local.quiet, true)
+})
+
+test('a repository is active with a recent local commit, unsaved changes, or unpushed commits', () => {
+  const now = 1_800_000_000_000
+  const day = 24 * 60 * 60
+  const since = now / 1000 - ACTIVE_DAYS * day
+  const quiet = (pointers: unknown[], checkouts = [checkout('/w/q', { primary: true, branch: 'main' })], path = '/w/q') => repositoryView({
+    ...repository(), path, baselines: [], checkouts, pointers,
+  } as never, '/w')
+  const old = { time: since - 1 }
+  const active = [
+    quiet([pointer('branch', 'main', { time: since })]),
+    quiet([pointer('detached', '/w/q', { time: now / 1000 - day })]),
+    quiet([pointer('branch', 'main', old)], [checkout('/w/q', { primary: true, branch: 'main', dirty: 1 })]),
+    quiet([pointer('branch', 'topic', { ...old, unique: 2, ahead: 2 })]),
+  ]
+  for (const view of active) assert.equal(isActiveRepository(view, now), true)
+  const dormant = [
+    quiet([pointer('branch', 'main', old)]),
+    quiet([pointer('branch', 'main', { time: null })]),
+    // A remote moving on its own, a recent stash, or a behind branch is not local work.
+    quiet([pointer('branch', 'main', { ...old, behind: 9 }), pointer('remote', 'upstream/main', { time: now / 1000 })]),
+    quiet([pointer('branch', 'main', old), pointer('stash', 'stash@{0}', { time: now / 1000, unique: 1 })]),
+  ]
+  for (const view of dormant) assert.equal(isActiveRepository(view, now), false)
+  const named = [quiet([pointer('branch', 'main', old)], undefined, '/w/a'), quiet([pointer('branch', 'main', { time: since })], undefined, '/w/b')]
+  assert.deepEqual([...activeRepositories(named, now)], ['/w/b'])
 })
 
 test('search matches names, subjects, checkout paths, and upstreams; empty search matches all', () => {
@@ -341,6 +368,16 @@ test('panel state keeps the column folds and tile settings, clamping and droppin
   assert.deepEqual(rejected.tileExpanded, [])
   assert.equal(loadState('none', undefined).overviewWidth, 400)
   assert.equal(sanitizeState({}).reposOrder, 'attention')
+})
+
+test('panel state keeps the batch scope and click action, dropping a rebase or unknown value', () => {
+  assert.deepEqual([sanitizeState({}).batchScope, sanitizeState({}).batchMode], ['all', 'sync'])
+  assert.deepEqual([sanitizeState({ batchScope: 'active', batchMode: 'push' }).batchScope, sanitizeState({ batchMode: 'push' }).batchMode],
+    ['active', 'push'])
+  for (const mode of ['fetch', 'pull']) assert.equal(sanitizeState({ batchMode: mode }).batchMode, mode)
+  // Rebase rewrites commits, so it never comes back as the remembered click.
+  for (const mode of ['pull-rebase', 'merge', 7, null]) assert.equal(sanitizeState({ batchMode: mode }).batchMode, 'sync')
+  for (const scope of ['dormant', true, null]) assert.equal(sanitizeState({ batchScope: scope }).batchScope, 'all')
 })
 
 test('panel commands reach the Session they name, and wait for a panel that has not mounted', () => {

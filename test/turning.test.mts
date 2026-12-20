@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  motionAt, PERIOD, REDUCED_PERIOD, sampleSegment, segmentEasing, startTurning, stopTurning,
+  motionAt, PERIOD, REDUCED_PERIOD, sampleSegment, segmentEasing, slideFrames, startTurning, stopTurning,
 } from '../dist/react/turning.js'
 
 const CRUISE = 360 / PERIOD
@@ -116,4 +116,18 @@ test('reduced motion turns slower with the same shape', () => {
   const glide = stopTurning(cruise, 180)
   assert.equal(glide.glide.to % 180, 0)
   assert.ok(glide.glide.duration <= 1000 + 1e-9)
+})
+
+test('a sliding arrow leaves along its direction and every stroke starts and ends at rest', () => {
+  for (const direction of ['down', 'up'] as const) {
+    const frames = slideFrames(direction)
+    assert.deepEqual(frames.map(frame => frame.offset), [0, 0.45, 0.55, 1])
+    assert.deepEqual([frames[0], frames.at(-1)].map(frame => [frame.transform, frame.opacity]),
+      [['translateY(0px)', 1], ['translateY(0px)', 1]])
+    // Hidden while it jumps back, so the arrow never visibly runs against its direction.
+    assert.deepEqual(frames.slice(1, 3).map(frame => frame.opacity), [0, 0])
+  }
+  assert.equal(slideFrames('down')[1].transform, 'translateY(3px)')
+  assert.equal(slideFrames('up')[1].transform, 'translateY(-3px)')
+  assert.equal(slideFrames('up')[2].transform, 'translateY(3px)')
 })

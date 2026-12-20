@@ -851,6 +851,8 @@ type TurnSummary = {
 | Jujutsu 快照频率 | 手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
+| 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |
+| 活跃仓库的本地提交窗口 | 14 天（`ACTIVE_DAYS`） | Client `overview/model.ts` |
 | 进度线淡出 | 240 ms（`PROGRESS_FADE`） | Client `HistoryHeader.tsx`、`styles.css` |
 
 变更树当前一次渲染全部可见行，仅按需加载 diff 本体。
@@ -903,11 +905,13 @@ CSS 类名统一使用 `vcs-` 前缀。
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
 `wholeFiles`（行键到文件自己的整文件选择）、`anchor`（`{ key, offset }`）、
 `detailView`（树的范围：`changes` 即「改动」，`files` 即「全部文件」，默认 `changes`）、
-`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`follow`（跟随的文件，默认 `null`）、
-`split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
-`mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
-以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、`overviewWidth`（仓库栏宽度，
-280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）与展开的窄条 `tileExpanded`。
+`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`follow`（跟随的文件，
+默认 `null`）、`split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、
+`cursorInView`、`mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、
+`timelineScroll`，以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、
+`overviewWidth`（仓库栏宽度，280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、
+批量范围 `batchScope`（默认 `all`，保留已保存的 `active`）、批量左键动作 `batchMode`（默认 `sync`，
+只接受 `isBatchSyncMode` 认可的四种，`pull-rebase` 与未知值回到默认）与展开的窄条 `tileExpanded`。
 平铺不单独保存，由 `isTiled`（仓库栏展开且历史栏折叠）推出；`tilePatch` 是进入与退出平铺的折叠补丁。
 旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder` 与 `browse` 的 `cursor`、
 `anchor` 按未知字段丢弃，不做迁移。
@@ -1179,6 +1183,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   Git 的候选主线本身带上游时改用 `%(upstream:track)` 计数；Jujutsu 始终保留与仓库基线的距离。
   列表省略 `shadow`；仓库按最重的状态排序，最重状态不重于 `foreign` 的仓库视为安静。
   七个筛选依次是未保存、独有（含分叉）、分叉、落后、已汇入、贮藏、进行中，也是平铺状态筹码与数字键 `1`–`7` 的顺序。
+- **活跃。** `isActiveRepository` 实现[活跃仓库](DESIGN.md#活跃仓库)：任一检出 `dirty > 0`，
+  或某个 `branch` / `detached` 指针 `unique > 0` 或提交者时间在 `ACTIVE_DAYS` 天内；远程、贮藏与标签不参与。
+  `now` 由调用方传入，测试因此不依赖时钟。
 - **刻度。** 以基线为中心，每侧 29px，宽度取 `log10(1 + n) / log10(301)`，独有段至少 3px。
 - **骨架。** `buildSkeleton` 用一列的已加载历史（`/api/vcs.log` 的 `all` 首页 300 个提交）保留指针所在的提交，
   以及沿第一父提交有两条以上通向指针的线经过的提交；之间的提交折成计数，连续的仅含标签的行合为一行，
@@ -1196,8 +1203,18 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 读取失败的仓库带错误说明并排在「需要处理」末尾。
 两类行都可以选中；
 单仓库时间线独立报告历史与工作树的读取结果。 仓库栏头部（`overview/ReposHeader.tsx`）只用发现列表计数，
-工具行左端是 `BatchSyncButton` 与 `OrderMenu`，右端是齿轮；齿轮打开同一个 `RepositoryConfigDialog`，
-没有仓库时仍可进入，关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 写在仓库数后面。
+工具行左端依次是 `BatchScopeButton`、`BatchSyncButton` 与 `OrderMenu`，
+右端是齿轮；齿轮打开同一个 `RepositoryConfigDialog`，没有仓库时仍可进入，
+关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 写在仓库数后面，
+`batchRange` 是那一批的范围，`active` 时以 `all.activeResult` 写出范围内的仓库数。
+头部用 `activeRepositories` 算一次活跃仓库，交给范围开关与批量按钮；
+范围决定 `repositorySyncTargets` 与 `repositoryFetchTargets` 的输入，
+以及结果里的总数。 批量按钮按 `batchMode` 画 `ModeGlyph`，用 `batchModeCounts` 只留这一下会动的一侧计数；
+左键的 `fetch` 走 `fetchRepositories`，其余走 `syncRepositories`。
+批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，选中经 `onBatchMode` 写回面板状态而不写仓库，
+批量进行中也可选；分隔线下的 `pull-rebase` 是唯一立即执行的项，不可用原因只落在它上面。
+筛选行的「活跃」筹码放在 `StateChips` 的 `leading` 里，排在本轮筹码之前；它是 `OverviewPane` 自己的状态，
+只按 `activeRepositories` 筛仓库行，不进入 `narrowed`，因此分组与指针行照旧，本轮筛选打开时清除。
 筛选行的筹码与平铺的遍历是同一个 `overview/StateChips.tsx`：`mode: 'filter'` 隐藏零计数（选中的除外）、
 不显示数字键，`mode: 'traverse'` 七个都在并带位置（`3/9`）。
 仓库行以 `repo:<path>` 为键，流式读取重排时光标与焦点留在原行；

@@ -13,6 +13,8 @@ import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, S
 import type { Translate } from './translate.js'
 import type { VcsRef } from '../core/protocol.js'
 import type { PanelLayout } from './columns.js'
+import { BATCH_MODE_KEYS } from './sync.js'
+import type { BatchSyncMode } from './sync.js'
 
 import { formatCount } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
@@ -22,7 +24,7 @@ import {
   type PrimitiveButtonProps,
   type TooltipSide,
 } from './primitives.js'
-import { motionAt, PERIOD, REDUCED_PERIOD, segmentEasing, startTurning, stopTurning } from './turning.js'
+import { motionAt, PERIOD, REDUCED_PERIOD, segmentEasing, slideFrames, startTurning, stopTurning } from './turning.js'
 import type { Motion } from './turning.js'
 import { tokenVar } from './theme.js'
 
@@ -231,12 +233,16 @@ export function IconButton({
   )
 }
 
-/** Milliseconds per turn, slower when the system asks for reduced motion. */
-function turnPeriod(): number {
-  const reduced = typeof window !== 'undefined'
+/** Whether the system asks for reduced motion. */
+function reducedMotion(): boolean {
+  return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
     && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  return reduced ? REDUCED_PERIOD : PERIOD
+}
+
+/** Milliseconds per turn, slower when the system asks for reduced motion. */
+function turnPeriod(): number {
+  return reducedMotion() ? REDUCED_PERIOD : PERIOD
 }
 
 /** One rotation keyframe. */
@@ -309,6 +315,63 @@ export function Turning({ turning, restEvery = 360, children }: TurningProps) {
   }, [])
 
   return <span ref={elementRef} className="vcs-turning">{children}</span>
+}
+
+/**
+ * Wrap an icon whose arrow (`.vcs-glyph-arrow`) slides along `direction`
+ * while `moving` is true. When the work ends the arrow finishes the stroke
+ * under way and stops at rest instead of snapping back; with reduced motion
+ * it stays still and the header's progress line marks the work.
+ */
+export function Sliding({ moving, direction, children }: { moving: boolean, direction: 'up' | 'down', children: ReactNode }) {
+  const elementRef = useRef<HTMLSpanElement | null>(null)
+  const playingRef = useRef<Animation | null>(null)
+
+  useEffect(() => {
+    const arrow = elementRef.current?.querySelector<SVGGElement>('.vcs-glyph-arrow')
+    const playing = playingRef.current
+    if (!moving) {
+      if (playing === null) return
+      const iteration = playing.effect?.getComputedTiming().currentIteration
+      playing.effect?.updateTiming({ iterations: (typeof iteration === 'number' ? iteration : 0) + 1 })
+      return
+    }
+    if (playing !== null) {
+      playing.effect?.updateTiming({ iterations: Infinity })
+      return
+    }
+    if (arrow == null || typeof arrow.animate !== 'function' || reducedMotion()) return
+    const animation = arrow.animate(slideFrames(direction).map(frame => ({ ...frame })), { duration: PERIOD, easing: 'ease-in-out', iterations: Infinity })
+    animation.onfinish = () => { if (playingRef.current === animation) playingRef.current = null }
+    playingRef.current = animation
+  }, [moving, direction])
+
+  useEffect(() => () => {
+    playingRef.current?.cancel()
+    playingRef.current = null
+  }, [])
+
+  return <span ref={elementRef} className="vcs-turning">{children}</span>
+}
+
+/** The still icon of one batch sync mode, as its menu item shows it. */
+export function BatchModeIcon({ mode }: { mode: BatchSyncMode }) {
+  switch (mode) {
+    case 'sync': return <SyncIcon />
+    case 'fetch': return <FetchIcon />
+    case 'pull': return <PullIcon />
+    case 'push': return <PushIcon />
+  }
+}
+
+/** The batch sync's glyph for its left-click mode, in motion while the batch runs. */
+export function ModeGlyph({ mode, working }: { mode: BatchSyncMode, working: boolean }) {
+  switch (mode) {
+    case 'sync': return <Turning turning={working} restEvery={180}><SyncIcon /></Turning>
+    case 'fetch': return <Sliding moving={working} direction="down"><FetchIcon /></Sliding>
+    case 'pull': return <Sliding moving={working} direction="down"><PullIcon /></Sliding>
+    case 'push': return <Sliding moving={working} direction="up"><PushIcon /></Sliding>
+  }
 }
 
 /**
@@ -509,6 +572,51 @@ export function SyncIcon() {
   )
 }
 
+/** A cloud and an arrow down out of it: remote-tracking refs catch up, nothing local moves. */
+export function FetchIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 10.5H4.3a2.55 2.55 0 0 1-.26-5.09A3.8 3.8 0 0 1 11.3 4.6a2.95 2.95 0 0 1 .4 5.9H11" />
+      <g className="vcs-glyph-arrow">
+        <path d="M8 7v7M5.9 11.9 8 14l2.1-2.1" />
+      </g>
+    </Icon>
+  )
+}
+
+/** An arrow coming down onto a line: the branch takes its upstream's commits. */
+export function PullIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <g className="vcs-glyph-arrow">
+        <path d="M8 2v8.2M4.9 7.3 8 10.4l3.1-3.1" />
+      </g>
+      <path d="M3 13.5h10" />
+    </Icon>
+  )
+}
+
+/** An arrow leaving a line upward: the branch's commits go to its upstream. */
+export function PushIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <g className="vcs-glyph-arrow">
+        <path d="M8 11.5V3.3M4.9 6.4 8 3.3l3.1 3.1" />
+      </g>
+      <path d="M3 13.5h10" />
+    </Icon>
+  )
+}
+
+/** A pulse line: the repositories with recent local work. */
+export function ActivityIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1.8 8.5h2.6l1.7-4.6 3.4 8.4 1.8-3.8h2.9" />
+    </Icon>
+  )
+}
+
 /** Ahead/behind counts as two small arrows; zero sides are left out. */
 export function AheadBehind({ ahead, behind }: { ahead: number; behind: number }) {
   return (
@@ -520,7 +628,7 @@ export function AheadBehind({ ahead, behind }: { ahead: number; behind: number }
 }
 
 /** A sync control for either a branch or the overview's entire repository list. */
-export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all: true }) & {
+export type SyncButtonProps = ({ all?: false; upstream: string | null } | { all: true; mode: BatchSyncMode }) & {
   ahead: number
   behind: number
   /** The sync or remote transfer and any refresh it starts are running. */
@@ -556,17 +664,19 @@ export function SyncButton(props: SyncButtonProps) {
   } = props
   const available = props.all || props.upstream !== null
   const counts = { ahead: formatCount(ahead, locale), behind: formatCount(behind, locale) }
-  const label = props.all ? t('all.sync', counts) : props.upstream === null ? t('top.syncNoUpstream')
+  const label = props.all ? t(BATCH_MODE_KEYS[props.mode].button, counts) : props.upstream === null ? t('top.syncNoUpstream')
     : t('top.syncLabel', { upstream: props.upstream, ...counts })
   const inert = syncing || !available || blocked !== undefined
+  const hint = props.all ? t('all.modeHint') : t('top.syncHint')
   const title = syncing
     ? (busyLabel ?? t('top.syncing'))
-    : blocked ?? (available ? `${label}\n${t('top.syncHint')}` : onMenu !== undefined ? `${label}\n${t('top.syncMenuHint')}` : label)
+    : blocked ?? (available ? `${label}\n${hint}` : onMenu !== undefined ? `${label}\n${t('top.syncMenuHint')}` : label)
   return (
     <Tooltip label={title} side={tooltipSide} align={tooltipAlign} delayMs={250} maxWidth={360}>
       <button
         type="button"
         className={className === undefined ? 'vcs-sync' : `vcs-sync ${className}`}
+        data-mode={props.all ? props.mode : undefined}
         tabIndex={tabIndex}
         aria-label={label}
         aria-disabled={inert ? 'true' : undefined}
@@ -585,8 +695,9 @@ export function SyncButton(props: SyncButtonProps) {
           onMenu(anchorMenuPoint(event.currentTarget), event.currentTarget)
         }}
       >
-        {/* The icon itself turns while the sync runs; the bar under the header announces it. */}
-        <Turning turning={syncing} restEvery={180}><SyncIcon /></Turning>
+        {/* The icon itself moves while the sync runs; the bar under the header announces it. */}
+        {props.all ? <ModeGlyph mode={props.mode} working={syncing} />
+          : <Turning turning={syncing} restEvery={180}><SyncIcon /></Turning>}
         <AheadBehind ahead={ahead} behind={behind} />
       </button>
     </Tooltip>

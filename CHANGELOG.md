@@ -2,6 +2,12 @@
 
 ## 未发布
 
+- 仓库栏头部的批量同步前新增批量范围开关：「全部」或只取[活跃仓库](DESIGN.md#活跃仓库)（近 14 天有本地提交，
+  或有未保存、待推送的改动），开关画出当前范围与仓库数；筛选行新增同一规则的「活跃」筹码，两者各自保存，
+  互不跟随。 批量同步的右键菜单改为选择记住的左键动作（同步、仅抓取、仅拉取、仅推送），选中只换图标与计数、
+  不立即执行；「立即全部拉取并变基」仍只执行一次。 见 [DESIGN.md](DESIGN.md#仓库行的同步与平铺列同步)。
+  面板状态新增 `batchScope` 与 `batchMode`；`SyncButton` 的 `all` 形态要求 `mode`；`SyncActionMeta` 移除 `allLabelKey`，
+  词条 `all.menuFetch`、`all.menuPull`、`all.menuPullRebase` 与 `all.menuPush` 移除；八种语言同步。
 - 悬停提示只跟随指针：用键盘在行、工具栏与菜单间移动焦点不再弹出提示，鼠标悬停仍在停留约 0.2–0.5 秒后显示，
   见 [DESIGN.md](DESIGN.md#工具栏图标和提示)。 `PrimitiveTooltipProps` 移除 `focusDelayMs`；暂存撤销/重
   做在无宿主 `Tooltip` 时聚焦显示的 `.vcs-stage-history-preview` 及其包装 `.vcs-stage-history-control` 一并移除，

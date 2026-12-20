@@ -19,12 +19,12 @@ import type { CommitActionMeta } from './commit.js'
 import { tagActionMeta } from './tag.js'
 import type { TagActionMeta } from './tag.js'
 import { stashActionMeta } from './stash.js'
-import { syncActionMeta } from './sync.js'
+import { BATCH_MODE_KEYS, isBatchSyncMode, syncActionMeta } from './sync.js'
 import type { SyncActionMeta } from './sync.js'
 import type { RefMenuTarget } from './useRepoActions.js'
 import { Tooltip } from './primitives.js'
 import { useFloatingMenu } from './useFloatingMenu.js'
-import { RefBadge } from './ui.jsx'
+import { BatchModeIcon, CheckIcon, RefBadge } from './ui.jsx'
 
 /** Fallback menu dimensions before DOM measurement (used in headless harnesses). */
 const MENU_WIDTH = 252
@@ -77,9 +77,12 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
     return t(action === 'forget' ? 'worktree.forgetWorkspace'
       : target.commitBased ? 'worktree.removeWorkspace' : 'worktree.removeWorktree')
   }
+  if (target.kind === 'sync' && target.batch !== undefined) {
+    return t(isBatchSyncMode(action) ? BATCH_MODE_KEYS[action].menu : 'all.menuPullRebaseOnce')
+  }
   if (target.kind === 'sync') {
     const meta = syncActionMeta(action)
-    return meta === undefined ? action : t(target.scope === 'all' ? meta.allLabelKey : meta.labelKey)
+    return meta === undefined ? action : t(meta.labelKey)
   }
   if (target.kind === 'branch' && action === 'merge') {
     return t('branch.merge', { branch: target.name })
@@ -136,7 +139,8 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   useEffect(() => {
     if (target === null) return undefined
     const frame = requestAnimationFrame(() => {
-      menuRef.current?.querySelector<HTMLElement>('[data-ops-item]')?.focus()
+      const menu = menuRef.current
+      ;(menu?.querySelector<HTMLElement>('[data-ops-item][aria-checked="true"]') ?? menu?.querySelector<HTMLElement>('[data-ops-item]'))?.focus()
     })
     return () => { cancelAnimationFrame(frame) }
   }, [target])
@@ -158,6 +162,45 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
     : target.kind === 'tag'
       ? t('tag.menuLabel', { tag: target.name })
       : t('branch.menuLabel', { branch: target.name })
+
+  const batch = target.kind === 'sync' ? target.batch : undefined
+  const item = (action: string) => {
+    const label = actionLabel(target, action, t)
+    const meta = actionMeta(target.kind, action)
+    const destructive = target.kind === 'worktree' ? action === 'remove' : meta?.destructive === true
+    // A mode changes no repository, so it stays available while a batch runs.
+    const mode = batch !== undefined && isBatchSyncMode(action) ? action : null
+    const disabledReason = mode !== null ? undefined
+      : target.disabledActions?.[action] ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
+    const disabled = mode === null && (busy || disabledReason !== undefined)
+    return (
+      <Tooltip
+        label={disabledReason ?? label}
+        side="right"
+        delayMs={disabledReason === undefined ? 350 : 200}
+        onlyWhenClipped={disabledReason === undefined}
+        maxWidth={320}
+      >
+        <button
+          type="button"
+          role={mode === null ? 'menuitem' : 'menuitemradio'}
+          className={`vcs-menu-item vcs-ref-ops-item${destructive ? ' vcs-ref-ops-danger' : ''}`}
+          data-ops-item=""
+          aria-checked={mode === null ? undefined : mode === batch?.mode}
+          aria-disabled={disabled ? 'true' : undefined}
+          aria-description={target.kind === 'worktree' || target.kind === 'sync' ? disabledReason : undefined}
+          onClick={() => { if (!disabled) onChoose(action) }}
+        >
+          {mode === null ? null : <BatchModeIcon mode={mode} />}
+          <span className="vcs-menu-item-name">{label}</span>
+          {mode !== null && mode === batch?.mode ? <CheckIcon /> : null}
+          {target.kind === 'worktree' && disabledReason !== undefined ? (
+            <span className="vcs-worktree-action-reason" aria-hidden="true">{disabledReason}</span>
+          ) : null}
+        </button>
+      </Tooltip>
+    )
+  }
 
   return (
     <div
@@ -193,43 +236,26 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         {target.kind === 'branch' && target.current ? <span className="vcs-ref-ops-current">{t('branch.current')}</span> : null}
         {target.kind === 'remote' ? <span className="vcs-ref-ops-remote">{t('branch.remoteTag')}</span> : null}
       </p>
-      {target.actions.map((action, index) => {
-        const label = actionLabel(target, action, t)
-        const meta = actionMeta(target.kind, action)
-        const group = meta?.group
+      {batch === undefined ? target.actions.map((action, index) => {
+        const group = actionMeta(target.kind, action)?.group
         const previousGroup = index > 0 ? actionMeta(target.kind, target.actions[index - 1])?.group : group
-        const separated = index > 0 && group !== previousGroup
-        const destructive = target.kind === 'worktree' ? action === 'remove' : meta?.destructive === true
-        const disabledReason = target.disabledActions?.[action] ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
-        const disabled = busy || disabledReason !== undefined
         return (
           <div key={action}>
-            {separated ? <div className="vcs-ref-ops-sep" role="separator" /> : null}
-            <Tooltip
-              label={disabledReason ?? label}
-              side="right"
-              delayMs={disabledReason === undefined ? 350 : 200}
-              onlyWhenClipped={disabledReason === undefined}
-              maxWidth={320}
-            >
-              <button
-                type="button"
-                role="menuitem"
-                className={`vcs-menu-item vcs-ref-ops-item${destructive ? ' vcs-ref-ops-danger' : ''}`}
-                data-ops-item=""
-                aria-disabled={disabled ? 'true' : undefined}
-                aria-description={target.kind === 'worktree' || target.kind === 'sync' ? disabledReason : undefined}
-                onClick={() => { if (!disabled) onChoose(action) }}
-              >
-                <span className="vcs-menu-item-name">{label}</span>
-                {target.kind === 'worktree' && disabledReason !== undefined ? (
-                  <span className="vcs-worktree-action-reason" aria-hidden="true">{disabledReason}</span>
-                ) : null}
-              </button>
-            </Tooltip>
+            {index > 0 && group !== previousGroup ? <div className="vcs-ref-ops-sep" role="separator" /> : null}
+            {item(action)}
           </div>
         )
-      })}
+      }) : (
+        <>
+          {/* The modes pick the next left click; the one-off commands below run now. */}
+          <div role="group" aria-label={t('all.modeHeading')}>
+            <div className="vcs-picker-section-header vcs-picker-header-title" aria-hidden="true">{t('all.modeHeading')}</div>
+            {target.actions.filter(isBatchSyncMode).map(action => <div key={action}>{item(action)}</div>)}
+          </div>
+          <div className="vcs-ref-ops-sep" role="separator" />
+          {target.actions.filter(action => !isBatchSyncMode(action)).map(action => <div key={action}>{item(action)}</div>)}
+        </>
+      )}
     </div>
   )
 }
