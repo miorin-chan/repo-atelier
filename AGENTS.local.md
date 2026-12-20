@@ -47,7 +47,8 @@ Repo Atelier 是与宿主无关的版本管理面板：`./core` 是引擎与面�
 ## 验证
 
 `npm run check` 依次运行构建、`tsc -p tsconfig.json`、`node --test` 与 `node scripts/build.mts --check`。
-界面变更还要在宿主里实机验证，例如在工作区用 `tools/dsh-plugin-shots` 与 `tools/dsh-web-drive` 检查 DSH 插件，
+界面变更还要在宿主里实机验证，
+例如在工作区用 `@miorin/dsh-plugin-shots`（`node tools/dsh-shots.mts`）与 `tools/dsh-web-drive` 检查 DSH 插件，
 并重建依赖本包的适配层后运行它们的检查。
 
 ## 文档与提交
