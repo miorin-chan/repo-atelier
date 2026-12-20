@@ -71,6 +71,8 @@ interface TurnObservation {
 /** What one live scope has queued for the refresh hub. */
 interface SessionState {
   scope: string
+  cwd: string | null | undefined
+  cwdReady: Promise<void> | undefined
   turns: Map<number, TurnObservation>
   controller: AbortController
   signal: AbortSignal
@@ -109,8 +111,8 @@ export interface WatchHub {
   attach(): () => void
   /** Account for one write in flight and return its finisher. */
   beginWrite(repo: WatchedRepository, signal: AbortSignal, shared?: boolean): Promise<WriteFinish>
-  /** Tell one session's streams that its discovery configuration changed. */
-  repositoryConfigChanged(scopeId: string | null, origin: string | undefined): void
+  /** Tell matching streams (same scope or canonical cwd) that discovery configuration changed. */
+  repositoryConfigChanged(scopeId: string | null, origin: string | undefined, cwd?: string | null): void
   /** The coalesced Git status reader routes read through. */
   gitStatus: ReadFlight<VcsStatus>
 }
@@ -188,19 +190,46 @@ export function createWatchHub(
     }
   }
 
-  function repositoryConfigChanged(scopeId: string | null, origin: string | undefined): void {
+  function repositoryConfigChanged(scopeId: string | null, origin: string | undefined, cwd?: string | null): void {
     for (const stream of streams) {
-      if (stream.scopeId === scopeId) stream.invalidate([REPOSITORIES], origin)
+      if (stream.scopeId === scopeId || (cwd != null && sameRepoPath(stream.cwd, cwd))) {
+        stream.invalidate([REPOSITORIES], origin)
+      }
     }
+  }
+
+  function resolveSessionCwd(state: SessionState): void {
+    if (state.cwd !== undefined) return
+    const raw = ctx.scopes.get(state.scope)?.cwd
+    if (typeof raw !== 'string' || raw === '') {
+      state.cwd = null
+      return
+    }
+    state.cwd = resolve(raw)
+    state.cwdReady = canonicalDirectory(ctx, raw, state.signal).then(canonical => {
+      if (!state.signal.aborted && canonical !== null) state.cwd = canonical
+    }, () => {})
+  }
+
+  function matchesSessionScope(stream: WatchStream, state: SessionState): boolean {
+    if (stream.scopeId === state.scope) return true
+    if (state.cwd == null) return false
+    return sameRepoPath(stream.cwd, state.cwd)
+      || isPathWithin(stream.cwd, state.cwd)
+      || isPathWithin(state.cwd, stream.cwd)
   }
 
   function sessionState(scope: string): SessionState {
     let state = sessions.get(scope)
     if (state === undefined) {
       const controller = new AbortController()
-      state = { scope, turns: new Map(), controller, signal: AbortSignal.any([controller.signal, lifetime.signal]), timer: undefined, running: false }
+      state = {
+        scope, cwd: undefined, cwdReady: undefined, turns: new Map(), controller,
+        signal: AbortSignal.any([controller.signal, lifetime.signal]), timer: undefined, running: false,
+      }
       sessions.set(scope, state)
     }
+    if (state.cwd === undefined) resolveSessionCwd(state)
     return state
   }
 
@@ -236,7 +265,9 @@ export function createWatchHub(
   }
 
   async function flushTurns(state: SessionState): Promise<void> {
-    const currentStreams = [...streams].filter(stream => stream.scopeId === state.scope)
+    if (state.cwdReady !== undefined) await state.cwdReady
+    if (state.signal.aborted) return
+    const currentStreams = [...streams].filter(stream => matchesSessionScope(stream, state))
     for (const turn of state.turns.values()) {
       if (!turn.workspaceChanged && !turn.unknown && turn.paths.size === 0) continue
       loadSummary(state, turn)
@@ -279,7 +310,7 @@ export function createWatchHub(
   }
 
   function scheduleTurns(state: SessionState | undefined): void {
-    if (state === undefined || state.signal.aborted || ![...streams].some(stream => stream.scopeId === state.scope && stream.repo !== null)) return
+    if (state === undefined || state.signal.aborted || ![...streams].some(stream => matchesSessionScope(stream, state) && stream.repo !== null)) return
     if (state.running) {
       state.queued = true
       return
@@ -339,7 +370,7 @@ export function createWatchHub(
 
     if (event.kind !== 'turn-end') {
       for (const stream of streams) {
-        if (stream.scopeId !== scope) continue
+        if (!matchesSessionScope(stream, state)) continue
         const streamRepo = stream.repo
         if (streamRepo === null) stream.invalidate([REPOSITORIES])
         else if (event.kind === 'mutation-result' && streamRepo.vcs === 'git' && stream.roots.some(root => relevant(turn, stream, root))) {
@@ -466,7 +497,13 @@ export function createWatchHub(
         stream.close()
       },
     })
-    scheduleTurns(scopeId === null ? undefined : sessions.get(scopeId))
+    if (scopeId !== null) {
+      const own = sessions.get(scopeId)
+      if (own !== undefined) scheduleTurns(own)
+      for (const state of sessions.values()) {
+        if (state !== own && matchesSessionScope(stream, state)) scheduleTurns(state)
+      }
+    }
     return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
   }
 

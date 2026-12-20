@@ -253,6 +253,11 @@ export function OverviewPane({
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [quietGroup, setQuietGroup] = useState<QuietGroup>({ open: false, foldedFor: null })
   const [cursor, setCursor] = useState<string | null>(null)
+  const [pointerInside, setPointerInside] = useState(false)
+  const stableOrderRef = useRef<{ ranks: Map<string, number>; quiet: Map<string, boolean> }>({
+    ranks: new Map(),
+    quiet: new Map(),
+  })
   useLayoutEffect(() => {
     if (turnFilter) { setQuery(''); setCursor(null); setFilter(null); setRule(null) }
   }, [turnFilter, turnRevision])
@@ -281,9 +286,26 @@ export function OverviewPane({
   const discoveryIndex = new Map(repositories.map((entry, index) => [entry.path, index]))
   const byDiscovery = (first: RepositoryView, second: RepositoryView) =>
     (discoveryIndex.get(first.path) ?? 0) - (discoveryIndex.get(second.path) ?? 0)
-  const listed = registered.filter(repositoryOn).sort(order === 'attention' ? byAttention : byDiscovery)
-  const loud = listed.filter(view => !view.quiet || narrowed)
-  const quiet = listed.filter(view => view.quiet && !narrowed)
+  const holdOrder = order === 'attention' && pointerInside && data.status === 'loading' && stableOrderRef.current.ranks.size > 0
+  const byStable = (first: RepositoryView, second: RepositoryView) => {
+    const ranks = stableOrderRef.current.ranks
+    const left = ranks.get(first.path)
+    const right = ranks.get(second.path)
+    if (left !== undefined && right !== undefined) return left - right
+    if (left !== undefined) return -1
+    if (right !== undefined) return 1
+    return byAttention(first, second)
+  }
+  const listed = registered.filter(repositoryOn).sort(order === 'attention' ? (holdOrder ? byStable : byAttention) : byDiscovery)
+  const isQuiet = (view: RepositoryView) => (holdOrder ? stableOrderRef.current.quiet.get(view.path) ?? view.quiet : view.quiet)
+  const loud = listed.filter(view => !isQuiet(view) || narrowed)
+  const quiet = listed.filter(view => isQuiet(view) && !narrowed)
+  if (!holdOrder && order === 'attention') {
+    stableOrderRef.current = {
+      ranks: new Map(listed.map((view, index) => [view.path, index])),
+      quiet: new Map(registered.map(view => [view.path, view.quiet])),
+    }
+  }
   const currentKey = allRepositories?.active ? ALL_ROW.key : currentRepo === null ? null : repoKey(currentRepo)
   // Moving a keyed element to another section can detach it in the DOM. Capture
   // only actual list focus, so an inactive cursor never steals focus on a read.
@@ -803,6 +825,8 @@ export function OverviewPane({
         role="tree"
         aria-label={t('overview.list')}
         ref={listRef}
+        onPointerEnter={() => { setPointerInside(true) }}
+        onPointerLeave={() => { setPointerInside(false) }}
         onKeyDown={onKeyDown}
         onFocus={event => {
           const key = (event.target as HTMLElement).dataset.overviewKey

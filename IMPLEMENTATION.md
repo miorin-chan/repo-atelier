@@ -133,7 +133,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   客户端防抖合并域。同一域只运行一次读取，期间到达的通知合成一次待处理刷新。
   仓库列表刷新后，同一路径的后端变化会重置阅读状态与 diff 缓存，并以新的后端范围和仓库标识重开订阅。
   写入或对话期间暂缓读取。面板写入带 `X-VCS-Client`，若事件的 `origin` 匹配该面板，它使用操作完成后的显式刷新。
-  有改动的 Agent 回合结束后，同一会话的订阅另收到 `activity`，只刷新跨仓库历史，不改变订阅的仓库或工作树。
+  有改动的 Agent 回合结束后，匹配的订阅另收到 `activity`，只刷新跨仓库历史，不改变订阅的仓库或工作树。
+  `WatchHub` 按规范化 `cwd` 相等或包含关系匹配在线观察流，
+  使 `ws:<workspaceId>` 与同工作区兄弟会话流同时收到活动与配置变更失效通知；
+  `scope-disposed` 仍只关闭被销毁会话自身的流。
 - Git 用独立的工作树监听与元数据监听。
   后者覆盖每棵工作树的 `HEAD`、index 和公共引用存储，动态监听当前分支与上游引用，并过滤锁文件与 Watchman cookie。
   公共目录的 `refs/stash` 与 `logs/refs/stash` 变化使 `history` 失效；丢弃非顶端的贮藏可能只更新引用日志。
@@ -189,8 +192,12 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   已保存条目在新标记消失后可原样保留，读取时回退到标记优先级。
   `repository-config-invalid`、`repository-config-conflict`、
   `repository-config-write-failed` 和 `repository-path-unavailable` 分别表示无效、冲突、保存失败和路径不可用。
-- **仓库分组与工作树白名单**：`groupRepositories` 将验证为同一存储的工作树归组，
-  以首个已授权工作树为入口（`repo`）；无法验证归属的独立发现根不合并。
+- **仓库分组与工作树白名单**：`groupRepositories` 以 8 路并发探测各发现根的后端能力与工作树（`mapLimited`），
+  再按原始 `roots` 顺序归组，将验证为同一存储的工作树归组并以首个已授权工作树为入口（`repo`）；
+  无法验证归属的独立发现根不合并。
+  并发请求（`repositories`、`overview`、
+  `activity` 与 `turn`）经 `discoveryFlight`（`ReadFlight`）按规范化工作目录合并同一次 `findRepositories` 扫描，
+  保存仓库配置与工作树生命周期写入后立即失效。
   Git 从 `git worktree list --porcelain -z` 读取目录，略过 bare、prunable 和不在线的树，
   并用 `git rev-parse --path-format=absolute --show-toplevel --git-common-dir` 核对工作树根和共享目
   录。 Jujutsu 从 `jj workspace list` 的 JSON 模板读取名称、登记路径和工作副本提交。
@@ -854,6 +861,9 @@ type TurnSummary = {
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
 | 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |
 | 活跃仓库的本地提交窗口 | 14 天（`ACTIVE_DAYS`） | Client `overview/model.ts` |
+| 缓存工作区 / 单工作区缓存仓库 | 10 个 / 16 个（纯容量 LRU，无时间 TTL 定时器） | Client `createWorkspaceCache` |
+| 缓存日志提交 / 跨仓库活动条目 | 600 条 / 300 条（超限保留分页游标） | Client `workspace-cache.ts` |
+| 单仓与全仓后台重验新鲜窗口 | 1.5 s / 20 s（存在脏标记时跳过窗口立即重验） | Client `SINGLE_REPO_FRESH_MS` / `WORKSPACE_SWEEP_FRESH_MS` |
 | 进度线淡出 | 240 ms（`PROGRESS_FADE`） | Client `HistoryHeader.tsx`、`styles.css` |
 
 变更树当前一次渲染全部可见行，仅按需加载 diff 本体。
@@ -887,7 +897,16 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 - **属性。** `scopeId`（作用域身份，也是状态存储键的一部分）、`t`、`locale`、`visible`、`focusRequest`、
   `presentation`（窗格是否全屏或浮动，以及请求全屏的回调）、`turnGraph`（从一轮改动导航到候选仓库）、
-  `refreshShortcut`（宿主发送 `refresh` 面板命令的按键，`ShortcutHint` 即 `{ keys, aria? }`）与 `onTitleChange`。
+  `refreshShortcut`（宿主发送 `refresh` 面板命令的按键，`ShortcutHint` 即 `{ keys, aria? }`）、
+  可选的 `cache?: WorkspaceCache`、`workspaceKey?: string | null`、`activityAt?: number | null` 与 `onTitleChange`。
+- **工作区共享数据缓存。** `createWorkspaceCache()` 按规范化工作目录 `cwd` 保存纯数据快照（仓库目录、全景、跨仓活动、
+  平铺各列历史、最近仓库的状态与首页历史、共享 `diffCache`/`detailCache` 以及单调递增的 `manual`/`background` 修订号），
+  以别名索引支持新作用域第 0 帧命中；UI 几何与滚动位置仍按 `vcs:<scopeId>` 独立存在 `sessionStorage`。
+  窗口 `blur`、文档 `hidden`、
+  `activityAt > sweptAt` 与显式 `markDirty`/`markAllDirty` 单调推进 `dirtyAt`（不设后台定时淘汰）；
+  重显挂载时按分级 SWR 决定只重验当前焦点仓（`>= 1.5 s`）或全仓后台重验（脏或 `>= 20 s`），后台追赶复用 `ProgressLine`，
+  `no-cwd` 错误时定向摘除条目，跨仓阅读交接保留共享 `diffCache`/`detailCache` 并第 0 帧水合目标仓。
+  DOM、SSE、`fs.watch` 与自动抓取仍随面板隐藏或卸载立即释放。
 - **页签标题。** `tab-title.ts` 的 `buildTabTitleSnapshot` 产出当前视角、仓库、头指针、改动与领先/落后计数，
   面板挂载期间经 `onTitleChange` 发布；`createTabTitleStore` 是按作用域隔离的内存快照表，
   `fallbackTabTitleSnapshot` 在正文尚未挂载时从 `sessionStorage` 恢复视角，`formatTabTitle` 生成标签与悬停提示。
@@ -1207,7 +1226,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 
 `OverviewPane` 以发现列表为切换入口：读取中的仓库按发现顺序显示指针行的轮廓，
 读取失败的仓库带错误说明并排在「需要处理」末尾。
-两类行都可以选中；
+两类行都可以选中；「按关注」排序下，
+指针悬停在列表内且 `overview` 处于后台 `loading` 时暂缓行序与「需要处理 / 已一致」分组切换，读取完成或指针移出后结算。
 单仓库时间线独立报告历史与工作树的读取结果。 仓库栏头部（`overview/ReposHeader.tsx`）只用发现列表计数，
 工具行左端依次是 `BatchScopeButton`、`BatchSyncButton` 与 `OrderMenu`，
 右端是齿轮；齿轮打开同一个 `RepositoryConfigDialog`，没有仓库时仍可进入，

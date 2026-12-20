@@ -21,12 +21,42 @@ const EMPTY: ActivityRead = Object.freeze({
   status: 'idle', entries: [], next: null, failures: [], error: null, loadingMore: false, revision: 0,
 })
 
-export function useActivity(api: Api, { active, revalidateKey }: { active: boolean; revalidateKey: string }) {
-  const [loaded, setLoaded] = useState<{ api: Api; read: ActivityRead } | null>(null)
+export interface UseActivityOptions {
+  active: boolean
+  revalidateKey: string
+  cached?: ActivityAnswer | null
+  onCache?: (answer: ActivityAnswer) => void
+}
+
+function fromCached(cached: ActivityAnswer | null | undefined): ActivityRead | null {
+  return cached == null ? null : { ...cached, status: 'ready', error: null, loadingMore: false, revision: 0 }
+}
+
+export function useActivity(api: Api, { active, revalidateKey, cached = null, onCache }: UseActivityOptions) {
+  const [loaded, setLoaded] = useState<{ api: Api; read: ActivityRead } | null>(() => {
+    const initial = fromCached(cached)
+    return initial === null ? null : { api, read: initial }
+  })
   const [queued, setQueued] = useState<{ api: Api; mode: RefreshMode } | null>(null)
   const inFlight = useRef<AbortController | null>(null)
-  const data = loaded?.api === api ? loaded.read : EMPTY
+  const onCacheRef = useRef(onCache)
+  onCacheRef.current = onCache
+  const cachedRef = useRef(cached)
+  cachedRef.current = cached
+  const lastRevalidateRef = useRef<string | null>(cached !== null ? revalidateKey : null)
+  const hydratedApiRef = useRef<Api>(api)
+  const data = loaded?.api === api ? loaded.read : (fromCached(cached) ?? EMPTY)
   const capped = data.entries.length >= ACTIVITY_ENTRY_MAX
+
+  useEffect(() => {
+    if (hydratedApiRef.current === api) return
+    hydratedApiRef.current = api
+    const initial = fromCached(cached)
+    setLoaded(initial === null ? null : { api, read: initial })
+    lastRevalidateRef.current = cached !== null ? revalidateKey : null
+    // Reset only when the enclosing scope replaces `api`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api])
 
   const refresh = useCallback((mode: RefreshMode = 'splice') => {
     setQueued(previous => previous?.api === api && previous.mode === 'reset' ? previous : { api, mode })
@@ -45,13 +75,17 @@ export function useActivity(api: Api, { active, revalidateKey }: { active: boole
     try {
       const page = await api.activity({ limit: ACTIVITY_PAGE_SIZE, until: request.kind === 'more' ? request.until : undefined }, controller.signal)
       if (controller.signal.aborted) return
-      update(previous => ({
-        ...previous,
-        ...(request.kind === 'more' ? appendActivityPage(previous, page)
-          : request.mode === 'reset' ? resetActivityPage(page) : spliceActivityPage(previous, page)),
-        status: 'ready', error: null, loadingMore: false,
-        revision: previous.revision + (request.kind === 'refresh' ? 1 : 0),
-      }))
+      update(previous => {
+        const next: ActivityRead = {
+          ...previous,
+          ...(request.kind === 'more' ? appendActivityPage(previous, page)
+            : request.mode === 'reset' ? resetActivityPage(page) : spliceActivityPage(previous, page)),
+          status: 'ready', error: null, loadingMore: false,
+          revision: previous.revision + (request.kind === 'refresh' ? 1 : 0),
+        }
+        onCacheRef.current?.({ entries: next.entries, next: next.next, failures: next.failures })
+        return next
+      })
     } catch (error) {
       const failure = failureOf(error)
       if (controller.signal.aborted) return
@@ -62,8 +96,14 @@ export function useActivity(api: Api, { active, revalidateKey }: { active: boole
   }, [active, api])
 
   useEffect(() => {
-    if (active) refresh()
-  }, [active, refresh, revalidateKey])
+    if (!active) {
+      if (cachedRef.current === null) lastRevalidateRef.current = null
+      return
+    }
+    if (lastRevalidateRef.current === revalidateKey && data.status !== 'idle') return
+    lastRevalidateRef.current = revalidateKey
+    refresh()
+  }, [active, data.status, refresh, revalidateKey])
 
   useEffect(() => {
     if (!active) return undefined

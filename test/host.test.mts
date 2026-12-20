@@ -21,6 +21,7 @@ import { dirname, join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { applyTestHost as apply, createHandlers } from './.helpers/fake-host.mts'
+import { createHandlers as createEngineHandlers, createWatchHub } from '../dist/node/index.js'
 import { OVERVIEW_GRAPH_MAX } from '../dist/node/overview.js'
 import {
   DIRECTORY_CHECK_MAX, parseDiscoveryTruncation, parseRepositoryLimit, REPOSITORY_LIMIT_DEFAULT,
@@ -6559,4 +6560,166 @@ test('Jujutsu activity keeps described local history, bounds by committer second
   assert.equal(head(), undescribed)
   assert.equal(op(), before)
   assert.ok(commands.filter(argv => argv.includes('log')).every(argv => argv.includes('--ignore-working-copy')))
+})
+
+test('concurrent repositories, overview, and activity coalesce discovery and invalidate on config save', async t => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-discovery-flight-')))
+  const cwd = join(scratch, 'workspace')
+  const otherCwd = join(scratch, 'other')
+  mkdirSync(cwd)
+  mkdirSync(otherCwd)
+  const a = join(cwd, 'a')
+  const b = join(cwd, 'b')
+  const c = join(cwd, 'c')
+  for (const repo of [a, b, c]) {
+    initRepo(repo)
+    writeFileSync(join(repo, 'file.txt'), 'ok\n')
+    git(repo, ['add', '-A'])
+    git(repo, ['commit', '-qm', 'init'])
+  }
+  const linkedA = join(scratch, 'linked-a')
+  git(a, ['worktree', 'add', '-qb', 'wt-a', linkedA])
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+
+  let cwdListCalls = 0
+  const baseFs = createFakeFs()
+  const fs = {
+    ...baseFs,
+    async listDir(target: { targetKey: string }, signal?: AbortSignal) {
+      if (target.targetKey === cwd) cwdListCalls += 1
+      return baseFs.listDir(target, signal)
+    },
+    async writeText(target: { displayPath: string }, text: string) {
+      await mkdir(dirname(target.displayPath), { recursive: true })
+      await writeFile(target.displayPath, text)
+    },
+  }
+  const sessions = new Map([
+    ['s-1', { cwd }],
+    ['ws:main', { cwd }],
+    ['s-other', { cwd: otherCwd }],
+  ])
+  const host = {
+    fs,
+    subprocess: createFakeSubprocess(),
+    scopes: {
+      get: (id: string) => sessions.get(id),
+      directories: () => [cwd, otherCwd],
+    },
+  }
+  const lifetime = new AbortController()
+  const watchHub = createWatchHub(host, { signal: lifetime.signal })
+  const stopWatch = watchHub.attach()
+  t.after(() => {
+    stopWatch()
+    lifetime.abort()
+  })
+  const routes = createEngineHandlers(host, { watchHub, signal: lifetime.signal })
+
+  const [reposRes, overviewRes, activityRes] = await Promise.all([
+    call(routes.repositories, route('/api/vcs.repositories', { scopeId: 's-1' })),
+    routes.overview(new Request(`http://127.0.0.1${route('/api/vcs.overview', { scopeId: 's-1' })}`)).then(async r => ({ status: r.status, text: await r.text() })),
+    call(routes.activity, route('/api/vcs.activity', { scopeId: 's-1' })),
+  ])
+  assert.equal(reposRes.status, 200)
+  assert.equal(overviewRes.status, 200)
+  assert.equal(activityRes.status, 200)
+  assert.equal(cwdListCalls, 1, 'concurrent repositories, overview, and activity share one discovery flight')
+  assert.deepEqual(reposRes.body.repositories.map((repo: { name: string }) => repo.name), ['a', 'b', 'c'])
+  assert.equal(reposRes.body.repositories[0].worktrees.length, 2, 'linked worktree stays grouped under repo a')
+
+  // Saving config from s-1 invalidates discovery and notifies ws:main sharing cwd, not unrelated otherCwd.
+  const wsStream = await watchStream(t, routes.watch, { scopeId: 'ws:main' })
+  const otherStream = await watchStream(t, routes.watch, { scopeId: 's-other' })
+  const cfg = await call(routes.repositoryConfig, route(REPOSITORY_CONFIG_ROUTE, { scopeId: 's-1' }))
+  assert.equal(cfg.status, 200)
+  const saved = await postJson(routes.saveRepositoryConfig, REPOSITORY_CONFIG_ROUTE, {
+    scopeId: 's-1',
+    revision: cfg.body.revision,
+    scanDirectories: [],
+    repositories: [],
+    repositoryLimit: 50,
+    backends: [],
+  })
+  assert.equal(saved.status, 200)
+  await wsStream.domain('repositories')
+  assert.equal(await otherStream.next(350), null, 'unrelated workspace must not receive config invalidation')
+
+  const afterSave = await call(routes.repositories, route('/api/vcs.repositories', { scopeId: 'ws:main' }))
+  assert.equal(afterSave.status, 200)
+  assert.equal(cwdListCalls, 2, 'config save invalidates the discovery flight')
+})
+
+test('watch routes session activity to sibling and workspace streams sharing canonical cwd and closes only disposed scope', { timeout: 12_000 }, async t => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-watch-cwd-')))
+  const cwd = join(scratch, 'workspace')
+  const otherCwd = join(scratch, 'other')
+  const repo = join(cwd, 'repo')
+  const otherRepo = join(otherCwd, 'other-repo')
+  mkdirSync(repo, { recursive: true })
+  mkdirSync(otherRepo, { recursive: true })
+  for (const dir of [repo, otherRepo]) {
+    initRepo(dir)
+    writeFileSync(join(dir, 'file.txt'), 'init\n')
+    git(dir, ['add', '-A'])
+    git(dir, ['commit', '-qm', 'init'])
+  }
+  t.after(() => rmSync(scratch, { recursive: true, force: true }))
+
+  const sessions = new Map([
+    ['s-agent', { cwd }],
+    ['s-sibling', { cwd }],
+    ['ws:main', { cwd }],
+    ['s-other', { cwd: otherCwd }],
+  ])
+  const listeners = new Set<(event: Record<string, unknown>) => void>()
+  const host = {
+    fs: createFakeFs(),
+    subprocess: createFakeSubprocess(),
+    scopes: {
+      get: (id: string) => sessions.get(id),
+      directories: () => [cwd, otherCwd],
+    },
+    activity: {
+      subscribe(listener: (event: Record<string, unknown>) => void) {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+    },
+  }
+  const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event) }
+  const lifetime = new AbortController()
+  const watchHub = createWatchHub(host, { signal: lifetime.signal })
+  const stopWatch = watchHub.attach()
+  t.after(() => {
+    stopWatch()
+    lifetime.abort()
+  })
+  const routes = createEngineHandlers(host, { watchHub, signal: lifetime.signal })
+
+  const wsStream = await watchStream(t, routes.watch, { scopeId: 'ws:main', repo })
+  const siblingStream = await watchStream(t, routes.watch, { scopeId: 's-sibling', repo })
+  const otherStream = await watchStream(t, routes.watch, { scopeId: 's-other', repo: otherRepo })
+
+  const targetFile = join(repo, 'file.txt')
+  emit({ kind: 'mutation-call', scope: 's-agent', turn: 1, call: 'c1', path: targetFile })
+  emit({ kind: 'mutation-result', scope: 's-agent', turn: 1, call: 'c1', failed: false })
+  await wsStream.domain('working')
+  await siblingStream.domain('working')
+
+  emit({ kind: 'workspace-changed', scope: 's-agent', turn: 1, seq: 1 })
+  emit({ kind: 'turn-end', scope: 's-agent', turn: 1 })
+  await wsStream.domain('activity')
+  await siblingStream.domain('activity')
+  assert.equal(await otherStream.next(350), null, 'unrelated workspace must not receive activity invalidations')
+
+  // Disposing s-agent and s-sibling closes only s-sibling; ws:main stays open.
+  emit({ kind: 'scope-disposed', scope: 's-agent' })
+  emit({ kind: 'scope-disposed', scope: 's-sibling' })
+  assert.deepEqual(await siblingStream.next(2_000), { event: 'closed' })
+
+  sessions.set('s-agent-2', { cwd })
+  emit({ kind: 'workspace-changed', scope: 's-agent-2', turn: 2, seq: 2 })
+  emit({ kind: 'turn-end', scope: 's-agent-2', turn: 2 })
+  await wsStream.domain('activity')
 })

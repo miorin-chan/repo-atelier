@@ -79,8 +79,14 @@ import { parseDiscoveryTruncation } from '../core/repository-config-limits.js'
 import type { DiscoveryTruncation } from '../core/repository-config-limits.js'
 import { useRepoActions } from './useRepoActions.js'
 import { useVcsWatch } from './useVcsWatch.js'
+import type { CatchUpReason, WatchDomain } from './useVcsWatch.js'
 import { useElementWidth } from './useElementWidth.js'
 import { useAutoFetch } from './useAutoFetch.js'
+import {
+  SINGLE_REPO_FRESH_MS,
+  WORKSPACE_SWEEP_FRESH_MS,
+} from './workspace-cache.js'
+import type { CachedRepoEntry, WorkspaceCache, WorkspaceCacheEntry } from './workspace-cache.js'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
 import { PaneResizer } from './ui.jsx'
 import { onPanelCommand } from './commands.js'
@@ -209,6 +215,20 @@ const NO_WORKTREE_ROWS: readonly ViewWorktree[] = Object.freeze([])
 const NO_STASHES: readonly StashEntry[] = Object.freeze([])
 const INITIAL_REVISIONS: Revisions = Object.freeze({ working: 0, history: 0, repositories: 0, activity: 0 })
 
+function maxRevisions(a: Revisions, b: Revisions): Revisions {
+  return {
+    working: Math.max(a.working, b.working),
+    history: Math.max(a.history, b.history),
+    repositories: Math.max(a.repositories, b.repositories),
+    activity: Math.max(a.activity, b.activity),
+  }
+}
+
+function sameRevisions(a: Revisions, b: Revisions): boolean {
+  return a.working === b.working && a.history === b.history
+    && a.repositories === b.repositories && a.activity === b.activity
+}
+
 /** Advance the revision of every domain in one refresh request. */
 function advanceRevisions(previous: Revisions, domains: readonly string[]): Revisions {
   const next: Revisions = { ...previous }
@@ -293,6 +313,12 @@ export interface RepoAtelierProps {
   viewJump?: ViewJump | undefined
   /** The host shortcut that sends this panel `refresh`, named beside the History menu's refresh item. */
   refreshShortcut?: ShortcutHint | undefined
+  /** Optional bounded cache shared across mounts and scopes of the same workspace. */
+  cache?: WorkspaceCache | undefined
+  /** Hint identifying the workspace directory before discovery completes. */
+  workspaceKey?: string | null | undefined
+  /** Latest known activity timestamp across sessions sharing this workspace. */
+  activityAt?: number | null | undefined
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -315,14 +341,156 @@ type PointerActionRequest = { pointer: PointerView } & (
   | { kind: 'direct'; action: TileDirectAction['action']; restore: () => void }
 )
 
+interface HydratedPanel {
+  entry: WorkspaceCacheEntry | null
+  state: PanelState
+  repositories: RepositoryListingState
+  statuses: StatusMap
+  log: HistoryLog
+  manual: Revisions
+  background: Revisions
+  statusPathsKey: string
+  statusReadPathsKey: string
+  historyScope: string
+  historyReadScope: string
+  historyKey: string
+  statusScope: string
+  statusKey: string
+  repositoriesScope: string
+  repositoriesKey: string
+  hasRepoCache: boolean
+  hasStatusCache: boolean
+  hasHistoryCache: boolean
+}
+
+const EMPTY_REPOSITORIES: RepositoryListingState = Object.freeze({
+  status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null,
+})
+
+function computeReadKeys(
+  scopeId: string,
+  state: PanelState,
+  repoInfo: RepositoryInfo | null,
+  manual: Revisions,
+  background: Revisions,
+  graphRevision: number,
+  fetchRevision = 0,
+) {
+  const worktrees = repositoryWorktrees(repoInfo)
+  const checkedTrees = checkedWorktrees(worktrees, state.worktrees)
+  const checkedPaths = checkedTrees.map(tree => tree.path)
+  const statusPaths = checkedPaths.length > 0 ? checkedPaths : state.repo === null ? [] : [state.repo]
+  const statusPathsKey = JSON.stringify(statusPaths)
+  const tileAnchorActions = isTiled(state) && repoInfo?.capabilities.workingCopy === 'row'
+  const statusReadPathsKey = tileAnchorActions && state.repo !== null && !statusPaths.includes(state.repo)
+    ? JSON.stringify([state.repo, ...statusPaths]) : statusPathsKey
+  const showCurrentHead = checkedPaths.length === 0 || (checkedPaths.length === 1 && checkedPaths[0] === state.repo)
+  const snapshots = repoInfo?.capabilities?.snapshots === true
+  const historyPathsKey = !showCurrentHead && (state.ref !== 'all' || snapshots) ? statusPathsKey : '[]'
+  const historyWorktrees = parseJson<string[]>(historyPathsKey)
+  const historyScope = JSON.stringify([state.repo, state.ref, state.ref === 'all' ? [] : historyWorktrees])
+  const statusScope = JSON.stringify([scopeId, state.repo, manual.working, statusReadPathsKey])
+  const statusKey = JSON.stringify([statusScope, background.working, fetchRevision])
+  const repositoriesScope = JSON.stringify([scopeId, manual.repositories, graphRevision])
+  const repositoriesKey = JSON.stringify([repositoriesScope, background.repositories])
+  const historyReadScope = JSON.stringify([scopeId, historyScope, manual.history, snapshots ? statusPathsKey : null])
+  const historyKey = JSON.stringify([historyReadScope, background.history, fetchRevision])
+  return { statusPathsKey, statusReadPathsKey, historyScope, historyReadScope, historyKey, statusScope, statusKey, repositoriesScope, repositoriesKey, checkedTrees }
+}
+
+/** Build the frame-0 state from `sessionStorage` plus any warm workspace snapshot. */
+function hydrateFromWorkspace(
+  scopeId: string,
+  cache: WorkspaceCache | undefined,
+  workspaceKey: string | null | undefined,
+  graphRevision: number,
+): HydratedPanel {
+  let state = loadState(scopeId)
+  const entry = cache?.resolve(scopeId, workspaceKey) ?? null
+  const manual: Revisions = entry === null ? INITIAL_REVISIONS : { ...entry.manual }
+  const background: Revisions = entry === null ? INITIAL_REVISIONS : { ...entry.background }
+  const repositories = entry?.repositories?.status === 'ready' ? entry.repositories as RepositoryListingState : EMPTY_REPOSITORIES
+  const hasRepoCache = repositories.status === 'ready' && graphRevision === 0
+  let repoInfo: RepositoryInfo | null = null
+  let statuses: StatusMap = {}
+  let log: HistoryLog = idleLog()
+  let cachedRepo: CachedRepoEntry | undefined
+  if (repositories.status === 'ready') {
+    const nextEntry = pickRepository(repositories.list, state.repo)
+    repoInfo = nextEntry
+    state = resolveReposDefault({
+      ...state,
+      timelineScope: resolveTimelineScope(state.timelineScope, repositories.list.length),
+      repo: nextEntry?.path ?? null,
+    }, repositories.list.length)
+    if (nextEntry !== null) {
+      const catalog = repositoryWorktrees(nextEntry)
+      const savedSel = entry?.repos.get(nextEntry.path)?.selection
+      const worktreeSelection = state.repo === nextEntry.path && state.worktrees.length > 0
+        ? state.worktrees : savedSel?.worktrees ?? state.worktrees
+      state = { ...state, worktrees: checkedWorktrees(catalog, worktreeSelection).map(tree => tree.path) }
+      cachedRepo = entry?.repos.get(nextEntry.path)
+      const ranges = Array.isArray(nextEntry.capabilities.ranges) ? nextEntry.capabilities.ranges : null
+      if (ranges !== null && ranges.length > 0 && !ranges.some(range => range.value === state.ref)) {
+        state = { ...state, ref: nextEntry.capabilities.defaultRange ?? ranges[0].value }
+      }
+    }
+  }
+  const keys = computeReadKeys(scopeId, state, repoInfo, manual, background, graphRevision)
+  let hasStatusCache = false
+  let hasHistoryCache = false
+  if (cachedRepo !== undefined && repoInfo !== null) {
+    if (cachedRepo.statusPathsKey === keys.statusReadPathsKey && Object.keys(cachedRepo.statuses).length > 0) {
+      statuses = cachedRepo.statuses
+      hasStatusCache = true
+      if (state.node === null) {
+        const statusPath = keys.checkedTrees[0]?.path ?? state.repo
+        const primaryStatus = statusPath === null ? null : statuses[statusPath]?.data ?? null
+        const commitBased = repoInfo.capabilities.workingCopy === 'commit'
+        const choices: WorktreeChoice[] = keys.checkedTrees.map(tree => ({
+          ...tree,
+          id: worktreeNode(tree.path),
+          status: statuses[tree.path]?.data ?? undefined,
+        }))
+        const preferred = preferredViewNode(state, choices, primaryStatus, commitBased)
+        if (preferred !== null) state = { ...state, node: preferred }
+      }
+    }
+    if (cachedRepo.log?.status === 'ready' && cachedRepo.historyScope === keys.historyScope) {
+      log = cachedRepo.log
+      hasHistoryCache = true
+    }
+  }
+  return {
+    entry, state, repositories, statuses, log, manual, background,
+    statusPathsKey: keys.statusPathsKey, statusReadPathsKey: keys.statusReadPathsKey,
+    historyScope: keys.historyScope, historyReadScope: keys.historyReadScope, historyKey: keys.historyKey,
+    statusScope: keys.statusScope, statusKey: keys.statusKey,
+    repositoriesScope: keys.repositoriesScope, repositoriesKey: keys.repositoriesKey,
+    hasRepoCache, hasStatusCache, hasHistoryCache,
+  }
+}
+
+const ALL_WATCH_DOMAINS: readonly WatchDomain[] = ['working', 'history', 'repositories', 'activity']
+
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
   scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, refreshShortcut,
-  onTitleChange,
+  cache, workspaceKey, activityAt, onTitleChange,
 }: RepoAtelierProps) {
-  const [state, setState] = useState<PanelState>(() => loadState(scopeId))
+  const initialGraphRevision = turnGraph?.scopeId === scopeId ? turnGraph.revision : 0
+  const [initial] = useState(() => hydrateFromWorkspace(scopeId, cache, workspaceKey, initialGraphRevision))
+  const [state, setState] = useState<PanelState>(initial.state)
   const stateRef = useRef<PanelState>(state)
   stateRef.current = state
+  // Active workspace entry and latest cache inputs for async callbacks.
+  const cacheRef = useRef(cache)
+  cacheRef.current = cache
+  const workspaceEntryRef = useRef<WorkspaceCacheEntry | null>(initial.entry)
+  const workspaceKeyRef = useRef(workspaceKey)
+  workspaceKeyRef.current = workspaceKey
+  const activityAtRef = useRef(activityAt)
+  activityAtRef.current = activityAt
   // Live reading positions: written on every scroll, persisted lazily.
   const anchorRef = useRef<ReadingAnchor | null>(state.anchor)
   // A null scroll anchor can also mean the reader was at the top. Only an
@@ -339,25 +507,46 @@ export function RepoAtelier({
   const [clientId] = useState(() => globalThis.crypto.randomUUID?.()
     ?? Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''))
   const api = useMemo(() => createApi(scopeId, { clientId }), [clientId, scopeId])
-  const [repositories, setRepositories] = useState<RepositoryListingState>({ status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null })
+  const [repositories, setRepositories] = useState<RepositoryListingState>(initial.repositories)
   const [repositoryManagement, setRepositoryManagement] = useState<RepositoryManagement | null>(null)
   const [turnGraphs, setTurnGraphs] = useState<TurnGraphs>([])
   const [turnFilter, setTurnFilter] = useState(false)
   const [turnGraphUnavailable, setTurnGraphUnavailable] = useState(false)
   const consumedGraph = useRef<TurnGraphNavigation | null>(null)
   const manageCurrentRepositories = repositoryManagement?.scopeId === scopeId
-  const [statuses, setStatuses] = useState<StatusMap>({})
-  const [settledStatusKey, setSettledStatusKey] = useState<string | null>(null)
-  const [log, setLog] = useState<HistoryLog>(idleLog)
-  const [manual, setManual] = useState<Revisions>(INITIAL_REVISIONS)
-  const [background, setBackground] = useState<Revisions>(INITIAL_REVISIONS)
+  const [statuses, setStatuses] = useState<StatusMap>(initial.statuses)
+  const [settledStatusKey, setSettledStatusKey] = useState<string | null>(initial.hasStatusCache ? initial.statusKey : null)
+  const [log, setLog] = useState<HistoryLog>(initial.log)
+  const [manual, setManual] = useState<Revisions>(initial.manual)
+  const [background, setBackground] = useState<Revisions>(initial.background)
+  const manualRef = useRef<Revisions>(manual)
+  manualRef.current = manual
+  const backgroundRef = useRef<Revisions>(background)
+  backgroundRef.current = background
+  const advanceManual = useCallback((domains: readonly string[]) => {
+    setManual(previous => {
+      const next = advanceRevisions(previous, domains)
+      if (workspaceEntryRef.current !== null) workspaceEntryRef.current.manual = { ...next }
+      return next
+    })
+  }, [])
+  const advanceBackground = useCallback((domains: readonly string[]) => {
+    setBackground(previous => {
+      const next = advanceRevisions(previous, domains)
+      if (workspaceEntryRef.current !== null) workspaceEntryRef.current.background = { ...next }
+      return next
+    })
+  }, [])
   const [overviewWriteRevision, setOverviewWriteRevision] = useState(0)
   const [fetchUpdates, setFetchUpdates] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const fetchUpdatesRef = useRef(fetchUpdates)
+  fetchUpdatesRef.current = fetchUpdates
   const onFetched = useCallback((repo: string) => {
     setFetchUpdates(previous => new Map(previous).set(repo, (previous.get(repo) ?? 0) + 1))
   }, [])
-  const [settledRepositoriesKey, setSettledRepositoriesKey] = useState<string | null>(null)
-  const [settledHistoryKey, setSettledHistoryKey] = useState<string | null>(null)
+  const [settledRepositoriesKey, setSettledRepositoriesKey] = useState<string | null>(initial.hasRepoCache ? initial.repositoriesKey : null)
+  const [settledHistoryKey, setSettledHistoryKey] = useState<string | null>(initial.hasHistoryCache ? initial.historyKey : null)
+  const [catchingUp, setCatchingUp] = useState<{ repos: boolean; working: boolean; history: boolean; overview: boolean } | null>(null)
   const [detailInteracting, setDetailInteracting] = useState(false)
   // The toolbar action whose foreground read is in progress.
   const [refreshing, setRefreshing] = useState<string | null>(null)
@@ -387,7 +576,7 @@ export function RepoAtelier({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useElementWidth(rootRef)
   const sessionRef = useRef(scopeId)
-  const logKeyRef = useRef('')
+  const logKeyRef = useRef(initial.hasHistoryCache ? initial.historyKey : '')
   const attemptedDirsRef = useRef(new Map<string, number>())
   const directoryRequestsRef = useRef(new Map<string, AbortController>())
   const perRepoRef = useRef(new Map<string, PerRepoSelection>())
@@ -396,12 +585,12 @@ export function RepoAtelier({
   // A restored offset may need more than the first page of history.
   const historyResumeRef = useRef<{ repo: string; ref: string; length: number } | null>(null)
   // The backend each discovered repository used on the last answer.
-  const repositoryVcsRef = useRef(new Map<string, string>())
+  const repositoryVcsRef = useRef(new Map(initial.repositories.list.map((entry): [string, string] => [entry.path, entry.vcs])))
   const pageControllerRef = useRef<AbortController | null>(null)
   const branchesControllerRef = useRef<AbortController | null>(null)
   const loadingBranchesRef = useRef(false)
-  const diffCacheRef = useRef(new Map<string, DiffFetchResult>())
-  const detailCacheRef = useRef(new Map<string, RevisionState>())
+  const diffCacheRef = useRef(initial.entry?.diffCache ?? new Map<string, DiffFetchResult>())
+  const detailCacheRef = useRef(initial.entry?.detailCache ?? new Map<string, RevisionState>())
   const activityReading = useRef<ActivityReading>(new Map())
   const activityDiffCache = useRef(new Map<string, DiffFetchResult>())
   const activityDetailCache = useRef(new Map<string, RevisionState>())
@@ -684,7 +873,7 @@ export function RepoAtelier({
       // The existing foreground refresh already rereads both tile models. A
       // write in another repository needs those reads without resetting this timeline.
       setOverviewWriteRevision(previous => previous + 1)
-      if (requester === 'worktree') setBackground(previous => advanceRevisions(previous, ['repositories']))
+      if (requester === 'worktree') advanceBackground(['repositories'])
       return
     }
     const domains = requester === 'stage' ? ['working']
@@ -701,8 +890,8 @@ export function RepoAtelier({
       pageControllerRef.current = null
       detailCacheRef.current.clear()
     }
-    setManual(previous => advanceRevisions(previous, domains))
-  }, [resetDirectories, setNotice])
+    advanceManual(domains)
+  }, [advanceBackground, advanceManual, resetDirectories, setNotice])
 
   const onWorktreeChange = useCallback((repo: string, createdPath?: string) => {
     if (createdPath !== undefined) {
@@ -714,8 +903,16 @@ export function RepoAtelier({
   }, [refresh])
 
   const refreshInBackground = useCallback((domains: readonly string[]) => {
-    setBackground(previous => advanceRevisions(previous, domains))
-  }, [])
+    advanceBackground(domains)
+    if (domains.length > 0 && workspaceEntryRef.current?.repositories?.status === 'ready') {
+      setCatchingUp({
+        repos: domains.includes('repositories'),
+        working: domains.includes('working'),
+        history: domains.includes('history'),
+        overview: domains.includes('repositories') && layoutRef.current.reposShown,
+      })
+    }
+  }, [advanceBackground])
 
   /**
    * Drop everything that described the old HEAD after a checkout: selection,
@@ -825,7 +1022,7 @@ export function RepoAtelier({
   }, [])
 
   /** Drop repository-scoped read state, caches, and in-flight sub-requests. */
-  const clearRepoReadState = useCallback(() => {
+  const clearRepoReadState = useCallback((keepSharedCaches = false) => {
     setStatuses({})
     setLog(idleLog())
     logKeyRef.current = ''
@@ -834,19 +1031,30 @@ export function RepoAtelier({
     // Another repository's step was not chosen yet: read its history.
     setReading(previous => (previous === 'step' ? 'history' : previous))
     resetDirectories()
-    diffCacheRef.current.clear()
-    detailCacheRef.current.clear()
+    if (!keepSharedCaches) {
+      diffCacheRef.current.clear()
+      detailCacheRef.current.clear()
+    }
     abortBranches()
     clearBranches()
     resetActionsUi()
   }, [abortBranches, clearBranches, resetActionsUi, resetDirectories])
 
+  /** Persist one completed status map into the shared workspace cache. */
+  const cacheStatuses = useCallback((repo: string, pathsKey: string, map: StatusMap) => {
+    if (workspaceEntryRef.current === null || cacheRef.current === undefined) return
+    cacheRef.current.saveRepo(workspaceEntryRef.current, repo, {
+      statuses: map,
+      statusPathsKey: pathsKey,
+      statusSettledAt: cacheRef.current.now(),
+    })
+  }, [])
+
   /** A repository can be left through the list or through a handoff from another view. */
   const rememberRepository = useCallback((current: PanelState) => {
     if (current.repo === null) return
     const resume = historyResumeRef.current
-    repositoryScrollRef.current.set(current.repo, current.timelineScroll)
-    perRepoRef.current.set(current.repo, {
+    const selection: PerRepoSelection = {
       node: current.node,
       nodeChosen: current.nodeChosen,
       worktrees: current.worktrees,
@@ -860,8 +1068,43 @@ export function RepoAtelier({
       browse: current.browse,
       follow: current.follow,
       historyLength: resume?.repo === current.repo && resume.ref === current.ref ? resume.length : loadedHistoryLength.current,
-    })
+    }
+    repositoryScrollRef.current.set(current.repo, current.timelineScroll)
+    perRepoRef.current.set(current.repo, selection)
+    if (workspaceEntryRef.current !== null && cacheRef.current !== undefined) {
+      cacheRef.current.saveRepo(workspaceEntryRef.current, current.repo, {
+        selection,
+        timelineScroll: current.timelineScroll,
+      })
+    }
   }, [])
+
+  /** Hydrate cached status and history for a repository entering view. */
+  const hydrateRepoReadState = useCallback((nextState: PanelState, entry: RepositoryInfo | null) => {
+    const cacheEntry = workspaceEntryRef.current
+    const repoPath = entry?.path ?? null
+    const savedRepo = repoPath === null ? undefined : cacheEntry?.repos.get(repoPath)
+    if (cacheEntry === null || savedRepo === undefined || entry === null || repoPath === null) return
+    const fetchRevision = fetchUpdatesRef.current.get(repoPath) ?? 0
+    const keys = computeReadKeys(scopeId, nextState, entry, manualRef.current, backgroundRef.current, 0, fetchRevision)
+    const now = cacheRef.current?.now() ?? 0
+    const staleDomains: WatchDomain[] = []
+    if (savedRepo.statusPathsKey === keys.statusReadPathsKey && Object.keys(savedRepo.statuses).length > 0) {
+      setStatuses(savedRepo.statuses)
+      lastStatusScope.current = keys.statusScope
+      setSettledStatusKey(keys.statusKey)
+      if (now - savedRepo.statusSettledAt >= SINGLE_REPO_FRESH_MS) staleDomains.push('working')
+    }
+    if (savedRepo.log?.status === 'ready' && savedRepo.historyScope === keys.historyScope) {
+      setLog(savedRepo.log)
+      mountedHistoryScopeRef.current = keys.historyScope
+      lastHistoryScope.current = keys.historyReadScope
+      logKeyRef.current = keys.historyKey
+      setSettledHistoryKey(keys.historyKey)
+      if (now - savedRepo.historySettledAt >= SINGLE_REPO_FRESH_MS) staleDomains.push('history')
+    }
+    if (staleDomains.length > 0) advanceBackground(staleDomains)
+  }, [advanceBackground, scopeId])
 
   /** Remember one repository's selection and restore the next one's. */
   const switchRepo = useCallback((entry: RepositoryInfo | null, node?: string) => {
@@ -871,7 +1114,9 @@ export function RepoAtelier({
     navZoneRef.current = 'timeline'
     const current = stateRef.current
     if (current.repo !== nextRepo) rememberRepository(persisted())
-    const saved = nextRepo === null ? undefined : perRepoRef.current.get(nextRepo)
+    const cacheEntry = workspaceEntryRef.current
+    const savedRepo = nextRepo === null ? undefined : cacheEntry?.repos.get(nextRepo)
+    const saved = nextRepo === null ? undefined : perRepoRef.current.get(nextRepo) ?? savedRepo?.selection
     const reading = node === undefined || node === saved?.node ? saved : undefined
     const ranges = Array.isArray(nextCapabilities?.ranges) ? nextCapabilities.ranges : null
     const ref = saved !== undefined && ranges?.some(range => range.value === saved.ref)
@@ -880,17 +1125,20 @@ export function RepoAtelier({
     historyResumeRef.current = node === undefined && nextRepo !== null && saved !== undefined && saved.ref === ref
       ? { repo: nextRepo, ref, length: saved.historyLength }
       : null
-    clearRepoReadState()
+    clearRepoReadState(cacheEntry !== null)
     if (!isTiled(current)) setNotice(null, nextRepo)
     anchorRef.current = reading?.anchor ?? null
     // The open unchanged paths and the followed file belong to the repository, whichever node opens.
     const browse = saved?.browse ?? EMPTY_BROWSE
     const follow = saved?.follow ?? null
     setArrival(node !== undefined && reading === undefined && follow !== null ? { node, follow } : null)
-    timelineScrollRef.current = node === undefined && nextRepo !== null ? repositoryScrollRef.current.get(nextRepo) ?? 0 : 0
-    update({
+    timelineScrollRef.current = node === undefined && nextRepo !== null
+      ? repositoryScrollRef.current.get(nextRepo) ?? savedRepo?.timelineScroll ?? 0 : 0
+    const nextWorktrees = selectDiscoveredWorktrees(entry, saved?.worktrees ?? [])
+    const nextState: PanelState = {
+      ...current,
       repo: nextRepo,
-      worktrees: selectDiscoveredWorktrees(entry, saved?.worktrees ?? []),
+      worktrees: nextWorktrees,
       node: node ?? saved?.node ?? null,
       nodeChosen: node !== undefined || (saved?.nodeChosen ?? false),
       dirs: reading?.dirs ?? {},
@@ -902,8 +1150,24 @@ export function RepoAtelier({
       browse,
       follow,
       ref,
+    }
+    hydrateRepoReadState(nextState, entry)
+    update({
+      repo: nextRepo,
+      worktrees: nextWorktrees,
+      node: nextState.node,
+      nodeChosen: nextState.nodeChosen,
+      dirs: nextState.dirs,
+      collapsed: nextState.collapsed,
+      folds: nextState.folds,
+      context: nextState.context,
+      wholeFiles: nextState.wholeFiles,
+      anchor: nextState.anchor,
+      browse,
+      follow,
+      ref,
     })
-  }, [clearRepoReadState, persisted, rememberRepository, selectDiscoveredWorktrees, setNotice, update])
+  }, [clearRepoReadState, hydrateRepoReadState, persisted, rememberRepository, selectDiscoveredWorktrees, setNotice, update])
 
   /** Change only the timeline within the current repository. */
   const toggleCheckedWorktree = (path: string) => {
@@ -942,6 +1206,12 @@ export function RepoAtelier({
     active: allScope && !tiled && visible && repositories.status === 'ready' && repositories.list.length >= 2
       && sessionRef.current === scopeId,
     revalidateKey: JSON.stringify([background.history, background.repositories, background.activity]),
+    cached: workspaceEntryRef.current?.activity ?? null,
+    onCache: answer => {
+      if (workspaceEntryRef.current !== null && cacheRef.current !== undefined) {
+        cacheRef.current.saveActivity(workspaceEntryRef.current, answer)
+      }
+    },
   })
   const activityBusy = activity.status === 'loading' || activity.loadingMore
   const activityRepos = useMemo(() => activityRepositories(repositories.list, repositories.cwd), [repositories.list, repositories.cwd])
@@ -983,6 +1253,10 @@ export function RepoAtelier({
     repo: state.repo,
     repoKey: JSON.stringify([state.repo, background.history, background.working]),
     fetchUpdates,
+    cached: workspaceEntryRef.current?.overview ?? null,
+    onCache: data => {
+      if (workspaceEntryRef.current !== null) workspaceEntryRef.current.overview = data
+    },
   })
   const overviewCwd = repositories.cwd ?? overviewData.cwd ?? null
   const overviewViews = useMemo(
@@ -994,9 +1268,20 @@ export function RepoAtelier({
   const tilePathsKey = JSON.stringify(repositories.list.map(entry => entry.path))
   const tilePaths = useMemo(() => parseJson<string[]>(tilePathsKey), [tilePathsKey])
   const tileHistories = useTileHistories(
-    api, tilePaths, tiled && reposShown, JSON.stringify([scopeId, manual.history, background.history, overviewWriteRevision,
-      allScope ? manual.repositories : null]),
-    waitingForSnapshots, fetchUpdates,
+    api,
+    tilePaths,
+    tiled && reposShown,
+    JSON.stringify([scopeId, manual.history, background.repositories, overviewWriteRevision, allScope ? manual.repositories : null]),
+    waitingForSnapshots,
+    fetchUpdates,
+    {
+      cached: workspaceEntryRef.current?.tileHistories ?? null,
+      currentRepo: state.repo,
+      repoKey: String(background.history),
+      onCache: map => {
+        if (workspaceEntryRef.current !== null) workspaceEntryRef.current.tileHistories = map
+      },
+    },
   )
   const skeletons = useMemo(() => {
     const result = new Map<string, ReturnType<typeof buildSkeleton>>()
@@ -1298,9 +1583,13 @@ export function RepoAtelier({
     const next = applyReadingSnapshot(current, snapshot, { preserveTiled })
     const repoChanged = current.repo !== next.repo
     const nodeChanged = current.node !== next.node
+    const discovered = repositoriesRef.current
     if (repoChanged) {
       rememberRepository(current)
-      clearRepoReadState()
+      clearRepoReadState(workspaceEntryRef.current !== null)
+      if (discovered.status === 'ready') {
+        hydrateRepoReadState(next, discovered.list.find(item => item.path === next.repo) ?? null)
+      }
       if (!isTiled(next)) setNotice(null, next.repo)
     } else if (nodeChanged) {
       resetDirectories()
@@ -1317,7 +1606,6 @@ export function RepoAtelier({
     handoff.current += 1
     setState(next)
     saveState(scopeId, next)
-    const discovered = repositoriesRef.current
     if (discovered.status === 'ready') {
       if (next.repo !== null && !discovered.list.some(item => item.path === next.repo)) {
         refreshInBackground(['repositories'])
@@ -1327,7 +1615,7 @@ export function RepoAtelier({
     }
     pendingReadyFocusRef.current = true
   }), [
-    cancelTurnNavigation, clearRepoReadState, persisted, refreshInBackground, rememberRepository,
+    cancelTurnNavigation, clearRepoReadState, hydrateRepoReadState, persisted, refreshInBackground, rememberRepository,
     resetDirectories, scopeId, setNotice,
   ])
 
@@ -1340,11 +1628,16 @@ export function RepoAtelier({
     update({ ref: capabilities.defaultRange ?? ranges[0].value })
   }, [capabilities, state.ref, update])
 
-  const lastDiscoveryScope = useRef<string | null>(null)
+  const lastDiscoveryScope = useRef<string | null>(initial.hasRepoCache ? initial.repositoriesScope : null)
   // Rediscover repositories independently of working-tree and history reads.
   useEffect(() => {
+    if (sessionRef.current !== scopeId) return undefined
+    if (lastDiscoveryScope.current === repositoriesScope && settledRepositoriesKey === repositoriesKey) return undefined
     const controller = new AbortController()
     const foreground = lastDiscoveryScope.current !== repositoriesScope
+    const observedDirtyAt = workspaceEntryRef.current?.dirtyAt ?? 0
+    let settledReposScope = repositoriesScope
+    let settledReposKey = repositoriesKey
     if (foreground) setRepositories(previous => ({ ...previous, status: previous.list.length === 0 ? 'loading' : 'ready', error: null }))
     api.repositories(controller.signal).then(answer => {
       if (controller.signal.aborted) return
@@ -1354,11 +1647,29 @@ export function RepoAtelier({
       setState(previous => resolveReposDefault({
         ...previous, timelineScope: resolveTimelineScope(previous.timelineScope, list.length),
       }, list.length))
-      setRepositories({
+      const nextListing: RepositoryListingState = {
         status: 'ready', list, truncation: parseDiscoveryTruncation(answer?.truncation), worktreesTruncated: answer?.worktreesTruncated === true,
         error: null, cwd: typeof answer?.cwd === 'string' ? answer.cwd : null,
         configError: typeof answer?.configError === 'string' ? answer.configError : null,
-      })
+      }
+      setRepositories(nextListing)
+      if (cacheRef.current !== undefined && nextListing.cwd != null && nextListing.cwd !== '') {
+        const entry = cacheRef.current.bind(scopeId, workspaceKeyRef.current, nextListing.cwd)
+        workspaceEntryRef.current = entry
+        const mergedManual = maxRevisions(entry.manual, manualRef.current)
+        const mergedBackground = maxRevisions(entry.background, backgroundRef.current)
+        entry.manual = mergedManual
+        entry.background = mergedBackground
+        if (!sameRevisions(mergedManual, manualRef.current)) setManual(mergedManual)
+        if (!sameRevisions(mergedBackground, backgroundRef.current)) setBackground(mergedBackground)
+        settledReposScope = JSON.stringify([scopeId, mergedManual.repositories, graphRevision])
+        settledReposKey = JSON.stringify([settledReposScope, mergedBackground.repositories])
+        entry.repositories = nextListing
+        entry.sweptAt = cacheRef.current.now()
+        if (entry.dirtyAt === observedDirtyAt) entry.dirtyAt = 0
+        diffCacheRef.current = entry.diffCache
+        detailCacheRef.current = entry.detailCache
+      }
       const previousRepo = stateRef.current.repo
       const previousVcs = previousRepo === null ? undefined : repositoryVcsRef.current.get(previousRepo)
       repositoryVcsRef.current = new Map(list.map((entry): [string, string] => [entry.path, entry.vcs]))
@@ -1371,6 +1682,7 @@ export function RepoAtelier({
         if (nextRepo !== null) {
           perRepoRef.current.delete(nextRepo)
           repositoryScrollRef.current.delete(nextRepo)
+          workspaceEntryRef.current?.repos.delete(nextRepo)
         }
         switchRepo(nextEntry)
       } else {
@@ -1382,24 +1694,30 @@ export function RepoAtelier({
     }).catch(error => {
       const failure = failureOf(error)
       if (failure.name === 'AbortError' || controller.signal.aborted) return
+      if (failure.code === 'no-cwd' && cacheRef.current !== undefined) {
+        const dropKey = workspaceEntryRef.current?.cwd ?? workspaceKeyRef.current
+        if (dropKey != null) cacheRef.current.drop(dropKey)
+        workspaceEntryRef.current = null
+      }
       if (foreground) {
         setRepositories({ status: 'error', list: [], truncation: null, worktreesTruncated: false, error: failure })
         setRefreshing(null)
       }
     }).finally(() => {
       if (controller.signal.aborted) return
-      lastDiscoveryScope.current = repositoriesScope
-      setSettledRepositoriesKey(repositoriesKey)
+      lastDiscoveryScope.current = settledReposScope
+      setSettledRepositoriesKey(settledReposKey)
       if (foreground) setRefreshing(action => action === 'repositories' ? null : action)
     })
     return () => { controller.abort() }
-  }, [api, repositoriesKey, repositoriesScope, selectDiscoveredWorktrees, switchRepo, update])
+  }, [api, graphRevision, repositoriesKey, repositoriesScope, scopeId, selectDiscoveredWorktrees, settledRepositoriesKey, switchRepo, update])
 
-  const lastStatusScope = useRef<string | null>(null)
+  const lastStatusScope = useRef<string | null>(initial.hasStatusCache ? initial.statusScope : null)
   // Jujutsu status snapshots only for the manual refresh button. Snapshot reads
   // serialize within the shared store; other status reads can run in parallel.
   useEffect(() => {
     if (!repositoryReady || waitingForRepositories) return undefined
+    if (lastStatusScope.current === statusScope && settledStatusKey === statusKey) return undefined
     const controller = new AbortController()
     const paths = parseJson<string[]>(statusReadPathsKey)
     const foreground = lastStatusScope.current !== statusScope
@@ -1410,6 +1728,7 @@ export function RepoAtelier({
     })))
     let cursor = 0
     const backgroundResults: StatusMap = {}
+    const foregroundResults: StatusMap = {}
     async function readStatus() {
       while (!controller.signal.aborted && cursor < paths.length) {
         const path = paths[cursor++]
@@ -1419,6 +1738,7 @@ export function RepoAtelier({
           if (controller.signal.aborted) return
           const next: StatusEntry = { status: 'ready', data, error: null }
           if (foreground) {
+            foregroundResults[path] = next
             setStatuses(previous => ({ ...previous, [path]: { ...next, backgroundRevision: previous[path]?.backgroundRevision } }))
           } else backgroundResults[path] = { ...next, backgroundRevision: background.working }
         } catch (error) {
@@ -1437,6 +1757,9 @@ export function RepoAtelier({
       lastStatusScope.current = statusScope
       setSettledStatusKey(statusKey)
       if (foreground) {
+        if (state.repo !== null && Object.keys(foregroundResults).length === paths.length) {
+          cacheStatuses(state.repo, statusReadPathsKey, foregroundResults)
+        }
         setRefreshing(action => historyOnlyRefresh(action) || action === 'repositories' ? action : null)
       } else {
         setStatuses(previous => {
@@ -1444,12 +1767,15 @@ export function RepoAtelier({
           for (const [path, result] of Object.entries(backgroundResults)) {
             if (result.status === 'ready' || previous[path]?.data == null) next[path] = result
           }
+          if (state.repo !== null && Object.values(backgroundResults).every(result => result.status === 'ready')) {
+            cacheStatuses(state.repo, statusReadPathsKey, next)
+          }
           return next
         })
       }
     })
     return () => { controller.abort() }
-  }, [api, background.working, repositoryReady, siblingApi, snapshots, state.repo, statusKey, statusReadPathsKey, statusScope, waitingForRepositories])
+  }, [api, background.working, cacheStatuses, repositoryReady, settledStatusKey, siblingApi, snapshots, state.repo, statusKey, statusReadPathsKey, statusScope, waitingForRepositories])
 
   useEffect(() => {
     if (!repositoryReady || detailInteracting || allScope) return
@@ -1465,7 +1791,10 @@ export function RepoAtelier({
     pageControllerRef.current?.abort()
     pageControllerRef.current = null
   }, [historyKey])
+  const mountedHistoryScopeRef = useRef(historyScope)
   useEffect(() => {
+    if (mountedHistoryScopeRef.current === historyScope) return
+    mountedHistoryScopeRef.current = historyScope
     setLog(idleLog())
     logKeyRef.current = ''
   }, [historyScope])
@@ -1476,8 +1805,8 @@ export function RepoAtelier({
     abortDirectoryRequests()
   }, [abortDirectoryRequests])
 
-  const lastHistoryScope = useRef<string | null>(null)
-  const loadedHistoryLength = useRef(0)
+  const lastHistoryScope = useRef<string | null>(initial.hasHistoryCache ? initial.historyReadScope : null)
+  const loadedHistoryLength = useRef(initial.log.commits.length)
   loadedHistoryLength.current = log.commits.length
   const validHistoryRange = baseCapabilities === null || !Array.isArray(baseCapabilities.ranges)
     || baseCapabilities.ranges.some(range => range.value === state.ref)
@@ -1526,7 +1855,15 @@ export function RepoAtelier({
       } while (hasMore && commits.length < targetLength)
       if (historyResumeRef.current === resume) historyResumeRef.current = null
       logKeyRef.current = historyKey
-      setLog({ status: 'ready', commits, stashes, stashesTruncated, worktreeHeads, error: null, truncated, hasMore, loadingMore: false })
+      const nextLog: HistoryLog = { status: 'ready', commits, stashes, stashesTruncated, worktreeHeads, error: null, truncated, hasMore, loadingMore: false }
+      setLog(nextLog)
+      if (workspaceEntryRef.current !== null && cacheRef.current !== undefined) {
+        cacheRef.current.saveRepo(workspaceEntryRef.current, repoRoot, {
+          log: nextLog,
+          historyScope,
+          historySettledAt: cacheRef.current.now(),
+        })
+      }
     }
     readHistory(repo).catch(error => {
       if (failureOf(error).name === 'AbortError' || signal.aborted) return
@@ -1538,7 +1875,40 @@ export function RepoAtelier({
       if (foreground) setRefreshing(action => historyOnlyRefresh(action) ? null : action)
     })
     return () => { controller.abort() }
-  }, [api, historyKey, historyReadScope, historyWorktrees, repositoryReady, state.repo, state.ref, validHistoryRange, waitingForRepositories, waitingForSnapshots])
+  }, [api, historyKey, historyReadScope, historyScope, historyWorktrees, repositoryReady, state.repo, state.ref, validHistoryRange, waitingForRepositories, waitingForSnapshots])
+
+  const catchUpDomains = useCallback((reason: CatchUpReason): readonly WatchDomain[] => {
+    const repo = stateRef.current.repo
+    if (cacheRef.current === undefined || reason === 'focus' || reason === 'reconnect') {
+      return repo === null ? ['repositories'] : ALL_WATCH_DOMAINS
+    }
+    const entry = workspaceEntryRef.current
+    const now = cacheRef.current.now()
+    const latestActivity = activityAtRef.current
+    const dirty = entry === null || entry.dirtyAt > entry.sweptAt
+      || (typeof latestActivity === 'number' && latestActivity > entry.sweptAt)
+    const domains: WatchDomain[] = []
+    if (repo !== null) {
+      const cachedRepo = entry?.repos.get(repo)
+      const statusStale = dirty || cachedRepo === undefined || (now - cachedRepo.statusSettledAt >= SINGLE_REPO_FRESH_MS)
+      const historyStale = dirty || cachedRepo === undefined || (now - cachedRepo.historySettledAt >= SINGLE_REPO_FRESH_MS)
+      if (statusStale) domains.push('working')
+      if (historyStale) domains.push('history')
+    }
+    if (repo === null || dirty || entry === null || (now - entry.sweptAt >= WORKSPACE_SWEEP_FRESH_MS)) {
+      domains.push('repositories', 'activity')
+    }
+    return domains
+  }, [])
+
+  useEffect(() => {
+    if (catchingUp === null) return
+    const reposPending = catchingUp.repos && settledRepositoriesKey !== repositoriesKey
+    const workingPending = catchingUp.working && repositoryReady && settledStatusKey !== statusKey
+    const historyPending = catchingUp.history && repositoryReady && validHistoryRange && settledHistoryKey !== historyKey
+    const overviewPending = catchingUp.overview && layoutRef.current.reposShown && overviewData.status === 'loading'
+    if (!reposPending && !workingPending && !historyPending && !overviewPending) setCatchingUp(null)
+  }, [catchingUp, historyKey, overviewData.status, repositoriesKey, repositoryReady, settledHistoryKey, settledRepositoriesKey, settledStatusKey, statusKey, validHistoryRange])
 
   const currentGitRepo = repositoryReady && !allScope && repoInfo.vcs === 'git' ? state.repo : null
   const onWatchReconnect = useAutoFetch({
@@ -1565,6 +1935,7 @@ export function RepoAtelier({
     working: repositoryReady && settledStatusKey !== statusKey,
     history: activityBusy || repositoryReady && validHistoryRange && settledHistoryKey !== historyKey,
     activity: activityBusy,
+    catchUpDomains,
     onRefresh: refreshInBackground,
     onReconnect: onWatchReconnect,
   })
@@ -1573,19 +1944,39 @@ export function RepoAtelier({
   useEffect(() => {
     if (sessionRef.current === scopeId) return
     sessionRef.current = scopeId
-    const restored = loadState(scopeId)
-    anchorRef.current = restored.anchor
-    timelineScrollRef.current = restored.timelineScroll
-    activityScrollRef.current = restored.activityScroll
+    const nextHydrated = hydrateFromWorkspace(scopeId, cacheRef.current, workspaceKeyRef.current, graphRevision)
+    workspaceEntryRef.current = nextHydrated.entry
+    diffCacheRef.current = nextHydrated.entry?.diffCache ?? new Map()
+    detailCacheRef.current = nextHydrated.entry?.detailCache ?? new Map()
+    anchorRef.current = nextHydrated.state.anchor
+    timelineScrollRef.current = nextHydrated.state.timelineScroll
+    activityScrollRef.current = nextHydrated.state.activityScroll
     activityScrollOnReturn.current = false
     activityReading.current.clear()
     activityDiffCache.current.clear()
     activityDetailCache.current.clear()
     setArrival(null)
-    setState(restored)
-    setSettledStatusKey(null)
-    setRepositories({ status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null })
-    clearRepoReadState()
+    setState(nextHydrated.state)
+    setManual(nextHydrated.manual)
+    setBackground(nextHydrated.background)
+    setRepositories(nextHydrated.repositories)
+    setStatuses(nextHydrated.statuses)
+    setLog(nextHydrated.log)
+    logKeyRef.current = nextHydrated.hasHistoryCache ? nextHydrated.historyKey : ''
+    lastDiscoveryScope.current = nextHydrated.hasRepoCache ? nextHydrated.repositoriesScope : null
+    lastStatusScope.current = nextHydrated.hasStatusCache ? nextHydrated.statusScope : null
+    lastHistoryScope.current = nextHydrated.hasHistoryCache ? nextHydrated.historyReadScope : null
+    mountedHistoryScopeRef.current = nextHydrated.historyScope
+    setSettledRepositoriesKey(nextHydrated.hasRepoCache ? nextHydrated.repositoriesKey : null)
+    setSettledStatusKey(nextHydrated.hasStatusCache ? nextHydrated.statusKey : null)
+    setSettledHistoryKey(nextHydrated.hasHistoryCache ? nextHydrated.historyKey : null)
+    setCatchingUp(null)
+    pageControllerRef.current?.abort()
+    pageControllerRef.current = null
+    resetDirectories()
+    abortBranches()
+    clearBranches()
+    resetActionsUi()
     setNotices(new Map())
     setFetchUpdates(new Map())
     setRepositoryManagement(null)
@@ -1605,8 +1996,8 @@ export function RepoAtelier({
     createdWorktreesRef.current.clear()
     repositoryScrollRef.current.clear()
     historyResumeRef.current = null
-    repositoryVcsRef.current.clear()
-  }, [clearRepoReadState, scopeId])
+    repositoryVcsRef.current = new Map(nextHydrated.repositories.list.map((entry): [string, string] => [entry.path, entry.vcs]))
+  }, [abortBranches, clearBranches, graphRevision, resetActionsUi, resetDirectories, scopeId])
 
   const availableTurnGraphs = useMemo(
     () => turnGraphs.filter(graph => repositories.list.some(entry => entry.path === graph.path)),
@@ -2449,7 +2840,7 @@ export function RepoAtelier({
   // whether the user asked for it (refresh, sync, switch, a branch, tag, or
   // commit action) or the panel did (a refresh on becoming visible); the
   // content stays put.
-  const progressBusy = panelRefreshing || headerWrite !== null
+  const progressBusy = panelRefreshing || headerWrite !== null || catchingUp !== null
     || Object.values(statuses).some(entry => entry.status === 'refreshing')
   const dialogCommon = {
     error: actions.dialogError,

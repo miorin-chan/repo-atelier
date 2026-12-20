@@ -42,6 +42,10 @@ export interface UseOverviewOptions {
   repoKey: string
   /** Fetch updates by repository, including those outside the active timeline. */
   fetchUpdates: ReadonlyMap<string, number>
+  /** Cached ready snapshot for frame-0 hydration across mounts. */
+  cached?: OverviewData | null
+  /** Persist each completed full or single-repository overview update. */
+  onCache?: (data: OverviewData) => void
 }
 
 function isAbort(error: unknown): boolean {
@@ -63,16 +67,38 @@ function mergeRepository(data: OverviewData, line: RepositoryLine): OverviewData
 }
 
 /** Read and keep the overview. */
-export function useOverview(api: Api, { active, reloadKey, repo, repoKey, fetchUpdates }: UseOverviewOptions): OverviewData {
-  const [data, setData] = useState<OverviewData>(EMPTY)
+export function useOverview(
+  api: Api,
+  { active, reloadKey, repo, repoKey, fetchUpdates, cached = null, onCache }: UseOverviewOptions,
+): OverviewData {
+  const hydrated = cached?.status === 'ready' ? cached : null
+  const [data, setData] = useState<OverviewData>(() => hydrated ?? EMPTY)
+  // Track which `api` instance owns `data` and `loaded` so a scope swap ignores
+  // the previous scope's snapshot cleanly without calling setState in render.
+  const [ownerApi, setOwnerApi] = useState<Api>(api)
   // The full read that finished last, and the current repository's key when it started.
-  const [loaded, setLoaded] = useState<{ reloadKey: string, repoKey: string } | null>(null)
-  const readInputs = useRef({ repoKey, fetchUpdates })
-  readInputs.current = { repoKey, fetchUpdates }
+  const [loaded, setLoaded] = useState<{ reloadKey: string, repoKey: string } | null>(
+    () => hydrated !== null ? { reloadKey, repoKey } : null,
+  )
+  const effectiveData = ownerApi === api ? data : (hydrated ?? EMPTY)
+  const effectiveLoaded = ownerApi === api ? loaded : (hydrated !== null ? { reloadKey, repoKey } : null)
+  const loadedForApi = effectiveLoaded?.reloadKey === reloadKey
+  const readInputs = useRef({ repoKey, fetchUpdates, onCache })
+  readInputs.current = { repoKey, fetchUpdates, onCache }
   const readFetchUpdates = useRef<ReadonlyMap<string, number>>(new Map())
 
   useEffect(() => {
-    if (!active || loaded?.reloadKey === reloadKey) return undefined
+    if (ownerApi === api) return
+    setOwnerApi(api)
+    setData(hydrated ?? EMPTY)
+    setLoaded(hydrated !== null ? { reloadKey, repoKey } : null)
+    readFetchUpdates.current = new Map()
+    // Reset only when the enclosing scope replaces `api`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api])
+
+  useEffect(() => {
+    if (!active || ownerApi !== api || loadedForApi) return undefined
     const controller = new AbortController()
     // A change that lands while this read runs is read again afterwards.
     const startedWith = readInputs.current
@@ -90,14 +116,21 @@ export function useOverview(api: Api, { active, reloadKey, repo, repoKey, fetchU
         // Done: drop the rows this read no longer reported.
         const repositories = new Map([...previous.repositories].filter(([path]) => seen.has(path)))
         const failures = new Map([...previous.failures].filter(([path]) => seen.has(path)))
-        return { ...previous, repositories, failures, status: 'ready' }
+        const next: OverviewData = { ...previous, repositories, failures, status: 'ready' }
+        readInputs.current.onCache?.(next)
+        return next
       })
     }
     api.overview(apply, { signal: controller.signal }).then(() => {
       if (controller.signal.aborted) return
       readFetchUpdates.current = startedWith.fetchUpdates
       setLoaded({ reloadKey, repoKey: startedWith.repoKey })
-      setData(previous => previous.status === 'loading' ? { ...previous, status: 'ready' } : previous)
+      setData(previous => {
+        if (previous.status !== 'loading') return previous
+        const next: OverviewData = { ...previous, status: 'ready' }
+        readInputs.current.onCache?.(next)
+        return next
+      })
     }, error => {
       if (controller.signal.aborted || isAbort(error)) return
       setData(previous => ({ ...previous, status: 'error', error: failureOf(error) }))
@@ -118,7 +151,11 @@ export function useOverview(api: Api, { active, reloadKey, repo, repoKey, fetchU
       void Promise.all([...paths].map(path => api.overview(line => {
         if (controller.signal.aborted) return
         if ((line.type === 'repository' && line.repository.path === path) || (line.type === 'error' && line.path === path)) {
-          setData(previous => mergeRepository(previous, line))
+          setData(previous => {
+            const next = mergeRepository(previous, line)
+            if (next.status === 'ready') readInputs.current.onCache?.(next)
+            return next
+          })
         }
       }, { repo: path, signal: controller.signal }).catch(() => {}))).then(() => {
         if (controller.signal.aborted) return
@@ -132,5 +169,5 @@ export function useOverview(api: Api, { active, reloadKey, repo, repoKey, fetchU
     }
   }, [active, api, fetchUpdates, loaded, reloadKey, repo, repoKey])
 
-  return data
+  return effectiveData
 }

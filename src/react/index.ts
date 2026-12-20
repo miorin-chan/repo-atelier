@@ -36,3 +36,13 @@ export { ATELIER_TOKEN_PREFIX, provideAtelierTokenPrefix, tokenVar, withTokenPre
 export type { Translate } from './translate.js'
 export { createTurnSummaryStore, normalizeTurnHead, normalizeTurnSummary } from './turn-summary.js'
 export type { TurnGraphTarget, TurnHead, TurnSummary, TurnSummaryStore } from './turn-summary.js'
+export {
+  createWorkspaceCache,
+  SINGLE_REPO_FRESH_MS,
+  WORKSPACE_ACTIVITY_ENTRIES_MAX,
+  WORKSPACE_CACHE_MAX,
+  WORKSPACE_LOG_COMMITS_MAX,
+  WORKSPACE_REPO_CACHE_MAX,
+  WORKSPACE_SWEEP_FRESH_MS,
+} from './workspace-cache.js'
+export type { WorkspaceCache, WorkspaceCacheEntry, WorkspaceCacheOptions } from './workspace-cache.js'

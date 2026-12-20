@@ -341,15 +341,47 @@ export function createHandlers(ctx: AtelierHost, {
 
   /** Group checkouts of the same backend and store under a session-allowed anchor. */
   async function groupRepositories(roots: DiscoveredRepository[], signal: AbortSignal): Promise<{ repositories: GroupedRepository[], worktreesTruncated: boolean }> {
+    const probed = await mapLimited(roots, 8, async repo => {
+      const backend = repo.vcs === undefined ? undefined : backends.get(repo.vcs)
+      if (typeof backend?.worktrees !== 'function') return { repo, entry: { ...repo, capabilities: backend?.capabilities } as GroupedRepository, trees: null as Worktree[] | null, forgotten: false, truncated: false }
+      const entry: GroupedRepository = { ...repo, capabilities: backend.capabilities }
+      const trees: Worktree[] = []
+      let truncated = false
+      try {
+        const lifecycle = await backend.lifecycleInfo?.(repo.path, signal)
+        if (lifecycle?.forgotten === true) return { repo, entry, trees: null, forgotten: true, truncated: false }
+        entry.capabilities = lifecycle?.capabilities ?? backend.capabilities
+        const commonDir = await backend.commonDir(repo.path, signal)
+        if (commonDir !== null) {
+          for await (const tree of backend.worktrees(repo.path, signal, { commonDir })) {
+            trees.push(tree)
+            if (trees.length > WORKTREE_MAX + 1) {
+              truncated = true
+              break
+            }
+          }
+        }
+      } catch (error) {
+        if (signal?.aborted || isAbortError(error)) throw error
+        if (errorCode(error) === 'output-too-large') truncated = true
+      }
+      return { repo, entry, trees, forgotten: false, truncated }
+    })
+
+    const hasSiblings = probed.some(item => item.trees?.some(tree => !sameRepoPath(tree.path, item.repo.path)) === true)
+    const sessionDirectories = hasSiblings
+      ? await worktreeSessionDirectories(ctx, signal).catch(error => {
+        if (signal.aborted || isAbortError(error)) throw error
+        return null
+      })
+      : null
+
     const repositories: GroupedRepository[] = []
-    let sessionDirectories: Awaited<ReturnType<typeof worktreeSessionDirectories>> | null | undefined
     let siblings = 0
     let worktreesTruncated = false
-    for (const repo of roots) {
-      const backend = repo.vcs === undefined ? undefined : backends.get(repo.vcs)
-      const entry: GroupedRepository = { ...repo, capabilities: backend?.capabilities }
-      if (typeof backend?.worktrees !== 'function') {
-        repositories.push(entry)
+    for (const { repo, entry, trees, forgotten, truncated } of probed) {
+      if (trees === null) {
+        if (!forgotten) repositories.push(entry)
         continue
       }
       // Keep independently discovered roots when their store cannot supply a
@@ -363,53 +395,56 @@ export function createHandlers(ctx: AtelierHost, {
         continue
       }
       const worktrees: Worktree[] = [{ path: repo.path, name: repo.name, branch: null, head: null }]
-      try {
-        const lifecycle = await backend.lifecycleInfo?.(repo.path, signal)
-        if (lifecycle?.forgotten === true) continue
-        entry.capabilities = lifecycle?.capabilities ?? backend.capabilities
-        const commonDir = await backend.commonDir(repo.path, signal)
-        if (commonDir !== null) {
-          for await (const tree of backend.worktrees(repo.path, signal, { commonDir })) {
-            if (sameRepoPath(tree.path, repo.path)) {
-              worktrees[0] = { ...tree, name: tree.name ?? repo.name, canRemove: false, canForget: false }
-            } else if (!worktrees.some(existing => sameRepoPath(existing.path, tree.path))) {
-              if (siblings === WORKTREE_MAX) {
-                worktreesTruncated = true
-                break
-              }
-              siblings += 1
-              if (sessionDirectories === undefined) {
-                sessionDirectories = await worktreeSessionDirectories(ctx, signal).catch(error => {
-                  if (signal.aborted || isAbortError(error)) throw error
-                  return null
-                })
-              }
-              const inUse = sessionDirectories === null ? undefined : await worktreeInUse(ctx, tree.path, sessionDirectories, signal).catch(error => {
-                if (signal.aborted || isAbortError(error)) throw error
-                return undefined
-              })
-              const eligible = tree.primary === false && !tree.locked && inUse === false
-              worktrees.push({ ...tree, name: tree.name ?? repositoryName(tree.path), inUse,
-                canRemove: eligible && entry.capabilities.worktreeRemove,
-                canForget: eligible && entry.capabilities.worktreeForget })
-            }
+      worktreesTruncated ||= truncated
+      for (const tree of trees) {
+        if (sameRepoPath(tree.path, repo.path)) {
+          worktrees[0] = { ...tree, name: tree.name ?? repo.name, canRemove: false, canForget: false }
+        } else if (!worktrees.some(existing => sameRepoPath(existing.path, tree.path))) {
+          if (siblings === WORKTREE_MAX) {
+            worktreesTruncated = true
+            break
           }
+          siblings += 1
+          const inUse = sessionDirectories === null ? undefined : await worktreeInUse(ctx, tree.path, sessionDirectories, signal).catch(error => {
+            if (signal.aborted || isAbortError(error)) throw error
+            return undefined
+          })
+          const eligible = tree.primary === false && !tree.locked && inUse === false
+          worktrees.push({ ...tree, name: tree.name ?? repositoryName(tree.path), inUse,
+            canRemove: eligible && entry.capabilities?.worktreeRemove === true,
+            canForget: eligible && entry.capabilities?.worktreeForget === true })
         }
-      } catch (error) {
-        if (signal?.aborted || isAbortError(error)) throw error
-        if (errorCode(error) === 'output-too-large') worktreesTruncated = true
       }
       repositories.push({ ...entry, worktrees })
     }
     return { repositories, worktreesTruncated }
   }
 
-  async function findRepositories(cwd: string, signal: AbortSignal) {
+  async function runFindRepositories(cwd: string, signal: AbortSignal) {
     const found = await discoverRepositories(ctx, cwd, signal)
     return {
       ...found,
       ...await groupRepositories(found.repositories, signal),
     }
+  }
+
+  // Concurrent panel mounts (repositories, overview, activity, turn banners)
+  // share one in-flight discovery pass per canonical working directory.
+  const discoveryFlight = createReadFlight<Awaited<ReturnType<typeof runFindRepositories>>>()
+
+  async function findRepositories(cwd: string, signal: AbortSignal) {
+    const canonical = await canonicalDirectory(ctx, cwd, signal).catch(error => {
+      if (signal.aborted || isAbortError(error)) throw error
+      return null
+    })
+    return discoveryFlight.read(canonical ?? cwd, inner => runFindRepositories(cwd, inner), signal)
+  }
+
+  async function invalidateDiscovery(cwd: string, signal: AbortSignal): Promise<string | null> {
+    discoveryFlight.invalidate(cwd)
+    const canonical = await canonicalDirectory(ctx, cwd, signal).catch(() => null)
+    if (canonical !== null && canonical !== cwd) discoveryFlight.invalidate(canonical)
+    return canonical
   }
 
   /** Handle `GET /api/vcs.repositories`. */
@@ -515,7 +550,8 @@ export function createHandlers(ctx: AtelierHost, {
       repositoryLimit: body.repositoryLimit,
       backends: body.backends,
     }, request.signal)
-    watchHub.repositoryConfigChanged(scopeId, origin)
+    const canonical = await invalidateDiscovery(cwd, request.signal)
+    watchHub.repositoryConfigChanged(scopeId, origin, canonical ?? cwd)
     return json(result)
   }
 
@@ -1269,7 +1305,10 @@ export function createHandlers(ctx: AtelierHost, {
     if (common === null) throw new VcsError('worktree-protected', 'The repository storage could not be verified.')
 
     let mutated = false
-    const changed = () => { mutated = true }
+    const changed = () => {
+      mutated = true
+      discoveryFlight.invalidate(cwd)
+    }
     const options = { common, domains: [REPOSITORIES, ...REFS], changed: () => mutated }
     const recheckRepository = async () => {
       const fresh = await requireRepository(query, signal)
@@ -1300,6 +1339,7 @@ export function createHandlers(ctx: AtelierHost, {
         creating.add(key)
         try {
           await backend.createWorktree!(repo.root, common, { path: destination, mode, name, revision }, signal, recheckRepository, changed)
+          await invalidateDiscovery(cwd, signal)
           return { path: destination }
         } finally {
           creating.delete(key)
@@ -1344,6 +1384,7 @@ export function createHandlers(ctx: AtelierHost, {
           throw new VcsError('worktree-stale', 'The checkout has changed. Refresh and choose it again.')
         }
       }, changed)
+      await invalidateDiscovery(cwd, signal)
       return { path: tree.path }
     }, options)
   }
@@ -1407,10 +1448,6 @@ export function createHandlers(ctx: AtelierHost, {
     return runWrite(repo, request, () => runReplay.call(backend, repo.root, { action, id }, request.signal), { stageHistory: true })
   }
 
-  // Several historical banners can mount together. Share their in-flight
-  // catalog read without caching obsolete repository configuration.
-  const turnCatalog = createReadFlight<Awaited<ReturnType<typeof findRepositories>>>()
-
   /** Handle `GET /api/vcs.turn`. */
   async function turn(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
@@ -1447,7 +1484,7 @@ export function createHandlers(ctx: AtelierHost, {
     let graphs: Awaited<ReturnType<typeof recommendTurnRepositories>> = []
     if (recordedChanges && recordedChanges.total > 0 && Array.isArray(recordedChanges.files) && recordedChanges.files.length > 0) {
       try {
-        const listing = await turnCatalog.read(cwd, signal => findRepositories(cwd, signal), request.signal)
+        const listing = await findRepositories(cwd, request.signal)
         graphs = await recommendTurnRepositories(ctx, listing.cwd, recordedChanges.files, listing.repositories, request.signal)
       } catch (error) {
         if (request.signal.aborted || isAbortError(error)) throw error

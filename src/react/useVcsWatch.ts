@@ -35,6 +35,9 @@ interface WatchLatest {
   scope: string
 }
 
+/** Why a watch subscription asked to catch up. */
+export type CatchUpReason = 'mount' | 'focus' | 'reconnect'
+
 /** The panel state and callbacks one watch subscription reads. */
 export interface VcsWatchOptions {
   /** The Session-scoped API client. */
@@ -57,6 +60,8 @@ export interface VcsWatchOptions {
   repositories: boolean
   /** Whether an aggregate history read is in flight. */
   activity?: boolean
+  /** Choose which domains need catching up for a mount, focus, or reconnect event. */
+  catchUpDomains?: (reason: CatchUpReason) => readonly WatchDomain[]
   /** Run the reads for the domains that settled. */
   onRefresh: (domains: WatchDomain[]) => void
   onReconnect?: () => void
@@ -64,11 +69,11 @@ export interface VcsWatchOptions {
 
 /** Merge invalidations while reads or writes are in flight, with one trailing batch. */
 export function useVcsWatch({
-  api, repo, vcs, pathsKey, visible, blocked, working, history, repositories, activity = false, onRefresh, onReconnect,
+  api, repo, vcs, pathsKey, visible, blocked, working, history, repositories, activity = false, catchUpDomains, onRefresh, onReconnect,
 }: VcsWatchOptions): void {
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === 'visible')
   const [queued, setQueued] = useState<WatchQueue | null>(null)
-  const latest = useRef<WatchLatest | null>(null)
+  const latest = useRef<(WatchLatest & { catchUpDomains?: VcsWatchOptions['catchUpDomains'] }) | null>(null)
   const active = visible && documentVisible
   // A backend change reopens the stream so it observes the right metadata.
   const scope = JSON.stringify([repo, vcs, pathsKey])
@@ -82,7 +87,7 @@ export function useVcsWatch({
       return { api, scope, domains: DOMAINS.filter(domain => pending.includes(domain) || affected.includes(domain)) }
     })
   }, [api, scope])
-  latest.current = { active, api, onRefresh, queued, scope }
+  latest.current = { active, api, onRefresh, queued, scope, catchUpDomains }
 
   useEffect(() => {
     const onVisibility = () => { setDocumentVisible(document.visibilityState === 'visible') }
@@ -92,15 +97,23 @@ export function useVcsWatch({
 
   useEffect(() => {
     if (!active) return undefined
-    const catchUp = () => { queue(repo === null ? ['repositories'] : DOMAINS) }
+    const catchUp = (reason: CatchUpReason) => {
+      const chosen = latest.current?.catchUpDomains?.(reason)
+      queue(chosen ?? (repo === null ? ['repositories'] : DOMAINS))
+    }
+    const onFocus = () => { catchUp('focus') }
+    const handleReconnect = () => {
+      catchUp('reconnect')
+      onReconnect?.()
+    }
     // The view serializes the selected checkout paths for the subscription scope.
     const paths = JSON.parse(pathsKey) as string[]
     const worktrees = paths.length === 1 && paths[0] === repo ? [] : paths
-    const close = api.watch(repo, worktrees, catchUp, queue, onReconnect)
-    window.addEventListener('focus', catchUp)
+    const close = api.watch(repo, worktrees, () => { catchUp('mount') }, queue, handleReconnect)
+    window.addEventListener('focus', onFocus)
     return () => {
       close()
-      window.removeEventListener('focus', catchUp)
+      window.removeEventListener('focus', onFocus)
     }
   }, [active, api, onReconnect, pathsKey, queue, repo, vcs])
 
