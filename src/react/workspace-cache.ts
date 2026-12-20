@@ -191,17 +191,6 @@ export function createWorkspaceCache({
     return aliasToCwd.get(keyOrCwd) ?? keyOrCwd
   }
 
-  function lookup(scopeId: string, workspaceKey?: string | null): string | null {
-    if (workspaceKey != null && workspaceKey !== '') {
-      const mapped = aliasToCwd.get(workspaceKey)
-      if (mapped !== undefined && entries.has(mapped)) return mapped
-      if (entries.has(workspaceKey)) return workspaceKey
-    }
-    const fromScope = scopeToCwd.get(scopeId)
-    if (fromScope !== undefined && entries.has(fromScope)) return fromScope
-    return null
-  }
-
   function bind(scopeId: string, workspaceKey: string | null | undefined, cwd: string): WorkspaceCacheEntry {
     const existing = entries.get(cwd) ?? emptyEntry(cwd)
     touchLru(entries, cwd, existing, maxWorkspaces)
@@ -215,10 +204,16 @@ export function createWorkspaceCache({
   return {
     now,
     resolve(scopeId, workspaceKey) {
-      const key = lookup(scopeId, workspaceKey)
-      if (key === null) return null
-      const entry = entries.get(key)
-      return entry === undefined ? null : touchLru(entries, key, entry, maxWorkspaces)
+      const candidates = [
+        ...(workspaceKey != null && workspaceKey !== '' ? [aliasToCwd.get(workspaceKey), workspaceKey] : []),
+        scopeToCwd.get(scopeId),
+      ]
+      for (const key of candidates) {
+        if (key === undefined) continue
+        const entry = entries.get(key)
+        if (entry !== undefined) return touchLru(entries, key, entry, maxWorkspaces)
+      }
+      return null
     },
     bind,
     saveRepo(entry, repo, patch) {

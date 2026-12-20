@@ -65,8 +65,7 @@ export function useTileHistories(
     if (!active || paused) return undefined
     const controller = new AbortController()
     const loaded = loadedRef.current!
-    const revision = (path: string) => `${reloadKey}:${path === currentRepo ? repoKey : ''}:${fetchUpdates.get(path) ?? 0}`
-    const wanted = paths.filter(path => loaded.map.get(path) !== revision(path))
+    const wanted = paths.filter(path => loaded.map.get(path) !== revisionOf(path))
     let next = 0
     const update = (path: string, value: ColumnHistory, persist: boolean) => {
       setState(previous => {
@@ -86,7 +85,7 @@ export function useTileHistories(
         try {
           const answer = await api.log(path, { ref: 'all', limit: COLUMN_PAGE }, controller.signal)
           if (controller.signal.aborted) return
-          loaded.map.set(path, revision(path))
+          loaded.map.set(path, revisionOf(path))
           update(path, { status: 'ready', commits: answer.commits }, true)
         } catch (error) {
           if (controller.signal.aborted || failureOf(error).name === 'AbortError') return

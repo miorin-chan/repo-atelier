@@ -170,11 +170,14 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
     harness.react.Component ??= class {}
     const {
       RepoAtelier,
-      SINGLE_REPO_FRESH_MS,
-      WORKSPACE_SWEEP_FRESH_MS,
       createWorkspaceCache,
       handoffReadingState,
+      sendPanelCommand,
     } = await loadClientModule('src/react/index.ts', harness)
+    const {
+      SINGLE_REPO_FRESH_MS,
+      WORKSPACE_SWEEP_FRESH_MS,
+    } = await loadClientModule('src/react/workspace-cache.ts', harness)
 
     let clock = 10_000
     const cache = createWorkspaceCache({ now: () => clock })
@@ -331,6 +334,17 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       es.latest()?.dispatchEvent(new Event('ready'))
       await settleWatch()
       assert.ok(takeReads().includes('/api/vcs.repositories'), 'stale >=20s mount triggers workspace sweep')
+
+      // 7b. Explicit refresh while All repositories/Overview is inactive marks the workspace dirty.
+      const beforeRefreshDirty = entry.dirtyAt
+      holdReposGate = new Promise<void>(resolve => { holdRepos = { resolve } })
+      sendPanelCommand('session-5', 'refresh')
+      await harness.settle()
+      assert.ok(entry.dirtyAt > beforeRefreshDirty && entry.dirtyAt > entry.sweptAt,
+        'explicit refresh with inactive overview or activity marks entry dirty')
+      holdRepos?.resolve()
+      holdReposGate = null
+      await harness.settle()
 
       // 8. no-cwd error evicts the cached entry.
       failNoCwd = true

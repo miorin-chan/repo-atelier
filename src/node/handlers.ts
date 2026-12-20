@@ -1304,10 +1304,12 @@ export function createHandlers(ctx: AtelierHost, {
     const common = commonDir === null ? null : await canonicalDirectory(ctx, commonDir, signal)
     if (common === null) throw new VcsError('worktree-protected', 'The repository storage could not be verified.')
 
+    const canonicalCwd = await canonicalDirectory(ctx, cwd, signal).catch(() => null)
     let mutated = false
     const changed = () => {
       mutated = true
       discoveryFlight.invalidate(cwd)
+      if (canonicalCwd !== null && canonicalCwd !== cwd) discoveryFlight.invalidate(canonicalCwd)
     }
     const options = { common, domains: [REPOSITORIES, ...REFS], changed: () => mutated }
     const recheckRepository = async () => {
@@ -1339,7 +1341,7 @@ export function createHandlers(ctx: AtelierHost, {
         creating.add(key)
         try {
           await backend.createWorktree!(repo.root, common, { path: destination, mode, name, revision }, signal, recheckRepository, changed)
-          await invalidateDiscovery(cwd, signal)
+          changed()
           return { path: destination }
         } finally {
           creating.delete(key)
@@ -1384,7 +1386,7 @@ export function createHandlers(ctx: AtelierHost, {
           throw new VcsError('worktree-stale', 'The checkout has changed. Refresh and choose it again.')
         }
       }, changed)
-      await invalidateDiscovery(cwd, signal)
+      changed()
       return { path: tree.path }
     }, options)
   }

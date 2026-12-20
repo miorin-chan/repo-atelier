@@ -497,12 +497,8 @@ export function createWatchHub(
         stream.close()
       },
     })
-    if (scopeId !== null) {
-      const own = sessions.get(scopeId)
-      if (own !== undefined) scheduleTurns(own)
-      for (const state of sessions.values()) {
-        if (state !== own && matchesSessionScope(stream, state)) scheduleTurns(state)
-      }
+    for (const state of sessions.values()) {
+      if (matchesSessionScope(stream, state)) scheduleTurns(state)
     }
     return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
   }
