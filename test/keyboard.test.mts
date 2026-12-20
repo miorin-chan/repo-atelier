@@ -2609,12 +2609,14 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.equal(harness.document.activeElement, trigger)
       assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
 
-      // The tiles fold History; Step names it, and the layout button wears the tiles.
-      assert.equal(shownColumns(body), 'repos step')
-      assert.equal(body.querySelector('.vcs-layout-button').dataset.layout, 'tiles')
-      assert.deepEqual(foldedNames(body, 'step'), ['history'])
-      assert.equal(textOf(body.querySelector('.vcs-column-context-name[data-column="history"]')), alpha.name,
-        'Step names the repository History reads')
+      // The tiles fold History and Step and fill the panel; the layout button ends the Repositories header and wears the tiles.
+      assert.equal(shownColumns(body), 'repos')
+      assert.equal(body.querySelector('[data-column="step"]'), null, 'no change tree or diff beside the tiles')
+      const reposHead = body.querySelector('.vcs-column-head[data-column="repos"]')
+      assert.equal(reposHead.querySelectorAll('.vcs-layout-button').length, 1)
+      assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1)
+      assert.equal(reposHead.querySelector('.vcs-layout-button').dataset.layout, 'tiles')
+      assert.deepEqual(foldedNames(body, 'repos'), [])
       await chooseLayout(harness, body, 'repos')
       assert.equal(body.querySelector('.vcs-tiled'), null)
       assert.equal(persisted().historyFolded, false)

@@ -4,9 +4,10 @@
  *
  * Every way to change which columns show lives in this menu: the four
  * layouts, the column a panel too narrow for its layout shows, and the host's
- * cross-view jump. Step never folds, so whenever two columns show the button
- * sits in Step's header and does not move; it wears the chosen layout, so it
- * also tells which columns are folded. Names in the headers stay plain text.
+ * cross-view jump. Step folds only for the tiles, so whenever two columns show
+ * the button sits in Step's header and does not move; while tiled it ends the
+ * Repositories header instead. It wears the chosen layout, so it also tells
+ * which columns are folded. Names in the headers stay plain text.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'

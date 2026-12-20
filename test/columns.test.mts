@@ -25,11 +25,23 @@ test('folded columns are named in the next shown column, and only to its left', 
   const stepOnly = columnLayout({ width: 1440, open: new Set(), reading: 'step', widths })
   assert.deepEqual(stepOnly, [{ id: 'step', folded: ['repos', 'history'], width: null }])
   // A folded History between two shown columns is named in Step.
-  const between = columnLayout({ width: 1440, open: new Set(['repos']), reading: 'repos', widths, widen: 'repos' })
+  const between = columnLayout({ width: 1440, open: new Set(['repos']), reading: 'repos', widths })
   assert.deepEqual(between, [
-    { id: 'repos', folded: [], width: null },
-    { id: 'step', folded: ['history'], width: COLUMN_MIN.step },
+    { id: 'repos', folded: [], width: 360 },
+    { id: 'step', folded: ['history'], width: null },
   ])
+})
+
+test('a column shown alone fills the panel at any width, folding every other one', () => {
+  for (const width of [0, COLUMN_MIN.repos - 1, 1440]) {
+    for (const reading of ['repos', 'history', 'step'] as const) {
+      assert.deepEqual(columnLayout({ width, open: new Set(['repos']), reading, widths, alone: 'repos' }), [
+        { id: 'repos', folded: [], width: null },
+      ], `${width} ${reading}`)
+    }
+  }
+  // Without it the same folds keep Step beside Repositories.
+  assert.deepEqual(ids(columnLayout({ width: 1440, open: new Set(['repos']), reading: 'repos', widths, alone: null })), ['repos', 'step'])
 })
 
 test('a narrow panel folds from the left but always keeps the reading column', () => {
@@ -75,7 +87,7 @@ test('each layout folds to itself and shows its columns from its own width, not 
     repos: COLUMN_MIN.repos + COLUMN_MIN.history + COLUMN_MIN.step,
     history: COLUMN_MIN.history + COLUMN_MIN.step,
     step: COLUMN_MIN.step,
-    tiles: COLUMN_MIN.repos + COLUMN_MIN.step,
+    tiles: COLUMN_MIN.repos,
   })
   for (const layout of PANEL_LAYOUTS) {
     const folds = LAYOUT_FOLDS[layout]
@@ -85,10 +97,10 @@ test('each layout folds to itself and shows its columns from its own width, not 
       ...(folds.historyFolded ? [] : ['history']),
     ])
     const lay = (width: number) => columnLayout({
-      width, open, reading: 'step', widths, widen: isTiled(folds) ? 'repos' : null,
+      width, open, reading: 'step', widths, alone: isTiled(folds) ? 'repos' : null,
     })
     assert.deepEqual(ids(lay(layoutWidth(layout))), LAYOUT_COLUMNS[layout], layout)
-    if (layout !== 'step') {
+    if (LAYOUT_COLUMNS[layout].length > 1) {
       // One pixel narrower, the layout keeps its folds but shows fewer columns: the menu offers them in turn.
       assert.ok(lay(layoutWidth(layout) - 1).length < LAYOUT_COLUMNS[layout].length, layout)
     }

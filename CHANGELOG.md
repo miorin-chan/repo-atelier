@@ -2,6 +2,9 @@
 
 ## 未发布
 
+- 平铺仓库时不再显示这一步栏的改动与 diff：仓库栏独占面板，排版按钮留在它的标题行末端，
+  排版图标改画铺满整框的列，见 [DESIGN.md](DESIGN.md#平铺)。 `columnLayout` 以 `alone` 取代 `widen`，
+  `LAYOUT_COLUMNS.tiles` 只含 `repos`，`layoutWidth('tiles')` 随之降为仓库栏的最小宽度 280px。
 - 「渲染」菜单的每一项以图标开头，与排版菜单一致，见 [DESIGN.md](DESIGN.md#工具栏图标和提示)：暂存分组、
   左右对比与自动换行直接用 DSH 的 `layers-outline`、`compare-split-outline` 与 `wrap-lines-outline` 产品图标，
   整文件与光标留在视口用面板的图标。 宿主图标经新的 `HostIcon` 走宿主的图标精灵，宿主未提供时退回本地复刻的同一图形；

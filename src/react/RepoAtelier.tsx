@@ -417,7 +417,7 @@ export function RepoAtelier({
   const hostFocusPendingRef = useRef(false)
 
   // Folding and the width decide the columns on show; tiling is Repositories
-  // left open while History is folded, so Repositories takes the width.
+  // left open while History is folded, and the tiles then fill the panel alone.
   const allScope = state.timelineScope === 'all'
   const tiled = isTiled(state)
   const narrow = width > 0 && width < NARROW_WIDTH
@@ -426,7 +426,7 @@ export function RepoAtelier({
     ...(state.historyFolded ? [] : ['history' as const]),
   ]), [state.historyFolded, state.reposFolded])
   const columns = columnLayout({
-    width, open: openColumns, reading, widths: { repos: state.overviewWidth, history: state.sidebarWidth }, widen: tiled ? 'repos' : null,
+    width, open: openColumns, reading, widths: { repos: state.overviewWidth, history: state.sidebarWidth }, alone: tiled ? 'repos' : null,
   })
   const reposShown = isShown(columns, 'repos')
   const showTimeline = isShown(columns, 'history')
@@ -2494,7 +2494,7 @@ export function RepoAtelier({
       locale={locale}
     />
   )
-  // The layout button ends the rightmost shown title row: Step's whenever two columns show.
+  // The layout button ends the rightmost shown title row: Step's whenever two columns show, Repositories' while tiled.
   const layoutAt = (id: ColumnId) => (columns[columns.length - 1]?.id === id ? layoutMenu : null)
   const bareStepHeader = <ColumnHeader column="step" folded={stepFolded} subject={null} layout={layoutAt('step')} />
 

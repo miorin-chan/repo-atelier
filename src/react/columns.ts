@@ -22,7 +22,7 @@ export const COLUMN_MIN: Readonly<Record<ColumnId, number>> = Object.freeze({ re
 /**
  * The column layouts the user chooses from. `repos`, `history`, and `step`
  * name the first open column, every column to its right staying open;
- * `tiles` keeps Repositories open beside Step and widens it into tiles.
+ * `tiles` widens Repositories into tiles that fill the panel by themselves.
  */
 export type PanelLayout = 'repos' | 'history' | 'step' | 'tiles'
 
@@ -34,7 +34,7 @@ export const LAYOUT_COLUMNS: Readonly<Record<PanelLayout, readonly ColumnId[]>> 
   repos: Object.freeze(['repos', 'history', 'step'] as const),
   history: Object.freeze(['history', 'step'] as const),
   step: Object.freeze(['step'] as const),
-  tiles: Object.freeze(['repos', 'step'] as const),
+  tiles: Object.freeze(['repos'] as const),
 })
 
 /** The narrowest panel that shows every column of a layout side by side. */
@@ -52,8 +52,8 @@ export interface ColumnLayoutInput {
   reading: ColumnId
   /** The widths the user gave Repositories and History, used while another column takes the rest. */
   widths: Readonly<{ repos: number; history: number }>
-  /** The column that takes the remaining width instead of the rightmost one, if it shows. */
-  widen?: ColumnId | null
+  /** The column that fills the panel by itself, folding every other one: Repositories while tiled. */
+  alone?: ColumnId | null
 }
 
 /** One column on show. */
@@ -78,17 +78,15 @@ function preferredWidth(id: ColumnId, widths: ColumnLayoutInput['widths']): numb
  * column, preferring windows that end further right: what was selected stays
  * readable beside the column it came from. Fixed columns keep their own
  * width until the flexible one would drop below its minimum, then shrink from
- * the left.
+ * the left. A column shown alone takes the whole width.
  */
 export function columnLayout(input: ColumnLayoutInput): ShownColumn[] {
+  if (input.alone != null) return [{ id: input.alone, folded: COLUMNS.slice(0, COLUMNS.indexOf(input.alone)), width: null }]
   const open = COLUMNS.filter(id => id === 'step' || input.open.has(id))
   // A folded reading column hands the reading to the next open one on its right.
   const readingAt = COLUMNS.indexOf(input.reading)
   const reading = open.find(id => COLUMNS.indexOf(id) >= readingAt) ?? 'step'
   const at = open.indexOf(reading)
-  const flexOf = (window: readonly ColumnId[]): ColumnId => (
-    input.widen != null && window.includes(input.widen) ? input.widen : window[window.length - 1]
-  )
   const fits = (window: readonly ColumnId[]): boolean => input.width <= 0
     || window.reduce((sum, id) => sum + COLUMN_MIN[id], 0) <= input.width
 
@@ -102,7 +100,7 @@ export function columnLayout(input: ColumnLayoutInput): ShownColumn[] {
     }
   }
 
-  const flex = flexOf(window)
+  const flex = window[window.length - 1]
   const widths = new Map(window.map(id => [id, id === flex ? 0 : preferredWidth(id, input.widths)]))
   if (input.width > 0) {
     // Shrink fixed columns from the left until the flexible one has its minimum.
