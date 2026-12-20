@@ -447,6 +447,20 @@
   height: 12px;
 }
 
+/* The host shortcut that runs the item, right-aligned after its name as in an application menu. */
+.vcs-menu-item-keys {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.vcs-menu-item-keys kbd {
+  font: inherit;
+}
+
 .vcs-picker-button[data-filtered] .vcs-filter-icon {
   flex: none;
   width: 12px;

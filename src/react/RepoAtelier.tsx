@@ -65,6 +65,7 @@ import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
 import { LayoutMenu } from './LayoutMenu.jsx'
 import type { ViewJump } from './LayoutMenu.jsx'
+import type { ShortcutHint } from './primitives.js'
 import { columnLayout, isShown, LAYOUT_COLUMNS } from './columns.js'
 import type { ColumnId, PanelLayout } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
@@ -290,6 +291,8 @@ export interface RepoAtelierProps {
   headerLeading?: ReactNode
   /** Optional cross-view jump, offered at the end of the layout menu. */
   viewJump?: ViewJump | undefined
+  /** The host shortcut that sends this panel `refresh`, named beside the History menu's refresh item. */
+  refreshShortcut?: ShortcutHint | undefined
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -314,7 +317,8 @@ type PointerActionRequest = { pointer: PointerView } & (
 
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
-  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, onTitleChange,
+  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, refreshShortcut,
+  onTitleChange,
 }: RepoAtelierProps) {
   const [state, setState] = useState<PanelState>(() => loadState(scopeId))
   const stateRef = useRef<PanelState>(state)
@@ -2650,6 +2654,7 @@ export function RepoAtelier({
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
         refreshing={panelRefreshing}
+        refreshShortcut={refreshShortcut}
         onManageRepositories={reposShown ? undefined : restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
         onSync={() => { void actions.sync() }}
         onSyncMenu={currentGitRepo === null || repoInfo === null ? undefined : (point, element) => {

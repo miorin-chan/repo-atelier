@@ -3243,8 +3243,31 @@ test('HistoryHeader names the repository in its title row and the folded columns
     assert.deepEqual(end.map(button => button.attributes.get('aria-label')), ['history.more'])
     harness.mouseClick(end[0])
     assert.equal(body.querySelector('.vcs-history-more-menu')?.querySelector('[aria-label="repositoryConfig.manage"]'), null)
+    assert.equal(body.querySelector('.vcs-menu-item-keys'), null, 'without a host shortcut the item names no key')
+    assert.equal(body.querySelector('[aria-label="top.refresh"]').attributes.get('aria-keyshortcuts'), undefined)
     harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
     assert.deepEqual(calls, ['refresh'])
+
+    // The host's refresh shortcut is named beside the item, as an application menu does.
+    render({ path: '/project/backend/shared', name: 'shared' }, {
+      refreshShortcut: { keys: ['Ctrl', '+', 'Alt', '+', 'R'], aria: 'Control+Alt+R' },
+    })
+    harness.mouseClick(head().querySelector('.vcs-history-more'))
+    const refreshItem = body.querySelector('[aria-label="top.refresh"]')
+    assert.equal(refreshItem.attributes.get('aria-keyshortcuts'), 'Control+Alt+R')
+    const keys = refreshItem.querySelector('.vcs-menu-item-keys')
+    assert.equal(keys.attributes.get('aria-hidden'), 'true')
+    assert.deepEqual(keys.children.map(key => key.tagName), ['KBD', 'KBD', 'KBD', 'KBD', 'KBD'])
+    assert.deepEqual(keys.children.map(textOf), ['Ctrl', '+', 'Alt', '+', 'R'])
+    harness.mouseClick(refreshItem)
+    assert.deepEqual(calls, ['refresh', 'refresh'])
+
+    // A binding the host cannot present, such as an unbound command, names nothing.
+    render({ path: '/project/backend/shared', name: 'shared' }, { refreshShortcut: { keys: [], aria: undefined } })
+    harness.mouseClick(head().querySelector('.vcs-history-more'))
+    assert.equal(body.querySelector('.vcs-menu-item-keys'), null)
+    assert.equal(body.querySelector('[aria-label="top.refresh"]').attributes.get('aria-keyshortcuts'), undefined)
+    harness.mouseClick(head().querySelector('.vcs-history-more'))
     assert.equal(head().querySelector('.vcs-column-fold'), null, 'folding belongs to the layout menu')
 
     // When Repositories is folded, the history overflow menu also exposes repository management.

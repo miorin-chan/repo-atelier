@@ -34,7 +34,7 @@ import type { FoldedColumn } from './ColumnHeader.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import { writeReason } from './overview/directActions.js'
-import { Tooltip, type TooltipSide } from './primitives.js'
+import { Tooltip, type ShortcutHint, type TooltipSide } from './primitives.js'
 import { menuPosition, useFloatingMenu } from './useFloatingMenu.js'
 import type { MenuPosition } from './useFloatingMenu.js'
 import { workingCopyLabel, worktreeActionReason, worktreeRefLabel } from './worktrees.js'
@@ -166,6 +166,8 @@ export interface HistoryHeaderProps {
   onRefMode: (ref: string) => void
   onRefresh: () => void
   refreshing: boolean
+  /** The host shortcut that runs the same refresh, named on the overflow menu's refresh item. */
+  refreshShortcut?: ShortcutHint | undefined
   /** Manage repository discovery rules when Repositories is folded away. */
   onManageRepositories?: ((restoreFocus: () => void) => void) | undefined
   worktrees?: readonly WorktreeInfo[]
@@ -632,11 +634,12 @@ function CheckoutPicker({
 
 /** The History header's overflow menu: manual refresh, plus repository management when Repositories is folded. */
 function HistoryMoreMenu({
-  refreshLabel, refreshing, onRefresh, onManageRepositories, onRestoreFocus, t,
+  refreshLabel, refreshing, onRefresh, refreshShortcut, onManageRepositories, onRestoreFocus, t,
 }: {
   refreshLabel: string
   refreshing: boolean
   onRefresh: () => void
+  refreshShortcut?: ShortcutHint | undefined
   onManageRepositories?: ((restoreFocus: () => void) => void) | undefined
   onRestoreFocus: () => void
   t: Translate
@@ -712,6 +715,7 @@ function HistoryMoreMenu({
               className="vcs-menu-item"
               tabIndex={-1}
               aria-label={refreshLabel}
+              aria-keyshortcuts={refreshShortcut?.aria}
               aria-busy={refreshing ? 'true' : undefined}
               aria-disabled={refreshing ? 'true' : undefined}
               onClick={event => {
@@ -722,6 +726,11 @@ function HistoryMoreMenu({
             >
               <Turning turning={refreshing}><RefreshIcon /></Turning>
               <span className="vcs-menu-item-name">{refreshing ? t('top.refreshing') : refreshLabel}</span>
+              {refreshShortcut === undefined || refreshShortcut.keys.length === 0 ? null : (
+                <span className="vcs-menu-item-keys" aria-hidden="true">
+                  {refreshShortcut.keys.map((key, index) => <kbd key={index}>{key}</kbd>)}
+                </span>
+              )}
             </button>
           </Tooltip>
           {onManageRepositories === undefined ? null : (
@@ -750,7 +759,7 @@ function HistoryMoreMenu({
 export function HistoryHeader({
   folded = [],
   layout = null,
-  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, onManageRepositories,
+  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, refreshShortcut, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
@@ -797,6 +806,7 @@ export function HistoryHeader({
       refreshLabel={refreshLabel}
       refreshing={refreshing}
       onRefresh={onRefresh}
+      refreshShortcut={refreshShortcut}
       onManageRepositories={onManageRepositories}
       onRestoreFocus={onRestoreFocus}
       t={t}

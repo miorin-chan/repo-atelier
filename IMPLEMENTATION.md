@@ -879,7 +879,8 @@ CSS 类名统一使用 `vcs-` 前缀。
 `<RepoAtelier>` 按作用域渲染一个面板，宿主经属性与几个模块级辅助对象与它交互：
 
 - **属性。** `scopeId`（作用域身份，也是状态存储键的一部分）、`t`、`locale`、`visible`、`focusRequest`、
-  `presentation`（窗格是否全屏或浮动，以及请求全屏的回调）、`turnGraph`（从一轮改动导航到候选仓库）与 `onTitleChange`。
+  `presentation`（窗格是否全屏或浮动，以及请求全屏的回调）、`turnGraph`（从一轮改动导航到候选仓库）、
+  `refreshShortcut`（宿主发送 `refresh` 面板命令的按键，`ShortcutHint` 即 `{ keys, aria? }`）与 `onTitleChange`。
 - **页签标题。** `tab-title.ts` 的 `buildTabTitleSnapshot` 产出当前视角、仓库、头指针、改动与领先/落后计数，
   面板挂载期间经 `onTitleChange` 发布；`createTabTitleStore` 是按作用域隔离的内存快照表，
   `fallbackTabTitleSnapshot` 在正文尚未挂载时从 `sessionStorage` 恢复视角，`formatTabTitle` 生成标签与悬停提示。
@@ -934,6 +935,9 @@ CSS 类名统一使用 `vcs-` 前缀。
 工具行右端用 `HistoryMoreMenu`（`.vcs-history-more` / `.vcs-history-more-menu`，
 图标 `MoreIcon`）收纳手动刷新（Jujutsu 下为快照并刷新），仓库栏折叠时在同一菜单提供「管理仓库」，
 消除与同步图标的视觉撞车；宿主也可经 `sendPanelCommand(scopeId, 'refresh')` 直接触发刷新。
+宿主传入 `refreshShortcut` 时，刷新项带 `aria-keyshortcuts`，
+并在名称后以 `.vcs-menu-item-keys` 逐个 `<kbd>` 写出 `keys`；键帽文字由宿主按平台排好（含 Windows 的 `+`），
+面板不拼接；`keys` 为空时不画。
 工作树与本地分支合并为一个 `CheckoutPicker`（`.vcs-checkout-button` / `.vcs-checkout-menu`，不带下拉箭头），
 并与当前仓库的 `SyncButton` 共处同一圆角细框分段胶囊（`.vcs-checkout-group`，中间由 `0.5px` 竖线分隔，
 仅一方可用时自动退化为单段胶囊）：触发按钮按检出状态显示当前分支、只读工作树预览、

@@ -63,6 +63,17 @@ export type StateDotState = 'done' | 'warning' | 'ongoing' | 'error' | 'idle'
 /** Preferred placement side for a tooltip bubble. */
 export type TooltipSide = 'top' | 'bottom' | 'left' | 'right'
 
+/**
+ * A host application shortcut that runs one of the panel's commands, as the
+ * host presents it, so the panel can name the key beside the control.
+ */
+export interface ShortcutHint {
+  /** Keycap labels in display order, such as `['⌥', '⌘', 'R']` or `['Ctrl', '+', 'Alt', '+', 'R']`. */
+  readonly keys: readonly string[]
+  /** The `aria-keyshortcuts` value, such as `Alt+Meta+R`. */
+  readonly aria?: string | undefined
+}
+
 /** Props of the host-backed `Tooltip` primitive. */
 export interface PrimitiveTooltipProps {
   /** Tooltip text; omitting or passing an empty string suppresses the bubble unless `shortcutKeys` are given. */
