@@ -44,4 +44,5 @@ npm run check                  # build, typecheck, tests, and dist freshness
 npm pack --dry-run             # preview package contents
 ```
 
-Changelog: [CHANGELOG.md](CHANGELOG.md) · License: MIT ([LICENSE](LICENSE), [NOTICE](NOTICE))
+Changelog: [CHANGELOG.md](CHANGELOG.md) · License: MIT ([LICENSE](LICENSE),
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md))

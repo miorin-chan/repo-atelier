@@ -41,7 +41,7 @@
     "IMPLEMENTATION.md",
     "CHANGELOG.md",
     "LICENSE",
-    "NOTICE",
+    "THIRD-PARTY-NOTICES.md",
     "licenses"
   ],
   "engines": {

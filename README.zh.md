@@ -39,4 +39,5 @@ npm run check                  # 构建、类型检查、测试与 dist 新鲜�
 npm pack --dry-run             # 预览打包内容
 ```
 
-变更日志：[CHANGELOG.md](CHANGELOG.md) · 许可：MIT（[LICENSE](LICENSE)、[NOTICE](NOTICE)）
+变更日志：[CHANGELOG.md](CHANGELOG.md) · 许可：MIT（[LICENSE](LICENSE)、
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)）

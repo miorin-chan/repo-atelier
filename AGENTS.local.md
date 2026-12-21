@@ -12,7 +12,7 @@ Repo Atelier 是与宿主无关的版本管理面板：`./core` 是引擎与面�
 - [DESIGN.md](DESIGN.md) 是产品设计入口：用户问题、目标体验、边界与可观察的成功标准。 修改面板行为前先读它。
 - [IMPLEMENTATION.md](IMPLEMENTATION.md) 记录分层与宿主端口、路由、数据形状、构建、算法、上限与复用来源。
 - [README.md](README.md) 与 [README.zh.md](README.zh.md) 面向使用者，[CHANGELOG.md](CHANGELOG.md) 记录版本变化，
-  第三方版权与许可声明由 [NOTICE](NOTICE) 承载。
+  第三方版权与许可声明由 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) 承载。
 
 ## 结构
 
