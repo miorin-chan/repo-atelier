@@ -1,6 +1,8 @@
 import { execFileSync, spawn as spawnProcess } from 'node:child_process'
-import { accessSync, constants, createReadStream, mkdirSync } from 'node:fs'
+import { accessSync, constants, createReadStream, mkdirSync, mkdtempSync, rmSync, watch as fsWatch, writeFileSync } from 'node:fs'
+import type { FSWatcher } from 'node:fs'
 import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path'
 
 export const GIT_TEST_ENV = {
@@ -26,6 +28,32 @@ export function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = proces
 /** Run git and keep raw bytes (needed for `-z` output). */
 export function gitRaw(cwd: string, args: string[], env: NodeJS.ProcessEnv = process.env): string {
   return execFileSync('git', args, { cwd, env, encoding: 'utf8' })
+}
+
+/**
+ * Why this host cannot watch files, or `false` when it can: the `skip` value of
+ * tests that wait for real file events. macOS sandboxes such as Claude Code's
+ * refuse the event stream, and Node reports that as `EMFILE` once the watch has
+ * started. A watch that stays silent without an error counts as working, so the
+ * tests run and show the problem.
+ */
+export async function nativeWatchProblem(watch: typeof fsWatch = fsWatch): Promise<string | false> {
+  const dir = mkdtempSync(join(tmpdir(), 'vcs-watch-probe-'))
+  let watcher: FSWatcher | undefined
+  let timer: NodeJS.Timeout | undefined
+  try {
+    const failure = await new Promise<NodeJS.ErrnoException | null>(settle => {
+      timer = setTimeout(() => settle(null), 1_000)
+      watcher = watch(dir, () => settle(null))
+      watcher.on('error', settle)
+      writeFileSync(join(dir, 'probe'), '')
+    }).catch((error: NodeJS.ErrnoException) => error)
+    return failure === null ? false : `this host cannot watch files (${failure.code ?? failure.message}); run outside the sandbox`
+  } finally {
+    clearTimeout(timer)
+    watcher?.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 export interface InitRepoOptions {

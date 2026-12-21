@@ -4,6 +4,7 @@ import type { TestContext } from 'node:test'
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import {
   accessSync,
   chmodSync,
@@ -37,6 +38,7 @@ import {
   git,
   gitRaw,
   initRepo,
+  nativeWatchProblem,
   postJson,
   route,
 } from './.helpers/host-harness.mts'
@@ -53,6 +55,9 @@ const HAS_JJ = (() => {
     return false
   }
 })()
+
+/** Why tests that wait for real file events cannot run here, or `false`. */
+const NO_WATCH = await nativeWatchProblem()
 
 // Keep Jujutsu fixtures and the Host's jj commands independent of the user's
 // config, and create a fixed identity so signed-commit settings do not apply.
@@ -382,7 +387,22 @@ function watchFixture(t, vcs = 'git', overrides) {
   return { ...host, scratch, root, params: { scopeId, repo: root }, handler: host.routes.get(WATCH_ROUTE) }
 }
 
-test('watch validates targets and streams selected Git worktree and shared metadata changes', { timeout: 16_000 }, async t => {
+test('the watch probe names the failure of a host that refuses file watching, and accepts one that reports events', async () => {
+  const watcher = () => Object.assign(new EventEmitter(), { close() {} })
+  const refused = Object.assign(new Error('too many open files'), { code: 'EMFILE' })
+  assert.match(String(await nativeWatchProblem(() => { throw refused })), /EMFILE/u)
+  assert.match(String(await nativeWatchProblem(() => {
+    const handle = watcher()
+    setImmediate(() => handle.emit('error', refused))
+    return handle
+  })), /EMFILE/u)
+  assert.equal(await nativeWatchProblem((_path, listener) => {
+    setImmediate(() => listener('rename', 'probe'))
+    return watcher()
+  }), false)
+})
+
+test('watch validates targets and streams selected Git worktree and shared metadata changes', { skip: NO_WATCH, timeout: 16_000 }, async t => {
   const { handler, params, root, scratch } = watchFixture(t)
   const linked = join(scratch, 'linked')
   git(root, ['worktree', 'add', '-qb', 'alternate', linked])
@@ -430,7 +450,7 @@ test('watch validates targets and streams selected Git worktree and shared metad
   assert.equal(frame?.event, 'closed')
 })
 
-test('watch refreshes Git status and history when a reftable changes', async t => {
+test('watch refreshes Git status and history when a reftable changes', { skip: NO_WATCH }, async t => {
   const { handler, params, root } = watchFixture(t, 'plain')
   try {
     execFileSync('git', ['init', '-q', '-b', 'main', '--ref-format=reftable'], { cwd: root, env: GIT_ENV, stdio: 'pipe' })
@@ -450,7 +470,7 @@ test('watch refreshes Git status and history when a reftable changes', async t =
   assert.ok(domains.includes('working'))
 })
 
-test('watch holds write notifications behind the route lock and preserves uncovered domains', { timeout: 12_000 }, async t => {
+test('watch holds write notifications behind the route lock and preserves uncovered domains', { skip: NO_WATCH, timeout: 12_000 }, async t => {
   let release
   let started
   const entered = new Promise(resolve => { started = resolve })
@@ -537,7 +557,7 @@ test('Git status shares one subprocess across requests and lets a caller abort i
   assert.equal(started, 2)
 })
 
-test('a working invalidation queues a fresh Git status behind the older read', { timeout: 8_000 }, async t => {
+test('a working invalidation queues a fresh Git status behind the older read', { skip: NO_WATCH, timeout: 8_000 }, async t => {
   let release
   let firstStatus
   let statusReads = 0
@@ -572,7 +592,7 @@ test('a working invalidation queues a fresh Git status behind the older read', {
   assert.equal(statusReads, 2)
 })
 
-test('watch with no repository streams repository discovery and handles reader cancellation', async t => {
+test('watch with no repository streams repository discovery and handles reader cancellation', { skip: NO_WATCH }, async t => {
   const { handler, params, root } = watchFixture(t, 'plain')
   const stream = await watchStream(t, handler, { scopeId: params.scopeId })
   initRepo(root)
@@ -6295,7 +6315,7 @@ test('stash validates identities, names, the write fence, and save inputs withou
   assert.deepEqual(await stashState(f.repo), before)
 })
 
-test('a non-top stash drop refreshes history even when refs/stash does not move', async t => {
+test('a non-top stash drop refreshes history even when refs/stash does not move', { skip: NO_WATCH }, async t => {
   const { handler, params, root } = watchFixture(t)
   const path = join(root, 'folder', 'file.txt')
   for (const content of ['older', 'newer']) {
@@ -6743,7 +6763,7 @@ test('concurrent repositories, overview, and activity coalesce discovery and inv
   assert.equal(cwdListCalls, 2, 'config save invalidates the discovery flight')
 })
 
-test('watch routes session activity to sibling and workspace streams sharing canonical cwd and closes only disposed scope', { timeout: 12_000 }, async t => {
+test('watch routes session activity to sibling and workspace streams sharing canonical cwd and closes only disposed scope', { skip: NO_WATCH, timeout: 12_000 }, async t => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-watch-cwd-')))
   const cwd = join(scratch, 'workspace')
   const otherCwd = join(scratch, 'other')
