@@ -755,6 +755,15 @@ export function CopyIcon() {
   )
 }
 
+/** Pencil glyph: edit this file. */
+export function EditIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.8 2.9a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.8 12.5l-3 .7.7-3zM9.5 4.2l2.3 2.3" />
+    </Icon>
+  )
+}
+
 /** Pushpin glyph: a file kept open as the timeline moves. */
 export function PinIcon() {
   return (

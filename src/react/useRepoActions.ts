@@ -41,9 +41,10 @@ import type { StashMenuAction, StashTarget } from './stash.js'
 import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
+import type { EditableFile } from '../core/edit.js'
 
 /** One write domain under the per-repository lock. */
-export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash' | 'fetch'
+export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
 
 /** One write in flight for one repository. */
 export interface RepoWrite {
@@ -232,8 +233,19 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
   | { kind: StashMenuAction; stash: StashTarget; detail?: StashDetail }
 )
 
+/** One quick edit of a working-tree file. */
+export interface EditDialogRequest {
+  domain: 'edit'
+  kind: 'save'
+  repo: string
+  path: string
+  /** The line being read, where the edit opens. */
+  line: number | null
+}
+
 /** The open confirmation dialog. */
 export type RepoDialogRequest = BranchDialogRequest | TagDialogRequest | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
+  | EditDialogRequest
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
   | { kind: 'create'; detach?: string }
@@ -349,6 +361,8 @@ export interface RepoActions {
   openStashSave: (returnElement: HTMLElement) => void
   confirmStash: (request: StashRequest) => void
   branchFromStash: () => void
+  openFileEdit: (path: string, line: number | null, restore: () => void) => void
+  confirmEdit: (file: EditableFile) => void
   clearDialogError: () => void
   onRefActions: (reference: RefEntry, event: RefActionEvent, returnElement?: HTMLElement | null) => void
   closeMenu: (restoreFocus: boolean) => void
@@ -1153,6 +1167,35 @@ export function useRepoActions({
   }, [abortBranches, api, capabilities, clearBranches, commitIndex, dialog, refresh, resetReadingForNewHead, restoreFocus,
     runRepoWrite, selectStashResult, scopeId, sessionRef, setNotice, stateRef, t])
 
+  /** Open one working-tree file in the edit dialog. A write in flight only holds back its save. */
+  const openFileEdit = useCallback((path: string, line: number | null, restore: () => void): void => {
+    const repo = writeRootRef.current
+    if (repo === null || capabilities?.fileEdit !== true) return
+    menuReturnRef.current = { element: null, domain: 'edit', restore }
+    setDialogError(null)
+    setDialog({ domain: 'edit', kind: 'save', repo, path, line })
+  }, [capabilities])
+
+  /** Save the open edit; a refused save keeps the dialog and its draft. */
+  const confirmEdit = useCallback((file: EditableFile): void => {
+    if (dialog?.domain !== 'edit' || writeRootRef.current !== dialog.repo) return
+    const { repo } = dialog
+    setDialogError(null)
+    setNotice(null, repo)
+    void runRepoWrite(repo, 'edit', dialog.kind, () => api.saveFile(repo, file), run => {
+      if (sessionRef.current !== scopeId) return
+      const current = stateRef.current.repo === repo
+      if (!run.ok) {
+        if (current) setDialogError(run.error)
+        return
+      }
+      if (current) setDialog(null)
+      refresh('edit', repo)
+      setNotice({ tone: 'info', text: t('edit.saved', { path: file.path }) }, repo)
+      if (current) restoreFocus()
+    })
+  }, [api, dialog, refresh, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
+
   const confirmWorktree = useCallback((create?: WorktreeCreateRequest): void => {
     if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo) return
     const request: WorktreeRequest | undefined = dialog.kind === 'create'
@@ -1237,6 +1280,8 @@ export function useRepoActions({
     openStashSave,
     confirmStash,
     branchFromStash,
+    openFileEdit,
+    confirmEdit,
     clearDialogError,
     onRefActions,
     closeMenu,

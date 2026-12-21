@@ -3,11 +3,12 @@
  *
  * Capabilities are data, not a backend id: the panel reads `workingCopy`,
  * `staging`, `changeId`, `snapshots`, `sync`, `branchSwitch`, `branchOps`,
- * `tagOps`, `commitOps`, `stashOps`, `contentRead`, `browse`, and `ranges` to choose
+ * `tagOps`, `commitOps`, `stashOps`, `contentRead`, `browse`, `fileEdit`, and `ranges` to choose
  * between the working-tree row and a working-copy commit, between
  * staged/unstaged groups and one changes group, whether to offer branch sync,
  * branch actions, tag actions, and commit actions, whether a diff can show the
- * unchanged lines between its hunks, and between history ranges. A future
+ * unchanged lines between its hunks, whether a file on disk can be edited, and
+ * between history ranges. A future
  * backend only has to state the same answers; the client needs no new branch
  * on its name.
  */
@@ -60,6 +61,8 @@ export interface VcsCapabilities {
   contentRead: boolean
   /** Whether a version's file tree can be listed and searched, for "All files" and jump to file. */
   browse: boolean
+  /** Whether a text file of the entry checkout can be edited on disk. */
+  fileEdit: boolean
   worktreeCreate: boolean
   worktreeRemove: boolean
   worktreeForget: boolean
@@ -104,6 +107,7 @@ export const GIT_CAPABILITIES: VcsCapabilities = Object.freeze({
   contentRead: true,
   /** The working tree, commits, and stashes list their files. */
   browse: true,
+  fileEdit: true,
   worktreeCreate: true,
   worktreeRemove: true,
   worktreeForget: false,
@@ -124,6 +128,7 @@ export const GIT_WORKTREE_CAPABILITIES: VcsCapabilities = Object.freeze({
   tagOps: false,
   commitOps: false,
   stashOps: false,
+  fileEdit: false,
   worktreeCreate: false,
   worktreeRemove: false,
 })
@@ -159,6 +164,8 @@ export const JUJUTSU_CAPABILITIES: VcsCapabilities = Object.freeze({
   contentRead: true,
   /** Commits, the working-copy commit included, list their files. */
   browse: true,
+  /** The next snapshot records the edit in the working-copy commit. */
+  fileEdit: true,
   worktreeCreate: true,
   worktreeRemove: false,
   worktreeForget: true,

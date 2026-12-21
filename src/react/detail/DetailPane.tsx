@@ -35,6 +35,7 @@ import {
   expandedFileFolds, hasUnfoldedFile, isFolded, mergedWorktreeGroups, rememberLru, revisionGroups, streamSections, worktreeGroups,
 } from './detail.js'
 import { ChangeTree } from './ChangeTree.jsx'
+import type { EditFile } from './ChangeTree.jsx'
 import { ancestorDirs, BROWSE_DIRS_MAX, BROWSE_FILES_MAX, revealPath, withPaths } from './browse.js'
 import { compareBase, followKey, mapLine, sameVersion } from './follow.js'
 import type { FollowAnchor, FollowState, FollowVersion } from './follow.js'
@@ -407,6 +408,8 @@ export interface DetailPaneProps {
   onStage?: ChangeStage
   stageDisabled: boolean
   onStageHistory?: (action: string, id: string) => Promise<boolean>
+  /** Edit a file this node shows from disk; absent where files are read-only. */
+  onEditFile?: EditFile
   onInteractionChange?: (interacting: boolean) => void
   worktree?: DetailWorktree | null
   workingCopies?: readonly WorkingCopyLabel[]
@@ -437,7 +440,7 @@ export function DetailPane({
   folded = [], layout, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
-  onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
+  onStageHistory, onEditFile, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
   subjectStart, toolsStart,
 }: DetailPaneProps) {
   const isWorktree = worktree !== null
@@ -697,6 +700,15 @@ export function DetailPane({
       else setNodeSource(path, on)
     },
   } : undefined), [browseTargets, canSource, changeSource, follow, followPath, onFollow, readPaths, setNodeSource, version])
+
+  /** Edit one file. Saving turns an unchanged file into a change, whose card stays open as the source being read. */
+  const editFile: EditFile | undefined = onEditFile === undefined ? undefined : (path, line, restore) => {
+    if (!allSections.some(section => section.entry.path === path)) {
+      setNodeSource(path, true)
+      onToggleFold(sectionKey(listedGroup, path), false)
+    }
+    onEditFile(path, line, restore)
+  }
 
   /**
    * Follow a file along the timeline, or stop following it. Stopping leaves
@@ -1181,6 +1193,7 @@ export function DetailPane({
         control={treeControl}
         partiallyStaged={partiallyStaged}
         onStage={isWorktree ? onStage : undefined}
+        onEditFile={editFile}
         stageDisabled={stageDisabled}
         onInteractionChange={onInteractionChange}
         before={before}

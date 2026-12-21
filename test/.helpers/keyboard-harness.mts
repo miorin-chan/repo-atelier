@@ -96,6 +96,11 @@ export class FakeElement {
 
   select() {}
 
+  setSelectionRange(start, end) {
+    this.selectionStart = start
+    this.selectionEnd = end
+  }
+
   /** Dispatch a click that bubbles through `onClick` props, as `HTMLElement.click()` does. */
   click() {
     let stopped = false

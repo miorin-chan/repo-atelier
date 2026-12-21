@@ -130,6 +130,7 @@ export function writeReason(write: RepoWrite): string {
     case 'stage': return 'stage.updatingIndex'
     case 'worktree': return write.action === 'remove' ? 'worktree.removing' : 'worktree.working'
     case 'stash': return 'stash.working'
+    case 'edit': return 'edit.saving'
   }
 }
 

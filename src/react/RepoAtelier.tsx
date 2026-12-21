@@ -75,6 +75,7 @@ import { BranchDialog } from './BranchDialogs.jsx'
 import { TagDialog } from './TagDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { StashDialog } from './StashDialog.jsx'
+import { FileEditDialog } from './FileEditDialog.jsx'
 import { WorktreeDialog } from './WorktreeDialog.jsx'
 import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
 import { parseDiscoveryTruncation } from '../core/repository-config-limits.js'
@@ -691,7 +692,7 @@ export function RepoAtelier({
   const waitingForRepositories = (refreshing === 'refresh' || refreshing === 'worktree') && settledRepositoriesKey !== repositoriesKey
   const waitingForSnapshots = snapshots && refreshing === 'refresh' && settledStatusKey !== statusKey
   const capabilities = useMemo(() => showCurrentHead || baseCapabilities === null ? baseCapabilities : {
-    ...baseCapabilities, sync: false, branchSwitch: false, branchOps: false, tagOps: false, commitOps: false, stageOps: false,
+    ...baseCapabilities, sync: false, branchSwitch: false, branchOps: false, tagOps: false, commitOps: false, stageOps: false, fileEdit: false,
   }, [baseCapabilities, showCurrentHead])
   const siblingApi = useMemo(() => createApi(scopeId, { worktreeOf: state.repo }), [scopeId, state.repo])
   // In selected scope send the full checked set, except for the anchor alone.
@@ -752,6 +753,8 @@ export function RepoAtelier({
   const detailStatus = selectedTree === null ? status : statuses[selectedTree.path] ?? IDLE_STATUS
   const backgroundDiffRevision = detailStatus.backgroundRevision ?? 0
   const canStage = capabilities?.stageOps === true && selectedWorktree?.path === state.repo
+  // Only the entry checkout is written to; its files on disk are what this node shows.
+  const canEdit = capabilities?.fileEdit === true && selectedTree?.path === state.repo
   const anchorHead = showCurrentHead ? worktreeRows[0]?.head ?? null : null
   const graphWorktreesKey = JSON.stringify(worktreeRows.map(({ id, head }) => ({ id, head })))
   const rows = useMemo(() => timelineRows(commits, parseJson<WorktreeHead[]>(graphWorktreesKey), stashes), [commits, graphWorktreesKey, stashes])
@@ -912,7 +915,8 @@ export function RepoAtelier({
       if (requester === 'worktree') advanceBackground(['repositories'])
       return
     }
-    const domains = requester === 'stage' ? ['working']
+    // An edit of a Jujutsu working copy also moves its commit.
+    const domains = requester === 'stage' || (requester === 'edit' && baseCapabilities?.workingCopy !== 'commit') ? ['working']
       : historyOnlyRefresh(requester) ? ['history']
         : requester === 'repositories' ? ['repositories']
           : requester === 'refresh' || requester === 'worktree' ? ['working', 'history', 'repositories'] : ['working', 'history']
@@ -927,7 +931,7 @@ export function RepoAtelier({
       detailCacheRef.current.clear()
     }
     advanceManual(domains)
-  }, [advanceBackground, advanceManual, resetDirectories, setNotice])
+  }, [advanceBackground, advanceManual, baseCapabilities?.workingCopy, resetDirectories, setNotice])
 
   const onWorktreeChange = useCallback((repo: string, createdPath?: string) => {
     if (createdPath !== undefined) {
@@ -2843,6 +2847,7 @@ export function RepoAtelier({
     ?? (refreshing === 'worktree' ? { domain: 'worktree', action: 'create' }
       : refreshing === 'sync' ? { domain: 'sync', action: 'sync' }
       : refreshing === 'stage' ? { domain: 'stage', action: 'stage' }
+      : refreshing === 'edit' ? { domain: 'edit', action: 'save' }
       : null)
   const panelRefreshing = allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'
   // Work on data already on screen shows as one thin bar under the headers,
@@ -3211,6 +3216,7 @@ export function RepoAtelier({
         capabilities={capabilities}
         onStage={canStage ? actions.stage : undefined}
         onStageHistory={canStage ? actions.stageHistory : undefined}
+        onEditFile={canEdit ? actions.openFileEdit : undefined}
         onSaveStash={canStage && capabilities?.stashOps === true ? actions.openStashSave : undefined}
         onStashActions={timelineStashActions}
         stageDisabled={actions.repoBusy || refreshing !== null || detailStatus.status !== 'ready'}
@@ -3347,6 +3353,15 @@ export function RepoAtelier({
           onClearError={actions.clearDialogError}
           onMissing={refreshMissingStash}
           locale={locale}
+        />
+      ) : actions.dialog.domain === 'edit' ? (
+        <FileEditDialog
+          key={`${actions.dialog.repo}:${actions.dialog.path}`}
+          {...dialogCommon}
+          api={api}
+          request={actions.dialog}
+          onConfirm={actions.confirmEdit}
+          onClearError={actions.clearDialogError}
         />
       ) : (
         <CommitDialog

@@ -18,7 +18,7 @@ import { Input, StateDot, Tooltip } from './primitives.js'
 import { Button, Chevron } from './ui.jsx'
 
 /** Elements a Tab press may land on inside the dialog. */
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 /** An autofocus target that may also be a text input, which can select its text. */
 interface FocusTarget extends HTMLElement {

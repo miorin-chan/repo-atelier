@@ -9,6 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
+import { EDIT_MAX_BYTES } from '../dist/core/edit.js'
 import { loadClientModule, t, textOf, withHarness } from './.helpers/keyboard-harness.mts'
 
 const LISTINGS = {
@@ -38,25 +39,46 @@ const LISTINGS = {
 /** A working tree with two changed files, served by a fake Host that records its reads. */
 function workingTree(overrides = {}) {
   const head = 'a'.repeat(40)
-  const reads = { tree: [], file: [], search: [] }
+  const reads = { tree: [], file: [], search: [], edit: [] }
+  const saves = []
   const state = {
     listings: overrides.listings ?? LISTINGS,
     text: overrides.text ?? 'one\ntwo\n',
+    unstaged: overrides.unstaged ?? [{ path: 'README.md', status: 'M', added: 1, deleted: 1 }, { path: 'src/a.js', status: 'M', added: 1, deleted: 1 }],
+    refuse: null,
+    status: 0,
+    log: 0,
   }
   const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const fetchImpl = async url => {
+  const fetchImpl = async (url, init) => {
     const query = new URL(url, 'http://127.0.0.1')
     switch (query.pathname) {
+      case '/api/vcs.edit': {
+        if (init?.method !== 'POST') {
+          reads.edit.push([query.searchParams.get('repo'), query.searchParams.get('path')])
+          return json({ path: query.searchParams.get('path'), text: state.text, lineEnding: 'crlf', version: `v${reads.edit.length}` })
+        }
+        const body = JSON.parse(init.body)
+        saves.push(body)
+        if (state.refuse !== null) return { ok: false, status: 409, async json() { return { error: { code: state.refuse, message: 'refused' } } } }
+        state.text = body.text
+        if (!state.unstaged.some(entry => entry.path === body.path)) {
+          state.unstaged = [...state.unstaged, { path: body.path, status: 'M', added: 1, deleted: 1 }]
+        }
+        return json({ path: body.path })
+      }
       case '/api/vcs.repositories':
         return json({ cwd: '/repo', truncated: false, repositories: [{ path: '/repo', name: 'repo', enclosing: true, vcs: 'git', capabilities: GIT_CAPABILITIES }] })
       case '/api/vcs.status':
+        state.status += 1
         return json({
           repo: { path: '/repo', name: 'repo' }, vcs: 'git', capabilities: GIT_CAPABILITIES, defaultNode: 'worktree',
           branch: { name: 'main', oid: head, detached: false, unborn: false, upstream: null, ahead: 0, behind: 0 },
-          groups: { staged: [], unstaged: [{ path: 'README.md', status: 'M', added: 1, deleted: 1 }, { path: 'src/a.js', status: 'M', added: 1, deleted: 1 }], untracked: [] },
-          total: 2, truncated: false,
+          groups: { staged: [], unstaged: state.unstaged, untracked: [] },
+          total: state.unstaged.length, truncated: false,
         })
       case '/api/vcs.log':
+        state.log += 1
         return json({ truncated: false, nextSkip: null, commits: [{ sha: head, parents: [], refs: [{ name: 'main', kind: 'branch', current: true }], author: 'Ada', authorTime: 1_700_000_000_000, subject: 'root' }] })
       case '/api/vcs.tree':
         reads.tree.push([query.searchParams.get('scope'), query.searchParams.get('path')])
@@ -76,7 +98,7 @@ function workingTree(overrides = {}) {
         })
     }
   }
-  return { reads, fetchImpl, state }
+  return { reads, saves, fetchImpl, state }
 }
 
 /** Mount the panel on the working tree with a controllable watch stream. */
@@ -397,4 +419,161 @@ test('a working-tree watch invalidation rereads open All files listings and sour
     await arrive(harness)
     assert.equal(reads.tree.length, listed)
   })
+})
+
+/** Open one unchanged file's source card. */
+async function openSource(harness) {
+  harness.mouseClick(harness.document.body.querySelector('[data-scope="files"]'))
+  await arrive(harness)
+  harness.mouseClick(headOf(harness, 'tree|src/b.js'))
+  await arrive(harness)
+  return fileRow(harness, 'tree|src/b.js')
+}
+
+const editButton = card => card.querySelector('[aria-label="edit.title"]')
+const type = async (harness, area, value) => {
+  area.props.onChange({ currentTarget: { value } })
+  await harness.settle()
+}
+
+test('a source card edits its file in a dialog: the save writes the draft, refreshes the working tree, and returns to the card', async () => {
+  const { reads, saves, fetchImpl, state } = workingTree()
+  await withHarness({ width: 1000 }, async harness => {
+    await mountPanel(harness, fetchImpl, 'session-edit')
+    const body = harness.document.body
+    const dialog = () => body.querySelector('.vcs-edit-dialog')
+    const area = () => body.querySelector('.vcs-edit-text')
+    const card = await openSource(harness)
+
+    harness.mouseClick(editButton(card))
+    await harness.settle()
+    // The dialog reads the file itself and puts the cursor in it.
+    assert.deepEqual(reads.edit, [['/repo', 'src/b.js']])
+    assert.equal(area().props.value, 'one\ntwo\n')
+    assert.equal(harness.document.activeElement, area())
+    const submit = () => dialog().querySelectorAll('.vcs-button').at(-1)
+
+    // Rejected: nothing to save yet, and an input method keeps its own keys.
+    assert.equal(submit().getAttribute('aria-disabled'), 'true')
+    harness.keyDown(area(), 's', { metaKey: true })
+    await type(harness, area(), 'one\n2\n')
+    harness.keyDown(area(), 'Escape', { nativeEvent: { isComposing: true } })
+    await harness.settle()
+    assert.deepEqual(saves, [])
+    assert.equal(dialog().querySelector('.vcs-dialog-warning'), null)
+
+    const [status, log] = [state.status, state.log]
+    assert.equal(harness.keyDown(area(), 's', { metaKey: true }).prevented, true)
+    await arrive(harness)
+    assert.deepEqual(saves.map(({ scopeId, ...save }) => save), [{ repo: '/repo', path: 'src/b.js', text: 'one\n2\n', lineEnding: 'crlf', version: 'v1' }])
+    assert.equal(dialog(), null)
+    assert.ok(state.status > status, 'the working tree is read again')
+    assert.equal(state.log, log, 'a Git edit leaves the history alone')
+    assert.match(textOf(body), /edit\.saved/u)
+    // The unchanged file is a change now; its card stays open as the source that was being read.
+    assert.equal(fileRow(harness, 'tree|src/b.js') ?? null, null)
+    const saved = fileRow(harness, 'merged|src/b.js')
+    assert.equal(String(headOf(harness, 'merged|src/b.js').getAttribute('aria-expanded')), 'true')
+    assert.deepEqual(saved.querySelectorAll('[data-file-line]').length, 2)
+    assert.match(textOf(saved), /one2/u)
+    assert.ok(editButton(saved) !== null)
+  })
+})
+
+test('a refused save keeps the draft and reloads on request; leaving a draft asks first', async () => {
+  const { reads, saves, fetchImpl, state } = workingTree()
+  await withHarness({ width: 1000 }, async harness => {
+    await mountPanel(harness, fetchImpl, 'session-edit-conflict')
+    const body = harness.document.body
+    const dialog = () => body.querySelector('.vcs-edit-dialog')
+    const area = () => body.querySelector('.vcs-edit-text')
+    const button = label => dialog().querySelectorAll('.vcs-button').find(element => textOf(element) === label)
+    const card = await openSource(harness)
+    harness.mouseClick(editButton(card))
+    await harness.settle()
+
+    state.refuse = 'file-changed'
+    await type(harness, area(), 'mine\n')
+    dialog().props.onSubmit({ preventDefault() {} })
+    await harness.settle()
+    assert.equal(saves.length, 1)
+    assert.equal(textOf(dialog().querySelector('.vcs-dialog-error')), 'error.fileChanged')
+    assert.equal(area().props.value, 'mine\n')
+    // Rejected: the same stale version is not sent twice.
+    dialog().props.onSubmit({ preventDefault() {} })
+    await harness.settle()
+    assert.equal(saves.length, 1)
+
+    state.text = 'theirs\n'
+    harness.mouseClick(button('edit.reload'))
+    await harness.settle()
+    assert.equal(reads.edit.length, 2)
+    assert.equal(area().props.value, 'theirs\n')
+    assert.equal(dialog().querySelector('.vcs-dialog-error'), null)
+
+    // Escape with a draft asks, and Escape again returns to the draft.
+    await type(harness, area(), 'draft\n')
+    harness.keyDown(area(), 'Escape')
+    await harness.settle()
+    assert.equal(textOf(dialog().querySelector('.vcs-dialog-warning')), 'edit.unsaved')
+    harness.keyDown(area(), 'Escape')
+    await harness.settle()
+    assert.equal(dialog().querySelector('.vcs-dialog-warning'), null)
+    assert.equal(area().props.value, 'draft\n')
+    harness.keyDown(area(), 'Escape')
+    await harness.settle()
+    harness.mouseClick(button('edit.discard'))
+    await harness.settle()
+    assert.equal(dialog(), null)
+    assert.equal(saves.length, 1)
+
+    // Without a draft, Escape closes at once.
+    harness.mouseClick(editButton(fileRow(harness, 'tree|src/b.js')))
+    await harness.settle()
+    harness.keyDown(area(), 'Escape')
+    await harness.settle()
+    assert.equal(dialog(), null)
+  })
+})
+
+test('the edit button belongs to source cards of files the panel can write', async () => {
+  // A diff card and a conflicted file have none.
+  const { fetchImpl } = workingTree({ unstaged: [
+    { path: 'README.md', status: 'U', conflict: true }, { path: 'src/a.js', status: 'M', added: 1, deleted: 1 },
+  ] })
+  await withHarness({ width: 1000 }, async harness => {
+    await mountPanel(harness, fetchImpl, 'session-edit-offer')
+    for (const [key, offered] of [['merged|src/a.js', true], ['merged|README.md', false]]) {
+      const head = headOf(harness, key)
+      if (String(head.getAttribute('aria-expanded')) !== 'true') harness.mouseClick(head)
+      await arrive(harness)
+      const card = () => fileRow(harness, key)
+      assert.equal(editButton(card()), null, `${key} reads as a diff`)
+      harness.mouseClick(card().querySelector('[data-reading="source"]'))
+      await arrive(harness)
+      assert.ok(card().querySelectorAll('[data-file-line]').length > 0)
+      assert.equal(editButton(card()) !== null, offered, key)
+    }
+  })
+
+  // A long text, and a Host that does not say files can be edited, have none either.
+  const long = workingTree({ text: 'x'.repeat(EDIT_MAX_BYTES + 1) })
+  const { fileEdit: _, ...older } = GIT_CAPABILITIES
+  const plain = workingTree()
+  const olderFetch = async (url, init) => {
+    const answer = await plain.fetchImpl(url, init)
+    if (!/vcs\.(repositories|status)/u.test(String(url))) return answer
+    const value = await answer.json()
+    if (value.capabilities !== undefined) value.capabilities = older
+    for (const repo of value.repositories ?? []) repo.capabilities = older
+    return { ok: true, status: 200, async json() { return value } }
+  }
+  for (const [session, impl] of [['session-edit-long', long.fetchImpl], ['session-edit-older', olderFetch]]) {
+    await withHarness({ width: 1000 }, async harness => {
+      await mountPanel(harness, impl, session)
+      const card = await openSource(harness)
+      assert.ok(card.querySelector('[aria-label="browse.copy"]') !== null, session)
+      assert.equal(editButton(card), null, session)
+    })
+  }
 })

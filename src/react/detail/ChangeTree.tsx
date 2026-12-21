@@ -37,7 +37,7 @@ import {
   isNavigationStop, isOverlayOrMenuTarget, movement, pageStep, rowStep, unmodified, UP,
 } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { CheckIcon, Chevron, CopyIcon, IconButton, LineStat, PinIcon, UntrackedStat, WholeFileIcon } from '../ui.jsx'
+import { CheckIcon, Chevron, CopyIcon, EditIcon, IconButton, LineStat, PinIcon, UntrackedStat, WholeFileIcon } from '../ui.jsx'
 import { Bar, barWidth } from '../skeleton.jsx'
 import {
   DIFF_CACHE_LIMIT, MAX_PARALLEL, changedLines, diffCacheKey, diffTargets, estimateHeight, isFolded, rememberLru, rowAt, wholeStreamLimits,
@@ -62,6 +62,7 @@ import type { StageDirection } from './stage.js'
 import { rowBodyId } from './tree.js'
 import type { DirRow, FileEntry, FileRow, GroupRow, LoadingRow, NavRow, TreeRow } from './tree.js'
 import type { ReadingAnchor } from '../state.js'
+import { EDIT_MAX_BYTES } from '../../core/edit.js'
 
 /** Distance beyond the viewport at which a file starts loading. */
 const PRELOAD_MARGIN = '800px 0px'
@@ -769,6 +770,9 @@ function hasSource(entry: FileEntry): boolean {
   return entry.status !== 'D' && entry.directory !== true
 }
 
+/** Open one file for a quick edit at the line being read; `restore` takes focus back to its card. */
+export type EditFile = (path: string, line: number | null, restore: () => void) => void
+
 /** Props of the change tree of one node. */
 export interface ChangeTreeProps {
   api: Api
@@ -815,6 +819,8 @@ export interface ChangeTreeProps {
   control: MutableRefObject<ChangeTreeControl | null>
   before?: ReactNode
   onStage?: ChangeStage
+  /** Edit a file shown from disk; absent where files are read-only. */
+  onEditFile?: EditFile
   partiallyStaged?: ReadonlySet<string>
   stageDisabled: boolean
   onInteractionChange?: (interacting: boolean) => void
@@ -827,7 +833,7 @@ export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, context, onSetContext, canReadContent = false,
   wholeFile = false, wholeFiles, onSetFileWhole, source, followed = null, onFollow,
   followTarget = null, restoredLine = null, onArrived, split, wrap, cursorInView = true, revision, backgroundDiffRevision,
-  cache, initialAnchor = null, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
+  cache, initialAnchor = null, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage, onEditFile,
   partiallyStaged, stageDisabled, onInteractionChange, t, locale,
 }: ChangeTreeProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -2884,6 +2890,19 @@ export function ChangeTree({
                 onClick={() => { copySource(row.key) }}
               >
                 {copied === row.key ? <CheckIcon /> : <CopyIcon />}
+              </IconButton>
+            ) : null}
+            {onEditFile !== undefined && expanded && asSource && isStageable(row.entry)
+              && (sourceTexts.get(row.key)?.length ?? Infinity) <= EDIT_MAX_BYTES ? (
+              <IconButton
+                className="vcs-card-tool"
+                label={t('edit.title')}
+                title={t('edit.title')}
+                tooltipSide="top"
+                tooltipAlign="end"
+                onClick={() => { onEditFile(row.path, cardLine(), () => { focusRowElement(row.key) }) }}
+              >
+                <EditIcon />
               </IconButton>
             ) : null}
             {expanded && !asSource && onSetFileWhole !== undefined && wholeExtra[row.key] !== undefined ? (

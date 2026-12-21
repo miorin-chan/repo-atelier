@@ -105,6 +105,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.untracked` | `scopeId`、`repo`、`worktree?`、`path`（`/` 结尾） | `path`、`entries[]`（`name`、`path`、`type`）、`truncated`（仅 `capabilities.untracked` 为真时可用） |
 | `GET /api/vcs.diff` | `scopeId`、`repo`、`worktree?`、`scope`、`path`、`oldPath?`、`rev?` | `VcsFileDiff` |
 | `GET /api/vcs.file` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`index`、`commit`、`stash`、`stash-untracked`）、`path`、`rev?` | `FileContent`，见[全文读取](#全文读取)（仅 `capabilities.contentRead` 为真时可用） |
+| `GET /api/vcs.edit` | `scopeId`、`repo`、`path` | `EditableFile`：`path`、`text`（LF）、`lineEnding`（`lf` 或 `crlf`）、`version`，见[简短编辑](#简短编辑)（仅 `capabilities.fileEdit` 为真时可用） |
+| `POST /api/vcs.edit` | JSON `{ scopeId, repo, path, text, lineEnding, version }` | `{ path }`（仅 `capabilities.fileEdit` 为真时可用） |
 | `GET /api/vcs.tree` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`commit`、`stash`）、`path`（空串为根，其余以 `/` 结尾）、`rev?` | `TreeListing`，见[目录读取与搜索](#目录读取与搜索)（仅 `capabilities.browse` 为真时可用） |
 | `GET /api/vcs.tree-search` | `scopeId`、`repo`、`worktree?`、`scope`、`rev?`、`query`（1–200 个字符，不能只有空白） | `TreeSearchAnswer`（同上） |
 | `GET /api/vcs.compare` | `scopeId`、`repo`、`worktree?`、`path`、`baseScope`、`baseRev?`、`scope`、`rev?`（两侧不能都是 `worktree`） | `VersionComparison`，见[两个版本之间的比较](#两个版本之间的比较)（同上） |
@@ -222,8 +224,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   Git 侧再包 `:(literal)` pathspec，Jujutsu 侧用 `file:"..."` fileset。
   提交 ID 先做 7–64 位十六进制校验；Git 再经 `rev-parse --verify <sha>^{commit}` 解析，
   Jujutsu 仅接受 `@` 或十六进制 ID。
-- **写请求栅栏**：`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、
-  `vcs.commit-op`、`vcs.stash`、`vcs.stage` 与 `vcs.stage-history` 的写入只接受 `POST`，
+- **写请求栅栏**：`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、`vcs.commit-op`、
+  `vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
   请求体中的 `scopeId` 与 `repo` 再走与读取相同的会话与仓库白名单。
@@ -326,12 +328,13 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `changeId` / `snapshots` | `false` | `true` |
 | `contentRead` | `true` | `true` |
 | `browse` | `true` | `true` |
+| `fileEdit` | `true` | `true` |
 | `worktreeCreate` / `worktreeRemove` / `worktreeForget` | 创建及移除 | 创建、解除关联及按已安装版本开放移除 |
 | `ranges`（`defaultRange`） | **`all`**、`HEAD` | **`all`**、`@` |
 
 Git 工作树预览保留 Git 的读取能力。
-单选其他工作树或多选时，Client 将 `sync`、`branchSwitch`、`branchOps`、`tagOps`、
-`commitOps` 与 `stageOps` 置为 `false`，其他工作树的 `status` 也返回只读详情能力。
+单选其他工作树或多选时，Client 将 `sync`、`branchSwitch`、`branchOps`、`tagOps`、`commitOps`、
+`stageOps` 与 `fileEdit` 置为 `false`，其他工作树的 `status` 也返回只读详情能力。
 工作树菜单使用仓库级的生命周期能力，勾选范围不参与这类操作的授权。
 
 两个后端的读写规则差异：
@@ -627,6 +630,25 @@ Client 只在全文的 `oid` 以 `newOid` 开头时填空隙，
 不一致时 `FileBody` 绕过缓存重读一次 diff 并重读全文，仍不一致时空隙行报告文件已变化。
 全文缓存只保存不会在原键下改变的结果：对象 ID 与 diff 一致的文本，或提交与贮藏里的二进制、超大结果。
 
+### 简短编辑
+
+`GET /api/vcs.edit` 打开一个工作文件，`POST /api/vcs.edit` 写回它（[edit.ts](src/node/edit.ts)）。
+两者只作用于会话的仓库入口，带 `worktree` 的请求返回 `403 forbidden`。
+Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工作区时显示按钮；
+旧版 Host 不返回这个字段，按钮随之不出现。
+
+- **路径。** 路径经 `validateRelPath` 校验，拒绝任何一段为 `.git` 或 `.jj` 的路径。
+  父目录与文件都经 `containPath` 限制在仓库内，最后一段用 `lstat` 读取且不跟随链接。
+  仓库可能始于会话目录的上级，所以文件还必须位于会话工作目录内，否则返回 `file-outside-scope`。
+- **内容。** 读取上限是 `EDIT_MAX_BYTES`（512 KB），超过时返回 `file-too-large`。
+  非普通文件、非 UTF-8 内容与混用换行符的文本返回 `file-not-editable`。
+  浏览器文本框会把换行统一成 LF，因此应答给出 LF 文本与 `lineEnding`，写回时由 Host 恢复原有换行符。
+- **新鲜度。** `version` 是读取内容之前取得的文件版本。
+  写回以 `replaceIfVersion` 作前置条件调用 `writeText`，版本不符时返回 `file-changed`，磁盘内容不变；
+  其他写入失败返回 `file-write-failed`。
+- **刷新。** 写回在仓库写入锁内执行，不碰 index。 Git 只失效 `working`；Jujutsu 的工作副本提交会随下一次快照改变，
+  因此同时失效 `history`。
+
 ### 目录读取与搜索
 
 「全部文件」一次只读一个目录：`vcs.tree` 返回某个版本里一个目录的直接子项，
@@ -847,6 +869,7 @@ type TurnSummary = {
 | 单文件 diff 输出 / 渲染行数 | 2 MB / 5,000 行 | Host `diff`、Client `FileDiff` |
 | “全部展开”的 diff 预算 | 单文件 1,000 行；单节点累计 20,000 行 | Client `budgetFolds`、`expandedFileFolds` |
 | 全文读取 / 二进制探测 | 2 MB / 前 8,000 字符 | Host `node/content.js` |
+| 简短编辑的文件 | 512 KB | `core/edit.js` |
 | 空隙一步展开 / 展开的上下文 | 20 行 / 计入单文件 5,000 行渲染上限 | Client `diff/context.ts`、`FileDiff` |
 | 整文件的上下文 | 计入单文件 5,000 行；打开的文件连同改动行按阅读顺序合计 20,000 行 | Client `wholeFileRanges`、`wholeStreamLimits` |
 | 全文缓存 / 记住的展开区间 | 200 份、合计 1,600 万字符 / 每文件 64 段、每节点 200 个文件 | Client `detail/content.ts` / `diff/context.ts`、`state.ts` |

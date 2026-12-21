@@ -45,6 +45,9 @@ import {
 import type { DiscoveredRepository } from './repositories.js'
 import { DIFF_MAX_LINES } from '../core/diff.js'
 import { CONTENT_SCOPES } from './content.js'
+import { isLineEnding } from '../core/edit.js'
+import { readEditableFile, writeEditableFile } from './edit.js'
+import type { EditPlace } from './edit.js'
 import type { ContentScope } from './content.js'
 import { parseTreeDir, SEARCH_QUERY_MAX, TREE_SCOPES } from '../core/tree.js'
 import type { TreeScope, TreeTarget, TreeVersion } from '../core/tree.js'
@@ -99,6 +102,8 @@ export interface VcsRouteHandlers {
   untracked: RouteHandler
   diff: RouteHandler
   file: RouteHandler
+  editFile: RouteHandler
+  saveFile: RouteHandler
   tree: RouteHandler
   treeSearch: RouteHandler
   compare: RouteHandler
@@ -749,6 +754,41 @@ export function createHandlers(ctx: AtelierHost, {
       rev: query.get('rev'),
     }, request.signal)
     return json(answer)
+  }
+
+  /** Resolve the checkout an edit runs in: a scope's own repository entry, never a sibling worktree. */
+  async function requireEditPlace(query: URLSearchParams, signal: AbortSignal): Promise<{ repo: RepositoryTarget, place: EditPlace }> {
+    if (query.has('worktree')) throw new VcsError('forbidden', 'Worktree previews are read-only.')
+    const { scopeId, cwd } = await requireScope(query)
+    const repo = await requireRepository(query, signal)
+    if (repo.backend.capabilities.fileEdit !== true) throw badRequest('This repository has no files to edit here.')
+    await repo.backend.require(signal)
+    return { repo, place: { scopeId, cwd, root: repo.root } }
+  }
+
+  /** Handle `GET /api/vcs.edit`. */
+  async function editFile(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const path = validateRelPath(query.get('path'))
+    if (path === undefined) throw badRequest('path must be a repository-relative file path.')
+    const { place } = await requireEditPlace(query, request.signal)
+    return json(await readEditableFile(ctx, place, path, request.signal))
+  }
+
+  /** Handle `POST /api/vcs.edit`. The write leaves the index alone. */
+  async function saveFile(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'File editing')
+    const { text, lineEnding, version } = body
+    const path = validateRelPath(body.path)
+    if (path === undefined) throw badRequest('path must be a repository-relative file path.')
+    if (typeof text !== 'string' || /[\0\r]/u.test(text)) throw badRequest('text must be text with line feeds.')
+    if (!isLineEnding(lineEnding)) throw badRequest('lineEnding is lf or crlf.')
+    if (typeof version !== 'string' || version === '') throw badRequest('version must name the content that was opened.')
+    const { repo, place } = await requireEditPlace(query, request.signal)
+    return runWrite(repo, request, () => writeEditableFile(ctx, place, { path, text, lineEnding, version }, request.signal), {
+      // An edit of a working-copy commit moves that commit as well.
+      domains: repo.backend.capabilities.workingCopy === 'commit' ? REFS : [WORKING],
+    })
   }
 
   /** Read a version a tree route names: `scope` and `rev`, or another pair of names. */
@@ -1550,7 +1590,7 @@ export function createHandlers(ctx: AtelierHost, {
   const raw: VcsRouteHandlers = {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
-    overview, activity, watch, status, untracked, diff, file, tree, treeSearch, compare, log, commit, stash, stashCheck, stashOp,
+    overview, activity, watch, status, untracked, diff, file, editFile, saveFile, tree, treeSearch, compare, log, commit, stash, stashCheck, stashOp,
     turn, fetch, sync, branches, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
     stage, stageHistory,
   }

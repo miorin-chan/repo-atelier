@@ -61,7 +61,7 @@
    row whose pane has lost focus keeps the neutral fill, so the tint always
    names the one stop the keys will move. */
 
-.vcs-root :where(button, select, input[type='checkbox'], [tabindex]:not(input)):focus-visible {
+.vcs-root :where(button, select, textarea, input[type='checkbox'], [tabindex]:not(input)):focus-visible {
   outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
   outline-offset: 1px;
 }
@@ -1059,6 +1059,31 @@ select.vcs-dialog-input {
 .vcs-stash-more-paths {
   color: var(--atelier-alias-label-secondary);
   font-family: inherit;
+}
+
+/* Quick edit -------------------------------------------------------------- */
+
+.vcs-dialog.vcs-edit-dialog {
+  width: min(760px, 100%);
+}
+
+.vcs-edit-text {
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 100%;
+  height: min(60vh, 520px);
+  min-height: 120px;
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  white-space: pre;
+  tab-size: 4;
+  resize: none;
 }
 
 /* Repository management --------------------------------------------------- */

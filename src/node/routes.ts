@@ -35,6 +35,7 @@ export const ATELIER_ROUTES: readonly (readonly [string, RouteHandlers])[] = [
   ['/api/vcs.untracked', { GET: 'untracked' }],
   ['/api/vcs.diff', { GET: 'diff' }],
   ['/api/vcs.file', { GET: 'file' }],
+  ['/api/vcs.edit', { GET: 'editFile', POST: 'saveFile' }],
   ['/api/vcs.tree', { GET: 'tree' }],
   ['/api/vcs.tree-search', { GET: 'treeSearch' }],
   ['/api/vcs.compare', { GET: 'compare' }],

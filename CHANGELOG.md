@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 工作区的「源码」卡片新增编辑按钮：在对话框里修改磁盘上的单个文本文件，保存不暂存；
+  文件在打开后被别处改过时拒绝保存并保留草稿，见 [DESIGN.md](DESIGN.md#树的范围与读法)。
+  新增 `GET` 与 `POST /api/vcs.edit`、能力 `fileEdit`，以及错误码 `file-changed`、`file-not-editable`、
+  `file-outside-scope`、`file-too-large` 与 `file-write-failed`；八种语言同步。
 - 批量同步的结果从仓库栏标题行移到工具行末尾，由一整句文字改为图标与计数：对勾是成功的仓库数，
   警示三角是失败的仓库数；跳过数、移动的提交数与失败的仓库在悬停提示里，读屏仍播报完整的一句，
   见 [DESIGN.md](DESIGN.md#仓库行的同步与平铺列同步)。 标题行只写作用域与仓库数。
