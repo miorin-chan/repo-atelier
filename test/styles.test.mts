@@ -189,6 +189,9 @@ test('every column header has the same two rows: a title row that yields its nam
   assert.match(css, /\.vcs-column-tools-end \{[^}]*flex: none;[^}]*margin-inline-start: auto;/u)
   // Folded columns are context: they give up width before the subject does.
   assert.match(css, /\.vcs-column-context \{[^}]*flex: 0 1000 auto;[^}]*max-width: 40%;/u)
+  // A repository's path gives up its directory before the repository's own name.
+  assert.match(css, /\.vcs-repo-path-dir \{[^}]*flex: 0 1 auto;[^}]*min-width: 0;/u)
+  assert.match(css, /\.vcs-repo-path-base \{[^}]*flex: none;[^}]*max-width: 100%;/u)
   // The progress sweep runs along the bottom of both rows.
   assert.match(css, /\.vcs-progress \{[^}]*top: calc\(var\(--vcs-header-height, 44px\) \+ var\(--vcs-tools-height, 36px\) - 2px\);/u)
   // The Step header is the same component, so it takes the same rows rather than its own height.

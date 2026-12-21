@@ -63,7 +63,7 @@ import { isBatchScope } from './sync.js'
 import type { BatchScope } from './sync.js'
 import { DetailPane, detailCacheKey } from './detail/DetailPane.jsx'
 import { HistoryHeader } from './HistoryHeader.jsx'
-import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
+import { ColumnHeader, ProgressLine, RepositoryName } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
 import { LayoutMenu } from './LayoutMenu.jsx'
 import type { ViewJump } from './LayoutMenu.jsx'
@@ -2875,7 +2875,9 @@ export function RepoAtelier({
   const folded = (id: ColumnId): FoldedColumn => (id === 'repos' ? {
     id, label: scopeName(repositories.cwd) || t('overview.title'), detail: repositories.cwd ?? undefined,
   } : {
-    id, label: allScope ? t('all.title') : repoInfo?.name ?? t('top.noRepository'),
+    id,
+    label: allScope ? t('all.title')
+      : repoInfo === null ? t('top.noRepository') : <RepositoryName repository={repoInfo} cwd={repositories.cwd} />,
     detail: allScope || repoInfo === null ? undefined : repoInfo.path,
   })
   // A repository at the scope's root is the scope: naming the folded Repositories column before it would say the name twice.

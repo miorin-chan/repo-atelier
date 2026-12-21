@@ -29,7 +29,7 @@ import {
   AheadBehind, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
   RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
-import { ColumnHeader } from './ColumnHeader.jsx'
+import { ColumnHeader, RepositoryName } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
@@ -790,7 +790,8 @@ export function HistoryHeader({
   const baselineRange = capabilities?.defaultRange ?? ranges[0]?.value
   const rangeFiltered = ranges.length > 1 && currentRange !== undefined && currentRange.value !== baselineRange
   const all = allRepositoryCount !== null
-  const repositoryName = all ? t('all.title') : repository?.name ?? t('top.noRepository')
+  const repositoryName = all ? t('all.title')
+    : repository == null ? t('top.noRepository') : <RepositoryName repository={repository} cwd={cwd} />
   const relativePath = repository == null ? '.' : sessionRelativePath(cwd, repository.path)
   const workingCopyExtras = !all && showsWorkingCopy && workingCopy != null
     && (workingCopy.refs.length > 0 || workingCopy.conflict === true)

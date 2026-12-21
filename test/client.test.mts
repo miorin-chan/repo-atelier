@@ -7,7 +7,7 @@ import {
 } from '../dist/react/state.js'
 import {
   branchOpMessage, commitOpMessage, errorMessage, formatCommitTime, formatCount, formatDateTime, lineCounts,
-  sessionRelativePath, shortChangeId, shortSha, splitPath, statusKey, switchMessage, syncMessage, tagOpMessage,
+  repositoryTitle, sessionRelativePath, shortChangeId, shortSha, splitPath, statusKey, switchMessage, syncMessage, tagOpMessage,
 } from '../dist/react/format.js'
 import { branchActionMeta, branchActions, remoteBranchActions, validNewBranchName } from '../dist/react/branch.js'
 import { tagActionMeta, tagActions } from '../dist/react/tag.js'
@@ -291,6 +291,22 @@ test('repository paths use the session directory without stripping unrelated pre
   assert.equal(sessionRelativePath('C:\\project\\', 'C:\\project\\packages\\shared'), 'packages/shared')
   assert.equal(sessionRelativePath('C:\\project', 'D:\\project\\shared'), 'D:\\project\\shared')
   assert.equal(sessionRelativePath('/project', '/project/name\\with-backslash'), 'name\\with-backslash')
+})
+
+test('repositoryTitle writes the workspace path only for a repository inside the workspace', () => {
+  const title = (cwd, path, name) => repositoryTitle(cwd, { path, name })
+  assert.deepEqual(title('/project', '/project/packages/deadbeaf', 'deadbeaf'), { dir: 'packages/', base: 'deadbeaf' })
+  assert.deepEqual(title('/project/', '/project/packages/frontend/shared', 'shared'), { dir: 'packages/frontend/', base: 'shared' })
+  assert.deepEqual(title('/project', '/project/alpha', 'alpha'), { dir: '', base: 'alpha' })
+  assert.deepEqual(title('/project', '/project/..cache', '..cache'), { dir: '', base: '..cache' })
+  assert.deepEqual(title('/project', '/project/..cache/alpha', 'alpha'), { dir: '..cache/', base: 'alpha' })
+  assert.deepEqual(title('C:\\project', 'C:\\project\\packages\\shared', 'shared'), { dir: 'packages/', base: 'shared' })
+  // The root, a parent, an unrelated directory, and an unknown workspace have no path to write.
+  assert.deepEqual(title('/project', '/project', 'project'), { dir: '', base: 'project' })
+  assert.deepEqual(title('/project/packages', '/project', 'project'), { dir: '', base: 'project' })
+  assert.deepEqual(title('/project/packages/frontend', '/project', 'project'), { dir: '', base: 'project' })
+  assert.deepEqual(title('/project', '/project-other/shared', 'shared'), { dir: '', base: 'shared' })
+  assert.deepEqual(title(null, '/project/shared', 'shared'), { dir: '', base: 'shared' })
 })
 
 test('format helpers describe paths, ids, and statuses', () => {

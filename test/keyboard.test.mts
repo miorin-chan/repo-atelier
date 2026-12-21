@@ -2851,7 +2851,7 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.deepEqual(list().querySelectorAll('.vcs-note').map(textOf), [])
     harness.mouseClick(row(failedPath))
     await harness.settle()
-    assert.equal(textOf(title()), failed.name)
+    assert.equal(textOf(title()), 'plugins/failed')
     assert.equal(timelineReads.at(-1), failedPath)
     assert.match(textOf(q('.vcs-timeline-note')), /history\.error.*error\.notARepo/u)
   } finally {
@@ -3259,7 +3259,8 @@ test('HistoryHeader names the repository in its title row and the folded columns
     const title = () => head().querySelector('.vcs-repo-title')
     render({ path: '/project/backend/shared', name: 'shared' })
     assert.equal(head().dataset.column, 'history')
-    assert.equal(textOf(title()), 'shared')
+    assert.equal(textOf(title()), 'backend/shared')
+    assert.equal(textOf(title().querySelector('.vcs-repo-path-dir')), 'backend/', 'the directory shortens before the name')
     assert.equal(title().attributes.get('title'), 'backend/shared')
     assert.equal(title().props.onClick, undefined, 'the repository is a name, not a control: Repositories chooses it')
     assert.equal(head().querySelector('.vcs-column-title-row').querySelectorAll('[type="button"]').length, 0)
@@ -3304,7 +3305,11 @@ test('HistoryHeader names the repository in its title row and the folded columns
     assert.equal(calls.at(-1), 'manage')
 
     render({ path: '/project', name: 'project' })
+    assert.equal(textOf(title()), 'project', 'the repository at the workspace root keeps its name')
     assert.equal(title().attributes.get('title'), undefined, 'the session directory has no path line')
+    render({ path: '/elsewhere/shared', name: 'shared' })
+    assert.equal(textOf(title()), 'shared', 'a repository outside the workspace keeps its name')
+    assert.equal(title().attributes.get('title'), '/elsewhere/shared')
     render(null)
     assert.equal(textOf(title()), 'top.noRepository')
 
@@ -3321,6 +3326,21 @@ test('HistoryHeader names the repository in its title row and the folded columns
     assert.equal(name.attributes.get('title'), '/project')
     assert.equal(row.querySelectorAll('[type="button"]').length, 0)
   })
+})
+
+test('a repository title is its workspace path, in History and where folded History leaves its name', async () => {
+  const nested = '/fixture/packages/deadbeaf'
+  const path = name => [textOf(name.querySelector('.vcs-repo-path-dir')), textOf(name.querySelector('.vcs-repo-path-base'))]
+  for (const historyFolded of [false, true]) {
+    await withGitPanel([tileRepo(nested, []), tileRepo(tileAlpha, [])], {
+      width: 1000, panelState: { repo: nested, reposFolded: true, historyFolded },
+    }, async ({ body }) => {
+      const name = body.querySelector(historyFolded ? '.vcs-column-context-name[data-column="history"]' : '.vcs-repo-title')
+      assert.equal(shownColumns(body), historyFolded ? 'step' : 'history step')
+      assert.deepEqual(path(name), ['packages/', 'deadbeaf'])
+      assert.equal(name.attributes.get('title'), historyFolded ? nested : 'packages/deadbeaf')
+    })
+  }
 })
 
 test('RepoAtelier offers the host view jump in the layout menu and leaves titles and the SHA as names', async () => {
@@ -6706,7 +6726,7 @@ test('the overview gear opens repository management with an empty drawer and ref
       scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
     })
     assert.equal(dialog(), null)
-    assert.equal(textOf(q('.vcs-repo-title')), 'repo')
+    assert.equal(textOf(q('.vcs-repo-title')), 'deep/path/repo')
     assert.equal(document.activeElement, gear())
     assert.equal(requests.filter(path => path === '/api/vcs.repositories').length, 2)
 

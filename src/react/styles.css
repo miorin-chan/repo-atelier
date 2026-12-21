@@ -212,6 +212,31 @@
   flex-shrink: 100;
 }
 
+/* A repository's path in the workspace: only the directory shrinks, and the name shortens once it alone overflows. */
+.vcs-repo-path {
+  display: flex;
+  min-width: 0;
+}
+
+.vcs-repo-path-dir,
+.vcs-repo-path-base {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-repo-path-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--atelier-alias-label-tertiary);
+  font-weight: 400;
+}
+
+/* Any shrink at all would cost the name its last letters, so it takes no part until the directory is gone. */
+.vcs-repo-path-base {
+  flex: none;
+  max-width: 100%;
+}
+
 /* Folded columns are named as context, not controls, and give up their width first. */
 .vcs-column-context {
   display: inline-flex;
@@ -227,6 +252,11 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Laid out in a row, so the separator stays beside a shortened path. */
+.vcs-column-context-name:has(> .vcs-repo-path) {
+  display: flex;
 }
 
 .vcs-column-context-name::after {

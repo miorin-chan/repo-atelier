@@ -51,6 +51,19 @@ export function sessionRelativePath(cwd: string | null | undefined, path: string
   return path
 }
 
+/**
+ * Split a repository's title into the directory it sits in and its own name.
+ * A repository inside the workspace is titled by its relative path; one at the
+ * workspace root, above it, or elsewhere has no such path and keeps its name.
+ */
+export function repositoryTitle(
+  cwd: string | null | undefined, repository: { readonly path: string, readonly name: string },
+): { dir: string; base: string } {
+  const path = sessionRelativePath(cwd, repository.path)
+  const outside = path === '.' || path === '..' || path.startsWith('../') || path === repository.path
+  return outside ? { dir: '', base: repository.name } : splitPath(path)
+}
+
 /** Shorten a commit id to Git's usual seven characters. */
 export function shortSha(sha: string): string {
   return typeof sha === 'string' ? sha.slice(0, 7) : ''
