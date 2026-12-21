@@ -24,6 +24,7 @@ const INVARIANT_COUNT_KEYS = new Set([
   'history.count',
   'stage.stageSelected',
   'stage.unstageSelected',
+  'repositoryConfig.batchConcurrencyDefault',
 ])
 
 /** Placeholders a dictionary value interpolates. */

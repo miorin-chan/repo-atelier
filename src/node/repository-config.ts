@@ -3,7 +3,10 @@ import { join } from 'node:path'
 
 import type { AtelierFileSystem, AtelierFsInfo, AtelierFsTarget, AtelierFsVersion, AtelierFsWriteIntent } from './host.js'
 
-import { parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT } from '../core/repository-config-limits.js'
+import {
+  BATCH_CONCURRENCY_DEFAULT, BATCH_CONCURRENCY_MAX, BATCH_CONCURRENCY_MIN,
+  parseBatchConcurrency, parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT,
+} from '../core/repository-config-limits.js'
 import type { RepositoryLimit } from '../core/repository-config-limits.js'
 import { isBatchScope } from '../core/batch-scope.js'
 import type { BatchScope } from '../core/batch-scope.js'
@@ -14,13 +17,14 @@ const MAX_BYTES = 64 * 1024
 /** Backends a repository preference may name. */
 const BACKENDS = new Set(['git', 'jujutsu'])
 
-/** The discovery rules, repository limit, backend preferences, and batch scope stored in `.dsh/vcs-panel.json`. */
+/** The discovery rules, repository limit, backend preferences, batch scope, and batch concurrency stored in `.dsh/vcs-panel.json`. */
 export interface DiscoveryRules {
   scanDirectories: readonly string[]
   repositories: readonly string[]
   repositoryLimit: RepositoryLimit
   backends: readonly BackendPreference[]
   batchScope: BatchScope
+  batchConcurrency: number
 }
 
 /** One repository preference: the session-relative path and the backend that reads it. */
@@ -43,6 +47,7 @@ const DEFAULT_RULES: DiscoveryRules = Object.freeze({
   repositoryLimit: REPOSITORY_LIMIT_DEFAULT,
   backends: Object.freeze([]),
   batchScope: 'all',
+  batchConcurrency: BATCH_CONCURRENCY_DEFAULT,
 })
 const CONFIG_INVALID = 'repository-config-invalid'
 
@@ -103,10 +108,26 @@ function readRepositoryLimit(value: unknown): RepositoryLimit {
   return limit
 }
 
+/** Read the batch concurrency; an absent count is the default. */
+function readBatchConcurrency(value: unknown): number {
+  if (value === undefined) return BATCH_CONCURRENCY_DEFAULT
+  const count = parseBatchConcurrency(value)
+  if (count === undefined) {
+    throw new VcsError(
+      CONFIG_INVALID,
+      `The batch concurrency must be a whole number from ${BATCH_CONCURRENCY_MIN} to ${BATCH_CONCURRENCY_MAX}.`,
+    )
+  }
+  return count
+}
+
 /** Parse the discovery rules object of `.dsh/vcs-panel.json`. */
 export function readDiscoveryRules(value: unknown): DiscoveryRules {
   if (!isRecord(value) || Object.keys(value).some(key => !Object.hasOwn(DEFAULT_RULES, key))) {
-    throw new VcsError(CONFIG_INVALID, 'The repository configuration may only contain discovery rules, the repository limit, backend preferences, and the batch scope.')
+    throw new VcsError(
+      CONFIG_INVALID,
+      'The repository configuration may only contain discovery rules, the repository limit, backend preferences, the batch scope, and the batch concurrency.',
+    )
   }
   const batchScope = value.batchScope === undefined ? 'all' : value.batchScope
   if (!isBatchScope(batchScope)) {
@@ -118,6 +139,7 @@ export function readDiscoveryRules(value: unknown): DiscoveryRules {
     repositoryLimit: readRepositoryLimit(value.repositoryLimit),
     backends: readBackends(value.backends),
     batchScope,
+    batchConcurrency: readBatchConcurrency(value.batchConcurrency),
   }
 }
 
@@ -184,6 +206,7 @@ export async function writeDiscoveryConfig(
     ...(rules.repositoryLimit === REPOSITORY_LIMIT_DEFAULT ? {} : { repositoryLimit: rules.repositoryLimit }),
     ...(rules.backends.length === 0 ? {} : { backends: rules.backends }),
     ...(rules.batchScope === 'all' ? {} : { batchScope: rules.batchScope }),
+    ...(rules.batchConcurrency === BATCH_CONCURRENCY_DEFAULT ? {} : { batchConcurrency: rules.batchConcurrency }),
   }, null, 2)}\n`
   if (Buffer.byteLength(text) > MAX_BYTES) {
     throw new VcsError(CONFIG_INVALID, 'The repository configuration exceeds the size limit.')

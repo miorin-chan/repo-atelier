@@ -201,6 +201,7 @@ export interface RepositoryConfigDescription {
   repositoryLimit: RepositoryLimit
   backends: ConfigBackendEntry[]
   batchScope: BatchScope
+  batchConcurrency: number
   revision: string
   error?: string
 }

@@ -312,6 +312,8 @@ export interface UseRepoActionsParams {
   onFetched: (repo: string) => void
   /** Ask the panel to re-read after a write. */
   refresh: (requester: string, repo: string | null, keepNotice?: boolean) => void
+  /** Repositories a batch sync or fetch runs at once. */
+  batchConcurrency?: number
   /** Remember the batch sync's left-click action chosen from its menu. */
   onBatchMode: (mode: BatchSyncMode) => void
   onWorktreeChange: (repo: string, createdPath?: string) => void
@@ -390,7 +392,7 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
 export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
-  refresh, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
+  refresh, batchConcurrency, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
   const [inFlight, setInFlight] = useState<ReadonlyMap<string, RepoWrite>>(new Map())
   const inFlightRef = useRef<Map<string, RepoWrite>>(new Map())
@@ -561,7 +563,7 @@ export function useRepoActions({
     })
   }, [api, locale, refresh, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
-  /** Run one sequential batch action under the overview's shared single-flight batch guard. */
+  /** Run one batch action under the overview's shared single-flight batch guard. */
   const runBatchAction = useCallback(async (
     action: BatchSyncAction,
     range: BatchScope,
@@ -590,11 +592,11 @@ export function useRepoActions({
     mode: SyncMode = 'sync',
     range: BatchScope = 'all',
   ): Promise<void> => runBatchAction(mode, range, repos, async targets => {
-    const result = await runBatchSync(targets, total, repo => syncRepository(repo, mode, true))
+    const result = await runBatchSync(targets, total, repo => syncRepository(repo, mode, true), batchConcurrency)
     // One reread settles the whole batch, without clearing the per-repository outcomes.
     if (sessionRef.current === scopeId && result.skipped < total) refresh('sync', stateRef.current.repo, true)
     return result
-  }), [refresh, runBatchAction, scopeId, sessionRef, stateRef, syncRepository])
+  }), [batchConcurrency, refresh, runBatchAction, scopeId, sessionRef, stateRef, syncRepository])
 
   /** Sync the chosen repository's branch from the header. */
   const sync = useCallback(async (): Promise<void> => {
@@ -627,10 +629,10 @@ export function useRepoActions({
     })
   }, [api, onFetched, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
-  /** Fetch remotes sequentially across eligible overview repositories. */
+  /** Fetch remotes across eligible overview repositories with bounded concurrency. */
   const fetchRepositories = useCallback(async (repos: readonly string[], total: number, range: BatchScope = 'all'): Promise<void> => (
-    runBatchAction('fetch', range, repos, targets => runBatchFetch(targets, total, repo => fetchRepository(repo)))
-  ), [fetchRepository, runBatchAction])
+    runBatchAction('fetch', range, repos, targets => runBatchFetch(targets, total, repo => fetchRepository(repo), batchConcurrency))
+  ), [batchConcurrency, fetchRepository, runBatchAction])
 
   /** Open the context menu for one Sync button (repository or All repositories). */
   const openSyncActions = useCallback((

@@ -555,6 +555,7 @@ export function createHandlers(ctx: AtelierHost, {
       repositories: body.repositories,
       repositoryLimit: body.repositoryLimit,
       backends: body.backends,
+      batchConcurrency: body.batchConcurrency,
     }, request.signal)
     const canonical = await invalidateDiscovery(cwd, request.signal)
     watchHub.repositoryConfigChanged(scopeId, origin, canonical ?? cwd)

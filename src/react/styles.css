@@ -61,7 +61,7 @@
    row whose pane has lost focus keeps the neutral fill, so the tint always
    names the one stop the keys will move. */
 
-.vcs-root :where(button, select, textarea, input[type='checkbox'], [tabindex]:not(input)):focus-visible {
+.vcs-root :where(button, select, textarea, input[type='checkbox'], input[type='range'], [tabindex]:not(input)):focus-visible {
   outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
   outline-offset: 1px;
 }
@@ -1179,13 +1179,45 @@ select.vcs-dialog-input {
   border-block: 0.5px solid var(--atelier-alias-border-l1);
 }
 
-.vcs-repository-limit {
+.vcs-repository-limit,
+.vcs-repository-concurrency {
   display: flex;
   flex-direction: column;
 }
 
-.vcs-repository-limit .vcs-repository-hint {
+.vcs-repository-limit .vcs-repository-hint,
+.vcs-repository-concurrency .vcs-repository-hint {
   margin: 6px 0 0;
+}
+
+.vcs-repository-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vcs-repository-slider-value {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-dialog-range {
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--atelier-alias-brand-primary);
+  cursor: pointer;
+}
+
+.vcs-dialog-range:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.vcs-repository-concurrency .vcs-repository-hint[data-advisory] {
+  color: var(--atelier-alias-state-warn-primary);
 }
 
 .vcs-repository-discovered .vcs-repository-truncated {

@@ -2,6 +2,10 @@
 
 ## 未发布
 
+- 「管理仓库」在「加载上限」下方新增工作区级「批量同步并发数」滑块（`batchConcurrency`，范围 1–6，默认 4，
+  默认值不写入 `.dsh/vcs-panel.json`），控制批量同步与批量抓取同时运行的仓库数，拉高超过 4 时在下方给出小字建议；
+  `GET /api/vcs.repositories`、`GET /api/vcs.repository-config` 与 `POST /api/vcs.repository-config` 同步透传该字段，
+  八种语言同步，见 [DESIGN.md](DESIGN.md#仓库发现与工作区配置)。
 - 历史栏标题与仓库栏的仓库行统一写成仓库图标、仓库名、所在目录（如 `deadbeaf packages`）：目录用淡色小字，
   先于仓库名截断；工作区根目录与工作区之外的仓库只写仓库名。 「与上游一致」的仓库行也带仓库图标，历史栏的
   「全部仓库」标题带叠层图标。 折叠历史栏后留在这一步栏开头的名称改写相对工作区的路径（如 `packages/deadbeaf`），

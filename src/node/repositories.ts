@@ -74,6 +74,7 @@ export interface RepositoryListing {
   truncation: DiscoveryTruncation | null
   cwd: string
   batchScope: BatchScope
+  batchConcurrency: number
   configRevision: string
   configError?: string
 }
@@ -99,6 +100,7 @@ export interface SaveRepositoryConfigBody {
   repositories: unknown
   repositoryLimit: unknown
   backends: unknown
+  batchConcurrency?: unknown
 }
 
 /** The batch-scope save request body; each field is validated here rather than by the caller. */
@@ -326,8 +328,8 @@ export async function discoverRepositories(ctx: AtelierHost, cwd: string, signal
     await list.scan(target, source)
   }
   return {
-    ...list.result(), cwd: canonicalCwd, batchScope: rules.batchScope, configRevision: revision,
-    ...error && { configError: error },
+    ...list.result(), cwd: canonicalCwd, batchScope: rules.batchScope, batchConcurrency: rules.batchConcurrency,
+    configRevision: revision, ...error && { configError: error },
   }
 }
 
@@ -407,6 +409,7 @@ async function describeConfig(
     repositoryLimit: rules.repositoryLimit,
     backends,
     batchScope: rules.batchScope,
+    batchConcurrency: rules.batchConcurrency,
     revision,
     ...error && { error },
   }
@@ -459,13 +462,13 @@ export async function saveRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
   scopeId: string | null,
-  { revision, scanDirectories, repositories, repositoryLimit, backends }: SaveRepositoryConfigBody,
+  { revision, scanDirectories, repositories, repositoryLimit, backends, batchConcurrency }: SaveRepositoryConfigBody,
   signal: AbortSignal,
 ): Promise<RepositoryConfigDescription> {
   if (typeof revision !== 'string' || !Array.isArray(scanDirectories) || !Array.isArray(repositories)) {
     throw new VcsError('repository-config-invalid', 'The repository configuration requires a revision and both path lists.')
   }
-  const rules = readDiscoveryRules({ scanDirectories, repositories, repositoryLimit, backends })
+  const rules = readDiscoveryRules({ scanDirectories, repositories, repositoryLimit, backends, batchConcurrency })
   const fs = ctx.fs
   const target = await requireCwdTarget(fs, cwd, signal)
   const current = await loadDiscoveryConfig(fs, target, signal)

@@ -12,6 +12,11 @@ export const REPOSITORY_LIMIT_DEFAULT = 50
  */
 export const DIRECTORY_CHECK_MAX = 1000
 
+/** Repositories one batch sync or fetch runs at once: bounds and default. */
+export const BATCH_CONCURRENCY_MIN = 1
+export const BATCH_CONCURRENCY_MAX = 6
+export const BATCH_CONCURRENCY_DEFAULT = 4
+
 /** How many repositories one discovery may list. */
 export type RepositoryLimit = number | 'unlimited'
 
@@ -22,6 +27,13 @@ export type DiscoveryTruncation = 'repository-limit' | 'directory-limit'
 export function parseRepositoryLimit(value: unknown): RepositoryLimit | undefined {
   if (value === 'unlimited') return value
   return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= DIRECTORY_CHECK_MAX
+    ? value as number
+    : undefined
+}
+
+/** Parse a batch concurrency count; `undefined` when outside `1..6`. */
+export function parseBatchConcurrency(value: unknown): number | undefined {
+  return Number.isInteger(value) && (value as number) >= BATCH_CONCURRENCY_MIN && (value as number) <= BATCH_CONCURRENCY_MAX
     ? value as number
     : undefined
 }

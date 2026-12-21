@@ -183,6 +183,7 @@ export interface RepositoryConfigRules {
   repositories: string[]
   repositoryLimit: RepositoryLimit
   backends: Array<{ path: string; vcs: string }>
+  batchConcurrency?: number
 }
 
 /** The batch scope a save committed and the configuration revision it produced. */
@@ -197,6 +198,8 @@ export interface RepositoriesAnswer {
   cwd: string
   /** The workspace's saved batch scope; absent answers read as `all`. */
   batchScope?: BatchScope
+  /** The workspace's saved batch concurrency; absent answers read as the default. */
+  batchConcurrency?: number
   /** The workspace configuration revision the batch scope saves against. */
   configRevision?: string
   /** The bound that stopped discovery before it listed every repository. */

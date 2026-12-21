@@ -79,7 +79,7 @@ import { StashDialog } from './StashDialog.jsx'
 import { FileEditDialog } from './FileEditDialog.jsx'
 import { WorktreeDialog } from './WorktreeDialog.jsx'
 import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
-import { parseDiscoveryTruncation } from '../core/repository-config-limits.js'
+import { BATCH_CONCURRENCY_DEFAULT, parseBatchConcurrency, parseDiscoveryTruncation } from '../core/repository-config-limits.js'
 import { useRepoActions } from './useRepoActions.js'
 import { useVcsWatch } from './useVcsWatch.js'
 import type { CatchUpReason, WatchDomain } from './useVcsWatch.js'
@@ -327,7 +327,7 @@ interface HydratedPanel {
 
 const EMPTY_REPOSITORIES: RepositoryListingState = Object.freeze({
   status: 'loading', list: [], truncation: null, worktreesTruncated: false, error: null,
-  batchScope: 'all', configRevision: null,
+  batchScope: 'all', batchConcurrency: BATCH_CONCURRENCY_DEFAULT, configRevision: null,
 })
 
 function computeReadKeys(
@@ -998,6 +998,7 @@ export function RepoAtelier({
     t,
     locale,
     refresh,
+    batchConcurrency: repositories.batchConcurrency,
     onBatchMode: batchMode => { update({ batchMode }) },
     onFetched,
     onWorktreeChange,
@@ -1664,6 +1665,7 @@ export function RepoAtelier({
         error: null, cwd: typeof answer?.cwd === 'string' ? answer.cwd : null,
         configError: typeof answer?.configError === 'string' ? answer.configError : null,
         batchScope: isBatchScope(answer?.batchScope) ? answer.batchScope : 'all',
+        batchConcurrency: parseBatchConcurrency(answer?.batchConcurrency) ?? BATCH_CONCURRENCY_DEFAULT,
         configRevision: typeof answer?.configRevision === 'string' ? answer.configRevision : null,
       }
       repositoriesRef.current = nextListing
@@ -1717,7 +1719,7 @@ export function RepoAtelier({
       if (foreground) {
         const failed: RepositoryListingState = {
           status: 'error', list: [], truncation: null, worktreesTruncated: false, error: failure,
-          batchScope: 'all', configRevision: null,
+          batchScope: 'all', batchConcurrency: BATCH_CONCURRENCY_DEFAULT, configRevision: null,
         }
         repositoriesRef.current = failed
         setRepositories(failed)

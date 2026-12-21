@@ -2114,7 +2114,7 @@ function overviewResponse(repositories, cwd = '/fixture') {
 /** Exercise the real panel and route payloads with controllable discovery, status, writes, and rereads. */
 async function withGitPanel(repositories, {
   width = 1000, panelState = {}, initialWorktrees = [], expanded = [], commits = [tileTopic, tileMain, tileLoose],
-  batchScope = 'all',
+  batchScope = 'all', batchConcurrency = 4,
   activity = () => ({ entries: [], next: null, failures: [] }),
   read = () => ({}), stashes = new Map(),
   write = () => assert.fail('unexpected write'),
@@ -2132,7 +2132,7 @@ async function withGitPanel(repositories, {
   const reads = { overview: [], log: [], status: [], activity: [] }
   const writes = []
   const waits = { status: new Map(), overview: null, repositories: null }
-  const discovery = { repositories, batchScope, configRevision: 'rev-1' }
+  const discovery = { repositories, batchScope, batchConcurrency, configRevision: 'rev-1' }
 
   globalThis.fetch = async (url, init) => {
     const query = new URL(url, 'http://127.0.0.1')
@@ -2152,10 +2152,10 @@ async function withGitPanel(repositories, {
           enclosing: repo.enclosing,
           worktrees: repo.checkouts.filter(tree => tree.path === repo.path || !discovery.missingWorktrees?.has(tree.path))
             .map(tree => ({ ...tree, name: tree.path.split('/').at(-1), canRemove: !tree.primary })),
-        })), batchScope: discovery.batchScope, configRevision: discovery.configRevision })
+        })), batchScope: discovery.batchScope, batchConcurrency: discovery.batchConcurrency, configRevision: discovery.configRevision })
       case '/api/vcs.repository-config':
         return json({
-          revision: discovery.configRevision, batchScope: discovery.batchScope,
+          revision: discovery.configRevision, batchScope: discovery.batchScope, batchConcurrency: discovery.batchConcurrency,
           scanDirectories: [], repositories: [], repositoryLimit: 50, backends: [],
         })
       case '/api/vcs.overview': {
@@ -4246,7 +4246,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       assert.equal(button().attributes.get('aria-busy'), 'true')
       assert.equal(harness.document.activeElement, button())
       harness.mouseClick(button())
-      assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha])
+      assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileBeta])
       first.resolve()
       await harness.settle()
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileBeta])
@@ -6694,7 +6694,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     await harness.settle()
     assert.deepEqual(posts, [{
       scopeId, revision: 'one', scanDirectories: ['deep/path'], repositories: [], repositoryLimit: 50,
-      backends: [{ path: '.', vcs: 'jujutsu' }],
+      backends: [{ path: '.', vcs: 'jujutsu' }], batchConcurrency: 4,
     }])
     assert.match(textOf(dialog()), /error.repositoryConfigConflict/u)
     assert.match(textOf(dialog()), /deep\/path/u, 'conflict preserves the draft until reload')
@@ -6731,6 +6731,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     await harness.settle()
     assert.deepEqual(posts[1], {
       scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
+      batchConcurrency: 4,
     })
     assert.equal(dialog(), null)
     assert.equal(textOf(q('.vcs-repo-title')), 'repo deep/path')
@@ -6758,7 +6759,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     await harness.settle()
     assert.deepEqual(posts[2], {
       scopeId, revision: 'three', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50,
-      backends: [{ path: 'deep/path/repo', vcs: 'git' }],
+      backends: [{ path: 'deep/path/repo', vcs: 'git' }], batchConcurrency: 4,
     })
   })
 })
@@ -6828,10 +6829,91 @@ test('repository management offers the load limit, keeps a hand-written count, a
     await harness.settle()
     assert.deepEqual(posts, [{
       scopeId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited', backends: [],
+      batchConcurrency: 4,
     }])
     assert.equal(dialog(), null)
     assert.match(textOf(q('.vcs-overview-unlisted')), /overview\.unlistedDirectoryLimit/u,
       'a raised limit that still stops at the directory bound advises narrowing instead')
+  })
+})
+
+test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above 4, and applies it to batch sync', async () => {
+  const repos = ['/fixture/r1', '/fixture/r2', '/fixture/r3', '/fixture/r4'].map(path => tileRepo(path, [], undefined, { ahead: 1, behind: 0 }))
+  const gates = new Map(repos.map(repo => [repo.path, Promise.withResolvers()]))
+  let active = 0
+  let peak = 0
+  let savedConfig = null
+  await withGitPanel(repos, {
+    width: 1200,
+    panelState: { reposFolded: false, historyFolded: false },
+    batchConcurrency: 4,
+    async write(path, body, json, discovery) {
+      if (path === '/api/vcs.repository-config') {
+        savedConfig = body
+        discovery.batchConcurrency = body.batchConcurrency
+        discovery.configRevision = 'rev-2'
+        return json({
+          revision: discovery.configRevision, batchScope: discovery.batchScope, batchConcurrency: discovery.batchConcurrency,
+          scanDirectories: body.scanDirectories, repositories: body.repositories, repositoryLimit: body.repositoryLimit, backends: body.backends,
+        })
+      }
+      assert.equal(path, '/api/vcs.sync')
+      active += 1
+      peak = Math.max(peak, active)
+      await gates.get(body.repo).promise
+      active -= 1
+      return json({ upstream: 'origin/main', pushed: 1, pulled: 0 })
+    },
+  }, async ({ harness, body, writes }) => {
+    const q = selector => body.querySelector(selector)
+    const dialog = () => q('[role="dialog"]')
+    const slider = () => q('[id="vcs-repository-config-concurrency"]')
+    const hint = () => q('[id="vcs-repository-config-concurrency-hint"]')
+
+    harness.keyClick(q('.vcs-overview-manage'))
+    await harness.settle()
+    assert.equal(slider().attributes.get('type'), 'range')
+    assert.equal(slider().props.min, 1)
+    assert.equal(slider().props.max, 6)
+    assert.equal(slider().props.value, 4)
+    assert.equal(textOf(hint()), 'repositoryConfig.batchConcurrencyHint')
+    assert.equal(hint().attributes.get('data-advisory'), undefined)
+    assert.match(textOf(dialog().querySelector('.vcs-repository-slider-value')), /repositoryConfig\.batchConcurrencyDefault/u)
+
+    // Dragging above 4 shows the advisory note underneath.
+    slider().props.onChange({ target: { value: '5' } })
+    await harness.settle()
+    assert.equal(slider().props.value, 5)
+    assert.equal(textOf(hint()), 'repositoryConfig.batchConcurrencyHighHint')
+    assert.equal(hint().attributes.get('data-advisory'), '')
+
+    // Invalid slider values are ignored.
+    for (const bad of ['0', '7', '2.5', 'abc']) {
+      slider().props.onChange({ target: { value: bad } })
+      await harness.settle()
+      assert.equal(slider().props.value, 5, bad)
+    }
+
+    // Saving concurrency = 2 bounds the next batch sync to two in-flight requests.
+    slider().props.onChange({ target: { value: '2' } })
+    await harness.settle()
+    assert.equal(textOf(hint()), 'repositoryConfig.batchConcurrencyHint')
+    assert.equal(hint().attributes.get('data-advisory'), undefined)
+    dialog().props.onSubmit({ preventDefault() {} })
+    await harness.settle()
+    assert.equal(dialog(), null)
+    assert.equal(savedConfig.batchConcurrency, 2)
+
+    const batchButton = q('.vcs-batch-sync')
+    harness.mouseClick(batchButton)
+    await harness.settle()
+    const syncWrites = () => writes.filter(([path]) => path === '/api/vcs.sync').map(([, payload]) => payload.repo)
+    assert.deepEqual(syncWrites(), ['/fixture/r1', '/fixture/r2'])
+    assert.equal(peak, 2)
+    for (const gate of gates.values()) gate.resolve()
+    await harness.settle()
+    assert.equal(syncWrites().length, 4)
+    assert.equal(peak, 2)
   })
 })
 

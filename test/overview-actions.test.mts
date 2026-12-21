@@ -381,6 +381,58 @@ test('batch fetch tracks fetched, skipped, failed, and busy repositories cleanly
   assert.deepEqual(result, { succeeded: 1, failed: ['failed'], skipped: 3, pushed: 0, pulled: 0 })
 })
 
+test('batch sync and fetch honor bounded concurrency and preserve failure order', async () => {
+  const gates = new Map<string, ReturnType<typeof Promise.withResolvers<void>>>()
+  let active = 0
+  let peak = 0
+  const started: string[] = []
+  const repos = ['r1', 'r2', 'r3', 'r4', 'r5']
+  for (const repo of repos) gates.set(repo, Promise.withResolvers())
+
+  const running = runBatchSync(repos, 5, async repo => {
+    started.push(repo)
+    active++
+    peak = Math.max(peak, active)
+    await gates.get(repo)!.promise
+    active--
+    if (repo === 'r1' || repo === 'r3') return { started: true, ok: false, error: { code: 'remote-failed' } }
+    return { started: true, ok: true, value: { upstream: 'origin/main', pushed: 1, pulled: 0 } }
+  }, 2)
+
+  assert.deepEqual(started, ['r1', 'r2'])
+  assert.equal(peak, 2)
+  // Resolve r2 and r3 before r1 so failure order still follows target order.
+  gates.get('r2')!.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(started, ['r1', 'r2', 'r3'])
+  assert.equal(peak, 2)
+  gates.get('r3')!.resolve()
+  await Promise.resolve()
+  await Promise.resolve()
+  assert.deepEqual(started, ['r1', 'r2', 'r3', 'r4'])
+  gates.get('r1')!.resolve()
+  gates.get('r4')!.resolve()
+  gates.get('r5')!.resolve()
+
+  const result = await running
+  assert.equal(peak, 2)
+  assert.deepEqual(result, { succeeded: 3, failed: ['r1', 'r3'], skipped: 0, pushed: 3, pulled: 0 })
+
+  // Concurrency 1 runs strictly sequentially for batch fetch as well.
+  let fetchActive = 0
+  let fetchPeak = 0
+  const fetchResult = await runBatchFetch(['a', 'b', 'c'], 3, async () => {
+    fetchActive++
+    fetchPeak = Math.max(fetchPeak, fetchActive)
+    await Promise.resolve()
+    fetchActive--
+    return { started: true, ok: true, value: { outcome: 'fetched', remote: 'origin' } }
+  }, 1)
+  assert.equal(fetchPeak, 1)
+  assert.equal(fetchResult.succeeded, 3)
+})
+
 test('each click action shows only the side of the counts it would move', () => {
   assert.deepEqual(BATCH_SYNC_MODES.map(mode => batchModeCounts(mode, 2, 5)), [
     { ahead: 2, behind: 5 }, { ahead: 0, behind: 0 }, { ahead: 0, behind: 5 }, { ahead: 2, behind: 0 },

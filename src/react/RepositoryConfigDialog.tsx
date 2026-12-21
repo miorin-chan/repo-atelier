@@ -13,7 +13,8 @@ import type { KeyboardEvent } from 'react'
 import type { Translate } from './translate.js'
 
 import {
-  DIRECTORY_CHECK_MAX, parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT,
+  BATCH_CONCURRENCY_DEFAULT, BATCH_CONCURRENCY_MAX, BATCH_CONCURRENCY_MIN,
+  DIRECTORY_CHECK_MAX, parseBatchConcurrency, parseRepositoryLimit, REPOSITORY_CONFIG_PATH_MAX, REPOSITORY_LIMIT_DEFAULT,
 } from '../core/repository-config-limits.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
 import { failureOf } from './api.js'
@@ -43,6 +44,7 @@ interface ConfigDraft {
   repositories: RepositoryConfigPath[]
   repositoryLimit: RepositoryLimit
   backends: BackendPreference[]
+  batchConcurrency: number
 }
 
 /** The limits the dialog offers; a saved count outside them is offered as well. */
@@ -260,6 +262,7 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
         // The Host reports availability beside each choice; the write carries
         // only the preference itself.
         backends: Array.isArray(result.backends) ? result.backends.map(({ path, vcs }) => ({ path, vcs })) : [],
+        batchConcurrency: parseBatchConcurrency(result.batchConcurrency) ?? BATCH_CONCURRENCY_DEFAULT,
       })
     }).catch(error => {
       if (!controller.signal.aborted) setLoadError(failureOf(error))
@@ -277,11 +280,13 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
   const editable = draft !== null && configError === null && !conflict
   const editing = editable && !saving
   const savedLimit = parseRepositoryLimit(config?.repositoryLimit) ?? REPOSITORY_LIMIT_DEFAULT
+  const savedConcurrency = parseBatchConcurrency(config?.batchConcurrency) ?? BATCH_CONCURRENCY_DEFAULT
   const changed = config !== null && draft !== null && (
     !sameEntries(draft.scanDirectories, config.scanDirectories)
     || !sameEntries(draft.repositories, config.repositories)
     || draft.repositoryLimit !== savedLimit
     || !sameBackends(draft.backends, config.backends ?? [])
+    || draft.batchConcurrency !== savedConcurrency
   )
   // A count written by hand stays selectable; counts ascend and no limit comes last.
   const limitChoices = [...new Set([...REPOSITORY_LIMIT_CHOICES, savedLimit])]
@@ -412,6 +417,12 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
     setDraft(previous => (previous === null ? previous : { ...previous, repositoryLimit: limit }))
   }
 
+  const setConcurrency = (value: number) => {
+    const batchConcurrency = parseBatchConcurrency(value)
+    if (batchConcurrency === undefined) return
+    setDraft(previous => (previous === null ? previous : { ...previous, batchConcurrency }))
+  }
+
   const setBackend = (backendPath: string, vcs: string) => {
     setDraft(previous => (
       previous === null ? previous : {
@@ -441,6 +452,7 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
         repositories: draft.repositories.map(entry => entry.path),
         repositoryLimit: draft.repositoryLimit,
         backends: draft.backends.map(({ path, vcs }) => ({ path, vcs })),
+        batchConcurrency: draft.batchConcurrency,
       })
       if (!controller.signal.aborted) {
         if (result.error) setSaveError({ code: result.error })
@@ -547,18 +559,53 @@ export function RepositoryConfigDialog({ api, cwd, repositories, truncation, onC
           </section>
         ) : null}
         {draft === null || configError ? null : (
-          <section className="vcs-repository-section vcs-repository-limit">
-            <label className="vcs-dialog-label" htmlFor="vcs-repository-config-limit">{t('repositoryConfig.limit')}</label>
-            <DialogSelect id="vcs-repository-config-limit" disabled={!editing} value={String(draft.repositoryLimit)}
-              aria-describedby="vcs-repository-config-limit-hint" onChange={event => { setLimit(event.target.value) }}>
-              {limitChoices.map(limit => <option key={limit} value={String(limit)}>{limitLabel(limit)}</option>)}
-            </DialogSelect>
-            <p id="vcs-repository-config-limit-hint" className="vcs-repository-hint">
-              {draft.repositoryLimit === 'unlimited'
-                ? t('repositoryConfig.limitUnlimitedHint', { limit: formatCount(DIRECTORY_CHECK_MAX, locale) })
-                : t('repositoryConfig.limitHint')}
-            </p>
-          </section>
+          <>
+            <section className="vcs-repository-section vcs-repository-limit">
+              <label className="vcs-dialog-label" htmlFor="vcs-repository-config-limit">{t('repositoryConfig.limit')}</label>
+              <DialogSelect id="vcs-repository-config-limit" disabled={!editing} value={String(draft.repositoryLimit)}
+                aria-describedby="vcs-repository-config-limit-hint" onChange={event => { setLimit(event.target.value) }}>
+                {limitChoices.map(limit => <option key={limit} value={String(limit)}>{limitLabel(limit)}</option>)}
+              </DialogSelect>
+              <p id="vcs-repository-config-limit-hint" className="vcs-repository-hint">
+                {draft.repositoryLimit === 'unlimited'
+                  ? t('repositoryConfig.limitUnlimitedHint', { limit: formatCount(DIRECTORY_CHECK_MAX, locale) })
+                  : t('repositoryConfig.limitHint')}
+              </p>
+            </section>
+            <section className="vcs-repository-section vcs-repository-concurrency">
+              <div className="vcs-repository-slider-head">
+                <label className="vcs-dialog-label" htmlFor="vcs-repository-config-concurrency">
+                  {t('repositoryConfig.batchConcurrency')}
+                </label>
+                <output className="vcs-repository-slider-value" htmlFor="vcs-repository-config-concurrency">
+                  {draft.batchConcurrency === BATCH_CONCURRENCY_DEFAULT
+                    ? t('repositoryConfig.batchConcurrencyDefault', { count: formatCount(draft.batchConcurrency, locale) })
+                    : formatCount(draft.batchConcurrency, locale)}
+                </output>
+              </div>
+              <input
+                id="vcs-repository-config-concurrency"
+                className="vcs-dialog-range"
+                type="range"
+                min={BATCH_CONCURRENCY_MIN}
+                max={BATCH_CONCURRENCY_MAX}
+                step={1}
+                disabled={!editing}
+                value={draft.batchConcurrency}
+                aria-describedby="vcs-repository-config-concurrency-hint"
+                onChange={event => { setConcurrency(Number(event.target.value)) }}
+              />
+              <p
+                id="vcs-repository-config-concurrency-hint"
+                className="vcs-repository-hint"
+                data-advisory={draft.batchConcurrency > BATCH_CONCURRENCY_DEFAULT ? '' : undefined}
+              >
+                {draft.batchConcurrency > BATCH_CONCURRENCY_DEFAULT
+                  ? t('repositoryConfig.batchConcurrencyHighHint')
+                  : t('repositoryConfig.batchConcurrencyHint')}
+              </p>
+            </section>
+          </>
         )}
         <RepositorySources cwd={cwd} repositories={repositories} truncation={truncation} backends={draft?.backends ?? []}
           disabled={!editing} onChange={setBackend} t={t} locale={locale} />

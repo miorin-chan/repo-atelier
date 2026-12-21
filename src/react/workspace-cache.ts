@@ -68,6 +68,7 @@ export interface CachedRepositoryListing {
   cwd?: string | null
   configError?: string | null
   batchScope: BatchScope
+  batchConcurrency: number
   configRevision: string | null
 }
 

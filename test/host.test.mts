@@ -25,7 +25,8 @@ import { applyTestHost as apply, createHandlers } from './.helpers/fake-host.mts
 import { createHandlers as createEngineHandlers, createWatchHub } from '../dist/node/index.js'
 import { OVERVIEW_GRAPH_MAX } from '../dist/node/overview.js'
 import {
-  DIRECTORY_CHECK_MAX, parseDiscoveryTruncation, parseRepositoryLimit, REPOSITORY_LIMIT_DEFAULT,
+  BATCH_CONCURRENCY_DEFAULT, BATCH_CONCURRENCY_MAX, BATCH_CONCURRENCY_MIN,
+  DIRECTORY_CHECK_MAX, parseBatchConcurrency, parseDiscoveryTruncation, parseRepositoryLimit, REPOSITORY_LIMIT_DEFAULT,
 } from '../dist/core/repository-config-limits.js'
 import { createFetchSchedule } from '../dist/core/fetch-schedule.js'
 import { GitBackend } from '../dist/node/vcs/git.js'
@@ -1252,6 +1253,71 @@ test('batch scope rejects invalid values, stale revisions, and an invalid config
   })
   assert.equal(rejectedInvalidFile.status, 400)
   assert.equal(rejectedInvalidFile.body.error.code, 'repository-config-invalid')
+})
+
+test('batch concurrency persists in workspace configuration, defaults to 4, and rejects out-of-range values', async t => {
+  const f = repositoryDiscoveryFixture(t)
+  assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MIN), BATCH_CONCURRENCY_MIN)
+  assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MAX), BATCH_CONCURRENCY_MAX)
+  assert.equal(parseBatchConcurrency(0), undefined)
+  assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MAX + 1), undefined)
+
+  const initial = await f.get('/api/vcs.repositories')
+  assert.equal(initial.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
+  const initialConfig = await f.get(REPOSITORY_CONFIG_ROUTE)
+  assert.equal(initialConfig.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
+
+  const saved = await f.post(REPOSITORY_CONFIG_ROUTE, {
+    revision: initialConfig.body.revision,
+    scanDirectories: ['plugins'],
+    repositories: [],
+    batchConcurrency: 6,
+  })
+  assert.equal(saved.status, 200)
+  assert.equal(saved.body.batchConcurrency, 6)
+  assert.equal(JSON.parse(await readFile(f.configPath, 'utf8')).batchConcurrency, 6)
+  assert.equal((await f.get('/api/vcs.repositories')).body.batchConcurrency, 6)
+
+  // Updating batch scope alone keeps the saved batch concurrency intact.
+  const scoped = await f.post('/api/vcs.batch-scope', { revision: saved.body.revision, batchScope: 'active' })
+  assert.equal(scoped.status, 200)
+  assert.equal(JSON.parse(await readFile(f.configPath, 'utf8')).batchConcurrency, 6)
+  assert.equal((await f.get('/api/vcs.repositories')).body.batchConcurrency, 6)
+
+  // Saving the default omits the field from disk without touching other rules.
+  const reset = await f.post(REPOSITORY_CONFIG_ROUTE, {
+    revision: scoped.body.revision,
+    scanDirectories: ['plugins'],
+    repositories: [],
+    batchConcurrency: BATCH_CONCURRENCY_DEFAULT,
+  })
+  assert.equal(reset.status, 200)
+  assert.equal(reset.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
+  const stored = JSON.parse(await readFile(f.configPath, 'utf8'))
+  assert.equal(Object.hasOwn(stored, 'batchConcurrency'), false)
+  assert.equal(stored.batchScope, 'active')
+
+  const before = await readFile(f.configPath, 'utf8')
+  for (const batchConcurrency of [0, -1, BATCH_CONCURRENCY_MAX + 1, 2.5, '4', null, true]) {
+    const rejected = await f.post(REPOSITORY_CONFIG_ROUTE, {
+      revision: reset.body.revision,
+      scanDirectories: ['plugins'],
+      repositories: [],
+      batchConcurrency,
+    })
+    assert.equal(rejected.status, 400, String(batchConcurrency))
+    assert.equal(rejected.body.error.code, 'repository-config-invalid')
+    assert.equal(await readFile(f.configPath, 'utf8'), before)
+  }
+
+  // Hand-written invalid concurrency makes the file invalid and falls back to default 4.
+  f.writeConfig({ scanDirectories: ['plugins'], batchConcurrency: 9 })
+  const invalid = await f.get(REPOSITORY_CONFIG_ROUTE)
+  assert.equal(invalid.body.error, 'repository-config-invalid')
+  assert.equal(invalid.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
+  const fallback = await f.get('/api/vcs.repositories')
+  assert.equal(fallback.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
+  assert.equal(fallback.body.configError, 'repository-config-invalid')
 })
 
 test('a dangling settings directory symlink cannot publish configuration outside the session', async t => {

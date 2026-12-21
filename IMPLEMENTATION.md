@@ -90,10 +90,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 | 路由 | 查询参数 | 应答字段 |
 | --- | --- | --- |
-| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`configRevision`、`configError?` |
-| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`batchScope`（`all`、`active` 或 `clean`）、`error?` |
+| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?` |
+| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`batchScope`（`all`、`active` 或 `clean`）、`batchConcurrency`（1–6 的整数）、`error?` |
 | `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
-| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends? }`（两个路径数组、仓库上限，以及 `{ path, vcs }` 偏好数组；省略的上限按默认 50 保存；保留已存的批量范围） | 同配置 GET |
+| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends?, batchConcurrency? }`（两个路径数组、仓库上限、`{ path, vcs }` 偏好数组与批量并发数；省略的上限按默认 50、省略的并发数按默认 4 保存；保留已存的批量范围） | 同配置 GET |
 | `POST /api/vcs.batch-scope` | JSON `{ scopeId, revision, batchScope }`（范围值为 `all`、`active` 或 `clean`；省略默认值时不写 `batchScope` 字段） | `{ batchScope, revision }` |
 | `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], truncated }`，路径相对会话目录；仅由设置中的扫描按钮触发 |
 | `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
@@ -193,9 +193,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `backends` 的 `path` 接受相对路径或表示会话根的 `"."`，`vcs` 只接受 `git` 与 `jujutsu`；
   重复路径、未知后端、增改条目的标记缺失都在保存时拒绝。
   已保存条目在新标记消失后可原样保留，读取时回退到标记优先级。
-  `batchScope` 只接受 `all`、`active` 或 `clean`，省略为 `all`；
-  `POST /api/vcs.batch-scope` 在版本匹配时只写这一项并保留其余规则，默认值不写入文件，
-  保存后同样失效仓库发现的合并读取并通知同工作区的观察流。
+  `batchScope` 只接受 `all`、`active` 或 `clean`，省略为 `all`；`batchConcurrency` 只接受 1–6 的整数，
+  省略为 `4`，默认值不写入文件，由 `runBatchSync` / `runBatchFetch` 作为客户端工作池并发度使用；
+  `POST /api/vcs.batch-scope` 在版本匹配时只写 `batchScope` 一项并保留其余规则（含 `batchConcurrency`），
+  默认值不写入文件，保存后同样失效仓库发现的合并读取并通知同工作区的观察流。
   `repository-config-invalid`、`repository-config-conflict`、
   `repository-config-write-failed` 和 `repository-path-unavailable` 分别表示无效、冲突、保存失败和路径不可用。
 - **仓库分组与工作树白名单**：`groupRepositories` 以 8 路并发探测各发现根的后端能力与工作树（`mapLimited`），
@@ -863,6 +864,7 @@ type TurnSummary = {
 | 仓库栏宽度 / 历史栏宽度；平铺请求全屏的宽度阈值 | 280–600px（默认 400）/ 300–480px（默认 320）；窄于 900px | Client `state.ts`、`RepoAtelier` |
 | 平铺每列历史 / 并发读取 | 300 个提交 / 4 | Client `useTileHistories` |
 | 仓库发现标记检查 / 配置文件 / 每组配置路径与后端偏好 | 1,000 项 / 64 KiB / 50 项 | Host `repositories.js` / `repository-config.js` |
+| 批量同步与批量抓取仓库并发数 | 1–6（默认 4，工作区可配） | Client `batchSync.ts`、Host `repository-config.js` |
 | 工作树状态读取并发 / 一次历史请求的工作树数 | Git 4、Jujutsu 1 / 51 | Client `RepoAtelier` / Host `log` |
 | Jujutsu `.jj/repo` 路径链接 | 16 KiB | Host `jjCommonDirAt` |
 | 每组状态文件数（Git）/ 单提交或贮藏详情文件数 / 未跟踪目录展开条目数 / 本地分支列表 / 远程列表 | 各 500 | Host `status` / `commit` / `stash` / `untracked` / `branches` / `remotes` |
