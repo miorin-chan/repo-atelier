@@ -16,6 +16,7 @@ import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../fo
 import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
 import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
+import { RepositoryName } from '../RepositoryName.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
@@ -592,8 +593,6 @@ export function OverviewPane({
   const repositoryRow = ({ path, name }: Pick<RepositoryInfo, 'path' | 'name'>, summary: RepositorySummary) => {
     const view = summary.status === 'ready' ? summary.view : null
     const relativePath = view?.relativePath ?? relativeTo(path, cwd)
-    const slash = relativePath.lastIndexOf('/')
-    const directory = view?.directory ?? relativePath.slice(0, slash + 1)
     const open = !turnFilter && view !== null && !collapsed.has(path)
     const fetch = view === null ? null : fetchNote(view, t, locale)
     const error = summary.status === 'failed' ? errorMessage(t, summary.error) : null
@@ -633,8 +632,7 @@ export function OverviewPane({
         )}
         <Tooltip label={relativePath} side="right" delayMs={400} onlyWhenClipped={relativePath === '.' || !relativePath.includes('/')} maxWidth={360}>
           <span className="vcs-overview-repo-name">
-            {directory === '' ? null : <span className="vcs-overview-dir">{directory}</span>}
-            {relativePath === '.' ? name : relativePath.slice(slash + 1)}
+            <RepositoryName repository={{ path, name }} cwd={cwd} />
           </span>
         </Tooltip>
         <span className="vcs-overview-repo-meta">
@@ -734,7 +732,7 @@ export function OverviewPane({
             onlyWhenClipped={view.relativePath === '.' || !view.relativePath.includes('/')}
             maxWidth={360}
           >
-            <span className="vcs-overview-repo-name">{view.relativePath === '.' ? view.name : view.relativePath.split('/').at(-1)}</span>
+            <span className="vcs-overview-repo-name"><RepositoryName repository={view} cwd={cwd} directory={false} /></span>
           </Tooltip>
           {currentTag(view.path === currentRepo)}
           {turnTag(view.path)}

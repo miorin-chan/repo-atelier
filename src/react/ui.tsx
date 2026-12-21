@@ -858,7 +858,17 @@ export function CursorInViewIcon() {
   )
 }
 
-/** Stacked repositories in the overview's aggregate row. */
+/** A bound book: one repository, beside its name. */
+export function RepositoryIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12.8 2v12H4.8a1.6 1.6 0 0 1-1.6-1.6V3.6A1.6 1.6 0 0 1 4.8 2z" />
+      <path d="M3.2 12.4a1.6 1.6 0 0 1 1.6-1.6h8" />
+    </Icon>
+  )
+}
+
+/** Stacked repositories: the overview's aggregate row, and the title of the history it opens. */
 export function AllRepositoriesIcon() {
   return (
     <Icon stroke="currentColor" strokeWidth="1.3">

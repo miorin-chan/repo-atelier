@@ -13,7 +13,6 @@
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { ColumnId } from './columns.js'
-import { repositoryTitle } from './format.js'
 import { Tooltip } from './primitives.js'
 
 /** One folded column to the left of a header, named as context. */
@@ -23,24 +22,6 @@ export interface FoldedColumn {
   label: ReactNode
   /** A longer description for the tooltip, such as a path. */
   detail?: string | undefined
-}
-
-export interface RepositoryNameProps {
-  repository: { readonly path: string, readonly name: string }
-  /** The workspace directory the path is relative to. */
-  cwd: string | null | undefined
-}
-
-/** A repository's title: its path in the workspace, whose directory gives up its width before the name does. */
-export function RepositoryName({ repository, cwd }: RepositoryNameProps) {
-  const { dir, base } = repositoryTitle(cwd, repository)
-  if (dir === '') return base
-  return (
-    <span className="vcs-repo-path">
-      <span className="vcs-repo-path-dir">{dir}</span>
-      <span className="vcs-repo-path-base">{base}</span>
-    </span>
-  )
 }
 
 /** The names of the columns folded to the left of one header: plain text, never a control. */

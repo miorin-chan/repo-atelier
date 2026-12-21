@@ -212,29 +212,49 @@
   flex-shrink: 100;
 }
 
-/* A repository's path in the workspace: only the directory shrinks, and the name shortens once it alone overflows. */
+/* A repository's name with its directory, in either order. Only the directory shrinks; the name shortens once it
+   alone overflows, because any shrink at all would cost it its last letters. */
+.vcs-repo-name,
 .vcs-repo-path {
   display: flex;
+  align-items: baseline;
   min-width: 0;
 }
 
-.vcs-repo-path-dir,
-.vcs-repo-path-base {
+.vcs-repo-name {
+  column-gap: 6px;
+}
+
+.vcs-repo-name > .vcs-icon {
+  align-self: center;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-repo-dir,
+.vcs-repo-base {
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.vcs-repo-path-dir {
+.vcs-repo-dir {
   flex: 0 1 auto;
   min-width: 0;
   color: var(--atelier-alias-label-tertiary);
   font-weight: 400;
 }
 
-/* Any shrink at all would cost the name its last letters, so it takes no part until the directory is gone. */
-.vcs-repo-path-base {
+.vcs-repo-name > .vcs-repo-dir {
+  font-size: 11px;
+}
+
+.vcs-repo-base {
   flex: none;
   max-width: 100%;
+}
+
+/* The icon and its gap come out of the name's share. */
+.vcs-repo-name > .vcs-repo-base {
+  max-width: calc(100% - 20px);
 }
 
 /* Folded columns are named as context, not controls, and give up their width first. */
@@ -3753,6 +3773,10 @@ button.vcs-file-mark:hover::after {
   white-space: normal;
 }
 
+.vcs-overview-repo[data-turn-choice] .vcs-repo-name {
+  flex-wrap: wrap;
+}
+
 .vcs-overview-repo[data-turn-choice] .vcs-overview-repo-meta {
   flex-wrap: wrap;
   justify-content: end;
@@ -3827,10 +3851,6 @@ button.vcs-file-mark:hover::after {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.vcs-overview-dir {
-  color: var(--atelier-alias-label-tertiary);
 }
 
 .vcs-overview-repo-meta {
@@ -3930,7 +3950,8 @@ button.vcs-file-mark:hover::after {
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center;
   column-gap: 8px;
-  padding-left: 22px;
+  /* A repository row's padding, twist column, and gap, so the icons of both kinds of row line up. */
+  padding-left: 28px;
 }
 
 /* The header's sync control, sized to a one-line row. */

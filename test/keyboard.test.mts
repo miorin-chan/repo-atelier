@@ -2814,7 +2814,8 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.equal(allSync().attributes.get('aria-disabled'), 'true')
     assert.equal(allSync().attributes.get('title'), 'loading.repositories')
     assert.match(textOf(status[0]), /"count":"3"/u)
-    assert.equal(textOf(row(failedPath).querySelector('.vcs-overview-dir')), 'plugins/')
+    assert.equal(textOf(row(failedPath).querySelector('.vcs-overview-repo-name')), 'failed plugins', 'the name leads its directory')
+    assert.notEqual(row(failedPath).querySelector('.vcs-repo-name').querySelector('.vcs-icon'), null)
     assert.equal(row(failedPath).querySelector('.vcs-overview-twist').props.disabled, true)
     assert.equal(q('.vcs-overview-pending').attributes.get('aria-hidden'), 'true')
 
@@ -2851,7 +2852,7 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.deepEqual(list().querySelectorAll('.vcs-note').map(textOf), [])
     harness.mouseClick(row(failedPath))
     await harness.settle()
-    assert.equal(textOf(title()), 'plugins/failed')
+    assert.equal(textOf(title()), 'failed plugins')
     assert.equal(timelineReads.at(-1), failedPath)
     assert.match(textOf(q('.vcs-timeline-note')), /history\.error.*error\.notARepo/u)
   } finally {
@@ -3259,8 +3260,10 @@ test('HistoryHeader names the repository in its title row and the folded columns
     const title = () => head().querySelector('.vcs-repo-title')
     render({ path: '/project/backend/shared', name: 'shared' })
     assert.equal(head().dataset.column, 'history')
-    assert.equal(textOf(title()), 'backend/shared')
-    assert.equal(textOf(title().querySelector('.vcs-repo-path-dir')), 'backend/', 'the directory shortens before the name')
+    const icons = () => title().querySelectorAll('.vcs-icon').length
+    assert.equal(textOf(title()), 'shared backend', 'the name leads and its directory follows')
+    assert.equal(textOf(title().querySelector('.vcs-repo-dir')), 'backend')
+    assert.equal(icons(), 1, 'the repository icon stands before the name')
     assert.equal(title().attributes.get('title'), 'backend/shared')
     assert.equal(title().props.onClick, undefined, 'the repository is a name, not a control: Repositories chooses it')
     assert.equal(head().querySelector('.vcs-column-title-row').querySelectorAll('[type="button"]').length, 0)
@@ -3312,6 +3315,10 @@ test('HistoryHeader names the repository in its title row and the folded columns
     assert.equal(title().attributes.get('title'), '/elsewhere/shared')
     render(null)
     assert.equal(textOf(title()), 'top.noRepository')
+    assert.equal(icons(), 0, 'no repository, no repository icon')
+    render(null, { allRepositoryCount: 2 })
+    assert.equal(textOf(title()), 'all.title')
+    assert.equal(icons(), 1, 'all repositories carry the stacked icon of their row')
 
     // A folded Repositories column is named before the subject, with its path in the tooltip; it is text, not a button.
     render({ path: '/project/backend/shared', name: 'shared' }, {
@@ -3328,16 +3335,16 @@ test('HistoryHeader names the repository in its title row and the folded columns
   })
 })
 
-test('a repository title is its workspace path, in History and where folded History leaves its name', async () => {
+test('a repository leads with its name in History and keeps path order where folded History leaves its name', async () => {
   const nested = '/fixture/packages/deadbeaf'
-  const path = name => [textOf(name.querySelector('.vcs-repo-path-dir')), textOf(name.querySelector('.vcs-repo-path-base'))]
   for (const historyFolded of [false, true]) {
     await withGitPanel([tileRepo(nested, []), tileRepo(tileAlpha, [])], {
       width: 1000, panelState: { repo: nested, reposFolded: true, historyFolded },
     }, async ({ body }) => {
       const name = body.querySelector(historyFolded ? '.vcs-column-context-name[data-column="history"]' : '.vcs-repo-title')
       assert.equal(shownColumns(body), historyFolded ? 'step' : 'history step')
-      assert.deepEqual(path(name), ['packages/', 'deadbeaf'])
+      assert.equal(textOf(name), historyFolded ? 'packages/deadbeaf' : 'deadbeaf packages')
+      assert.equal(name.querySelectorAll('.vcs-icon').length, historyFolded ? 0 : 1, 'a breadcrumb step is plain text')
       assert.equal(name.attributes.get('title'), historyFolded ? nested : 'packages/deadbeaf')
     })
   }
@@ -6726,7 +6733,7 @@ test('the overview gear opens repository management with an empty drawer and ref
       scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
     })
     assert.equal(dialog(), null)
-    assert.equal(textOf(q('.vcs-repo-title')), 'deep/path/repo')
+    assert.equal(textOf(q('.vcs-repo-title')), 'repo deep/path')
     assert.equal(document.activeElement, gear())
     assert.equal(requests.filter(path => path === '/api/vcs.repositories').length, 2)
 

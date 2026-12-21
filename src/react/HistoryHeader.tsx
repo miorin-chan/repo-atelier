@@ -26,11 +26,12 @@ import type {
 } from './api.js'
 import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
 import {
-  AheadBehind, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
+  AheadBehind, AllRepositoriesIcon, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
   RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
-import { ColumnHeader, RepositoryName } from './ColumnHeader.jsx'
+import { ColumnHeader } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
+import { RepositoryName } from './RepositoryName.jsx'
 import { errorMessage, formatCount, formatPlural, sessionRelativePath, shortChangeId } from './format.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import { writeReason } from './overview/directActions.js'
@@ -790,7 +791,7 @@ export function HistoryHeader({
   const baselineRange = capabilities?.defaultRange ?? ranges[0]?.value
   const rangeFiltered = ranges.length > 1 && currentRange !== undefined && currentRange.value !== baselineRange
   const all = allRepositoryCount !== null
-  const repositoryName = all ? t('all.title')
+  const repositoryName = all ? <span className="vcs-repo-name"><AllRepositoriesIcon /><span className="vcs-repo-base">{t('all.title')}</span></span>
     : repository == null ? t('top.noRepository') : <RepositoryName repository={repository} cwd={cwd} />
   const relativePath = repository == null ? '.' : sessionRelativePath(cwd, repository.path)
   const workingCopyExtras = !all && showsWorkingCopy && workingCopy != null
