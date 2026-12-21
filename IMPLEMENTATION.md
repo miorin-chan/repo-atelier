@@ -1236,7 +1236,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 单仓库时间线独立报告历史与工作树的读取结果。 仓库栏头部（`overview/ReposHeader.tsx`）只用发现列表计数，
 工具行左端依次是 `BatchScopeButton`、`BatchSyncButton` 与 `OrderMenu`，
 右端是齿轮；齿轮打开同一个 `RepositoryConfigDialog`，没有仓库时仍可进入，
-关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 写在仓库数后面，`batchRange` 是那一批的范围，
+关闭对话框后焦点回到齿轮。 批量同步的结果由 `BatchSyncNote` 画在 `OrderMenu` 之后：
+可见部分是 `aria-hidden` 的 `.vcs-batch-tally` 图标与计数，完整的一句放在 `role="status"` 内的 `.vcs-sr-only`，
+悬停提示另列失败的仓库；进行中只留这句播报。 `batchRange` 是那一批的范围，
 收窄时以 `BATCH_RULE_KEYS` 中该规则的 `result` 词条写出范围内的仓库数。
 头部用 `ruledRepositories` 算一次两条规则的仓库，交给范围开关与批量按钮；
 范围决定 `repositorySyncTargets` 与 `repositoryFetchTargets` 的输入，

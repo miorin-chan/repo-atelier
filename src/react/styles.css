@@ -248,12 +248,37 @@
   text-overflow: ellipsis;
 }
 
-/* The batch result stays in the tree while empty, so its next result is announced. */
-.vcs-batch-note:empty {
-  position: absolute;
+/* The batch result: icons with counts. It stays in the tree while empty, so its next result is announced. */
+.vcs-batch-note {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-inline-start: 6px;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
-.vcs-batch-note[data-tone='error'] {
+.vcs-batch-tally {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.vcs-batch-tally .vcs-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.vcs-batch-tally[data-tone='success'] .vcs-icon {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-batch-tally[data-tone='error'] {
   color: var(--atelier-alias-state-error-primary);
 }
 

@@ -3169,6 +3169,23 @@ test('ReposHeader names the scope in its title row and keeps its actions in the 
   })
 })
 
+test('BatchSyncNote draws only the outcomes a batch had', async () => {
+  await withHarness(async harness => {
+    const { BatchSyncNote } = await loadClientModule('src/react/overview/BatchSyncButton.tsx', harness)
+    const shown = (result, props = {}) => {
+      harness.mount(harness.react.createElement(BatchSyncNote, { syncing: false, action: 'sync', range: 'all', result, t, ...props }))
+      return harness.document.body.querySelectorAll('.vcs-batch-tally').map(tally => [tally.dataset.tone, textOf(tally)])
+    }
+    const result = (succeeded, failed, skipped = 0) => ({ succeeded, failed, skipped, pushed: 0, pulled: 0 })
+    assert.deepEqual(shown(null), [])
+    assert.deepEqual(shown(result(3, [])), [['success', '3']], 'no failure, no warning')
+    assert.deepEqual(shown(result(3, ['/a', '/b'])), [['success', '3'], ['error', '2']])
+    assert.deepEqual(shown(result(0, ['/a'])), [['error', '1']], 'a batch that only failed shows no check')
+    assert.deepEqual(shown(result(0, [], 2)), [['success', '0']], 'a batch that skipped everything still reports')
+    assert.deepEqual(shown(result(3, ['/a']), { syncing: true }), [], 'the next batch clears the last counts')
+  })
+})
+
 test('LayoutMenu opens on the chosen layout, closes back to its button, and offers columns in turn only when asked', async () => {
   await withHarness(async harness => {
     const { LayoutMenu } = await loadClientModule('src/react/LayoutMenu.tsx', harness)
@@ -4175,6 +4192,10 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       const q = selector => body.querySelector(selector)
       const button = () => q('.vcs-batch-sync')
       const summary = () => q('.vcs-batch-note')
+      const tallies = () => summary().querySelectorAll('.vcs-batch-tally').map(tally => {
+        assert.equal(tally.attributes.get('aria-hidden'), 'true')
+        return [tally.dataset.tone, textOf(tally)]
+      })
       q('[aria-label="overview.searchLabel"]').props.onChange({ target: { value: 'no matching rows' } })
       await harness.settle()
       assert.equal(q(`[data-repository="${tileBeta}"]`), null)
@@ -4182,6 +4203,10 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       assert.equal(button().props.tabIndex, undefined)
       assert.equal(textOf(summary()), '')
       assert.equal(summary().attributes.get('role'), 'status')
+      // The result ends the tools row's start, after every button there, and stays out of the title row.
+      const head = q('.vcs-repos-column').querySelector('.vcs-column-head')
+      assert.ok([...head.querySelector('.vcs-column-tools-start').children].at(-1) === summary())
+      assert.equal(head.querySelector('.vcs-column-title-row').querySelector('.vcs-batch-note'), null)
       assert.equal(button().attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"2"}')
       assert.equal(textOf(button().querySelector('.vcs-ahead')), '3')
       assert.equal(textOf(button().querySelector('.vcs-behind')), '2')
@@ -4190,6 +4215,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       harness.keyClick(button())
       await harness.settle()
       assert.equal(textOf(summary()), 'top.syncing')
+      assert.deepEqual(tallies(), [], 'a running batch shows no counts yet')
       assert.equal(button().attributes.get('aria-busy'), 'true')
       assert.equal(harness.document.activeElement, button())
       harness.mouseClick(button())
@@ -4204,6 +4230,10 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       assert.match(textOf(summary()), /all.syncResult:\{"succeeded":"1","failed":"1","skipped":"1"\}/u)
       assert.match(textOf(summary()), /all.syncCommits:\{"pushed":"1","pulled":"0"\}/u)
       assert.match(summary().attributes.get('title'), /\/fixture\//u)
+      // On screen the sentence is two counts; the sentence itself is for assistive technology and the tooltip.
+      assert.deepEqual(tallies(), [['success', '1'], ['error', '1']])
+      assert.match(textOf(summary().querySelector('.vcs-sr-only')), /all.syncResult/u)
+      assert.match(summary().attributes.get('title'), /all.syncResult/u)
       assert.equal(reads.overview.length, overviewReads + 1)
     })
   } finally {

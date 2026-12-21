@@ -1,9 +1,9 @@
 /**
  * The Repositories column's header. Its title row names the scope the
- * repositories were discovered in (or holds the host's own scope control),
- * how many there are, and the last sync of all of them. Its tools row starts
- * with that sync's scope, the sync, and the column's order, and ends with
- * repository management.
+ * repositories were discovered in (or holds the host's own scope control)
+ * and how many there are. Its tools row starts with the scope of the sync of
+ * all of them, that sync, the column's order, and the sync's last result, and
+ * ends with repository management.
  * Tiling and folding belong to the panel's layout menu.
  */
 
@@ -71,7 +71,6 @@ export function ReposHeader({
       <Tooltip label={fetchText} side="bottom" delayMs={350} maxWidth={360}>
         <span className={leading === false ? 'vcs-column-title' : 'vcs-column-meta'}>{count}</span>
       </Tooltip>
-      {batchSync === null ? null : <BatchSyncNote {...batchSync} />}
     </>
   )
   // One set of rules decides each scope's repositories for the toggle's count and the batch alike.
@@ -86,6 +85,8 @@ export function ReposHeader({
         </>
       )}
       <OrderMenu order={order} onOrder={onOrder} t={t} />
+      {/* Last, so a result arriving or clearing moves no button. */}
+      {batchSync === null ? null : <BatchSyncNote {...batchSync} />}
     </>
   )
   const end = (

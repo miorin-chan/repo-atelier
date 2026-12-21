@@ -963,6 +963,15 @@ export function CheckIcon() {
   )
 }
 
+/** A result that needs attention, such as repositories a batch failed on. */
+export function WarningIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M8 2.5 14.2 13.3H1.8L8 2.5ZM8 6.6v3.1M8 11.4v.1" />
+    </Icon>
+  )
+}
+
 /** Save the working changes into a stash. */
 export function StashIcon() {
   return (

@@ -1,7 +1,7 @@
 /**
  * The sync over every listed repository, and the scope it reaches. They act on
  * the Repositories column's subject, so they sit in that column's header,
- * scope first, with the last result beside the repository count, in the list
+ * scope first, with the last result after the row's actions, in the list
  * and the tiles alike (DESIGN.md, 仓库行的同步与平铺列同步).
  */
 
@@ -13,7 +13,7 @@ import { Tooltip } from '../primitives.js'
 import {
   BATCH_RULE_KEYS, batchModeCounts, nextBatchScope, SYNC_BUSY_KEYS, type BatchScope, type BatchSyncAction, type BatchSyncMode,
 } from '../sync.js'
-import { ActivityIcon, AllRepositoriesIcon, OneWayIcon, SyncButton } from '../ui.jsx'
+import { ActivityIcon, AllRepositoriesIcon, CheckIcon, OneWayIcon, SyncButton, WarningIcon } from '../ui.jsx'
 import type { MenuPoint, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { BatchSyncResult } from './batchSync.js'
 import { repositoryFetchTargets, repositorySyncTargets } from './directActions.js'
@@ -181,10 +181,17 @@ export function BatchScopeButton({
   )
 }
 
-/** The batch's progress and last result, beside the repository count. */
+/**
+ * The last batch's result, after the header's actions: a check with the
+ * repositories that succeeded and a warning with those that failed. The
+ * tooltip spells out the rest, and assistive technology reads the full
+ * sentence. While a batch runs only its announcement is here; the sync button
+ * shows the progress.
+ */
 export function BatchSyncNote(props: Pick<BatchSyncProps, 'syncing' | 'action' | 'range' | 'result' | 't' | 'locale'>) {
   const { note, commits } = outcome(props)
-  const failed = !props.syncing && (props.result?.failed.length ?? 0) > 0
+  const { syncing, result, locale } = props
+  const tally = syncing || result === null ? null : { succeeded: result.succeeded, failed: result.failed.length }
   return (
     <Tooltip
       label={note === null ? undefined : [note, commits, ...(props.result?.failed ?? [])].filter(Boolean).join('\n')}
@@ -192,8 +199,14 @@ export function BatchSyncNote(props: Pick<BatchSyncProps, 'syncing' | 'action' |
       delayMs={350}
       maxWidth={360}
     >
-      <span className="vcs-column-meta vcs-batch-note" role="status" data-tone={failed ? 'error' : undefined}>
-        {note === null ? null : commits === null ? note : `${note} · ${commits}`}
+      <span className="vcs-batch-note" role="status">
+        {note === null ? null : <span className="vcs-sr-only">{commits === null ? note : `${note} · ${commits}`}</span>}
+        {tally !== null && (tally.succeeded > 0 || tally.failed === 0) ? (
+          <span className="vcs-batch-tally" data-tone="success" aria-hidden="true"><CheckIcon />{formatCount(tally.succeeded, locale)}</span>
+        ) : null}
+        {tally !== null && tally.failed > 0 ? (
+          <span className="vcs-batch-tally" data-tone="error" aria-hidden="true"><WarningIcon />{formatCount(tally.failed, locale)}</span>
+        ) : null}
       </span>
     </Tooltip>
   )
