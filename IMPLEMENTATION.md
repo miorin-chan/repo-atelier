@@ -32,6 +32,7 @@
 - **`activity`（可选）**：代理活动事件流，包括写文件调用与结果（带目标路径）、改动记录与回合结束，以及作用域释放。
   刷新中心据此只刷新受影响的工作树，并在回合结束后为 Jujutsu 工作区安排快照。
 - **`turns`（可选）**：`head(scope, turn)` 读回合头指针，`summary(scope, seq)` 读回合改动汇总，供 `vcs.turn` 路由回答。
+  汇总可带 `files`（按记录顺序的路径与增删行数），路由据此归属提交图并分出作用域之外的改动。
 - **`logger`（可选）**：引擎日志不带宿主前缀，前缀由宿主加。
 
 ### 浏览器接口
@@ -114,7 +115,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.commit` | `scopeId`、`repo`、`worktree?`、`sha` | `commit`（`CommitDetail`，不含 patch；`refs` 含 `current`、分离 `head` 及 `remote`/`branch` 标注）、`truncated` |
 | `GET /api/vcs.stash` | `scopeId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
 | `GET /api/vcs.stash-check` | `scopeId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
-| `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`） |
+| `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`）、`outside?`（`{ files, added, deleted }`，`files` 是记录列表中的下标） |
 | `POST /api/vcs.fetch` | JSON `{ scopeId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
 | `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push' }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON 请求体 `{ scopeId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
@@ -433,7 +434,10 @@ Git 工作树预览保留 Git 的读取能力。
   防止跨轮切分支串台）。
   `vcs.turn` 通过 `ctx.get('workspaceChanges')` 读取会话和轮次对应的记录，校验 `turn` 与 `seq` 的归属并返回统计。
   改动文件在 Host 侧匹配面板发现的最深仓库，已验证的工作树映射到共享提交图，未登记的嵌套仓库不归给父仓库。
-  路由只回传已知仓库身份与命中文件数，不返回变更文件路径。
+  记录中的相对路径以宿主记录时的目录为基准解析。
+  既不在作用域目录内、也不在任何已列出的仓库或工作树内的文件归入 `outside`；外围仓库与已登记的兄弟工作树仍算在内，
+  因为面板能展示它们。 `changed`、`added` 与 `deleted` 始终是整轮合计，由宿主决定是否扣除 `outside`。
+  路由只回传已知仓库身份、命中文件数与 `outside` 的下标，不返回变更文件路径。
   最多处理 500 条记录，按命中文件数排序，同数沿用发现顺序。
   同目录同时加载多条横幅时共用进行中的仓库发现请求。
   头指针与推荐不相符时不显示该指针。
@@ -847,6 +851,9 @@ type TurnSummary = {
   changed: number | null
   added: number | null
   deleted: number | null
+  graphs?: { path: string; name: string; files: number }[]
+  /** 作用域与已列出仓库之外的改动；`files` 是宿主记录列表中的下标。 */
+  outside?: { files: number[]; added: number; deleted: number }
 }
 ```
 
@@ -941,8 +948,9 @@ CSS 类名统一使用 `vcs-` 前缀。
   `fallbackTabTitleSnapshot` 在正文尚未挂载时从 `sessionStorage` 恢复视角，`formatTabTitle` 生成标签与悬停提示。
 - **面板命令。** `sendPanelCommand(scope, 'overview' | 'tile')` 按作用域投递切换仓库栏或平铺的命令，
   面板尚未挂载时命令等它订阅。
-- **回合摘要。** `createTurnSummaryStore` 按 `(scope, turn, seq)` 读一次 `vcs.turn`，已解析结果按 LRU 缓存，
-  `404`/`400`/`409` 记为缺失不再重复请求。
+- **回合摘要。** `createTurnSummaryStore` 按 `(scope, turn, seq)` 读一次 `vcs.turn`，
+  已解析结果按 LRU 缓存，`404`/`400`/`409` 记为缺失不再重复请求。
+  `outside` 超出整轮合计时按无效丢弃，横幅退回整轮统计。
 - **错误隔离。** `ViewErrorBoundary` 捕获渲染错误后展示重试页，把时间、
   错误与截断至 12,000 字符的调用栈写入 `sessionStorage` 的 `vcs:last-error`，重试时保留原状态重新挂载。
 - **焦点。** 面板在首次或恢复可见、窗口 `focus` 与文档 `visibilitychange` 时经 `canClaimFocusFrom` 确认焦点闲置、

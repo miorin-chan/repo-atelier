@@ -178,6 +178,16 @@ export interface AtelierTurnHead {
   root: string | null
 }
 
+/** One file of a recorded turn listing. */
+export interface AtelierTurnFile {
+  /** Path relative to the directory the turn's tools ran in, or an absolute path outside it. */
+  path?: string
+  /** Lines added to this file. */
+  added?: number
+  /** Lines deleted from this file. */
+  deleted?: number
+}
+
 /** What one turn changed, as the host recorded it. */
 export interface AtelierTurnSummary {
   /** The turn the summary belongs to. */
@@ -189,7 +199,7 @@ export interface AtelierTurnSummary {
   /** Lines deleted across the turn. */
   deleted: number
   /** The recorded file listing, when the host kept one. */
-  files?: ReadonlyArray<{ path?: string }>
+  files?: readonly AtelierTurnFile[]
   /** The directory the turn's tools ran in. */
   cwd?: string
 }

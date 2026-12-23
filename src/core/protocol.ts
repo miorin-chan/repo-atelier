@@ -218,6 +218,17 @@ export interface TurnRepository {
   files: number
 }
 
+/**
+ * The part of one turn's recorded changes that lies outside the scope's
+ * directory and every repository it lists. Hosts keep the paths; `files` holds
+ * positions in the recorded listing, so a host surface can select those rows.
+ */
+export interface TurnOutsideChanges {
+  files: number[]
+  added: number
+  deleted: number
+}
+
 /** The working-copy facts a backend where the working copy is a commit reports. */
 export interface WorkingCopySummary {
   /** Stable node token for the working-copy commit. */

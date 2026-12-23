@@ -12,7 +12,7 @@
 
 import { createApi, failureOf, type Api } from './api.js'
 import { isRecord } from './state.js'
-import type { TurnRepository } from '../core/protocol.js'
+import type { TurnOutsideChanges, TurnRepository } from '../core/protocol.js'
 
 export interface TurnGraphTarget {
   scopeId: string
@@ -32,10 +32,18 @@ export type TurnHead =
 /** One completed turn's immutable head and change totals. */
 export interface TurnSummary {
   head: TurnHead | null
+  /** Totals over every recorded file, including the ones `outside` selects. */
   changed: number | null
   added: number | null
   deleted: number | null
   graphs?: readonly TurnRepository[]
+  /** The recorded files no graph of this scope can show, when there are any. */
+  outside?: TurnOutsideChanges
+}
+
+/** Whether a value is a count: a non-negative safe integer. */
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 /** Normalize a turn's repository head descriptor from `/api/vcs.turn`. */
@@ -60,6 +68,16 @@ export function normalizeTurnHead(value: unknown): TurnHead | null {
   }
 }
 
+/** Normalize the outside part of a turn, or null unless it fits inside the turn's own totals. */
+function normalizeOutside(value: unknown, totals: { changed: number; added: number; deleted: number }): TurnOutsideChanges | null {
+  if (!isRecord(value) || !Array.isArray(value.files)) return null
+  const { added, deleted } = value
+  const files = value.files.filter(isCount)
+  if (files.length === 0 || files.length !== value.files.length || new Set(files).size !== files.length) return null
+  if (files.length > totals.changed || !isCount(added) || added > totals.added || !isCount(deleted) || deleted > totals.deleted) return null
+  return { files, added, deleted }
+}
+
 /** Normalize a decoded `/api/vcs.turn` answer. */
 export function normalizeTurnSummary(value: unknown): TurnSummary | null {
   if (!isRecord(value)) return null
@@ -68,10 +86,7 @@ export function normalizeTurnSummary(value: unknown): TurnSummary | null {
   const changed = answer.changed
   const added = answer.added
   const deleted = answer.deleted
-  const hasCounts = typeof changed === 'number' && Number.isSafeInteger(changed) && changed >= 0
-    && typeof added === 'number' && Number.isSafeInteger(added) && added >= 0
-    && typeof deleted === 'number' && Number.isSafeInteger(deleted) && deleted >= 0
-  if (hasCounts) {
+  if (isCount(changed) && isCount(added) && isCount(deleted)) {
     const graphs: TurnRepository[] = []
     const seen = new Set<string>()
     let attributed = 0
@@ -85,7 +100,13 @@ export function normalizeTurnSummary(value: unknown): TurnSummary | null {
         graphs.push({ path: graph.path, name: graph.name, files: graph.files })
       }
     }
-    return { head, changed, added, deleted, ...(graphs.length > 0 && attributed <= changed && { graphs }) }
+    const outside = normalizeOutside(answer.outside, { changed, added, deleted })
+    const inside = changed - (outside?.files.length ?? 0)
+    return {
+      head, changed, added, deleted,
+      ...(graphs.length > 0 && attributed <= inside && { graphs }),
+      ...(outside !== null && { outside }),
+    }
   }
   const countsAbsent = (changed === null || changed === undefined)
     && (added === null || added === undefined)

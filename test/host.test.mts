@@ -3610,6 +3610,50 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
   assert.equal((await request('right', 1)).status, 400)
 })
 
+test('vcs.turn separates recorded files outside the scope and its listed graphs', async t => {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-turn-outside-')))
+  t.after(() => { rmSync(scratch, { recursive: true, force: true }) })
+  const root = join(scratch, 'root')
+  const cwd = join(root, 'packages')
+  const beta = join(cwd, 'beta')
+  const betaTree = join(scratch, 'beta-tree')
+  const foreign = join(scratch, 'foreign')
+  mkdirSync(join(cwd, 'plain'), { recursive: true })
+  for (const path of [root, beta, foreign]) initRepo(path)
+  git(beta, ['commit', '--allow-empty', '-qm', 'base'])
+  git(beta, ['worktree', 'add', '-qb', 'sibling', betaTree])
+
+  const file = (path, added = 1, deleted = 0) => ({ path, added, deleted })
+  const inside = [file('plain/notes.md'), file('beta/a'), file(join(root, 'README.md')), file(join(betaTree, 'b'))]
+  const outside = [file(join(foreign, 'c'), 7, 2), file(`${root}-sibling/d`, 3, 1)]
+  const summaries = new Map([
+    [1, { turn: 1, cwd, files: [outside[0], ...inside, outside[1], file('../escape'), {}], total: 8, added: 30, deleted: 6 }],
+    [2, { turn: 2, cwd, files: inside, total: 4, added: 4, deleted: 0 }],
+    // The session had moved: relative paths belong to the directory the turn started in.
+    [3, { turn: 3, cwd: foreign, files: [file('c', 7, 2), file(join(beta, 'a'))], total: 2, added: 8, deleted: 2 }],
+    [4, { turn: 4, cwd: join(scratch, 'removed'), files: [file('beta/a', 2, 0)], total: 1, added: 2, deleted: 0 }],
+  ])
+  const handlers = createHandlers({
+    fs: fakeFs, subprocess: fakeSubprocess,
+    sessions: { get: id => ({ id, header: { cwd } }) },
+    get: key => key === 'workspaceChanges' ? { summary: (_id, seq) => summaries.get(seq) } : undefined,
+  })
+  const read = async turn => (await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn, seq: turn }))).body
+
+  const mixed = await read(1)
+  assert.deepEqual(mixed.outside, { files: [0, 5], added: 10, deleted: 3 })
+  assert.equal(mixed.changed, 8, 'totals still cover the whole turn')
+  assert.doesNotMatch(JSON.stringify(mixed), /foreign|root-sibling/, 'outside paths stay on the Host')
+  assert.equal('outside' in await read(2), false)
+
+  const moved = await read(3)
+  assert.deepEqual(moved.outside, { files: [0], added: 7, deleted: 2 })
+  assert.deepEqual(moved.graphs, [{ path: beta, name: 'beta', files: 1 }])
+  const removed = await read(4)
+  assert.deepEqual(removed.outside, { files: [0], added: 2, deleted: 0 })
+  assert.equal(removed.graphs, undefined, 'a removed directory is not mistaken for the scope')
+})
+
 test('every route is read-only: repository state is identical after all requests', async () => {
   const before = gitRaw(fixture.main, ['status', '--porcelain=v2', '-z', '--branch'])
   const headBefore = git(fixture.main, ['rev-parse', 'HEAD'])

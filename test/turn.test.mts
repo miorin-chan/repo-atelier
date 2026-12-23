@@ -117,6 +117,24 @@ test('normalizeTurnHead and normalizeTurnSummary validate per-turn payloads', ()
   assert.deepEqual(normalizeTurnSummary({ ...summary, graphs: [{ ...graph, files: 3 }] }), summary)
 })
 
+test('normalizeTurnSummary keeps outside changes only when they fit inside the turn totals', () => {
+  const totals = { head: null, changed: 3, added: 9, deleted: 4 }
+  const outside = { files: [0, 2], added: 5, deleted: 4 }
+  assert.deepEqual(normalizeTurnSummary({ ...totals, outside }), { ...totals, outside })
+
+  for (const rejected of [
+    null, [], { ...outside, files: [] }, { ...outside, files: [0, 0] }, { ...outside, files: [0, -1] },
+    { ...outside, files: [0, '2'] }, { ...outside, files: [0, 1, 2, 3] }, { ...outside, added: 10 },
+    { ...outside, deleted: 5 }, { files: [0], added: 1 },
+  ]) assert.deepEqual(normalizeTurnSummary({ ...totals, outside: rejected }), totals, JSON.stringify(rejected))
+
+  // A graph and the outside list cannot both claim the same file.
+  const graph = { path: '/fixture/alpha', name: 'alpha', files: 2 }
+  assert.deepEqual(normalizeTurnSummary({ ...totals, graphs: [graph], outside }), { ...totals, outside })
+  const fitting = { ...graph, files: 1 }
+  assert.deepEqual(normalizeTurnSummary({ ...totals, graphs: [fitting], outside }), { ...totals, graphs: [fitting], outside })
+})
+
 /** Drain pending microtasks of an async store read. */
 async function settle() {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()

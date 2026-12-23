@@ -58,7 +58,7 @@ import { STAGING_FILES_MAX, STAGING_FILES_SCOPES, STAGING_SCOPES, stagingUnsuppo
 import type { StagedLineAddress, StagingFileRequest, StagingFilesScope, StagingScope } from './staging.js'
 import { stageHistoryError } from './index-transaction.js'
 import { EMPTY_STAGE_HISTORY } from './stage-history.js'
-import { recommendTurnRepositories } from './turn-repositories.js'
+import { outsideTurnChanges, recommendTurnRepositories } from './turn-repositories.js'
 import { createReadFlight } from '../core/read-flight.js'
 import { createWatchHub, watchClientId } from './watch.js'
 import type { WatchHub, WriteFinish } from './watch.js'
@@ -1555,10 +1555,16 @@ export function createHandlers(ctx: AtelierHost, {
     }
 
     let graphs: Awaited<ReturnType<typeof recommendTurnRepositories>> = []
+    let outside: ReturnType<typeof outsideTurnChanges> = null
     if (recordedChanges && recordedChanges.total > 0 && Array.isArray(recordedChanges.files) && recordedChanges.files.length > 0) {
       try {
         const listing = await findRepositories(cwd, request.signal)
-        graphs = await recommendTurnRepositories(ctx, listing.cwd, recordedChanges.files, listing.repositories, request.signal)
+        // Recorded paths are relative to the canonical directory the turn started in,
+        // which a session can have left, or removed, by the time this is read.
+        const started = typeof recordedChanges.cwd === 'string' && recordedChanges.cwd !== '' ? recordedChanges.cwd : null
+        const base = started === null ? listing.cwd : await canonicalDirectory(ctx, started, request.signal) ?? started
+        graphs = await recommendTurnRepositories(ctx, base, recordedChanges.files, listing.repositories, request.signal)
+        outside = outsideTurnChanges(listing.cwd, base, recordedChanges.files, listing.repositories)
       } catch (error) {
         if (request.signal.aborted || isAbortError(error)) throw error
         warn(`turn graph attribution: ${errorCode(error) ?? 'internal'}`)
@@ -1573,6 +1579,7 @@ export function createHandlers(ctx: AtelierHost, {
       added: recordedChanges?.added ?? null,
       deleted: recordedChanges?.deleted ?? null,
       ...(graphs.length === 0 ? {} : { graphs }),
+      ...(outside === null ? {} : { outside }),
     })
   }
 
