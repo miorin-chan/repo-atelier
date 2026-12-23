@@ -606,7 +606,8 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-discovery-')))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const workspace = join(scratch, 'workspace')
-  const configPath = join(workspace, '.dsh', 'vcs-panel.json')
+  const configPath = join(workspace, '.dsh', 'repositories.json')
+  const panelConfigPath = join(workspace, '.dsh', 'vcs-panel.json')
   const gitRepo = join(workspace, 'plugins', 'one')
   const deeperRepo = join(workspace, 'plugins', 'archive', 'two')
   const outside = join(scratch, 'outside')
@@ -652,7 +653,11 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
         signal?.throwIfAborted()
         const cwd = sessionDirectories.get(callerPolicy.scope)
         assert.deepEqual(callerPolicy, { mode: 'workspace-write', workspaceRoot: cwd, scope: callerPolicy.scope })
-        assert.equal(target.displayPath, join(cwd, '.dsh', 'vcs-panel.json'))
+        assert.ok(
+          target.displayPath === join(cwd, '.dsh', 'repositories.json')
+          || target.displayPath === join(cwd, '.dsh', 'vcs-panel.json'),
+          `unexpected config write target: ${target.displayPath}`,
+        )
         assert.ok(fakeFs.contains(await fakeFs.resolve(cwd), await fakeFs.resolve(target.displayPath)))
         beforeConfigWrite?.()
         if (guard.kind === 'createIfAbsent') {
@@ -707,13 +712,17 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
   }
 
   return {
-    workspace, configPath, gitRepo, deeperRepo, outside, plain, directoriesListed,
+    workspace, configPath, panelConfigPath, gitRepo, deeperRepo, outside, plain, directoriesListed,
     get: (path, params) => request('GET', path, params),
     post: (path, params, headers) => request('POST', path, params, headers),
     onConfigWrite(callback) { beforeConfigWrite = callback },
     writeConfig(config) {
       mkdirSync(dirname(configPath), { recursive: true })
       writeFileSync(configPath, typeof config === 'string' ? config : JSON.stringify(config))
+    },
+    writePanelConfig(config) {
+      mkdirSync(dirname(panelConfigPath), { recursive: true })
+      writeFileSync(panelConfigPath, typeof config === 'string' ? config : JSON.stringify(config))
     },
   }
 }
@@ -730,7 +739,7 @@ test('registered repository scan respects discovery rules and does not write con
   const before = await readFile(f.configPath, 'utf8')
   assert.deepEqual(await f.get(path), {
     status: 200,
-    body: { roots: [{ path: 'plugins/archive/two', vcs: 'git' }], truncated: false },
+    body: { roots: [{ path: 'plugins/archive/two', vcs: 'git' }], directories: [], truncated: false },
   })
   assert.equal(await readFile(f.configPath, 'utf8'), before)
   assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories')), [f.workspace, f.gitRepo].sort())
@@ -1141,7 +1150,7 @@ test('repository config and preview refuse traversal and outward repository syml
 
 test('an outward configuration symlink cannot contribute rules or change its target', async t => {
   const f = repositoryDiscoveryFixture(t)
-  const outsidePath = join(f.outside, 'vcs-panel.json')
+  const outsidePath = join(f.outside, 'repositories.json')
   const outsideContents = '{"scanDirectories":["plugins"]}'
   writeFileSync(outsidePath, outsideContents)
   const before = await f.get(REPOSITORY_CONFIG_ROUTE)
@@ -1162,14 +1171,14 @@ test('an outward configuration symlink cannot contribute rules or change its tar
   assert.equal(await readFile(outsidePath, 'utf8'), outsideContents)
 })
 
-test('batch scope persists in workspace configuration beside discovery rules', async t => {
+test('batch scope persists in vcs-panel.json independently of repositories.json discovery rules', async t => {
   const f = repositoryDiscoveryFixture(t)
   f.writeConfig({
     scanDirectories: ['plugins'],
     repositories: ['plugins/one'],
     backends: [{ path: 'plugins/one', vcs: 'git' }],
-    batchScope: 'active',
   })
+  f.writePanelConfig({ batchScope: 'active' })
   const listing = await f.get('/api/vcs.repositories')
   assert.equal(listing.status, 200)
   assert.equal(listing.body.batchScope, 'active')
@@ -1178,7 +1187,7 @@ test('batch scope persists in workspace configuration beside discovery rules', a
   assert.equal(config.body.batchScope, 'active')
   assert.equal(config.body.revision, listing.body.configRevision)
 
-  // Editing discovery rules leaves the saved batch scope alone.
+  // Editing discovery rules updates repositories.json and leaves vcs-panel.json untouched.
   const saved = await f.post(REPOSITORY_CONFIG_ROUTE, {
     revision: config.body.revision,
     scanDirectories: ['plugins'],
@@ -1187,7 +1196,7 @@ test('batch scope persists in workspace configuration beside discovery rules', a
   })
   assert.equal(saved.status, 200)
   assert.equal(saved.body.batchScope, 'active')
-  assert.equal(JSON.parse(await readFile(f.configPath, 'utf8')).batchScope, 'active')
+  assert.equal(JSON.parse(await readFile(f.panelConfigPath, 'utf8')).batchScope, 'active')
 
   const narrowed = await f.post('/api/vcs.batch-scope', {
     revision: saved.body.revision,
@@ -1196,26 +1205,28 @@ test('batch scope persists in workspace configuration beside discovery rules', a
   assert.equal(narrowed.status, 200)
   assert.equal(narrowed.body.batchScope, 'clean')
   assert.notEqual(narrowed.body.revision, saved.body.revision)
-  const stored = JSON.parse(await readFile(f.configPath, 'utf8'))
-  assert.deepEqual(stored.scanDirectories, ['plugins'])
-  assert.deepEqual(stored.repositories, ['plugins/one', 'plugins/archive/two'])
-  assert.deepEqual(stored.backends, [{ path: 'plugins/one', vcs: 'git' }])
-  assert.equal(stored.batchScope, 'clean')
+  const storedRepos = JSON.parse(await readFile(f.configPath, 'utf8'))
+  const storedPanel = JSON.parse(await readFile(f.panelConfigPath, 'utf8'))
+  assert.deepEqual(storedRepos.scanDirectories, ['plugins'])
+  assert.deepEqual(storedRepos.repositories, ['plugins/one', 'plugins/archive/two'])
+  assert.deepEqual(storedRepos.backends, [{ path: 'plugins/one', vcs: 'git' }])
+  assert.equal(storedPanel.batchScope, 'clean')
   const refreshed = await f.get('/api/vcs.repositories')
   assert.equal(refreshed.body.batchScope, 'clean')
   assert.equal(refreshed.body.configRevision, narrowed.body.revision)
   assert.equal((await f.get(REPOSITORY_CONFIG_ROUTE)).body.batchScope, 'clean')
 
-  // Choosing the default again omits the field without losing the other rules.
+  // Choosing the default again omits the field without losing the discovery rules.
   const back = await f.post('/api/vcs.batch-scope', {
     revision: narrowed.body.revision,
     batchScope: 'all',
   })
   assert.equal(back.status, 200)
-  const allStored = JSON.parse(await readFile(f.configPath, 'utf8'))
-  assert.equal(Object.hasOwn(allStored, 'batchScope'), false)
-  assert.deepEqual(allStored.scanDirectories, ['plugins'])
-  assert.deepEqual(allStored.repositories, ['plugins/one', 'plugins/archive/two'])
+  const allPanel = JSON.parse(await readFile(f.panelConfigPath, 'utf8'))
+  const allRepos = JSON.parse(await readFile(f.configPath, 'utf8'))
+  assert.equal(Object.hasOwn(allPanel, 'batchScope'), false)
+  assert.deepEqual(allRepos.scanDirectories, ['plugins'])
+  assert.deepEqual(allRepos.repositories, ['plugins/one', 'plugins/archive/two'])
   assert.equal((await f.get('/api/vcs.repositories')).body.batchScope, 'all')
 
   const missing = await f.post('/api/vcs.batch-scope', {
@@ -1226,8 +1237,9 @@ test('batch scope persists in workspace configuration beside discovery rules', a
 
 test('batch scope rejects invalid values, stale revisions, and an invalid configuration file', async t => {
   const f = repositoryDiscoveryFixture(t)
-  f.writeConfig({ scanDirectories: ['plugins'], batchScope: 'active' })
-  const before = await readFile(f.configPath, 'utf8')
+  f.writeConfig({ scanDirectories: ['plugins'] })
+  f.writePanelConfig({ batchScope: 'active' })
+  const before = await readFile(f.panelConfigPath, 'utf8')
   const listing = await f.get('/api/vcs.repositories')
   const revision = listing.body.configRevision
   for (const batchScope of ['dormant', 'Clean', true, null, 1]) {
@@ -1241,9 +1253,9 @@ test('batch scope rejects invalid values, stale revisions, and an invalid config
   const stale = await f.post('/api/vcs.batch-scope', { revision: 'stale', batchScope: 'clean' })
   assert.equal(stale.status, 409)
   assert.equal(stale.body.error.code, 'repository-config-conflict')
-  assert.equal(await readFile(f.configPath, 'utf8'), before)
+  assert.equal(await readFile(f.panelConfigPath, 'utf8'), before)
 
-  f.writeConfig({ batchScope: 'dormant' })
+  f.writePanelConfig({ batchScope: 'dormant' })
   const invalid = await f.get('/api/vcs.repositories')
   assert.equal(invalid.body.batchScope, 'all')
   assert.equal(invalid.body.configError, 'repository-config-invalid')
@@ -1255,7 +1267,7 @@ test('batch scope rejects invalid values, stale revisions, and an invalid config
   assert.equal(rejectedInvalidFile.body.error.code, 'repository-config-invalid')
 })
 
-test('batch concurrency persists in workspace configuration, defaults to 4, and rejects out-of-range values', async t => {
+test('batch concurrency persists in vcs-panel.json, defaults to 4, and rejects out-of-range values', async t => {
   const f = repositoryDiscoveryFixture(t)
   assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MIN), BATCH_CONCURRENCY_MIN)
   assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MAX), BATCH_CONCURRENCY_MAX)
@@ -1275,13 +1287,14 @@ test('batch concurrency persists in workspace configuration, defaults to 4, and 
   })
   assert.equal(saved.status, 200)
   assert.equal(saved.body.batchConcurrency, 6)
-  assert.equal(JSON.parse(await readFile(f.configPath, 'utf8')).batchConcurrency, 6)
+  assert.equal(JSON.parse(await readFile(f.panelConfigPath, 'utf8')).batchConcurrency, 6)
+  assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')).scanDirectories, ['plugins'])
   assert.equal((await f.get('/api/vcs.repositories')).body.batchConcurrency, 6)
 
   // Updating batch scope alone keeps the saved batch concurrency intact.
   const scoped = await f.post('/api/vcs.batch-scope', { revision: saved.body.revision, batchScope: 'active' })
   assert.equal(scoped.status, 200)
-  assert.equal(JSON.parse(await readFile(f.configPath, 'utf8')).batchConcurrency, 6)
+  assert.equal(JSON.parse(await readFile(f.panelConfigPath, 'utf8')).batchConcurrency, 6)
   assert.equal((await f.get('/api/vcs.repositories')).body.batchConcurrency, 6)
 
   // Saving the default omits the field from disk without touching other rules.
@@ -1293,11 +1306,11 @@ test('batch concurrency persists in workspace configuration, defaults to 4, and 
   })
   assert.equal(reset.status, 200)
   assert.equal(reset.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
-  const stored = JSON.parse(await readFile(f.configPath, 'utf8'))
-  assert.equal(Object.hasOwn(stored, 'batchConcurrency'), false)
-  assert.equal(stored.batchScope, 'active')
+  const storedPanel = JSON.parse(await readFile(f.panelConfigPath, 'utf8'))
+  assert.equal(Object.hasOwn(storedPanel, 'batchConcurrency'), false)
+  assert.equal(storedPanel.batchScope, 'active')
 
-  const before = await readFile(f.configPath, 'utf8')
+  const before = await readFile(f.panelConfigPath, 'utf8')
   for (const batchConcurrency of [0, -1, BATCH_CONCURRENCY_MAX + 1, 2.5, '4', null, true]) {
     const rejected = await f.post(REPOSITORY_CONFIG_ROUTE, {
       revision: reset.body.revision,
@@ -1307,11 +1320,11 @@ test('batch concurrency persists in workspace configuration, defaults to 4, and 
     })
     assert.equal(rejected.status, 400, String(batchConcurrency))
     assert.equal(rejected.body.error.code, 'repository-config-invalid')
-    assert.equal(await readFile(f.configPath, 'utf8'), before)
+    assert.equal(await readFile(f.panelConfigPath, 'utf8'), before)
   }
 
-  // Hand-written invalid concurrency makes the file invalid and falls back to default 4.
-  f.writeConfig({ scanDirectories: ['plugins'], batchConcurrency: 9 })
+  // Hand-written invalid concurrency makes vcs-panel.json invalid and falls back to default 4.
+  f.writePanelConfig({ batchConcurrency: 9 })
   const invalid = await f.get(REPOSITORY_CONFIG_ROUTE)
   assert.equal(invalid.body.error, 'repository-config-invalid')
   assert.equal(invalid.body.batchConcurrency, BATCH_CONCURRENCY_DEFAULT)
@@ -3557,8 +3570,8 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
   t.after(() => { rmSync(scratch, { recursive: true, force: true }) })
   const cwd = join(scratch, 'workspace')
   const alpha = join(cwd, 'alpha')
-  const nested = join(alpha, 'nested')
-  const unlisted = join(alpha, 'unlisted')
+  const nested = join(alpha, 'sub', 'nested')
+  const unlisted = join(alpha, 'sub', 'unlisted')
   const beta = join(cwd, 'beta')
   const betaTree = join(scratch, 'beta-tree')
   const foreign = join(scratch, 'foreign')
@@ -3566,10 +3579,10 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
   git(beta, ['commit', '--allow-empty', '-qm', 'base'])
   git(beta, ['worktree', 'add', '-qb', 'sibling', betaTree])
   mkdirSync(join(cwd, '.dsh'))
-  writeFileSync(join(cwd, '.dsh', 'vcs-panel.json'), JSON.stringify({ repositories: ['alpha/nested'] }))
+  writeFileSync(join(cwd, '.dsh', 'repositories.json'), JSON.stringify({ repositories: ['alpha/sub/nested'] }))
   writeFileSync(join(cwd, 'unrelated-dirty.txt'), 'already dirty')
-  const entries = ['beta/a', join(betaTree, 'deleted/folder/file'), 'alpha/nested/a', 'alpha/nested/b',
-    'alpha/nested/a', 'alpha/own', 'alpha/unlisted/other', join(foreign, 'file'), '../foreign/file']
+  const entries = ['beta/a', join(betaTree, 'deleted/folder/file'), 'alpha/sub/nested/a', 'alpha/sub/nested/b',
+    'alpha/sub/nested/a', 'alpha/own', 'alpha/sub/unlisted/other', join(foreign, 'file'), '../foreign/file']
   const summary = { turn: 2, cwd, files: entries.map(path => ({ path })), total: 12, added: 6, deleted: 5 }
   const host = {
     fs: fakeFs, subprocess: fakeSubprocess,
@@ -5992,7 +6005,7 @@ test('manual scan finds a nested colocated Jujutsu root without Git or summaries
   seen.length = 0
   const scan = await call(createHandlers(onlyJj).repositoryScan, route('/api/vcs.repository-scan', { scopeId: 'source' }))
   assert.equal(scan.status, 200)
-  assert.deepEqual(scan.body, { roots: [{ path: 'nest/deep', vcs: 'jujutsu' }], truncated: false })
+  assert.deepEqual(scan.body, { roots: [{ path: 'nest/deep', vcs: 'jujutsu' }], directories: [], truncated: false })
   assert.ok(!seen.some(argv => ['bookmark', 'tag', 'status'].some(cmd => argv.includes(cmd))))
   assert.ok(seen.every(argv => argv.includes('--ignore-working-copy')))
 })

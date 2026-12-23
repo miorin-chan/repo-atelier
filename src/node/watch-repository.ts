@@ -312,7 +312,7 @@ export async function watchDiscovery(
   keep: WatchKeep,
 ): Promise<void> {
   const onConfig: FileListener = (_event, path) => {
-    if (path === null || path === 'vcs-panel.json') receive([REPOSITORIES])
+    if (path === null || path === 'repositories.json' || path === 'vcs-panel.json') receive([REPOSITORIES])
   }
   await watchChildTree(files, cwd, '.dsh', onConfig, signal, { depth: 0 }).then(keep)
   if (!empty || signal.aborted) return

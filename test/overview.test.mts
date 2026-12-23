@@ -4,9 +4,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 
+import { UNLISTED_SCAN_REPOSITORY_MAX } from '@miorin/workspace-repositories/core'
 import { createHandlers } from './.helpers/fake-host.mts'
 import {
-  countStatusEntries, parseGitVersion, parseRefRecords, parseTrack, UNLISTED_REPOSITORY_MAX, unpublishedCounts, versionAtLeast,
+  countStatusEntries, parseGitVersion, parseRefRecords, parseTrack, unpublishedCounts, versionAtLeast,
 } from '../dist/node/overview.js'
 import { parseStashList } from '../dist/node/stash.js'
 import {
@@ -242,20 +243,24 @@ test('manual scan returns rule-ready Git roots without summaries, linked duplica
   const response = await traced.repositoryScan(scanRequest('s-alias'))
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'no-store')
-  assert.deepEqual(await response.json(), { roots: [{ path: 'deep/nested/repo', vcs: 'git' }], truncated: false })
-  assert.ok(seen.some(argv => argv.includes('worktree') && argv.includes('list')))
+  assert.deepEqual(await response.json(), { roots: [{ path: 'deep/nested/repo', vcs: 'git' }], directories: [], truncated: false })
   assert.ok(!seen.some(argv => ['status', 'for-each-ref', 'rev-list', 'stash'].some(cmd => argv.includes(cmd))))
 })
 
-test('manual scan caps the number of returned repository roots', async t => {
+test('manual scan caps the number of returned repository roots and groups containers', async t => {
   const cwd = join(fixture.scratch, 'cap')
   sessions.set('s-cap', { header: { cwd } })
   t.after(() => { sessions.delete('s-cap') })
-  for (let index = 0; index <= UNLISTED_REPOSITORY_MAX; index += 1) initRepo(join(cwd, 'nested', `repo-${index}`))
+  for (let index = 0; index <= UNLISTED_SCAN_REPOSITORY_MAX; index += 1) {
+    mkdirSync(join(cwd, 'nested', `repo-${index}`, '.git'), { recursive: true })
+  }
   const response = await handlers.repositoryScan(scanRequest('s-cap'))
   assert.equal(response.status, 200)
-  const { roots, truncated } = await response.json()
-  assert.equal(roots.length, UNLISTED_REPOSITORY_MAX)
+  const { roots, directories, truncated } = await response.json()
+  assert.equal(roots.length, UNLISTED_SCAN_REPOSITORY_MAX)
+  assert.equal(directories.length, 1)
+  assert.equal(directories[0].path, 'nested')
+  assert.equal(directories[0].count, UNLISTED_SCAN_REPOSITORY_MAX)
   assert.equal(truncated, true)
 })
 

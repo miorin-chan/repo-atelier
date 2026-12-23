@@ -9,6 +9,7 @@
  * Host's stable code so views can distinguish "missing" from "failed".
  */
 
+import type { UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core'
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
@@ -392,6 +393,7 @@ export interface RepositoryPreviewAnswer {
 /** The paths found by an explicit scan, relative to the Session directory. */
 export interface RepositoryScanAnswer {
   roots: Array<{ path: string, vcs: string }>
+  directories?: UnlistedDirectoryGroup[]
   truncated: boolean
 }
 

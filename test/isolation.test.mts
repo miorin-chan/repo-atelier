@@ -61,7 +61,10 @@ test('core and react load no Node module and no engine module at runtime', () =>
     assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
   }
   const { bare } = graphOf(join(ROOT, 'dist/react/index.js'))
-  assert.deepEqual([...bare].sort(), ['react', 'react/jsx-runtime'])
+  assert.deepEqual(
+    [...bare].sort(),
+    ['@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime'],
+  )
 })
 
 test('core and react declarations stay independent of node and expose no Node ambient type', () => {

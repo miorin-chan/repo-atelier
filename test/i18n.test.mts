@@ -306,6 +306,8 @@ test('every dictionary key is referenced in client or capability sources', () =>
     if (file.endsWith('locales.ts') || file.includes(`${sep}locales${sep}`)) continue
     scan(readFileSync(file, 'utf8'))
   }
+  const sharedDialog = fileURLToPath(new URL('../node_modules/@miorin/workspace-repositories/dist/react/RepositoryConfigDialog.js', import.meta.url))
+  scan(readFileSync(sharedDialog, 'utf8'))
   scan(readFileSync(capabilitiesFile, 'utf8'))
 
   // Keys assembled dynamically through shared status/error/change helpers.

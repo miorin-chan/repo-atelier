@@ -264,13 +264,15 @@ test('styles avoid elevation shadows and round every circle and pill', () => {
 
 test('the stylesheet and inline colors resolve tokens under the host prefix', async () => {
   const { ATELIER_TOKEN_PREFIX, atelierStyles, provideAtelierTokenPrefix, tokenVar } = await import('../dist/react/index.js')
+  const { workspaceRepositoriesStyles } = await import('@miorin/workspace-repositories/react')
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const sources = [read('styles.css'), read('diff/FileDiff.css'), read('history/graph.css')]
   for (const css of sources) assert.doesNotMatch(css, /--dsw-/u)
-  assert.equal(atelierStyles(), sources.join('\n'))
+  assert.equal(atelierStyles(), `${workspaceRepositoriesStyles(ATELIER_TOKEN_PREFIX)}\n${sources.join('\n')}`)
   const hosted = atelierStyles('--dsw-')
   assert.doesNotMatch(hosted, /--atelier-/u)
-  assert.equal(hosted, sources.join('\n').replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-'))
+  assert.doesNotMatch(hosted, /--ws-repo-/u)
+  assert.equal(hosted, `${workspaceRepositoriesStyles('--dsw-')}\n${sources.join('\n').replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-')}`)
 
   assert.equal(tokenVar('alias-bg-base'), 'var(--atelier-alias-bg-base)')
   provideAtelierTokenPrefix('--dsw-')

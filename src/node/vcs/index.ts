@@ -37,7 +37,7 @@ export type {
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { DiffComparison } from '../../core/diff.js'
 import type { SyncMode } from '../sync.js'
-import type { Limiter, UnlistedRoots } from '../overview.js'
+import type { Limiter } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
 import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../staging.js'
 import type { StatusBranch, StatusGroups } from '../../core/status.js'
@@ -246,8 +246,6 @@ export interface VcsBackend {
   stashOp?(root: string, request: StashRequest, signal: AbortSignal): Promise<StashResult>
   /** One repository's pointers, bases, and occupancy for the overview. */
   overview?(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository>
-  /** Repositories under the session directory that discovery does not list. */
-  unlisted?(cwd: string, listed: { commons: readonly string[], roots: readonly string[] }, signal: AbortSignal): Promise<UnlistedRoots>
 }
 
 /** The instantiated backends for one Host context, by id. */

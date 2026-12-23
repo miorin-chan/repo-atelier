@@ -979,34 +979,49 @@ Jujutsu 没有分支操作，它的工作区又有「解除关联」与「移除
 
 ### 仓库发现与工作区配置
 
-VCS Panel 从当前会话的工作目录发现仓库。默认列出包含该目录的最近仓库，以及该目录下的直属仓库。
+VCS Panel 经共享包 `@miorin/workspace-repositories` 从当前会话的工作目录发现仓库。
+默认列出包含该目录的最近仓库，以及该目录下的直属仓库；若位于工作区内的已发现仓库自身又直接包含深度 1 子仓库，
+则继续递归发现该子仓库及其直属子仓库，遇非仓库目录即停止。
 工作区可以额外指定集中存放仓库的目录，也可以逐个登记更深的仓库。
 Git 和 Jujutsu 共用这套发现规则。
 
-**配置归属。** Host 只读取会话 `header.cwd` 下的 `.dsh/vcs-panel.json`。
-这条路径由 VCS Panel 定义，DSH 不负责发现或加载它。
-Git、Jujutsu 和普通目录都可以持有这份配置。
+**配置归属。** 仓库发现规则保存在会话 `header.cwd` 下的 `.dsh/repositories.json`（与冰山一角等其他工作区插件共享），
+包含 `scanDirectories`、`repositories`、`repositoryLimit` 与 `backends`；
+VCS Panel 专属的批量选项（`batchScope` 与 `batchConcurrency`）保存在同目录下的 `.dsh/vcs-panel.json`。
+两条路径均由插件层定义，DSH 不负责发现或加载它们。
+Git、Jujutsu 和普通目录都可以持有这两份配置。
 路径以会话根为基准，所以配置可以随目录移动，也可以提交给团队或留在本地。
 会话从子目录打开时，使用该子目录自己的配置或默认发现规则。
-同一工作区的会话与全局工作台共用这份配置，包括[批量范围](#仓库行的同步与平铺列同步)；
-仓库选择、勾选的工作树和阅读位置仍按会话保存。
+同一工作区的会话与全局工作台共用这两份配置；仓库选择、勾选的工作树和阅读位置仍按会话保存。
+
+`.dsh/repositories.json`：
 
 ```json
 {
   "scanDirectories": ["plugins"],
   "repositories": [],
   "repositoryLimit": 100,
-  "batchScope": "active",
-  "batchConcurrency": 4,
   "backends": [
     { "path": ".", "vcs": "git" }
   ]
 }
 ```
 
-**发现规则。** `scanDirectories` 检查指定目录本身及其直属子目录，`repositories` 只检查明确登记的仓库根。
+`.dsh/vcs-panel.json`：
+
+```json
+{
+  "batchScope": "active",
+  "batchConcurrency": 4
+}
+```
+
+**发现规则。** `scanDirectories` 检查指定目录本身及其直属子目录，`repositories` 只检查明确登记的仓库根；
+凡位于工作区内的已发现仓库，都会继续递归检查其直属深度 1 子目录中的嵌套仓库。
 两项都是相对路径字符串数组，可省略，默认为空。
 Host 用 `.git` 或 `.jj` 识别仓库根，按规范路径去重，同一仓库的工作树沿用现有分组规则。
+「管理仓库」里的「扫描未纳入的仓库」以纯文件系统有界 BFS 运行（跳过常见构建与缓存目录、
+零子进程去重 linked worktree），并将同一父目录下拥有多个未纳入子仓的目录聚合为可一键加入 `scanDirectories` 的建议。
 
 **仓库上限。** 仓库栏、平铺与全部仓库的时间线会读取每个列出的仓库，仓库越多，打开与刷新越慢，
 所以一次发现默认最多列出 50 个仓库。 `repositoryLimit` 改写这个数：1 到 1,000 的整数，或 `"unlimited"` 表示不限仓库数；

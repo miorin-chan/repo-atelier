@@ -95,7 +95,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
 | `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends?, batchConcurrency? }`（两个路径数组、仓库上限、`{ path, vcs }` 偏好数组与批量并发数；省略的上限按默认 50、省略的并发数按默认 4 保存；保留已存的批量范围） | 同配置 GET |
 | `POST /api/vcs.batch-scope` | JSON `{ scopeId, revision, batchScope }`（范围值为 `all`、`active` 或 `clean`；省略默认值时不写 `batchScope` 字段） | `{ batchScope, revision }` |
-| `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], truncated }`，路径相对会话目录；仅由设置中的扫描按钮触发 |
+| `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], directories: [{path, count, roots}], truncated }`，纯文件系统发现，路径相对会话目录；仅由设置中的扫描按钮触发 |
 | `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
 | `GET /api/vcs.activity` | `scopeId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
 | `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过 Jujutsu 快照） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |

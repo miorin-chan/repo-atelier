@@ -5,8 +5,15 @@
  * independent of `node` in both runtime code and emitted declarations.
  */
 
+import type {
+  ConfigBackendEntry,
+  ConfigPathEntry,
+  RepositorySource,
+} from '@miorin/workspace-repositories/core'
 import type { RepositoryLimit } from './repository-config-limits.js'
 import type { BatchScope } from './batch-scope.js'
+
+export type { ConfigBackendEntry, ConfigPathEntry, RepositorySource }
 
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
@@ -175,26 +182,7 @@ export interface OverviewRepository {
   truncated: boolean
 }
 
-/** Where one discovered repository was found. */
-export interface RepositorySource {
-  kind: 'default' | 'repository' | 'directory'
-  path?: string
-}
-
-/** One configured path and whether it is currently available. */
-export interface ConfigPathEntry {
-  path: string
-  available: boolean
-}
-
-/** One configured backend preference and whether its marker is currently present. */
-export interface ConfigBackendEntry {
-  path: string
-  vcs: string
-  available: boolean
-}
-
-/** The discovery configuration as the panel shows and edits it. */
+/** The combined discovery and panel configuration as the panel shows and edits it. */
 export interface RepositoryConfigDescription {
   scanDirectories: ConfigPathEntry[]
   repositories: ConfigPathEntry[]

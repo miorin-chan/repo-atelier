@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      '@miorin/workspace-repositories':
+        specifier: link:../workspace-repositories
+        version: link:../workspace-repositories
     devDependencies:
       '@types/node':
         specifier: 22.20.5

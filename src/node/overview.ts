@@ -17,7 +17,7 @@
  */
 
 import { lstat } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import type { AtelierHost } from './host.js'
 
@@ -38,8 +38,7 @@ export type {
 } from '../core/protocol.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory, readGitOperation, remoteNames } from './git-utils.js'
-import { jjCommonDirAt } from './jujutsu-worktrees.js'
-import { isFullSha, repositoryName, sameRepoPath } from './paths.js'
+import { isFullSha, repositoryName } from './paths.js'
 import { listStashes } from './stash.js'
 import { discoverGitWorktrees, gitCommonDirAt } from './worktrees.js'
 
@@ -559,106 +558,4 @@ export function unsupportedOverview(path: string, vcs: string, registered: boole
     path, name: repositoryName(path), vcs, registered, supported: false, remotes: [], fetchedAt: null,
     baselines: [], checkouts: [], pointers: [], tags: 0, truncated: false,
   }
-}
-
-/** Directories never worth listing while looking for repositories. */
-const WALK_IGNORED = new Set(['.git', '.jj', 'node_modules'])
-/** How deep and how wide the walk for unlisted repositories goes. */
-export const UNLISTED_DEPTH = 6
-export const UNLISTED_DIRECTORY_MAX = 20_000
-export const UNLISTED_REPOSITORY_MAX = 50
-
-/** One repository root the walk found outside the discovery rules. */
-export interface UnlistedRoot {
-  path: string
-  vcs: string
-}
-
-/** What the walk for unlisted repositories found. */
-export interface UnlistedRoots {
-  roots: UnlistedRoot[]
-  truncated: boolean
-}
-
-/**
- * Find repositories under the session directory that discovery does not list.
- * The walk lists contained directories only, follows no symlink, and stops at
- * {@link UNLISTED_DEPTH} levels or {@link UNLISTED_DIRECTORY_MAX} listings.
- * Checkouts are grouped by their backend's common directory; a group whose primary
- * checkout lies outside the session directory, or that shares a common
- * directory with a listed repository, is left out.
- */
-export async function findUnlistedRepositories(
-  ctx: AtelierHost,
-  git: GitRunner,
-  cwd: string,
-  listed: { commons: readonly string[], roots: readonly string[] },
-  signal: AbortSignal,
-): Promise<UnlistedRoots> {
-  const fs = ctx.fs
-  const top = await fs.resolve(cwd, { signal })
-  const found: UnlistedRoot[] = []
-  let listings = 0
-  let truncated = false
-  let level = [{ target: top, depth: 0 }]
-  while (level.length > 0) {
-    const next: typeof level = []
-    for (const { target, depth } of level) {
-      if (listings === UNLISTED_DIRECTORY_MAX) {
-        truncated = true
-        break
-      }
-      listings += 1
-      let entries
-      try {
-        entries = await fs.listDir(target, signal)
-      } catch (error) {
-        if (signal.aborted) throw error
-        continue
-      }
-      const names = new Set(entries.map(entry => entry.name))
-      const path = fs.processPath(target)
-      if (names.has('.jj')) found.push({ path, vcs: 'jujutsu' })
-      else if (names.has('.git')) found.push({ path, vcs: 'git' })
-      if (depth === UNLISTED_DEPTH) continue
-      for (const entry of entries) {
-        if (entry.type !== 'directory' || WALK_IGNORED.has(entry.name) || !fs.contains(top, entry.target)) continue
-        next.push({ target: entry.target, depth: depth + 1 })
-      }
-    }
-    if (truncated) break
-    level = next
-  }
-
-  const commons = [...listed.commons]
-  const roots: UnlistedRoot[] = []
-  for (const candidate of found) {
-    if (roots.length === UNLISTED_REPOSITORY_MAX) {
-      truncated = true
-      break
-    }
-    if (listed.roots.some(root => sameRepoPath(root, candidate.path))) continue
-    if (candidate.vcs === 'git' && await git.resolve(signal) === null) continue
-    const common = candidate.vcs === 'jujutsu' ? await jjCommonDirAt(ctx, candidate.path, signal)
-      : await gitCommonDirAt(git, candidate.path, signal)
-    if (common === null || commons.some(known => sameRepoPath(known, common))) continue
-    commons.push(common)
-    let primary: string | null = null
-    if (candidate.vcs === 'jujutsu') {
-      // A linked workspace points to the owning workspace's .jj/repo.
-      if (basename(common) === 'repo' && basename(dirname(common)) === '.jj') primary = dirname(dirname(common))
-    } else {
-      for await (const tree of discoverGitWorktrees(ctx, git, candidate.path, signal)) {
-        if (tree.primary === true) {
-          primary = tree.path
-          break
-        }
-      }
-    }
-    if (primary === null) continue
-    const target = await fs.resolve(primary, { signal }).catch(() => undefined)
-    if (target === undefined || !fs.contains(top, target)) continue
-    roots.push({ path: fs.processPath(target), vcs: candidate.vcs })
-  }
-  return { roots, truncated }
 }

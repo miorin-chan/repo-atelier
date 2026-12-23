@@ -15,7 +15,9 @@
  * routes with a fake host context, and so `apply` stays thin.
  */
 
-import { basename, dirname, isAbsolute, relative, sep } from 'node:path'
+import { basename, dirname, isAbsolute } from 'node:path'
+
+import { scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
 
 import type { AtelierHost } from './host.js'
 
@@ -164,6 +166,7 @@ interface GroupedRepository {
   vcs: string | undefined
   availableVcs: string[]
   sources: DiscoveredRepository['sources']
+  commonDir?: string
   capabilities: VcsCapabilities | undefined
   worktrees?: Worktree[]
 }
@@ -508,7 +511,7 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await previewRepositoryConfig(ctx, cwd, query.get('kind'), query.get('path'), request.signal))
   }
 
-  /** Handle `GET /api/vcs.repository-scan` with discovery only, without reading repository summaries. */
+  /** Handle `GET /api/vcs.repository-scan` with pure-FS discovery only, without spawning git/jj or reading summaries. */
   async function repositoryScan(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     const { signal } = request
@@ -517,33 +520,23 @@ export function createHandlers(ctx: AtelierHost, {
     const { cwd: scopeCwd } = await requireScope(query)
     const cwd = await canonicalDirectory(ctx, scopeCwd, signal)
     if (cwd === null) throw new VcsError('no-cwd', 'The session working directory is not available.')
-    const git = backends.get('git')
-    if (typeof git?.unlisted !== 'function') return json({ roots: [], truncated: false })
 
     const { repositories } = await findRepositories(cwd, signal)
-    const commons: string[] = []
     const roots: string[] = []
+    const commons: string[] = []
     for (const repo of repositories) {
-      signal.throwIfAborted()
       roots.push(repo.path)
-      const backend = repo.vcs === undefined ? undefined : backends.get(repo.vcs)
-      if (backend === undefined) continue
-      const common = await backend.commonDir(repo.path, signal).catch(error => {
-        if (signal.aborted || isAbortError(error)) throw error
-        return null
-      })
-      if (common !== null) commons.push(common)
+      if (repo.commonDir !== undefined && !commons.includes(repo.commonDir)) {
+        commons.push(repo.commonDir)
+      }
+      for (const tree of repo.worktrees ?? []) {
+        if (!roots.includes(tree.path)) roots.push(tree.path)
+      }
     }
     signal.throwIfAborted()
-    const found = await git.unlisted(cwd, { commons, roots }, signal)
+    const found = await scanUnlistedRepositories(ctx.fs, cwd, { roots, commons }, signal)
     signal.throwIfAborted()
-    return json({
-      roots: found.roots.flatMap(root => {
-        const path = validateRelPath(relative(cwd, root.path).split(sep).join('/'))
-        return path === undefined ? [] : [{ path, vcs: root.vcs }]
-      }),
-      truncated: found.truncated,
-    })
+    return json(found)
   }
 
   async function saveRepositoryConfig(request: Request): Promise<Response> {

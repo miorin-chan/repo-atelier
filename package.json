@@ -55,6 +55,9 @@
       "optional": true
     }
   },
+  "dependencies": {
+    "@miorin/workspace-repositories": "link:../workspace-repositories"
+  },
   "scripts": {
     "build": "node scripts/build.mts",
     "prepare": "npm run build 1>&2",

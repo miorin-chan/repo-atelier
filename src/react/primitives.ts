@@ -11,6 +11,7 @@
  * `lib/client/primitives.js` alongside `FileDiff.ts`.
  */
 
+import { provideWorkspaceRepositoryPrimitives } from '@miorin/workspace-repositories/react'
 import {
   cloneElement,
   createElement as h,
@@ -133,6 +134,7 @@ let providedPrimitives: AtelierPrimitives | null = null
 /** Install the host's UI primitives before the panel renders; `null` restores the local fallbacks. */
 export function provideAtelierPrimitives(primitives: AtelierPrimitives | null): void {
   providedPrimitives = primitives
+  provideWorkspaceRepositoryPrimitives(primitives)
 }
 
 /** The host's primitives, or a test override. */
