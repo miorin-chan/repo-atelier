@@ -205,6 +205,8 @@ export interface RepositoriesAnswer {
   configRevision?: string
   /** The bound that stopped discovery before it listed every repository. */
   truncation: DiscoveryTruncation | null
+  /** Unconfigured depth-1 folders that hold at least one unlisted depth-2 repository. */
+  unlistedHint?: string[]
   worktreesTruncated: boolean
   /** Set when the discovery configuration could not be read. */
   configError?: string

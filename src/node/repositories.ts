@@ -17,7 +17,7 @@ import {
   resolveWorkspaceRepository,
   saveRepositoriesConfig,
 } from '@miorin/workspace-repositories/node'
-import type { EnclosingRepository } from '@miorin/workspace-repositories/node'
+import type { EnclosingRepository, WorkspaceFsDirEntry } from '@miorin/workspace-repositories/node'
 import { RepositoryConfigError } from '@miorin/workspace-repositories/core'
 import type {
   DiscoveredWorkspaceRepository,
@@ -58,6 +58,7 @@ export interface SessionRepository {
 export interface RepositoryListing {
   repositories: DiscoveredRepository[]
   truncation: DiscoveryTruncation | null
+  unlistedHint: string[]
   cwd: string
   batchScope: BatchScope
   batchConcurrency: number
@@ -120,17 +121,23 @@ export function findEnclosingRepository(ctx: AtelierHost, cwd: string, signal: A
 }
 
 /** Enumerate candidate repositories for the picker. */
-export function discoverRepositories(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<RepositoryListing> {
+export function discoverRepositories(
+  ctx: AtelierHost,
+  cwd: string,
+  signal: AbortSignal,
+  topEntries?: readonly WorkspaceFsDirEntry[],
+): Promise<RepositoryListing> {
   return asVcsError(async () => {
     const cwdTarget = await requireCwdTarget(ctx.fs, cwd, signal)
     const [listing, panel] = await Promise.all([
-      discoverWorkspaceRepositories(ctx.fs, cwd, signal),
+      discoverWorkspaceRepositories(ctx.fs, cwd, signal, topEntries === undefined ? undefined : { topEntries }),
       loadPanelConfig(ctx.fs, cwdTarget, signal),
     ])
     const configError = listing.configError ?? panel.error
     return {
       repositories: listing.repositories,
       truncation: listing.truncation,
+      unlistedHint: listing.unlistedHint,
       cwd: listing.cwd,
       batchScope: panel.preferences.batchScope,
       batchConcurrency: panel.preferences.batchConcurrency,

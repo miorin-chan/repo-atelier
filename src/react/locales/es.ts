@@ -598,6 +598,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "Algunos repositorios no aparecen",
   "overview.unlistedRepositoryLimit": "Se alcanzó el límite de carga. En «Administrar repositorios», suba el límite, añada los que necesite como repositorio específico o acote los directorios de búsqueda.",
   "overview.unlistedDirectoryLimit": "Los directorios de búsqueda contienen demasiadas carpetas y la comprobación se detuvo antes. En «Administrar repositorios», acote los directorios de búsqueda o añada los que necesite como repositorio específico.",
+  "overview.unlistedNested": "Se detectaron repositorios anidados no incluidos",
+  "overview.unlistedNestedHint": "Se encontraron repositorios anidados en {dirs}. Abra «Administrar repositorios» para incluirlos.",
   "overview.unfetched.one": "{count} repositorio sin fetch",
   "overview.unfetched.other": "{count} repositorios sin fetch",
   "overview.attention.one": "Requiere atención · {count}",

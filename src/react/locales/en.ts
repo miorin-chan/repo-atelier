@@ -598,6 +598,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "Some repositories are not listed",
   "overview.unlistedRepositoryLimit": "The load limit is reached. In Manage repositories, raise the limit, add the ones you need as exact repositories, or narrow the scan directories.",
   "overview.unlistedDirectoryLimit": "The scan directories hold too many folders, so checking stopped early. In Manage repositories, narrow the scan directories or add the ones you need as exact repositories.",
+  "overview.unlistedNested": "Unlisted nested repositories found",
+  "overview.unlistedNestedHint": "Nested repositories detected under {dirs}. Open Manage repositories to include them.",
   "overview.unfetched.one": "{count} repository never fetched",
   "overview.unfetched.other": "{count} repositories never fetched",
   "overview.attention.one": "Needs attention · {count}",

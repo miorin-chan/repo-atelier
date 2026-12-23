@@ -77,6 +77,8 @@ export interface TiledViewProps {
   onDirectAction: (pointer: PointerView, action: TileDirectAction['action'], restore: () => void) => void
   /** The bound that stopped discovery, so some repositories have no column. */
   unlisted: DiscoveryTruncation | null
+  /** Unconfigured depth-1 folders detected by the lightweight depth-2 probe. */
+  unlistedHint?: readonly string[]
   onManageRepositories: (restoreFocus: () => void) => void
   control: Ref<TiledControl | null>
   t: Translate
@@ -482,7 +484,7 @@ interface ActionOrigin {
 export function TiledView({
   columns, overviewData, fetchUpdates, cwd, currentRepo, expanded, filter, focus, narrow, inFlight, notices,
   onFocusPointer, onOpenTimeline, onExpand, onCollapse, onSync, onSyncMenu, onPointerActions, onDirectAction,
-  unlisted, onManageRepositories, control, t, locale,
+  unlisted, unlistedHint = [], onManageRepositories, control, t, locale,
 }: TiledViewProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
   const actionOriginRef = useRef<ActionOrigin | null>(null)
@@ -707,6 +709,20 @@ export function TiledView({
               }}
             >
               <span className="vcs-tile-spine-name">{t('overview.unlisted')}</span>
+            </button>
+          </Tooltip>
+        ) : unlistedHint.length > 0 ? (
+          <Tooltip label={t('overview.unlistedNestedHint', { dirs: `${unlistedHint.slice(0, 3).join(', ')}${unlistedHint.length > 3 ? '…' : ''}` })} side="top" delayMs={300} maxWidth={360}>
+            <button
+              type="button"
+              className="vcs-tile-column vcs-tile-spine vcs-tile-unlisted"
+              data-unlisted-hint=""
+              onClick={event => {
+                const button = event.currentTarget
+                onManageRepositories(() => { button.focus({ preventScroll: true }) })
+              }}
+            >
+              <span className="vcs-tile-spine-name">{t('overview.unlistedNested')}</span>
             </button>
           </Tooltip>
         ) : null}

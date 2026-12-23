@@ -598,6 +598,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "Einige Repositorys sind nicht aufgelistet",
   "overview.unlistedRepositoryLimit": "Das Ladelimit ist erreicht. Erhöhen Sie unter „Repositorys verwalten“ das Limit, fügen Sie die benötigten als einzelnes Repository hinzu oder grenzen Sie die Suchverzeichnisse ein.",
   "overview.unlistedDirectoryLimit": "Die Suchverzeichnisse enthalten zu viele Ordner, daher wurde die Prüfung vorzeitig beendet. Grenzen Sie unter „Repositorys verwalten“ die Suchverzeichnisse ein oder fügen Sie die benötigten als einzelnes Repository hinzu.",
+  "overview.unlistedNested": "Nicht erfasste verschachtelte Repositorys gefunden",
+  "overview.unlistedNestedHint": "Unter {dirs} wurden verschachtelte Repositorys erkannt. Öffnen Sie „Repositorys verwalten“, um sie einzubinden.",
   "overview.unfetched.one": "{count} Repository ohne Fetch",
   "overview.unfetched.other": "{count} Repositorys ohne Fetch",
   "overview.attention.one": "Braucht Aufmerksamkeit · {count}",

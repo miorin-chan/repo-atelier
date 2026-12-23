@@ -644,6 +644,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "Показаны не все репозитории",
   "overview.unlistedRepositoryLimit": "Достигнут предел загрузки. В разделе «Управление репозиториями» увеличьте предел, добавьте нужные как отдельный репозиторий или сузьте каталоги для поиска.",
   "overview.unlistedDirectoryLimit": "В каталогах для поиска слишком много папок, поэтому проверка остановилась раньше. В разделе «Управление репозиториями» сузьте каталоги для поиска или добавьте нужные как отдельный репозиторий.",
+  "overview.unlistedNested": "Найдены вложенные репозитории вне списка",
+  "overview.unlistedNestedHint": "В каталогах {dirs} обнаружены вложенные репозитории. Откройте «Управление репозиториями», чтобы добавить их.",
   "overview.unfetched.one": "{count} репозиторий без fetch",
   "overview.unfetched.few": "{count} репозитория без fetch",
   "overview.unfetched.many": "{count} репозиториев без fetch",

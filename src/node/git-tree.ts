@@ -13,6 +13,8 @@
 
 import { basename, dirname, join } from 'node:path'
 
+import { mapLimited } from '@miorin/workspace-repositories/node'
+
 import type { AtelierHost } from './host.js'
 
 import { containPath } from './contain.js'
@@ -111,21 +113,6 @@ async function revisionListing(git: GitRunner, root: string, target: TreeTarget,
     readTreeLevels(git, root, trees, dirs, signal, LEVEL_MAX_BYTES)
   ))
   return finishListing(target.path.slice(0, -1), folded, entries.length)
-}
-
-/** Run `work` over `items` with a fixed number in flight. */
-async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = new Array(items.length)
-  let next = 0
-  const lane = async () => {
-    while (next < items.length) {
-      const index = next
-      next += 1
-      results[index] = await work(items[index])
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane))
-  return results
 }
 
 /** The children of one working-tree directory, unfiltered; undefined when it is not a directory. */

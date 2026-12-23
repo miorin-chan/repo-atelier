@@ -63,6 +63,7 @@ export interface CachedRepositoryListing {
   status: string
   list: RepositoryInfo[]
   truncation: DiscoveryTruncation | null
+  unlistedHint?: readonly string[]
   worktreesTruncated: boolean
   error: ApiFailure | null
   cwd?: string | null

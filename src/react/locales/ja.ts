@@ -575,6 +575,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "一部のリポジトリは表示されていません",
   "overview.unlistedRepositoryLimit": "読み込み上限に達しました。「リポジトリを管理」で上限を上げるか、必要なリポジトリを個別のリポジトリとして追加するか、スキャン対象のディレクトリを絞り込んでください。",
   "overview.unlistedDirectoryLimit": "スキャン対象のディレクトリにフォルダーが多すぎるため、確認を途中で終了しました。「リポジトリを管理」でスキャン対象のディレクトリを絞り込むか、必要なリポジトリを個別のリポジトリとして追加してください。",
+  "overview.unlistedNested": "未登録のネストされたリポジトリを検出",
+  "overview.unlistedNestedHint": "{dirs} 配下に未登録のリポジトリがあります。「リポジトリを管理」から取り込めます。",
   "overview.unfetched.other": "{count} 個のリポジトリにフェッチ記録なし",
   "overview.attention.other": "要対応 · {count}",
   "overview.quiet.other": "ほかに {count} 個のリポジトリが上流と一致",

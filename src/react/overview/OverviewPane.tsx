@@ -52,6 +52,8 @@ export interface OverviewPaneProps {
   repositories: readonly RepositoryInfo[]
   /** The bound that stopped discovery, so some repositories are not in `repositories`. */
   unlisted: DiscoveryTruncation | null
+  /** Unconfigured depth-1 folders detected by the lightweight depth-2 probe. */
+  unlistedHint?: readonly string[]
   views: readonly RepositoryView[]
   cwd: string | null
   currentRepo: string | null
@@ -239,7 +241,7 @@ function PendingPointers() {
 }
 
 export function OverviewPane({
-  data, order, repositories, unlisted, views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
+  data, order, repositories, unlisted, unlistedHint = [], views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
   allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu,
   control, t, locale,
   turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
@@ -876,6 +878,19 @@ export function OverviewPane({
           >
             <b>{t('overview.unlisted')}</b>
             <span>{t(UNLISTED_HINT_KEYS[unlisted])}</span>
+          </button>
+        ) : unlistedHint.length > 0 ? (
+          <button
+            type="button"
+            className="vcs-overview-unlisted"
+            data-unlisted-hint=""
+            onClick={event => {
+              const button = event.currentTarget
+              onManageRepositories(() => { button.focus({ preventScroll: true }) })
+            }}
+          >
+            <b>{t('overview.unlistedNested')}</b>
+            <span>{t('overview.unlistedNestedHint', { dirs: `${unlistedHint.slice(0, 3).join(', ')}${unlistedHint.length > 3 ? '…' : ''}` })}</span>
           </button>
         ) : null}
       </div>

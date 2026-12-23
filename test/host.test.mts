@@ -755,7 +755,9 @@ test('registered repository scan respects discovery rules and does not write con
 
 test('configured directory discovery is shallow, merges sources, and authorizes real Git operations until removed', async t => {
   const f = repositoryDiscoveryFixture(t)
-  assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories')), [f.workspace])
+  const initialListing = await f.get('/api/vcs.repositories')
+  assert.deepEqual(repositoryPaths(initialListing), [f.workspace])
+  assert.deepEqual(initialListing.body.unlistedHint, ['plugins'])
 
   const preview = await f.get(REPOSITORY_PREVIEW_ROUTE, { path: 'plugins', kind: 'directory' })
   assert.deepEqual(repositoryPaths(preview), ['plugins/one'])
@@ -772,6 +774,7 @@ test('configured directory discovery is shallow, merges sources, and authorizes 
   const listing = await f.get('/api/vcs.repositories')
   assert.deepEqual(repositoryPaths(listing), [f.workspace, f.gitRepo, f.deeperRepo].sort())
   assert.equal(listing.body.truncation, null)
+  assert.deepEqual(listing.body.unlistedHint, [])
   const discovered = listing.body.repositories.find(repo => repo.path === f.gitRepo)
   assert.equal(discovered.vcs, 'git')
   assert.ok(discovered.sources.some(source => source.kind === 'directory' && source.path === 'plugins'))
@@ -800,7 +803,9 @@ test('configured directory discovery is shallow, merges sources, and authorizes 
     revision: keepScanning.body.revision, scanDirectories: [], repositories: [],
   })
   assert.equal(removal.status, 200)
-  assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories')), [f.workspace])
+  const afterRemoval = await f.get('/api/vcs.repositories')
+  assert.deepEqual(repositoryPaths(afterRemoval), [f.workspace])
+  assert.deepEqual(afterRemoval.body.unlistedHint, ['plugins'])
 
   git(f.gitRepo, ['branch', 'other'])
   for (const response of [

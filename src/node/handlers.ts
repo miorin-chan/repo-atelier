@@ -17,7 +17,8 @@
 
 import { basename, dirname, isAbsolute } from 'node:path'
 
-import { scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
+import { probeUnlistedHint, requireCwdTarget, scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
+import type { WorkspaceFsDirEntry } from '@miorin/workspace-repositories/node'
 
 import type { AtelierHost } from './host.js'
 
@@ -430,10 +431,19 @@ export function createHandlers(ctx: AtelierHost, {
   }
 
   async function runFindRepositories(cwd: string, signal: AbortSignal) {
-    const found = await discoverRepositories(ctx, cwd, signal)
+    let topEntries: readonly WorkspaceFsDirEntry[] | undefined
+    try {
+      topEntries = await ctx.fs.listDir(await requireCwdTarget(ctx.fs, cwd, signal), signal)
+    } catch (error) {
+      if (signal.aborted || isAbortError(error)) throw error
+    }
+    const found = await discoverRepositories(ctx, cwd, signal, topEntries)
     return {
-      ...found,
-      ...await groupRepositories(found.repositories, signal),
+      listing: {
+        ...found,
+        ...await groupRepositories(found.repositories, signal),
+      },
+      topEntries,
     }
   }
 
@@ -441,12 +451,16 @@ export function createHandlers(ctx: AtelierHost, {
   // share one in-flight discovery pass per canonical working directory.
   const discoveryFlight = createReadFlight<Awaited<ReturnType<typeof runFindRepositories>>>()
 
-  async function findRepositories(cwd: string, signal: AbortSignal) {
+  async function findRepositoriesWithEntries(cwd: string, signal: AbortSignal) {
     const canonical = await canonicalDirectory(ctx, cwd, signal).catch(error => {
       if (signal.aborted || isAbortError(error)) throw error
       return null
     })
     return discoveryFlight.read(canonical ?? cwd, inner => runFindRepositories(cwd, inner), signal)
+  }
+
+  async function findRepositories(cwd: string, signal: AbortSignal) {
+    return (await findRepositoriesWithEntries(cwd, signal)).listing
   }
 
   async function invalidateDiscovery(cwd: string, signal: AbortSignal): Promise<string | null> {
@@ -458,8 +472,18 @@ export function createHandlers(ctx: AtelierHost, {
 
   /** Handle `GET /api/vcs.repositories`. */
   async function repositories(request: Request): Promise<Response> {
+    const { signal } = request
     const { cwd } = await requireScope(new URL(request.url).searchParams)
-    return json(await findRepositories(cwd, request.signal))
+    const { listing, topEntries } = await findRepositoriesWithEntries(cwd, signal)
+    const hint = await probeUnlistedHint(ctx.fs, listing.cwd, signal, {
+      topEntries,
+      listedRoots: listing.repositories.map(repo => repo.path),
+      listedCommons: listing.repositories.flatMap(repo => (repo.commonDir ? [repo.commonDir] : [])),
+    }).catch(error => {
+      if (signal.aborted || isAbortError(error)) throw error
+      return { directories: [] }
+    })
+    return json({ ...listing, unlistedHint: hint.directories })
   }
 
   /** Handle `GET /api/vcs.activity` without taking a write lock or snapshot. */

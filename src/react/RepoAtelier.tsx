@@ -1661,7 +1661,9 @@ export function RepoAtelier({
         ...previous, timelineScope: resolveTimelineScope(previous.timelineScope, list.length),
       }, list.length))
       const nextListing: RepositoryListingState = {
-        status: 'ready', list, truncation: parseDiscoveryTruncation(answer?.truncation), worktreesTruncated: answer?.worktreesTruncated === true,
+        status: 'ready', list, truncation: parseDiscoveryTruncation(answer?.truncation),
+        unlistedHint: Array.isArray(answer?.unlistedHint) ? answer.unlistedHint.filter((d): d is string => typeof d === 'string' && d !== '') : [],
+        worktreesTruncated: answer?.worktreesTruncated === true,
         error: null, cwd: typeof answer?.cwd === 'string' ? answer.cwd : null,
         configError: typeof answer?.configError === 'string' ? answer.configError : null,
         batchScope: isBatchScope(answer?.batchScope) ? answer.batchScope : 'all',
@@ -3011,6 +3013,7 @@ export function RepoAtelier({
             onPointerActions={openPointerActions}
             onDirectAction={(pointer, action, restore) => { requestPointerAction({ kind: 'direct', pointer, action, restore }) }}
             unlisted={repositories.truncation}
+            unlistedHint={repositories.unlistedHint}
             onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
             control={tiledControl}
             t={t}
@@ -3026,6 +3029,7 @@ export function RepoAtelier({
           order={state.reposOrder}
           repositories={repositories.list}
           unlisted={repositories.truncation}
+          unlistedHint={repositories.unlistedHint}
           views={overviewViews}
           cwd={overviewCwd}
           currentRepo={allScope ? null : state.repo}

@@ -575,6 +575,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "部分仓库未列出",
   "overview.unlistedRepositoryLimit": "已达到加载上限。在「管理仓库」中调高上限、把需要的仓库设为指定仓库，或缩小扫描目录。",
   "overview.unlistedDirectoryLimit": "扫描目录下的子目录太多，检查提前停止。在「管理仓库」中缩小扫描目录，或把需要的仓库设为指定仓库。",
+  "overview.unlistedNested": "发现未纳入的嵌套仓库",
+  "overview.unlistedNestedHint": "在 {dirs} 下检测到未纳入的嵌套仓库，点此打开「管理仓库」按需纳入。",
   "overview.unfetched.other": "{count} 个仓库未记录抓取",
   "overview.attention.other": "需要处理 · {count}",
   "overview.quiet.other": "另有 {count} 个仓库与上游一致",

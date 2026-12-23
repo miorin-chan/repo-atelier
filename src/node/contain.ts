@@ -1,32 +1,21 @@
 /**
  * Filesystem containment for one repository-relative path.
- *
- * Every path that reaches the filesystem is resolved after symlinks and must
- * stay inside the canonical repository root. A backend that reads a path from
- * history (a deleted file, a commit's tree) does not call this: history paths
- * never touch the current working tree.
  */
 
 import { join } from 'node:path'
 
-import type { AtelierHost, AtelierFsTarget } from './host.js'
+import { canonicalDirectory as workspaceCanonicalDirectory } from '@miorin/workspace-repositories/node'
 
-import { abortError, badRequest, VcsError } from '../core/errors.js'
+import type { AtelierHost, AtelierFsTarget } from './host.js'
+import { badRequest, VcsError } from '../core/errors.js'
 
 /** Resolve a live directory through the Host filesystem capability. */
-export async function canonicalDirectory(
+export function canonicalDirectory(
   ctx: AtelierHost,
   path: string,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  try {
-    const target = await ctx.fs.resolve(path, { signal })
-    const info = await ctx.fs.stat(target, signal)
-    return info?.type === 'directory' ? ctx.fs.processPath(target) : null
-  } catch {
-    if (signal?.aborted) throw abortError()
-    return null
-  }
+  return workspaceCanonicalDirectory(ctx.fs, path, signal)
 }
 
 /**

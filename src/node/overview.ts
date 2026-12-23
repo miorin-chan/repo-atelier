@@ -19,6 +19,8 @@
 import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 
+import { mapLimited } from '@miorin/workspace-repositories/node'
+
 import type { AtelierHost } from './host.js'
 
 import { outputTooLarge, VcsError } from '../core/errors.js'
@@ -99,15 +101,7 @@ export function createLimiter(size: number): Limiter {
   }
 }
 
-/** Map with bounded concurrency, keeping input order. */
-export async function mapLimited<TItem, TResult>(
-  items: readonly TItem[],
-  size: number,
-  map: (item: TItem) => Promise<TResult>,
-): Promise<TResult[]> {
-  const limiter = createLimiter(size)
-  return Promise.all(items.map(item => limiter.run(() => map(item))))
-}
+export { mapLimited }
 
 /** Parse `git version` output. */
 export function parseGitVersion(stdout: string): GitVersion | null {

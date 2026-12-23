@@ -598,6 +598,8 @@ const dictionary: LocaleDict = Object.freeze({
   "overview.unlisted": "Certains dépôts ne sont pas listés",
   "overview.unlistedRepositoryLimit": "La limite de chargement est atteinte. Dans « Gérer les dépôts », augmentez la limite, ajoutez ceux dont vous avez besoin comme dépôt précis ou restreignez les dossiers à analyser.",
   "overview.unlistedDirectoryLimit": "Les dossiers à analyser contiennent trop de sous-dossiers ; la vérification s’est arrêtée plus tôt. Dans « Gérer les dépôts », restreignez les dossiers à analyser ou ajoutez ceux dont vous avez besoin comme dépôt précis.",
+  "overview.unlistedNested": "Dépôts imbriqués non répertoriés détectés",
+  "overview.unlistedNestedHint": "Des dépôts imbriqués ont été détectés sous {dirs}. Ouvrez « Gérer les dépôts » pour les inclure.",
   "overview.unfetched.one": "{count} dépôt sans fetch",
   "overview.unfetched.other": "{count} dépôts sans fetch",
   "overview.attention.one": "À traiter · {count}",
