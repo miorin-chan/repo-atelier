@@ -961,7 +961,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量左键动作 `batchMode`（默认 `sync`，
 只接受 `isBatchSyncMode` 认可的四种，`pull-rebase` 与未知值回到默认）与展开的窄条 `tileExpanded`。
 平铺不单独保存，由 `isTiled`（仓库栏展开且历史栏折叠）推出；`tilePatch` 是进入与退出平铺的折叠补丁。
-批量范围不在这里：它保存在工作区的 `.dsh/vcs-panel.json`，
+批量范围不在这里：它保存在工作区的 `.dsh/repo-atelier.json`，
 面板从 `vcs.repositories` 的 `batchScope` 与 `configRevision` 读取，旧会话存储中的同名字段按未知字段丢弃。
 旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder` 与 `browse` 的 `cursor`、
 `anchor` 按未知字段丢弃，不做迁移。

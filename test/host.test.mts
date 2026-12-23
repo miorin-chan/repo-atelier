@@ -607,7 +607,7 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const workspace = join(scratch, 'workspace')
   const configPath = join(workspace, '.dsh', 'repositories.json')
-  const panelConfigPath = join(workspace, '.dsh', 'vcs-panel.json')
+  const panelConfigPath = join(workspace, '.dsh', 'repo-atelier.json')
   const gitRepo = join(workspace, 'plugins', 'one')
   const deeperRepo = join(workspace, 'plugins', 'archive', 'two')
   const outside = join(scratch, 'outside')
@@ -655,7 +655,7 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
         assert.deepEqual(callerPolicy, { mode: 'workspace-write', workspaceRoot: cwd, scope: callerPolicy.scope })
         assert.ok(
           target.displayPath === join(cwd, '.dsh', 'repositories.json')
-          || target.displayPath === join(cwd, '.dsh', 'vcs-panel.json'),
+          || target.displayPath === join(cwd, '.dsh', 'repo-atelier.json'),
           `unexpected config write target: ${target.displayPath}`,
         )
         assert.ok(fakeFs.contains(await fakeFs.resolve(cwd), await fakeFs.resolve(target.displayPath)))
@@ -1171,7 +1171,7 @@ test('an outward configuration symlink cannot contribute rules or change its tar
   assert.equal(await readFile(outsidePath, 'utf8'), outsideContents)
 })
 
-test('batch scope persists in vcs-panel.json independently of repositories.json discovery rules', async t => {
+test('batch scope persists in repo-atelier.json independently of repositories.json discovery rules', async t => {
   const f = repositoryDiscoveryFixture(t)
   f.writeConfig({
     scanDirectories: ['plugins'],
@@ -1187,7 +1187,7 @@ test('batch scope persists in vcs-panel.json independently of repositories.json 
   assert.equal(config.body.batchScope, 'active')
   assert.equal(config.body.revision, listing.body.configRevision)
 
-  // Editing discovery rules updates repositories.json and leaves vcs-panel.json untouched.
+  // Editing discovery rules updates repositories.json and leaves repo-atelier.json untouched.
   const saved = await f.post(REPOSITORY_CONFIG_ROUTE, {
     revision: config.body.revision,
     scanDirectories: ['plugins'],
@@ -1267,7 +1267,7 @@ test('batch scope rejects invalid values, stale revisions, and an invalid config
   assert.equal(rejectedInvalidFile.body.error.code, 'repository-config-invalid')
 })
 
-test('batch concurrency persists in vcs-panel.json, defaults to 4, and rejects out-of-range values', async t => {
+test('batch concurrency persists in repo-atelier.json, defaults to 4, and rejects out-of-range values', async t => {
   const f = repositoryDiscoveryFixture(t)
   assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MIN), BATCH_CONCURRENCY_MIN)
   assert.equal(parseBatchConcurrency(BATCH_CONCURRENCY_MAX), BATCH_CONCURRENCY_MAX)
@@ -1323,7 +1323,7 @@ test('batch concurrency persists in vcs-panel.json, defaults to 4, and rejects o
     assert.equal(await readFile(f.panelConfigPath, 'utf8'), before)
   }
 
-  // Hand-written invalid concurrency makes vcs-panel.json invalid and falls back to default 4.
+  // Hand-written invalid concurrency makes repo-atelier.json invalid and falls back to default 4.
   f.writePanelConfig({ batchConcurrency: 9 })
   const invalid = await f.get(REPOSITORY_CONFIG_ROUTE)
   assert.equal(invalid.body.error, 'repository-config-invalid')

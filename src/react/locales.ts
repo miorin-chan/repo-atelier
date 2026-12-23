@@ -1,10 +1,12 @@
 /**
- * UI dictionaries for the version control panel.
+ * UI dictionaries for Repo Atelier.
  *
- * Keys live in one flat frozen module per language under `locales/`; missing
- * locales fall back to English through the Host locale service. Display
- * metadata lives in `locale/*.json`.
+ * Composes shared repository-dialog strings from `@miorin/workspace-repositories/react`
+ * beneath Repo Atelier's per-locale dictionaries so shared dialog copy has one
+ * canonical home while Repo Atelier overrides panel-specific phrasing.
  */
+
+import { WORKSPACE_REPO_DICTIONARIES } from '@miorin/workspace-repositories/react'
 
 import en from './locales/en.js'
 import zh from './locales/zh.js'
@@ -18,12 +20,19 @@ import pt from './locales/pt.js'
 /** One UI dictionary: flat locale keys to localized copy. */
 export type LocaleDict = Record<string, string>
 
-/**
- * Dictionary set keyed by locale id.
- *
- * The frozen literal keeps its own keys so the Host's typed registration can
- * check the baseline locales, while every value must satisfy {@link LocaleDict}.
- */
+const merge = (base: Readonly<Record<string, string>>, extra: LocaleDict): LocaleDict =>
+  Object.freeze({ ...base, ...extra })
+
+/** Dictionary set keyed by locale id. */
 export const DICTIONARIES = (
-  Object.freeze({ en, zh, ja, es, fr, de, ru, pt }) satisfies Readonly<Record<string, LocaleDict>>
+  Object.freeze({
+    en: merge(WORKSPACE_REPO_DICTIONARIES.en, en),
+    zh: merge(WORKSPACE_REPO_DICTIONARIES.zh, zh),
+    ja: merge(WORKSPACE_REPO_DICTIONARIES.ja, ja),
+    es: merge(WORKSPACE_REPO_DICTIONARIES.es, es),
+    fr: merge(WORKSPACE_REPO_DICTIONARIES.fr, fr),
+    de: merge(WORKSPACE_REPO_DICTIONARIES.de, de),
+    ru: merge(WORKSPACE_REPO_DICTIONARIES.ru, ru),
+    pt: merge(WORKSPACE_REPO_DICTIONARIES.pt, pt),
+  }) satisfies Readonly<Record<string, LocaleDict>>
 )

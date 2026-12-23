@@ -3,7 +3,7 @@
  *
  * Delegates shared repository discovery, `.dsh/repositories.json` persistence,
  * rule previews, and recursive depth-1 resolution to `@miorin/workspace-repositories/node`,
- * and pairs them with VCS Panel's `.dsh/vcs-panel.json` (`batchScope`, `batchConcurrency`).
+ * and pairs them with `.dsh/repo-atelier.json` (`batchScope`, `batchConcurrency`).
  */
 
 import {
@@ -45,18 +45,16 @@ import {
   parseBatchConcurrency,
 } from '../core/repository-config-limits.js'
 import { loadPanelConfig, writePanelConfig } from './repository-config.js'
+import type { PanelConfig } from './repository-config.js'
 
-/** One repository the session may open. */
 export type DiscoveredRepository = DiscoveredWorkspaceRepository
 
-/** One repository discovery accepted for a request. */
 export interface SessionRepository {
   path: string
   vcs: string | undefined
   availableVcs?: string[]
 }
 
-/** The repositories one session may open, plus the bound that stopped the list early. */
 export interface RepositoryListing {
   repositories: DiscoveredRepository[]
   truncation: DiscoveryTruncation | null
@@ -67,10 +65,8 @@ export interface RepositoryListing {
   configError?: string
 }
 
-/** What previewing one configured directory or repository would add. */
 export type RepositoryPreview = RepositoryPreviewAnswer
 
-/** The save request body; each field is validated here rather than by the caller. */
 export interface SaveRepositoryConfigBody {
   revision: unknown
   scanDirectories: unknown
@@ -80,27 +76,37 @@ export interface SaveRepositoryConfigBody {
   batchConcurrency?: unknown
 }
 
-/** The batch-scope save request body; each field is validated here rather than by the caller. */
 export interface SaveBatchScopeBody {
   revision: unknown
   batchScope: unknown
 }
 
-function wrapError(error: unknown): never {
-  if (error instanceof RepositoryConfigError) {
-    throw new VcsError(error.code, error.message)
+async function asVcsError<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn()
+  } catch (error) {
+    if (error instanceof RepositoryConfigError) throw new VcsError(error.code, error.message)
+    throw error
   }
-  throw error
 }
 
-function combineRevision(repoRevision: string, panelRevision: string): string {
-  return `${repoRevision}|${panelRevision}`
-}
+const combineRevision = (repoRevision: string, panelRevision: string) => `${repoRevision}|${panelRevision}`
 
 function splitRevision(raw: string): { repoRevision: string; panelRevision: string } | undefined {
   const idx = raw.indexOf('|')
-  if (idx < 0) return undefined
-  return { repoRevision: raw.slice(0, idx), panelRevision: raw.slice(idx + 1) }
+  return idx < 0 ? undefined : { repoRevision: raw.slice(0, idx), panelRevision: raw.slice(idx + 1) }
+}
+
+function assertPanelWritable(panel: PanelConfig, expectedRevision: string | undefined): void {
+  if (panel.error === 'repository-path-unavailable') {
+    throw new VcsError('repository-path-unavailable', 'The repository configuration path is unavailable.')
+  }
+  if (expectedRevision === undefined || expectedRevision !== panel.revision || panel.error === 'repository-config-conflict') {
+    throw new VcsError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
+  }
+  if (panel.error !== undefined) {
+    throw new VcsError('repository-config-invalid', 'Correct the repository configuration file before saving.')
+  }
 }
 
 /** Which registered backend marks this directory as a repository root. */
@@ -109,17 +115,13 @@ export function markersAt(ctx: AtelierHost, directory: string, signal: AbortSign
 }
 
 /** Locate the nearest repository enclosing a working directory without scanning child directories. */
-export async function findEnclosingRepository(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<EnclosingRepository | null> {
-  try {
-    return await findWorkspaceEnclosingRepository(ctx.fs, cwd, signal)
-  } catch (error) {
-    wrapError(error)
-  }
+export function findEnclosingRepository(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<EnclosingRepository | null> {
+  return asVcsError(() => findWorkspaceEnclosingRepository(ctx.fs, cwd, signal))
 }
 
 /** Enumerate candidate repositories for the picker. */
-export async function discoverRepositories(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<RepositoryListing> {
-  try {
+export function discoverRepositories(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<RepositoryListing> {
+  return asVcsError(async () => {
     const cwdTarget = await requireCwdTarget(ctx.fs, cwd, signal)
     const [listing, panel] = await Promise.all([
       discoverWorkspaceRepositories(ctx.fs, cwd, signal),
@@ -135,28 +137,22 @@ export async function discoverRepositories(ctx: AtelierHost, cwd: string, signal
       configRevision: combineRevision(listing.configRevision, panel.revision),
       ...(configError !== undefined ? { configError } : {}),
     }
-  } catch (error) {
-    wrapError(error)
-  }
+  })
 }
 
 /** Check repository eligibility without listing candidates or trusting the browser. */
-export async function resolveSessionRepository(
+export function resolveSessionRepository(
   ctx: AtelierHost,
   cwd: string,
   query: string,
   signal: AbortSignal,
 ): Promise<SessionRepository | undefined> {
-  try {
-    return await resolveWorkspaceRepository(ctx.fs, cwd, query, signal)
-  } catch (error) {
-    wrapError(error)
-  }
+  return asVcsError(() => resolveWorkspaceRepository(ctx.fs, cwd, query, signal))
 }
 
 /** Read the combined discovery and panel configuration for the settings dialog. */
-export async function repositoryConfig(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<RepositoryConfigDescription> {
-  try {
+export function repositoryConfig(ctx: AtelierHost, cwd: string, signal: AbortSignal): Promise<RepositoryConfigDescription> {
+  return asVcsError(async () => {
     const cwdTarget = await requireCwdTarget(ctx.fs, cwd, signal)
     const [repoDesc, panel] = await Promise.all([
       describeRepositoriesConfig(ctx.fs, cwd, signal),
@@ -164,37 +160,28 @@ export async function repositoryConfig(ctx: AtelierHost, cwd: string, signal: Ab
     ])
     const error = repoDesc.error ?? panel.error
     return {
-      scanDirectories: repoDesc.scanDirectories,
-      repositories: repoDesc.repositories,
-      repositoryLimit: repoDesc.repositoryLimit,
-      backends: repoDesc.backends,
+      ...repoDesc,
       batchScope: panel.preferences.batchScope,
       batchConcurrency: panel.preferences.batchConcurrency,
       revision: combineRevision(repoDesc.revision, panel.revision),
       ...(error !== undefined ? { error } : {}),
     }
-  } catch (error) {
-    wrapError(error)
-  }
+  })
 }
 
 /** Preview what one configured directory or repository would add. */
-export async function previewRepositoryConfig(
+export function previewRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
   kind: string | null,
   path: string | null,
   signal: AbortSignal,
 ): Promise<RepositoryPreview> {
-  try {
-    return await previewRepositoryRule(ctx.fs, cwd, kind, path, signal)
-  } catch (error) {
-    wrapError(error)
-  }
+  return asVcsError(() => previewRepositoryRule(ctx.fs, cwd, kind, path, signal))
 }
 
-/** Save the shared `.dsh/repositories.json` and, when changed, VCS Panel's `.dsh/vcs-panel.json`. */
-export async function saveRepositoryConfig(
+/** Save the shared `.dsh/repositories.json` and, when changed, `.dsh/repo-atelier.json`. */
+export function saveRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
   scopeId: string | null,
@@ -204,9 +191,7 @@ export async function saveRepositoryConfig(
   if (typeof revision !== 'string' || !Array.isArray(scanDirectories) || !Array.isArray(repositories)) {
     throw new VcsError('repository-config-invalid', 'The repository configuration requires a revision and both path lists.')
   }
-  const parsedConcurrency = batchConcurrency === undefined
-    ? BATCH_CONCURRENCY_DEFAULT
-    : parseBatchConcurrency(batchConcurrency)
+  const parsedConcurrency = batchConcurrency === undefined ? BATCH_CONCURRENCY_DEFAULT : parseBatchConcurrency(batchConcurrency)
   if (parsedConcurrency === undefined) {
     throw new VcsError(
       'repository-config-invalid',
@@ -215,65 +200,38 @@ export async function saveRepositoryConfig(
   }
 
   const parts = splitRevision(revision)
-  try {
+  return asVcsError(async () => {
     const cwdTarget = await requireCwdTarget(ctx.fs, cwd, signal)
     const panelCurrent = await loadPanelConfig(ctx.fs, cwdTarget, signal)
-    if (panelCurrent.error === 'repository-path-unavailable') {
-      throw new VcsError('repository-path-unavailable', 'The repository configuration path is unavailable.')
-    }
-    if (parts === undefined || parts.panelRevision !== panelCurrent.revision || panelCurrent.error === 'repository-config-conflict') {
-      throw new VcsError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
-    }
-    if (panelCurrent.error !== undefined) {
-      throw new VcsError('repository-config-invalid', 'Correct the repository configuration file before saving.')
-    }
+    assertPanelWritable(panelCurrent, parts?.panelRevision)
 
     const repoDesc = await saveRepositoriesConfig(
       ctx.fs,
       cwd,
       scopeId,
-      {
-        revision: parts.repoRevision,
-        scanDirectories,
-        repositories,
-        repositoryLimit,
-        backends,
-      },
+      { revision: parts!.repoRevision, scanDirectories, repositories, repositoryLimit, backends },
       signal,
     )
 
     let panelAfter = panelCurrent
-    const concurrencyChanged = parsedConcurrency !== panelCurrent.preferences.batchConcurrency
-    if (concurrencyChanged) {
-      await writePanelConfig(
-        ctx.fs,
-        cwdTarget,
-        panelCurrent,
-        { ...panelCurrent.preferences, batchConcurrency: parsedConcurrency },
-        scopeId,
-        signal,
-      )
+    if (parsedConcurrency !== panelCurrent.preferences.batchConcurrency) {
+      await writePanelConfig(ctx.fs, cwdTarget, panelCurrent, { ...panelCurrent.preferences, batchConcurrency: parsedConcurrency }, scopeId, signal)
       panelAfter = await loadPanelConfig(ctx.fs, cwdTarget, signal)
     }
 
     const error = repoDesc.error ?? panelAfter.error
     return {
-      scanDirectories: repoDesc.scanDirectories,
-      repositories: repoDesc.repositories,
-      repositoryLimit: repoDesc.repositoryLimit,
-      backends: repoDesc.backends,
+      ...repoDesc,
       batchScope: panelAfter.preferences.batchScope,
       batchConcurrency: panelAfter.preferences.batchConcurrency,
       revision: combineRevision(repoDesc.revision, panelAfter.revision),
       ...(error !== undefined ? { error } : {}),
     }
-  } catch (error) {
-    wrapError(error)
-  }
+  })
 }
 
-/** Save the batch scope into `.dsh/vcs-panel.json` without touching `.dsh/repositories.json`. */
-export async function saveBatchScope(
+/** Save the batch scope into `.dsh/repo-atelier.json` without touching `.dsh/repositories.json`. */
+export function saveBatchScope(
   ctx: AtelierHost,
   cwd: string,
   scopeId: string | null,
@@ -284,41 +242,18 @@ export async function saveBatchScope(
     throw new VcsError('repository-config-invalid', 'The batch scope save requires a revision and all, active, or clean.')
   }
   const parts = splitRevision(revision)
-  try {
+  return asVcsError(async () => {
     const cwdTarget = await requireCwdTarget(ctx.fs, cwd, signal)
     const [repoCurrent, panelCurrent] = await Promise.all([
       loadRepositoriesConfig(ctx.fs, cwdTarget, signal),
       loadPanelConfig(ctx.fs, cwdTarget, signal),
     ])
-    if (panelCurrent.error === 'repository-path-unavailable') {
-      throw new VcsError('repository-path-unavailable', 'The repository configuration path is unavailable.')
-    }
-    if (parts === undefined || parts.panelRevision !== panelCurrent.revision || panelCurrent.error === 'repository-config-conflict') {
-      throw new VcsError('repository-config-conflict', 'The repository configuration changed. Reload it before saving.')
-    }
-    if (panelCurrent.error !== undefined) {
-      throw new VcsError('repository-config-invalid', 'Correct the repository configuration file before saving.')
-    }
+    assertPanelWritable(panelCurrent, parts?.panelRevision)
     if (panelCurrent.preferences.batchScope === batchScope) {
-      return {
-        batchScope: panelCurrent.preferences.batchScope,
-        revision: combineRevision(repoCurrent.revision, panelCurrent.revision),
-      }
+      return { batchScope, revision: combineRevision(repoCurrent.revision, panelCurrent.revision) }
     }
-    await writePanelConfig(
-      ctx.fs,
-      cwdTarget,
-      panelCurrent,
-      { ...panelCurrent.preferences, batchScope },
-      scopeId,
-      signal,
-    )
+    await writePanelConfig(ctx.fs, cwdTarget, panelCurrent, { ...panelCurrent.preferences, batchScope }, scopeId, signal)
     const loaded = await loadPanelConfig(ctx.fs, cwdTarget, signal)
-    return {
-      batchScope: loaded.preferences.batchScope,
-      revision: combineRevision(repoCurrent.revision, loaded.revision),
-    }
-  } catch (error) {
-    wrapError(error)
-  }
+    return { batchScope: loaded.preferences.batchScope, revision: combineRevision(repoCurrent.revision, loaded.revision) }
+  })
 }

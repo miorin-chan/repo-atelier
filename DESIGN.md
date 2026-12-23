@@ -987,7 +987,7 @@ Git 和 Jujutsu 共用这套发现规则。
 
 **配置归属。** 仓库发现规则保存在会话 `header.cwd` 下的 `.dsh/repositories.json`（与冰山一角等其他工作区插件共享），
 包含 `scanDirectories`、`repositories`、`repositoryLimit` 与 `backends`；
-VCS Panel 专属的批量选项（`batchScope` 与 `batchConcurrency`）保存在同目录下的 `.dsh/vcs-panel.json`。
+Repo Atelier 专属的批量选项（`batchScope` 与 `batchConcurrency`）保存在同目录下的 `.dsh/repo-atelier.json`。
 两条路径均由插件层定义，DSH 不负责发现或加载它们。
 Git、Jujutsu 和普通目录都可以持有这两份配置。
 路径以会话根为基准，所以配置可以随目录移动，也可以提交给团队或留在本地。
@@ -1007,7 +1007,7 @@ Git、Jujutsu 和普通目录都可以持有这两份配置。
 }
 ```
 
-`.dsh/vcs-panel.json`：
+`.dsh/repo-atelier.json`：
 
 ```json
 {

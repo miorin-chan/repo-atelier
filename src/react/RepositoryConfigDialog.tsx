@@ -3,8 +3,8 @@
  *
  * Delegates shared `.dsh/repositories.json` editing, preview, discovered-list
  * display, Git/Jujutsu backend selection, and container-grouped unlisted scan
- * to `@miorin/workspace-repositories/react`, while appending VCS Panel's
- * `batchConcurrency` slider as an extra section.
+ * to `@miorin/workspace-repositories/react`, while appending Repo Atelier's
+ * `batchConcurrency` slider.
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react'
@@ -23,7 +23,6 @@ import type { Api, RepositoryConfigAnswer, RepositoryInfo } from './api.js'
 import { formatCount } from './format.js'
 import type { Translate } from './translate.js'
 
-/** Props of the repository-configuration dialog. */
 export interface RepositoryConfigDialogProps {
   api: Api
   cwd: string | null | undefined
@@ -35,7 +34,7 @@ export interface RepositoryConfigDialogProps {
   locale?: string
 }
 
-/** Edit `.dsh/repositories.json` and VCS Panel's `batchConcurrency` for this workspace. */
+/** Edit `.dsh/repositories.json` and `.dsh/repo-atelier.json`'s `batchConcurrency`. */
 export function RepositoryConfigDialog({
   api,
   cwd,
@@ -60,32 +59,18 @@ export function RepositoryConfigDialog({
       concurrencyRef.current = parsed
       return result
     },
-    previewRule(path, kind, signal) {
-      return api.repositoryPreview(path, kind, signal)
+    previewRule: (path, kind, signal) => api.repositoryPreview(path, kind, signal),
+    scanUnlisted: async signal => {
+      const res = await api.repositoryScan(signal)
+      return { ...res, directories: res.directories ?? groupUnlistedRoots(res.roots).directories }
     },
-    async scanUnlisted(signal) {
-      const result = await api.repositoryScan(signal)
-      const directories = Array.isArray(result.directories)
-        ? result.directories
-        : groupUnlistedRoots(result.roots).directories
-      return {
-        roots: result.roots,
-        directories,
-        truncated: result.truncated,
-      }
-    },
-    saveConfig(revision, rules) {
-      return api.saveRepositoryConfig(revision, {
-        ...rules,
-        batchConcurrency: concurrencyRef.current,
-      })
-    },
+    saveConfig: (revision, rules) => api.saveRepositoryConfig(revision, { ...rules, batchConcurrency: concurrencyRef.current }),
   }), [api])
 
-  const renderConcurrencySection = useCallback(({ disabled }: { readonly disabled: boolean }) => (
-    <section className="ws-repo-section vcs-repository-section vcs-repository-concurrency">
+  const renderConcurrency = useCallback((disabled: boolean) => (
+    <section className="ws-repo-section vcs-repository-concurrency">
       <div className="vcs-repository-slider-head">
-        <label className="ws-repo-dialog-label vcs-dialog-label" htmlFor="vcs-repository-config-concurrency">
+        <label className="ws-repo-dialog-label" htmlFor="vcs-repository-config-concurrency">
           {t('repositoryConfig.batchConcurrency')}
         </label>
         <output className="vcs-repository-slider-value" htmlFor="vcs-repository-config-concurrency">
@@ -128,8 +113,7 @@ export function RepositoryConfigDialog({
       repositories={repositories}
       truncation={truncation}
       showBackendChoice
-      showLimitControl
-      extraSection={renderConcurrencySection}
+      renderExtra={renderConcurrency}
       extraChanged={batchConcurrency !== savedConcurrency}
       onCancel={onCancel}
       onSaved={onSaved}
