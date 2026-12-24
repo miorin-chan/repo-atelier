@@ -31,6 +31,8 @@ import { Button, hasHostTooltip, languageForPath, Tooltip, useCodeHighlighter, u
 import type { CodeHighlighter, HighlightSpan } from '../primitives.js'
 import { CONTEXT_STEP, diffGaps, knownLineCount, layoutGaps, pieceActions, wholeFileRanges } from './context.js'
 import type { Gap, GapPiece, LineRange } from './context.js'
+import { pairRewrites, sliceSpans } from './inline.js'
+import type { DiffStyle, InlineSegment } from './inline.js'
 
 /** Which comparison one hunk or line came from. */
 export type DiffSide = 'staged' | 'unstaged'
@@ -183,6 +185,15 @@ export type HunkRow =
   | { kind: 'add'; old: undefined; new: number; text: string }
   | { kind: 'context'; old: number; new: number; text: string }
 
+/**
+ * One row of the one-column view: a hunk line as it is, or a rewritten line
+ * that shows a deletion and its addition as one. `line`, `del` and `add` are
+ * positions in the hunk's lines.
+ */
+export type UnifiedRow =
+  | { kind: 'line'; line: number; row: HunkRow }
+  | { kind: 'rewrite'; del: number; add: number; old: number; new: number; segments: InlineSegment[] }
+
 /** One side cell of a paired split row. */
 export interface SplitCell {
   no: number
@@ -218,6 +229,9 @@ export interface StageTarget {
   number: number
   label: string
 }
+
+/** The staging targets one row writes together: a changed line, or both halves of a rewritten line. */
+export type RowTargets = readonly [StageTarget, ...StageTarget[]]
 
 /** One visual row position holding a staging target. */
 export interface OrderedTarget {
@@ -369,6 +383,8 @@ export interface FileDiffProps {
   state: FileDiffState
   split: boolean
   wrap: boolean
+  /** How the one-column layout draws rewritten lines; side by side, each version has its own column. */
+  diffStyle: DiffStyle
   retry: () => void
   onStageLines?: StageLines | undefined
   /** The comparison's `DiffTarget.scope`. */
@@ -470,6 +486,55 @@ export function splitRows(hunk: VcsHunk): SplitRow[] {
   return rows
 }
 
+/**
+ * The rows of the one-column view. Each run of deletions and the additions
+ * that follow it are one change; the style decides which of their lines merge.
+ * A merged row sits where its deletion was, after the unmerged lines before it,
+ * so both sides' line numbers keep rising. In a merged comparison, only lines
+ * of the same staging side pair: a row carries one staging state.
+ */
+export function unifiedRows(hunk: VcsHunk, style: DiffStyle): UnifiedRow[] {
+  type Line = { line: number; row: HunkRow }
+  const rows: UnifiedRow[] = []
+  let dels: (Line & { row: HunkRow & { kind: 'del' } })[] = []
+  let adds: (Line & { row: HunkRow & { kind: 'add' } })[] = []
+  const side = (line: number): DiffSide | undefined => hunk.origins?.[line]?.side
+  const flush = (): void => {
+    const plain = (lines: readonly Line[]): void => { rows.push(...lines.map(({ line, row }): UnifiedRow => ({ kind: 'line', line, row }))) }
+    let del = 0
+    let add = 0
+    const rewrites = pairRewrites(dels.map(({ row }) => row.text), adds.map(({ row }) => row.text), style,
+      (from, to) => side(dels[from].line) === side(adds[to].line))
+    for (const rewrite of rewrites) {
+      plain(dels.slice(del, rewrite.del))
+      plain(adds.slice(add, rewrite.add))
+      const before = dels[rewrite.del]
+      const after = adds[rewrite.add]
+      rows.push({
+        kind: 'rewrite', del: before.line, add: after.line, old: before.row.old, new: after.row.new, segments: rewrite.segments,
+      })
+      del = rewrite.del + 1
+      add = rewrite.add + 1
+    }
+    plain(dels.slice(del))
+    plain(adds.slice(add))
+    dels = []
+    adds = []
+  }
+  hunkRows(hunk).forEach((row, line) => {
+    if (row.kind === 'add') {
+      adds.push({ line, row })
+      return
+    }
+    // A deletion after an addition starts the next change.
+    if (row.kind === 'context' || adds.length > 0) flush()
+    if (row.kind === 'del') dels.push({ line, row })
+    else rows.push({ kind: 'line', line, row })
+  })
+  flush()
+  return rows
+}
+
 /** The hunks to draw, cut at {@link MAX_RENDERED_LINES} lines in total. */
 export function renderedHunks(hunks: readonly VcsHunk[]): { hunks: VcsHunk[]; truncated: boolean } {
   let budget = MAX_RENDERED_LINES
@@ -511,6 +576,33 @@ function DiffText({ text, spans }: { text: string; spans: HighlightSpan[] | unde
       key: index,
       style: span.style,
     }, span.text)))
+}
+
+/** The runs of one segment: its syntax tokens, or its plain text. */
+function segmentText(segment: InlineSegment, spans: HighlightSpan[] | undefined): ReactNode {
+  if (spans === undefined) return segment.text
+  return sliceSpans(spans, segment.at, segment.at + segment.text.length)
+    .map((span, index) => h('span', { key: index, style: span.style }, span.text))
+}
+
+/** A rewritten line: the text both versions share, with what left and what came in place. */
+function RewriteText({ segments, old, fresh }: {
+  segments: readonly InlineSegment[]
+  /** The old line's syntax tokens. */
+  old: HighlightSpan[] | undefined
+  /** The new line's syntax tokens. */
+  fresh: HighlightSpan[] | undefined
+}) {
+  const highlighted = old !== undefined && fresh !== undefined
+  return h('span', { className: 'vcs-diff-text', 'data-diff-code': highlighted ? '' : undefined },
+    segments.map((segment, index) => {
+      const text = segmentText(segment, !highlighted ? undefined : segment.kind === 'del' ? old : fresh)
+      switch (segment.kind) {
+        case 'same': return h('span', { key: index }, text)
+        case 'del': return h('del', { key: index, className: 'vcs-diff-removed' }, text)
+        case 'add': return h('ins', { key: index, className: 'vcs-diff-inserted' }, text)
+      }
+    }))
 }
 
 /** A hunk's header line. */
@@ -739,13 +831,16 @@ function nativeDiffSelection(body: HTMLElement | null): Selection | null {
  * The hunks of a text comparison with their line numbers, unified or side by side.
  */
 function TextDiff({
-  diff, split, wrap, onStageLines, stageScope, stageDisabled, stageSources, showStageState,
+  diff, split, wrap, diffStyle, onStageLines, stageScope, stageDisabled, stageSources, showStageState,
   onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange, selectionScope, context, t, locale,
 }: TextDiffProps) {
   const note = noteOf(diff)
   const { hunks, truncated } = useMemo(() => renderedHunks(diff.hunks), [diff.hunks])
   const highlight = useCodeHighlighter(languageForPath(diff.path))
   const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, highlight)), [hunks, highlight])
+
+  // Side by side, each version keeps its own column, so only one column merges lines.
+  const unified = useMemo(() => (split ? [] : hunks.map(hunk => unifiedRows(hunk, diffStyle))), [diffStyle, hunks, split])
 
   // A comparison cut at the line cap has no gaps to offer: the cut already hides lines.
   const hasContext = context !== undefined && !truncated
@@ -842,10 +937,11 @@ function TextDiff({
     let splitSeq = 0
     hunks.forEach((hunk, position) => {
       const targets = maps[position]
-      hunkRows(hunk).forEach(row => {
-        const number = row.kind === 'add' ? row.new : row.old
-        const target = row.kind === 'context' ? undefined : targets.get(`${row.kind}:${number}`)
-        if (target !== undefined) bySide.unified.push({ seq: unifiedSeq, key: target.key })
+      unified[position]?.forEach(row => {
+        for (const line of row.kind === 'rewrite' ? [row.del, row.add] : [row.line]) {
+          const key = `${position}:${line}`
+          if (byKey.has(key)) bySide.unified.push({ seq: unifiedSeq, key })
+        }
         unifiedSeq += 1
       })
       splitRows(hunk).forEach(row => {
@@ -860,7 +956,7 @@ function TextDiff({
       })
     })
     return { stageTargets: maps, targetByKey: byKey, orderedBySide: bySide }
-  }, [canStage, hunks, locale, stageScope, t])
+  }, [canStage, hunks, locale, stageScope, t, unified])
 
   // Scope changes and explicit refreshes end a selection before it can act
   // on a different comparison. Equal background payloads keep `diff` stable.
@@ -888,7 +984,7 @@ function TextDiff({
       interactionRef.current = false
       nativeDiffSelection(body)?.removeAllRanges()
     }
-  }, [diff, split, wrap, selectionScope, onInteractionChange, endRange])
+  }, [diff, split, wrap, diffStyle, selectionScope, onInteractionChange, endRange])
 
   useLayoutEffect(() => {
     selectionRef.current = selection
@@ -1214,22 +1310,15 @@ function TextDiff({
       setSelection(prev => (prev?.mode === 'text' ? null : prev))
       return
     }
-    const keys = []
-    const seen = new Set()
-    for (const node of intersected) {
-      const btn = node.querySelector?.<HTMLElement>('[data-stage-line]')
-      const key = btn?.dataset?.stageLine
-      if (key === undefined || seen.has(key) || !targetByKey.has(key)) continue
-      seen.add(key)
-      keys.push(key)
-    }
+    const rows = new Set(intersected.map(node => Number(node.dataset.diffRowSeq)))
+    const keys = (orderedBySide[activeSide as RenderSide] ?? []).filter(entry => rows.has(entry.seq)).map(entry => entry.key)
     if (keys.length === 0) {
       setSelection(prev => (prev?.mode === 'text' ? null : prev))
       return
     }
     const anchorEl = intersected.at(-1) ?? null
     setSelection({ mode: 'text', side: activeSide, keys, top: floatingTop(rootRef.current, anchorEl) })
-  }, [canStage, split, targetByKey])
+  }, [canStage, orderedBySide, split])
 
   useEffect(() => {
     const doc = bodyRef.current?.ownerDocument
@@ -1262,11 +1351,11 @@ function TextDiff({
     }
   }, [canStage, onInteractionChange, reportInteraction, syncTextSelection])
 
-  const handleNumberPointerDown = (event: ReactPointerEvent<HTMLSpanElement>, target: StageTarget, seq: number, side: RenderSide): void => {
+  const handleNumberPointerDown = (event: ReactPointerEvent<HTMLSpanElement>, targets: RowTargets, seq: number, side: RenderSide): void => {
     if (event.button !== undefined && event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
-    const source = sourceFor(target.origin.side)
+    const source = sourceFor(targets[0].origin.side)
     if (!canApply(source)) return
     nativeDiffSelection(bodyRef.current)?.removeAllRanges()
     if (event.shiftKey && lastAnchorRef.current !== null && lastAnchorRef.current.side === side) {
@@ -1280,8 +1369,11 @@ function TextDiff({
       setTimeout(() => { suppressClickRef.current = false }, 0)
       setSelection(prev => {
         const nextSet = new Set(prev?.mode === 'gutter' && prev.side === side ? prev.keys : [])
-        if (nextSet.has(target.key)) nextSet.delete(target.key)
-        else nextSet.add(target.key)
+        const drop = nextSet.has(targets[0].key)
+        for (const { key } of targets) {
+          if (drop) nextSet.delete(key)
+          else nextSet.add(key)
+        }
         if (nextSet.size === 0) return null
         const keys = (orderedBySide[side] ?? []).map(item => item.key).filter(key => nextSet.has(key))
         const anchorEl = rowElementFor(side, seq)
@@ -1302,10 +1394,10 @@ function TextDiff({
     applyGutterRange(side, drag.startSeq, seq)
   }
 
-  const handleLineButtonClick = (event: ReactMouseEvent<HTMLButtonElement>, target: StageTarget, seq: number, side: RenderSide): void => {
+  const handleLineButtonClick = (event: ReactMouseEvent<HTMLButtonElement>, targets: RowTargets, seq: number, side: RenderSide): void => {
     event.stopPropagation()
     if (suppressClickRef.current) return
-    const source = sourceFor(target.origin.side)
+    const source = sourceFor(targets[0].origin.side)
     if (!canApply(source)) return
     if (event.shiftKey && lastAnchorRef.current !== null && lastAnchorRef.current.side === side) {
       applyGutterRange(side, lastAnchorRef.current.seq, seq)
@@ -1314,8 +1406,8 @@ function TextDiff({
     lastAnchorRef.current = { side, seq }
     setSelection(null)
     endRange()
-    void applyChanges(source, [{ hunk: target.origin.hunk, line: target.origin.line }], {
-      hunk: target.hunkPosition,
+    void applyChanges(source, targets.map(({ origin }): LineRef => ({ hunk: origin.hunk, line: origin.line })), {
+      hunk: targets[0].hunkPosition,
       restoreTo: 'line',
     })
   }
@@ -1358,20 +1450,17 @@ function TextDiff({
     return target !== undefined && selectedSet.has(target.key)
   }
 
-  const renderNumber: RenderNumber = (position, kind, number, seq, side) => {
-    if (!canStage || kind === undefined || kind === 'context') return plainNumber(number, seq, side)
-    const target = stageTargets[position]?.get(`${kind}:${number}`)
-    if (target === undefined) return plainNumber(number, seq, side)
-    const source = sourceFor(target.origin.side)
+  /** A number cell that writes its row's targets together. */
+  const stageNumber = (targets: RowTargets, label: string, number: number | undefined, seq: number, side: RenderSide) => {
+    const source = sourceFor(targets[0].origin.side)
     const disabled = !canApply(source)
-    const direction: 'stage' | 'unstage' = target.checked ? 'unstage' : 'stage'
+    const direction: 'stage' | 'unstage' = targets[0].checked ? 'unstage' : 'stage'
     return h('span', {
       className: 'vcs-diff-number vcs-diff-number-stageable',
       'data-line-stageable': '',
       'data-stage-row-seq': seq,
       'data-stage-side': side,
-      'data-stage-line-key': target.key,
-      onPointerDown: (event: ReactPointerEvent<HTMLSpanElement>) => { handleNumberPointerDown(event, target, seq, side) },
+      onPointerDown: (event: ReactPointerEvent<HTMLSpanElement>) => { handleNumberPointerDown(event, targets, seq, side) },
       onPointerEnter: () => { handleNumberPointerEnter(seq, side) },
     },
     h('span', { className: 'vcs-diff-number-text', 'aria-hidden': 'true' }, number ?? ''),
@@ -1379,14 +1468,50 @@ function TextDiff({
       type: 'button',
       className: 'vcs-diff-line-stage',
       tabIndex: -1,
-      'data-stage-line': target.key,
+      'data-stage-line': targets.map(({ key }) => key).join(' '),
       'data-stage-direction': direction,
-      'aria-label': target.label,
+      'aria-label': label,
       'aria-disabled': disabled || undefined,
-      title: hostTooltip ? undefined : target.label,
-      'data-vcs-tip': hostTooltip ? target.label : undefined,
-      onClick: (event: ReactMouseEvent<HTMLButtonElement>) => { handleLineButtonClick(event, target, seq, side) },
+      title: hostTooltip ? undefined : label,
+      'data-vcs-tip': hostTooltip ? label : undefined,
+      onClick: (event: ReactMouseEvent<HTMLButtonElement>) => { handleLineButtonClick(event, targets, seq, side) },
     }, lineStageGlyph(direction)))
+  }
+
+  const renderNumber: RenderNumber = (position, kind, number, seq, side) => {
+    const target = kind === undefined || kind === 'context' ? undefined : stageTargets[position]?.get(`${kind}:${number}`)
+    return target === undefined ? plainNumber(number, seq, side) : stageNumber([target], target.label, number, seq, side)
+  }
+
+  /**
+   * A rewritten line drawn as one. Either number writes both halves: one half
+   * alone would leave the index with both versions of the line, or neither.
+   */
+  const renderRewrite = (position: number, row: UnifiedRow & { kind: 'rewrite' }, seq: number, highlighted: HunkHighlights | undefined) => {
+    const del = targetByKey.get(`${position}:${row.del}`)
+    const add = targetByKey.get(`${position}:${row.add}`)
+    const number = (value: number) => {
+      if (del === undefined || add === undefined) return plainNumber(value, seq, 'unified')
+      const action = t(add.checked ? 'stage.unstageLine' : 'stage.stageLine')
+      const label = `${action} · ${t('stage.rewrittenLine', { number: formatCount(row.new, locale) })}`
+      return stageNumber([del, add], label, value, seq, 'unified')
+    }
+    return h('div', {
+      key: row.add,
+      ...LINE_STOP,
+      className: 'vcs-diff-line vcs-diff-rewrite',
+      'data-diff-line': 'rewrite',
+      'data-diff-old': row.old,
+      'data-diff-new': row.new,
+      'data-diff-row-seq': seq,
+      'data-diff-side': 'unified',
+      'data-stage-state': lineState(position, 'add', row.new),
+      'data-line-selected': isSelected(position, 'add', row.new) ? '' : undefined,
+    },
+    number(row.old),
+    number(row.new),
+    h('span', { className: 'vcs-diff-sign' }, '~'),
+    h(RewriteText, { segments: row.segments, old: highlighted?.old?.get(row.old), fresh: highlighted?.new?.get(row.new) }))
   }
 
   // Build floating action bar for multi-line selection (supports mixed staged/unstaged in merged view).
@@ -1588,16 +1713,21 @@ function TextDiff({
           renderWrappedSplitCell(position, 'left', row.left, seq, highlighted),
           renderWrappedSplitCell(position, 'right', row.right, seq, highlighted))
         })
-        : hunkRows(hunk).map((row, at) => {
+        : unified[position].map(unifiedRow => {
           const seq = rowSeq++
+          if (unifiedRow.kind === 'rewrite') return renderRewrite(position, unifiedRow, seq, highlighted)
+          const { line, row } = unifiedRow
           const activeNo = row.kind === 'add' ? row.new : row.old
           const stateAttr = lineState(position, row.kind, activeNo)
           const selected = isSelected(position, row.kind, activeNo)
           return h('div', {
-            key: at,
+            // The hunk line, not the row: a line keeps its element when the style merges others.
+            key: line,
             ...LINE_STOP,
             className: `vcs-diff-line vcs-diff-${row.kind}`,
             'data-diff-line': row.kind,
+            // Names a deletion, so its line can be found again once it merges.
+            'data-diff-old': row.kind === 'del' ? row.old : undefined,
             'data-diff-new': row.kind === 'del' ? undefined : row.new,
             'data-diff-row-seq': seq,
             'data-diff-side': 'unified',
@@ -1669,7 +1799,7 @@ function diffSkeleton(label: string) {
  * the requested layout.
  */
 export function FileDiff({
-  state, split, wrap, retry, onStageLines, stageScope, stageDisabled, stageSources, showStageState,
+  state, split, wrap, diffStyle, retry, onStageLines, stageScope, stageDisabled, stageSources, showStageState,
   onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange, selectionScope, context, t, locale,
 }: FileDiffProps) {
   let content: ReactNode
@@ -1693,7 +1823,7 @@ export function FileDiff({
   } else {
     const oneSided = isOneSided(state)
     content = h(TextDiff, {
-      diff: state, split: split && !oneSided, wrap, onStageLines, stageScope, stageDisabled,
+      diff: state, split: split && !oneSided, wrap, diffStyle, onStageLines, stageScope, stageDisabled,
       stageSources, showStageState, onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange,
       selectionScope, context, t, locale,
     })

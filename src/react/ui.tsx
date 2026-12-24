@@ -14,6 +14,7 @@ import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, S
 import type { Translate } from './translate.js'
 import type { VcsRef } from '../core/protocol.js'
 import type { PanelLayout } from './columns.js'
+import type { DiffStyle } from './diff/inline.js'
 import { BATCH_MODE_KEYS } from './sync.js'
 import type { BatchSyncMode } from './sync.js'
 
@@ -845,6 +846,24 @@ export function WrapLinesIcon() {
         <path d="M10.9505 9.7677L9.12262 11.5956C9.04452 11.6737 9.04452 11.8003 9.12262 11.8784L10.9505 13.7063" />
       </g>
     </HostGlyph>
+  )
+}
+
+/** A rewritten line: two full lines, one line with the change inside it, or one of each. */
+export function RewrittenLinesIcon({ style }: { style: DiffStyle }) {
+  const inline = (y: number) => (
+    <>
+      <path d={`M2.5 ${y}h2M11.5 ${y}h2`} stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+      <rect x="6" y={y - 1.25} width="4" height="2.5" rx="0.6" fill="currentColor" />
+    </>
+  )
+  const lines = (first: number, second: number) => (
+    <path d={`M2.5 ${first}h11M2.5 ${second}h11`} stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+  )
+  return (
+    <Icon>
+      {style === 'inline' ? inline(8) : style === 'lines' ? lines(6, 10) : <>{inline(4)}{lines(8.5, 12)}</>}
+    </Icon>
   )
 }
 

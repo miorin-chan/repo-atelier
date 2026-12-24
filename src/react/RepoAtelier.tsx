@@ -3141,6 +3141,7 @@ export function RepoAtelier({
         key={selectedActivity.key} row={selectedActivity} repository={activityRepo} memory={activityReading.current}
         onReveal={revealActivity} api={api} split={state.split} wrap={state.wrap}
         onToggleSplit={split => { update({ split }) }} onToggleWrap={wrap => { update({ wrap }) }}
+        diffStyle={state.diffStyle} onSetDiffStyle={diffStyle => { update({ diffStyle }) }}
         cursorInView={state.cursorInView} onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
         wholeFile={state.wholeFile} onToggleWholeFile={toggleWholeFile}
         folded={stepFolded} layout={layoutAt('step')} onLeaveNav={leaveDetail}
@@ -3191,6 +3192,8 @@ export function RepoAtelier({
         wrap={state.wrap}
         onToggleSplit={split => { update({ split }) }}
         onToggleWrap={wrap => { update({ wrap }) }}
+        diffStyle={state.diffStyle}
+        onSetDiffStyle={diffStyle => { update({ diffStyle }) }}
         cursorInView={state.cursorInView}
         onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
         detailView={state.detailView}

@@ -29,6 +29,7 @@ import type {
 } from '../diff/FileDiff.js'
 import { diffGaps, expandRange, knownLineCount, lastHunkLine, rangeLines, sameContent, textLines, wholeFileRanges } from '../diff/context.js'
 import type { Gap, LineRange } from '../diff/context.js'
+import type { DiffStyle } from '../diff/inline.js'
 import { mergeDiffs } from '../diff/merge.js'
 import { Tooltip } from '../primitives.js'
 import { formatPlural, lineCounts, splitPath, statusKey } from '../format.js'
@@ -272,16 +273,43 @@ function stopLine(element: HTMLElement | undefined): number | null {
   return Number.isSafeInteger(number) && number > 0 ? number : null
 }
 
+/**
+ * One drawn line of a comparison, to find again after the lines around it
+ * change. A line that stays drawn keeps its element; a deletion that merges
+ * into its rewritten line keeps its old number, and an expanded line or a gap
+ * row keeps its new one.
+ */
+interface HeldLine {
+  element: HTMLElement
+  /** The old-side number of a deletion. */
+  old: string | null
+  line: number | null
+}
+
+function holdLine(element: HTMLElement): HeldLine {
+  return { element, old: element.getAttribute('data-diff-old'), line: stopLine(element) }
+}
+
+/** The element that draws a held line now, among one comparison's lines and gap rows. */
+function findHeldLine(held: HeldLine, body: HTMLElement): HTMLElement | null {
+  if (held.element.isConnected) return held.element
+  if (held.line === null) return held.old === null ? null : body.querySelector<HTMLElement>(`[data-diff-old="${held.old}"]`)
+  const line = held.line
+  return body.querySelector<HTMLElement>(`[data-diff-new="${line}"]`)
+    ?? [...body.querySelectorAll<HTMLElement>('[data-diff-gap]')].find(gap => (
+      Number(gap.getAttribute('data-gap-start')) <= line && line <= Number(gap.getAttribute('data-gap-end'))))
+    ?? null
+}
+
 /** How long a path search can wait for the row's directory listing. */
 const REVEAL_WAIT_MS = 4000
 
-/** The diff line under the reading position, held across a change of the context around it. */
+/** The diff line under the reading position, held across a change of the lines around it. */
 interface LineAnchor {
-  key: string
-  element: HTMLElement
-  /** The new-side line an expanded line or a gap row starts at, to find it again if its element goes. */
-  line: number | undefined
-  screenTop: number
+  /** The line that holds the view, absent when no line is on screen. */
+  reading?: { key: string, held: HeldLine, screenTop: number }
+  /** The line the cursor is on, absent when it is on a row. */
+  cursor?: { key: string, held: HeldLine }
 }
 
 /** A failed request's readable fields: the DOM abort name and the Host code. */
@@ -404,6 +432,7 @@ interface FileBodyProps {
   backgroundDiffRevision: number | undefined
   split: boolean
   wrap: boolean
+  diffStyle: DiffStyle
   onStage: ChangeStage | undefined
   stageDisabled: boolean
   onRegisterHunks: ((fileKey: string, handlers: (HunkHandler | null)[]) => void) | undefined
@@ -459,7 +488,7 @@ function contentBlock(result: ContentFetchResult, diff: VcsTextDiff & { newOid: 
  */
 const FileBody = memo(function FileBody({
   fileKey, group, entry, repo, rev, near, folded, foldReason, request, revision, backgroundDiffRevision,
-  split, wrap, onStage, stageDisabled, onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange,
+  split, wrap, diffStyle, onStage, stageDisabled, onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange,
   interacting, requestContent, contextRanges = NO_CONTEXT, onSetContext, whole, wholeLimited, onReportWhole, onRendered, t, locale,
 }: FileBodyProps) {
   const [shown, setShown] = useState<DiffAnswer | null>(null)
@@ -701,7 +730,7 @@ const FileBody = memo(function FileBody({
   if (answer === null) {
     return (
       <div className="vcs-tree-placeholder" style={{ height: `${estimateHeight(entry)}px` }}>
-        <FileDiff state="loading" split={split} wrap={wrap} retry={() => undefined} t={t} locale={locale} />
+        <FileDiff state="loading" split={split} wrap={wrap} diffStyle={diffStyle} retry={() => undefined} t={t} locale={locale} />
       </div>
     )
   }
@@ -716,7 +745,7 @@ const FileBody = memo(function FileBody({
       fingerprint: diff!.lineStaging === true ? diff!.fingerprint : undefined,
       onStageLines: stageLines(source),
     }]))
-    return <FileDiff state={combined} split={split} wrap={wrap} retry={retry} stageSources={stageSources}
+    return <FileDiff state={combined} split={split} wrap={wrap} diffStyle={diffStyle} retry={retry} stageSources={stageSources}
       stageDisabled={busy} showStageState={true} selectionScope={selectionScope} context={diffContext}
       onRegisterHunks={registerSourceHunks(0)} onRegisterSelectionClear={registerSourceClear(0)}
       onRegisterLines={registerSourceLines(0)} onLineRange={reportLineRange}
@@ -727,6 +756,7 @@ const FileBody = memo(function FileBody({
       state={status === 'ready' ? diff : status}
       split={split}
       wrap={wrap}
+      diffStyle={diffStyle}
       retry={retry}
       onStageLines={stageLines(source)}
       // Read-only scopes reach here too; FileDiff only reads the scope as a
@@ -806,6 +836,7 @@ export interface ChangeTreeProps {
   onFollow?: (row: FileRow) => void
   split: boolean
   wrap: boolean
+  diffStyle: DiffStyle
   /** Whether a scroll moves the cursor when it would leave the view; otherwise the cursor stays put. */
   cursorInView?: boolean
   revision: number
@@ -832,7 +863,7 @@ export interface ChangeTreeProps {
 export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, context, onSetContext, canReadContent = false,
   wholeFile = false, wholeFiles, onSetFileWhole, source, followed = null, onFollow,
-  followTarget = null, restoredLine = null, onArrived, split, wrap, cursorInView = true, revision, backgroundDiffRevision,
+  followTarget = null, restoredLine = null, onArrived, split, wrap, diffStyle, cursorInView = true, revision, backgroundDiffRevision,
   cache, initialAnchor = null, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage, onEditFile,
   partiallyStaged, stageDisabled, onInteractionChange, t, locale,
 }: ChangeTreeProps) {
@@ -2323,11 +2354,15 @@ export function ChangeTree({
    * Save the diff line under the reading position, run one change, and put
    * the line back where it was once the change renders. Context that appears
    * or disappears above the line would otherwise move it by thousands of
-   * pixels. Hunk lines keep their elements; an expanded line or a gap row is
-   * found again by its new-side line number.
+   * pixels. The cursor keeps its line the same way: it is a position among the
+   * drawn lines, which the change renumbers.
    */
   const preserveLine = useCallback((callback: () => void) => {
-    pendingLine.current = null
+    const anchor: LineAnchor = {}
+    pendingLine.current = anchor
+    const cursorRow = navRows[cursorRef.current.row]
+    const cursorStop = cursorRow === undefined ? undefined : stopElements(cursorRow.key)[cursorRef.current.stop]
+    if (cursorStop !== undefined) anchor.cursor = { key: cursorRow.key, held: holdLine(cursorStop) }
     const root = scrollRef.current
     if (root !== null && typeof root.getBoundingClientRect === 'function') {
       const box = root.getBoundingClientRect()
@@ -2348,17 +2383,11 @@ export function ChangeTree({
         ?? visible.flatMap(([fileKey, elements]) => elements.map(element => [fileKey, element] as const))[0]
       const [key, element] = held ?? []
       if (key !== undefined && element !== undefined) {
-        const line = Number(element.getAttribute('data-diff-new') ?? element.getAttribute('data-gap-start'))
-        pendingLine.current = {
-          key,
-          element,
-          line: Number.isInteger(line) && line > 0 ? line : undefined,
-          screenTop: element.getBoundingClientRect().top - box.top,
-        }
+        anchor.reading = { key, held: holdLine(element), screenTop: element.getBoundingClientRect().top - box.top }
       }
     }
     callback()
-  }, [grouped])
+  }, [grouped, navRows, stopElements])
 
   // A row asked for from outside, such as a jumped-to path, takes the cursor once its listing draws it.
   const [pendingRowFocus, setPendingRowFocus] = useState<{ key: string, until: number } | null>(null)
@@ -2427,18 +2456,23 @@ export function ChangeTree({
     const anchor = pendingLine.current
     if (anchor === null) return
     pendingLine.current = null
+    if (anchor.cursor !== undefined) {
+      const { key, held } = anchor.cursor
+      const row = navIndexByKey.get(key)
+      const body = bodyEls.current.get(key)
+      const element = body === undefined ? null : findHeldLine(held, body)
+      const stop = element === null ? -1 : stopIndexOf(key, element)
+      if (row !== undefined && stop >= 0) setCursorAt(row, stop)
+    }
+    if (anchor.reading === undefined) return
+    const { key, held, screenTop } = anchor.reading
     const root = scrollRef.current
-    const body = bodyEls.current.get(anchor.key)
-    if (root === null || body === undefined) return
-    const target = anchor.element.isConnected ? anchor.element
-      : anchor.line === undefined ? undefined
-        : body.querySelector<HTMLElement>(`[data-diff-new="${anchor.line}"]`)
-          ?? [...body.querySelectorAll<HTMLElement>('[data-diff-gap]')].find(gap => (
-            Number(gap.getAttribute('data-gap-start')) <= anchor.line! && anchor.line! <= Number(gap.getAttribute('data-gap-end'))))
-    if (target === undefined || target === null) return
-    root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.screenTop
+    const body = bodyEls.current.get(key)
+    const target = body === undefined ? null : findHeldLine(held, body)
+    if (root === null || target === null) return
+    root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - screenTop
     report()
-  }, [report, wholeFile, wholeFiles])
+  }, [diffStyle, navIndexByKey, report, setCursorAt, stopIndexOf, wholeFile, wholeFiles])
 
   useLayoutEffect(() => {
     const pending = pendingPreserve.current
@@ -2991,6 +3025,7 @@ export function ChangeTree({
               onInteractionChange={backgroundDiffRevision === undefined ? undefined : reportInteraction}
               split={split}
               wrap={wrap}
+              diffStyle={diffStyle}
               onStage={stage}
               stageDisabled={stageDisabled}
               onRegisterHunks={registerHunks}

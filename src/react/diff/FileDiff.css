@@ -377,14 +377,57 @@
   background: var(--atelier-alias-file-diff-deleted-bg);
 }
 
+/* A rewritten line keeps the two sides' colours on its two numbers and on the
+   text each side alone has; the text both share stays on the plain background. */
+.vcs-diff-rewrite > .vcs-diff-number:first-of-type,
+.vcs-diff-removed {
+  --vcs-diff-gutter-fill: var(--atelier-alias-file-diff-deleted-gutter);
+  --vcs-diff-marker: var(--atelier-alias-file-diff-deleted-marker);
+}
+
+.vcs-diff-rewrite > .vcs-diff-number,
+.vcs-diff-inserted {
+  --vcs-diff-gutter-fill: var(--atelier-alias-file-diff-added-gutter);
+  --vcs-diff-marker: var(--atelier-alias-file-diff-added-marker);
+}
+
+.vcs-diff-rewrite > .vcs-diff-sign {
+  color: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-diff-removed,
+.vcs-diff-inserted {
+  border-radius: 2px;
+  /* A few characters on the plain background need more than the gutter's tint. */
+  background: color-mix(in srgb, var(--vcs-diff-marker) 32%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  text-decoration: none;
+}
+
+/* The strike tells the old text from the new without relying on colour, and
+   leaving it out of a selection copies the line as it reads now. */
+.vcs-diff-removed {
+  text-decoration: line-through;
+  text-decoration-color: var(--vcs-diff-marker);
+  user-select: none;
+}
+
+/* Without a gap, a one-character replacement reads as one word. */
+.vcs-diff-removed + .vcs-diff-inserted {
+  margin-inline-start: 2px;
+}
+
 .vcs-diff-add .vcs-diff-number,
-.vcs-diff-del .vcs-diff-number {
+.vcs-diff-del .vcs-diff-number,
+.vcs-diff-rewrite > .vcs-diff-number {
   color: var(--vcs-diff-marker);
   background: var(--vcs-diff-gutter-fill);
 }
 
 .vcs-diff-add > .vcs-diff-number:first-of-type,
-.vcs-diff-del > .vcs-diff-number:first-of-type {
+.vcs-diff-del > .vcs-diff-number:first-of-type,
+.vcs-diff-rewrite > .vcs-diff-number:first-of-type {
   box-shadow: inset 3px 0 0 var(--vcs-diff-marker);
 }
 

@@ -53,6 +53,7 @@ import type { FoldedColumn } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, RowExpansion, TreeSource } from './ChangeTree.js'
 import type { DetailView, ReadingAnchor } from '../state.js'
 import type { LineRange } from '../diff/context.js'
+import type { DiffStyle } from '../diff/inline.js'
 
 /* The arrow turns back on itself: a U-turn, not a corner with a stub. */
 const STAGE_HISTORY_PATHS: Readonly<Record<'undo' | 'redo', string>> = {
@@ -367,6 +368,9 @@ export interface DetailPaneProps {
   wrap: boolean
   onToggleSplit: (split: boolean) => void
   onToggleWrap: (wrap: boolean) => void
+  /** How a one-column diff draws rewritten lines. */
+  diffStyle: DiffStyle
+  onSetDiffStyle: (diffStyle: DiffStyle) => void
   /** Whether a scroll moves the cursor when it would leave the view. */
   cursorInView: boolean
   onToggleCursorInView: (cursorInView: boolean) => void
@@ -433,7 +437,7 @@ const NO_PATHS: ReadonlySet<string> = new Set()
 export function DetailPane({
   api, repo, node, summary, stashEntry, status, statusState, statusError,
   dirChildren, loadingDirs, dirs, collapsed, onToggleDir,
-  folds, onToggleFold, onSetFolds, context, onSetContext, split, wrap, onToggleSplit, onToggleWrap,
+  folds, onToggleFold, onSetFolds, context, onSetContext, split, wrap, onToggleSplit, onToggleWrap, diffStyle, onSetDiffStyle,
   cursorInView, onToggleCursorInView,
   wholeFile = false, onToggleWholeFile, wholeFiles, onSetFileWhole, mergeStaging = true, onToggleStageLayout,
   detailView = 'changes', onSetDetailView, browse, onBrowse, follow = null, onFollow, arriving = false, onArrived, onRememberLine,
@@ -632,6 +636,14 @@ export function DetailPane({
     const toggle = () => { onToggleWholeFile?.(!wholeFile) }
     if (treeControl.current !== null) treeControl.current.preserveLine(toggle)
     else toggle()
+  }
+
+  /** Change how rewritten lines are drawn, keeping the line being read in place. */
+  const chooseDiffStyle = (style: DiffStyle) => {
+    if (style === diffStyle) return
+    const choose = () => { onSetDiffStyle(style) }
+    if (treeControl.current !== null) treeControl.current.preserveLine(choose)
+    else choose()
   }
 
   const toggleStageLayout = () => {
@@ -1150,6 +1162,9 @@ export function DetailPane({
                     onToggle: () => { onToggleCursorInView(!cursorInView) },
                   },
                 ]}
+                diffStyle={diffStyle}
+                sideBySide={showSplit}
+                onDiffStyle={chooseDiffStyle}
               />
             </>
           ),
@@ -1181,6 +1196,7 @@ export function DetailPane({
         onFollow={canFollow ? toggleFollow : undefined}
         split={showSplit}
         wrap={wrap}
+        diffStyle={diffStyle}
         cursorInView={cursorInView}
         revision={revision}
         backgroundDiffRevision={backgroundDiffRevision}

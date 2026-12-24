@@ -30,11 +30,15 @@ function hostIcon(react, name) {
 }
 
 /** Mount the Render menu with every option, `wrap` checked, and open it. */
-async function openMenu(harness) {
+async function openMenu(harness, props = {}) {
   const { RenderMenu } = await loadClientModule('src/react/detail/RenderMenu.tsx', harness)
   harness.mount(harness.react.createElement(RenderMenu, {
     t,
     options: OPTION_IDS.map(id => ({ id, label: id, checked: id === 'wrap', onToggle: () => {} })),
+    diffStyle: 'auto',
+    sideBySide: false,
+    onDiffStyle: () => {},
+    ...props,
   }))
   harness.document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]').props.onClick()
   await harness.settle()
@@ -92,5 +96,33 @@ test('a host icon member that is not a component falls back to the panel copy', 
         assert.ok(leading.children.length > 0, `${id} draws the copied artwork`)
       }
     })
+  })
+})
+
+test('the Render menu offers the style of rewritten lines as one choice of three', async () => {
+  await withHarness(async harness => {
+    const chosen = []
+    const open = async props => {
+      await openMenu(harness, { onDiffStyle: style => { chosen.push(style) }, ...props })
+      return harness.document.body.querySelectorAll('[role="menuitemradio"]')
+    }
+    const read = (items, name) => items.map(item => item.attributes.get(name))
+    const items = await open({ diffStyle: 'lines' })
+    assert.deepEqual(read(items, 'data-diff-style'), ['auto', 'lines', 'inline'])
+    assert.deepEqual(read(items, 'aria-checked'), ['false', 'true', 'false'])
+    assert.deepEqual(read(items, 'aria-description'), ['diff.rewrittenAutoHint', undefined, undefined])
+
+    // The arrow keys walk from the checkboxes into the group; a choice keeps the menu open.
+    harness.keyDown(harness.document.activeElement, 'ArrowUp')
+    assert.equal(harness.document.activeElement, items[2])
+    harness.mouseClick(items[2])
+    await harness.settle()
+    assert.deepEqual(chosen, ['inline'])
+    assert.equal(harness.document.body.querySelectorAll('[role="menuitemradio"]').length, 3)
+
+    // Side by side, every item says that it waits for one column.
+    harness.unmount()
+    assert.deepEqual(read(await open({ sideBySide: true }), 'aria-description'),
+      ['diff.rewrittenAutoHint\ndiff.rewrittenSplit', 'diff.rewrittenSplit', 'diff.rewrittenSplit'])
   })
 })

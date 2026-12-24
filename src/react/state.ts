@@ -15,6 +15,8 @@ import { sanitizeFollow } from './detail/follow.js'
 import type { FollowState } from './detail/follow.js'
 import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
+import { isDiffStyle } from './diff/inline.js'
+import type { DiffStyle } from './diff/inline.js'
 import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './history/activity-model.js'
 import { stashSha } from './stash.js'
 import { isBatchSyncMode } from './sync.js'
@@ -110,6 +112,8 @@ export interface PanelState {
   split: boolean
   /** Whether diff lines wrap. */
   wrap: boolean
+  /** How a one-column diff draws rewritten lines. */
+  diffStyle: DiffStyle
   /** Whether a scroll moves the cursor when it would leave the view. */
   cursorInView: boolean
   /** Whether open files show their whole text rather than only their changes. */
@@ -173,6 +177,7 @@ export function defaultState(): PanelState {
     anchor: null,
     split: false,
     wrap: true,
+    diffStyle: 'auto',
     cursorInView: true,
     wholeFile: false,
     detailView: 'changes',
@@ -296,6 +301,7 @@ export function sanitizeState(raw: unknown): PanelState {
   // Line wrap, the cursor kept in view, and merged staging are the defaults;
   // only an explicit `false` turns them off.
   state.wrap = stored.wrap !== false
+  if (isDiffStyle(stored.diffStyle)) state.diffStyle = stored.diffStyle
   state.cursorInView = stored.cursorInView !== false
   state.mergeStaging = stored.mergeStaging !== false
   state.historyFolded = stored.historyFolded === true

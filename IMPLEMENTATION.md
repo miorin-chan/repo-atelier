@@ -880,6 +880,7 @@ type TurnSummary = {
 | 全文读取 / 二进制探测 | 2 MB / 前 8,000 字符 | Host `node/content.js` |
 | 简短编辑的文件 | 512 KB | `core/edit.js` |
 | 空隙一步展开 / 展开的上下文 | 20 行 / 计入单文件 5,000 行渲染上限 | Client `diff/context.ts`、`FileDiff` |
+| 改写行的比较：一对行的词数乘积 / 一处改动的行数乘积 | 40,000（超过时中间整段算一处改动）/ 1,024（超过时按位置配对） | Client `diff/inline.ts` |
 | 整文件的上下文 | 计入单文件 5,000 行；打开的文件连同改动行按阅读顺序合计 20,000 行 | Client `wholeFileRanges`、`wholeStreamLimits` |
 | 全文缓存 / 记住的展开区间 | 200 份、合计 1,600 万字符 / 每文件 64 段、每节点 200 个文件 | Client `detail/content.ts` / `diff/context.ts`、`state.ts` |
 | diff 请求并发 / 视口预载距离 / 结果缓存 | 4 个并发 / 800 px / 最近 300 条 | Client 请求队列与缓存 |
@@ -1077,13 +1078,23 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   这一步栏头部只外露全部收起；暂存分组、整文件、左右对比、
   自动换行与光标留在视口始终是 `RenderMenu`（「渲染」）的复选项（`menuitemcheckbox`，
   `data-render-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
+  改写行的画法是其后的一组单选项（`menuitemradio`，`data-diff-style`），写入 `diffStyle`。
+  `diff/inline.ts` 是与 React 无关的纯函数：`compareLine` 把两行切成词，按最长公共子序列对齐，再把夹在两处改动之间、
+  比两者都短的不变文字并进改动；`isLocalChange` 以 `LOCAL_KEPT_MIN`（0.5）与 `LOCAL_PLACES_MAX`（3）判定局部；
+  `pairRewrites` 用动态规划选出保留文字最多且不交叉的配对，`inline` 画法再把剩下的行依次配对。
+  `FileDiff` 的 `unifiedRows` 把每个 hunk 排成普通行与改写行，左右对比仍走 `splitRows`。
+  改写行按片段从新旧两行各自的语法着色里切出词元（`sliceSpans`），所以并行后着色与分行时一致；
+  它的两个行号格各有一个按钮，`data-stage-line` 写两个以空格分隔的键，点击任一个都一起写入两半。
+  删去的文字以 `user-select: none` 排除在复制之外。
   整文件由「渲染」菜单的默认值 `wholeFile` 与卡片头按钮写入的 `wholeFiles[key]` 决定，菜单切换清空各文件的选择。
   `FileBody` 把整文件会补上的上下文行数报给 `ChangeTree`（`wholeFileRanges` 先保留读者展开的区间，
   再按从小到大补整段空隙，不超过单文件上限），`wholeStreamLimits` 按阅读顺序累计打开文件的改动行与这些行数，
   超过 20,000 行的文件只显示 hunk 并带 `context.wholeStream` 说明；这一预算对所有打开的文件生效，
   「全部展开」只是让它最常被用到的情形。
-  切换整文件前，`preserveLine` 记下屏幕上第一条 hunk 行（没有时取第一条展开行或空隙行），
-  渲染后按同一元素或新一侧行号（`data-diff-new`、`data-gap-start` / `data-gap-end`）把它放回原来的屏幕位置。
+  切换整文件或改写行的画法前，`preserveLine` 记下屏幕上第一条 hunk 行（没有时取第一条展开行或空隙行）与光标所在的行，
+  渲染后按同一元素、新一侧行号（`data-diff-new`、
+  `data-gap-start` / `data-gap-end`）或删除行的旧行号（`data-diff-old`）找回它们，
+  把前者放回原来的屏幕位置，把光标放回后者。
   展开文件由 `IntersectionObserver` 入队请求，离开视口时经 `AbortController` 取消。
   `.vcs-diff-surface` 启用 `container-type: inline-size`，
   非折行 hunk 标题以 `position: sticky; left: 0; width: 100cqi`（左右对比 `50cqi`）贴齐可视卡宽，

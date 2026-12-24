@@ -140,6 +140,13 @@ test('sanitizeState drops the old untracked row keys and keeps current ones', ()
   assert.equal(sanitizeState({ anchor: { key: 'unknown|a', offset: 1 } }).anchor, null)
 })
 
+test('sanitizeState keeps a known style of rewritten lines and falls back to automatic', () => {
+  assert.equal(defaultState().diffStyle, 'auto')
+  for (const diffStyle of ['auto', 'lines', 'inline']) assert.equal(sanitizeState({ diffStyle }).diffStyle, diffStyle)
+  // Rejected: a missing or unknown style reads as the default.
+  for (const diffStyle of [undefined, 'split', true]) assert.equal(sanitizeState({ diffStyle }).diffStyle, 'auto')
+})
+
 test('sanitizeState keeps default-on preferences unless an explicit false turns them off', () => {
   for (const field of ['wrap', 'mergeStaging']) {
     assert.equal(defaultState()[field], true, `${field} defaults on`)

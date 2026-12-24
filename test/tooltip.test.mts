@@ -209,6 +209,9 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
         options: [
           { id: 'split', label: 'Split', checked: false, description: 'Too narrow', onToggle: () => {} },
         ],
+        diffStyle: 'auto',
+        sideBySide: false,
+        onDiffStyle: () => {},
       }))
       const trigger = document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]')
       assert.equal(trigger.attributes.get('title'), undefined)
@@ -249,7 +252,7 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
       wholeFiles: {},
       onSetFileWhole: () => {},
       split: false,
-      wrap: true,
+      wrap: true, diffStyle: 'auto',
       onToggleSplit: () => {},
       onToggleWrap: () => {},
       wholeFile: false,
@@ -300,7 +303,7 @@ test('FileDiff stamps data-vcs-tip without native title on per-line stage button
     const baseProps = {
       state: diff,
       split: false,
-      wrap: true,
+      wrap: true, diffStyle: 'auto',
       retry: () => {},
       onStageLines: async () => true,
       stageScope: 'unstaged',

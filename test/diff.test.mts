@@ -63,6 +63,7 @@ const {
   default: FileDiffDefault,
   hunkRows,
   splitRows,
+  unifiedRows,
   renderedHunks,
   isOneSided,
   isValidDiff,
@@ -122,7 +123,7 @@ function findByAttribute(tree, attribute) {
 }
 
 function renderFileDiff(props) {
-  return renderTree(FileDiff(props))
+  return renderTree(FileDiff({ diffStyle: 'auto', ...props }))
 }
 
 function tFor(calls) {
@@ -401,6 +402,48 @@ test('FileDiff highlights file text via DSH primitives without innerHTML and deg
   const highlighted = elements(text).filter(element => element.props?.style?.color === 'var(--shiki-token-keyword)')
   assert.equal(highlighted.length, 1)
   assert.equal(textOf(highlighted[0]), 'const')
+})
+
+test('unifiedRows merges a rewritten line in place and keeps both numberings rising', () => {
+  const hunk = {
+    oldStart: 1, oldLines: 4, newStart: 1, newLines: 4,
+    lines: [' ctx', '-gone()', '-const size = read(1)', '+const size = read(2)', '+fresh', ' end'],
+  }
+  const read = style => unifiedRows(hunk, style).map(row => (
+    row.kind === 'rewrite' ? `~${row.old}:${row.new}@${row.del},${row.add}` : `${row.row.kind}@${row.line}`))
+  assert.deepEqual(read('lines'), ['context@0', 'del@1', 'del@2', 'add@3', 'add@4', 'context@5'])
+  assert.deepEqual(read('auto'), ['context@0', 'del@1', '~3:2@2,3', 'add@4', 'context@5'])
+})
+
+test('unifiedRows never merges a deletion with an addition of another change or staging side', () => {
+  const [del, add] = ['-const size = read(1)', '+const size = read(2)']
+  const kinds = (lines, origins) => unifiedRows({ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines, origins }, 'inline').map(row => row.kind)
+  const from = side => ({ side, hunk: 0, line: 0 })
+  assert.deepEqual(kinds([del, add], [from('staged'), from('staged')]), ['rewrite'])
+  assert.deepEqual(kinds([del, add], [from('staged'), from('unstaged')]), ['line', 'line'])
+  assert.deepEqual(kinds([del, ' ctx', add]), ['line', 'line', 'line'])
+  assert.deepEqual(kinds([add, del]), ['line', 'line'], 'an addition before a deletion belongs to the change above')
+})
+
+test('FileDiff draws a rewritten line once, with both numbers, both texts, and each side’s syntax', () => {
+  const state = textDiff({ path: 'a.js', hunks: [{ oldStart: 7, oldLines: 1, newStart: 9, newLines: 1, lines: ['-const size = 1', '+const count = 1'] }] })
+  const render = props => withTestPrimitives({
+    languageForPath: () => 'typescript',
+    useCodeHighlighter: () => code => code.split('\n').map(line => line.split(' ').map((word, at) => (
+      { text: at === 0 ? word : ` ${word}`, style: { color: word } }))),
+  }, () => renderFileDiff({ state, split: false, wrap: false, retry() {}, t: tFor([]), ...props }))
+  const rows = elements(render()).filter(element => Object.hasOwn(element.props ?? {}, 'data-diff-line'))
+  assert.deepEqual(rows.map(row => [row.props['data-diff-line'], textOf(row)]), [['rewrite', '79~const sizecount = 1']])
+  const colors = type => elements(rows[0]).filter(element => element.type === type)
+    .map(element => elements(element).flatMap(child => child.props?.style?.color ?? []))
+  assert.deepEqual(colors('del'), [['size']], 'the old text takes the old line’s tokens')
+  assert.deepEqual(colors('ins'), [['count']])
+
+  // Rejected: side by side, each version keeps its own column in every style.
+  for (const wrap of [true, false]) {
+    const tree = render({ split: true, wrap, diffStyle: 'inline' })
+    assert.equal(elements(tree).some(element => element.type === 'del' || element.type === 'ins'), false)
+  }
 })
 
 test('FileDiff states created, deleted, and unchanged comparisons', () => {

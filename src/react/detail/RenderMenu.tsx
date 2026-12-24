@@ -1,9 +1,10 @@
 /**
  * The Step header's Render menu: every rendering preference of the reading in
  * one place, at every width, so a narrowing header moves no button. The staging
- * layout, whole file, split, wrap, and cursor-in-view options are checkboxes:
- * choosing one toggles it and keeps the menu open. Each option leads with the
- * icon of what it renders, and the check mark after its name states the choice.
+ * layout, whole file, split, wrap, and cursor-in-view options are checkboxes,
+ * and how rewritten lines are drawn is one choice of three: choosing an item
+ * applies it and keeps the menu open. Each item leads with the icon of what it
+ * renders, and the check mark after its name states the choice.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
@@ -12,8 +13,10 @@ import type { Translate } from '../translate.js'
 import { Tooltip } from '../primitives.js'
 import { useFloatingMenu } from '../useFloatingMenu.js'
 import {
-  CheckIcon, CompareSplitIcon, CursorInViewIcon, RenderIcon, StagingLayersIcon, WholeFileIcon, WrapLinesIcon,
+  CheckIcon, CompareSplitIcon, CursorInViewIcon, RenderIcon, RewrittenLinesIcon, StagingLayersIcon, WholeFileIcon, WrapLinesIcon,
 } from '../ui.jsx'
+import { DIFF_STYLES } from '../diff/inline.js'
+import type { DiffStyle } from '../diff/inline.js'
 
 /** The rendering preferences the menu offers. */
 export type RenderOptionId = 'staging' | 'whole' | 'split' | 'wrap' | 'cursor'
@@ -37,14 +40,26 @@ export interface RenderOption {
   onToggle: () => void
 }
 
+/** The items the arrow keys walk through. */
+const ITEMS = '[role="menuitemcheckbox"], [role="menuitemradio"]'
+
+const DIFF_STYLE_LABEL: Readonly<Record<DiffStyle, string>> = {
+  auto: 'diff.rewrittenAuto', lines: 'diff.rewrittenLines', inline: 'diff.rewrittenInline',
+}
+
 /** Props of the display menu. */
 export interface RenderMenuProps {
   options: readonly RenderOption[]
+  /** How a one-column diff draws rewritten lines. */
+  diffStyle: DiffStyle
+  /** Whether diffs show side by side now, where the choice changes nothing. */
+  sideBySide: boolean
+  onDiffStyle: (style: DiffStyle) => void
   t: Translate
 }
 
-/** The menu button and its checkbox items. */
-export function RenderMenu({ options, t }: RenderMenuProps) {
+/** The menu button and its items. */
+export function RenderMenu({ options, diffStyle, sideBySide, onDiffStyle, t }: RenderMenuProps) {
   const [open, setOpen] = useState(false)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -55,10 +70,10 @@ export function RenderMenu({ options, t }: RenderMenuProps) {
   // The toolbar stays put while the tree scrolls, and an option that changes
   // the tree's layout scrolls it to keep the reading line, so a scroll does not close the menu.
   const { onKeyDown, onBlur } = useFloatingMenu({
-    open, menuRef, triggerRef, itemSelector: '[role="menuitemcheckbox"]', onClose: close, dismissOnScroll: false,
+    open, menuRef, triggerRef, itemSelector: ITEMS, onClose: close, dismissOnScroll: false,
   })
   useLayoutEffect(() => {
-    if (open) menuRef.current?.querySelector<HTMLElement>('[role="menuitemcheckbox"]')?.focus({ preventScroll: true })
+    if (open) menuRef.current?.querySelector<HTMLElement>(ITEMS)?.focus({ preventScroll: true })
   }, [open])
   const label = t('detail.render')
   return (
@@ -101,6 +116,33 @@ export function RenderMenu({ options, t }: RenderMenuProps) {
               </Tooltip>
             )
           })}
+          <div className="vcs-ref-ops-sep" role="separator" />
+          <div role="group" aria-label={t('diff.rewritten')}>
+            <div className="vcs-picker-section-header vcs-picker-header-title" aria-hidden="true">{t('diff.rewritten')}</div>
+            {DIFF_STYLES.map(style => {
+              const hint = [
+                style === 'auto' ? t('diff.rewrittenAutoHint') : undefined, sideBySide ? t('diff.rewrittenSplit') : undefined,
+              ].filter(Boolean).join('\n') || undefined
+              return (
+                <Tooltip key={style} label={hint} side="left" delayMs={300} maxWidth={300}>
+                  <button
+                    type="button"
+                    className="vcs-menu-item"
+                    role="menuitemradio"
+                    tabIndex={-1}
+                    aria-checked={style === diffStyle}
+                    aria-description={hint}
+                    data-diff-style={style}
+                    onClick={() => { onDiffStyle(style) }}
+                  >
+                    <RewrittenLinesIcon style={style} />
+                    <span className="vcs-menu-item-name">{t(DIFF_STYLE_LABEL[style])}</span>
+                    {style === diffStyle ? <CheckIcon /> : null}
+                  </button>
+                </Tooltip>
+              )
+            })}
+          </div>
         </div>
       ) : null}
     </span>

@@ -79,7 +79,7 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
       budget,
       folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache,
       initialAnchor: null,
@@ -336,7 +336,7 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
       budget,
       folds: { 'unstaged|src/a.js': false, 'unstaged|src/b.js': false },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
@@ -431,7 +431,7 @@ test('added and untracked rows carry distinct letters and labels', async () => {
       budget,
       folds: {},
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
@@ -514,7 +514,7 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
       budget,
       folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
@@ -665,7 +665,7 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
         }
       } },
       repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: budgetFolds(streamSections(groups, {}, null)),
-      folds: { 'unstaged|a.js': false, 'unstaged|b.js': false }, split: false, wrap: false, revision: 0,
+      folds: { 'unstaged|a.js': false, 'unstaged|b.js': false }, split: false, wrap: false, diffStyle: 'auto', revision: 0,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null }, t, locale: 'en-US',
     }))
@@ -745,7 +745,7 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
         }
       } },
       repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: budgetFolds(streamSections(groups, {}, null)),
-      folds: { 'unstaged|a.js': false }, split: false, wrap: false, cursorInView, revision: 0,
+      folds: { 'unstaged|a.js': false }, split: false, wrap: false, diffStyle: 'auto', cursorInView, revision: 0,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null }, t, locale: 'en-US',
     }))
@@ -847,7 +847,7 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
         context = { ...context, [key]: ranges }
       },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
@@ -937,7 +937,7 @@ test('ChangeTree reads a comparison again once when its full text disagrees, the
       harness.mount(harness.react.createElement(ChangeTree, {
         api, repo: '/repo', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
         context: {}, canReadContent: true, onSetContext() {},
-        split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
+        split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
         onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
       }))
       harness.intersections.at(-1).trigger(() => true)
@@ -985,7 +985,7 @@ test('ChangeTree explains why separate staged and unstaged comparisons of one ro
     harness.mount(harness.react.createElement(ChangeTree, {
       api, repo: '/repo', rev: null, rows, budget, folds: { 'merged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {},
-      split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
+      split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
     }))
     harness.intersections[0].trigger(() => true)
@@ -1024,7 +1024,7 @@ test('ChangeTree reads files whole by default or by their own choice, within the
       api, repo: '/whole', rev: null, rows, budget, folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
       context: {}, canReadContent: true, onSetContext() {},
       wholeFile, wholeFiles, onSetFileWhole(key, whole) { choices.push([key, whole]) },
-      split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
+      split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
     }))
     const file = key => harness.document.body.querySelectorAll('.vcs-tree-file').find(section => section.attributes.get('data-file-key') === key)
@@ -1064,7 +1064,7 @@ test('ChangeTree reads files whole by default or by their own choice, within the
     harness.mount(harness.react.createElement(ChangeTree, {
       api, repo: '/whole', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {}, wholeFile: true,
-      split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
+      split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
     }))
     harness.intersections.at(-1).trigger(() => true)
@@ -1091,7 +1091,7 @@ test('ChangeTree keeps the line being read in place when a file turns whole', as
       api, repo: '/anchor', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {},
       wholeFile: false, wholeFiles, onSetFileWhole(key, whole) { wholeFiles = { ...wholeFiles, [key]: whole } },
-      split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
+      split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
     }))
     render()
@@ -1164,7 +1164,7 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
       budget,
       folds: { 'unstaged|a.js': false },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
@@ -1242,7 +1242,7 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
       budget,
       folds: { 'unstaged|a.js': false },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
@@ -1333,7 +1333,7 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
         budget,
         folds,
         split: false,
-        wrap: false,
+        wrap: false, diffStyle: 'auto',
         revision: 0,
         cache: new Map(),
         initialAnchor: null,
@@ -4520,7 +4520,7 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     const mount = (groups, { writable = true, stageDisabled = false } = {}) => {
       harness.mount(harness.react.createElement(ChangeTree, {
         api: { async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
-        repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false,
+        repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false, diffStyle: 'auto',
         revision: 0, cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
         control: { current: null }, onStage: writable ? onStage : undefined, partiallyStaged: new Set(['src/a.js']),
         stageDisabled, t, locale: 'en-US',
@@ -4615,7 +4615,7 @@ test('ChangeTree keeps the cursor on the focused row when a refresh restores the
     const mount = revision => {
       harness.mount(harness.react.createElement(ChangeTree, {
         api: { async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
-        repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false,
+        repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false, diffStyle: 'auto',
         revision, cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
         control: { current: null }, onStage: async () => true, partiallyStaged: new Set(), stageDisabled: false, t, locale: 'en-US',
       }))
@@ -4645,7 +4645,7 @@ test('FileDiff split layouts stage the exact side and suppress disabled actions'
           lines: [' shared', '-first', '-second', '+replacement'] }],
       }
       const render = stageDisabled => harness.mount(harness.react.createElement(FileDiff, {
-        state, split: true, wrap, stageScope: 'staged', stageDisabled, t,
+        state, split: true, wrap, diffStyle: 'auto', stageScope: 'staged', stageDisabled, t,
         onStageLines(fingerprint, lines) { writes.push({ fingerprint, lines }); return true },
       }))
       render(false)
@@ -4734,7 +4734,7 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
     harness.mount(harness.react.createElement(ChangeTree, {
       api: { async diff(_repo, target) { return target.scope === 'staged' ? stagedDiff : unstagedDiff } },
       repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: { 'merged|example.txt': false },
-      split: false, wrap: false, revision: 0, cache: new Map(), initialAnchor: null,
+      split: false, wrap: false, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() { leftTree += 1 },
       control: { current: null },
       onStage: async target => { writes.push(target); return true },
@@ -4815,7 +4815,7 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
     const renderTree = revision => harness.mount(harness.react.createElement(ChangeTree, {
       api: { async diff() { return makeDiff() } },
       repo: '/repo', rev: null, rows: buildNodeRows(makeGroups()), budget: new Map(),
-      folds: { 'unstaged|src/multi.js': false }, split: false, wrap: false, revision,
+      folds: { 'unstaged|src/multi.js': false }, split: false, wrap: false, diffStyle: 'auto', revision,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
       onStage: async target => {
@@ -4867,7 +4867,7 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
       api: { async diff() { return makeDiff() } },
       repo: '/repo', rev: null,
       rows: buildNodeRows([{ id: 'unstaged', header: true, entries: [{ path: 'src/lines.js', status: 'M', added: 2, deleted: staged ? 0 : 1 }] }]),
-      budget: new Map(), folds: { 'unstaged|src/lines.js': false }, split: false, wrap: false, revision,
+      budget: new Map(), folds: { 'unstaged|src/lines.js': false }, split: false, wrap: false, diffStyle: 'auto', revision,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
       onStage: async target => {
@@ -5002,7 +5002,7 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
       } },
       repo: '/repo', rev: null,
       rows: buildNodeRows([{ id: 'unstaged', header: true, entries: [{ path: 'src/pair.js', status: 'M', added: 1, deleted: 1 }] }]),
-      budget: new Map(), folds: { 'unstaged|src/pair.js': false }, split: true, wrap: false, revision: 0,
+      budget: new Map(), folds: { 'unstaged|src/pair.js': false }, split: true, wrap: false, diffStyle: 'auto', revision: 0,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
       onStage: async target => { writes.push(target); return true },
@@ -5047,6 +5047,122 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
     assert.deepEqual(writes, [{
       scope: 'unstaged', path: 'src/pair.js', fingerprint: 'c'.repeat(64), lines: [{ hunk: 0, line: 1 }, { hunk: 0, line: 2 }],
     }])
+  })
+})
+
+test('ChangeTree writes both halves of a rewritten line by its number, with s, and in a v range', async () => {
+  await withHarness({ width: 900 }, async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const writes = []
+    harness.mount(harness.react.createElement(ChangeTree, {
+      api: { async diff() {
+        return {
+          kind: 'text', path: 'src/pair.js', before: true, after: true, lineStaging: true, fingerprint: 'c'.repeat(64),
+          hunks: [{ oldStart: 1, newStart: 1, oldLines: 2, newLines: 3, lines: [' a', '-const size = 1', '+const size = 2', '+more()'] }],
+        }
+      } },
+      repo: '/repo', rev: null,
+      rows: buildNodeRows([{ id: 'unstaged', header: true, entries: [{ path: 'src/pair.js', status: 'M', added: 2, deleted: 1 }] }]),
+      budget: new Map(), folds: { 'unstaged|src/pair.js': false }, split: false, wrap: false, diffStyle: 'auto', revision: 0,
+      cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
+      control: { current: null },
+      onStage: async target => { writes.push(target.lines); return true },
+      partiallyStaged: new Set(), stageDisabled: false, t, locale: 'en-US',
+    }))
+    for (const observer of harness.intersections) observer.trigger(() => true)
+    await harness.settle()
+    const body = harness.document.body
+    const press = key => harness.keyDown(harness.document.activeElement, key)
+    const both = [{ hunk: 0, line: 1 }, { hunk: 0, line: 2 }]
+    const rewrite = body.querySelector('[data-diff-line="rewrite"]')
+    const buttons = rewrite.querySelectorAll('[data-stage-line]')
+    assert.equal(buttons.length, 2, 'the old and the new number each write the row')
+    for (const button of buttons) {
+      harness.mouseClick(button)
+      await harness.settle()
+      assert.deepEqual(writes.pop(), both)
+    }
+
+    harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
+    press('j')
+    press('j')
+    assert.equal(harness.document.activeElement, rewrite, 'the merged row is one stop')
+    assert.equal(press('s').prevented, true)
+    await harness.settle()
+    assert.deepEqual(writes.pop(), both)
+
+    press('v')
+    press('j')
+    press('s')
+    await harness.settle()
+    assert.deepEqual(writes, [[...both, { hunk: 0, line: 3 }]])
+  })
+})
+
+test('ChangeTree keeps the reading line and the cursor’s line when the style of rewritten lines changes', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const groups = [{ id: 'unstaged', header: false, entries: [{ path: 'a.js', status: 'M', added: 2, deleted: 2 }] }]
+    const rows = buildNodeRows(groups)
+    const budget = budgetFolds(streamSections(groups, {}, null))
+    const control = { current: null }
+    const api = { async diff(_repo, target) {
+      return {
+        kind: 'text', path: target.path, before: true, after: true,
+        hunks: [{ oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: ['-const size = 1', '+const size = 2', ' mid', '-let last = 1', '+let last = 2', ' end'] }],
+      }
+    } }
+    // Only the style changes between renders, as in the panel.
+    const props = {
+      api, repo: '/style', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
+      split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
+      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
+    }
+    const render = diffStyle => harness.mount(harness.react.createElement(ChangeTree, { ...props, diffStyle }))
+    render('lines')
+    harness.intersections.at(-1).trigger(() => true)
+    await harness.settle()
+    await harness.settle()
+
+    // Every line is 22 px tall; the second deletion is the first line below the file header, 26 px down.
+    const tree = harness.document.body.querySelector('.vcs-tree')
+    tree.scrollTop = 1000
+    tree.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
+    const body = harness.document.body.querySelector('.vcs-tree-file-body')
+    body.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
+    const lines = () => body.querySelectorAll('[data-diff-stop="line"]')
+    const kinds = () => lines().map(line => line.attributes.get('data-diff-line'))
+    const layOut = () => {
+      for (const element of body.querySelectorAll('[data-diff-line]')) {
+        element.getBoundingClientRect = () => {
+          const top = lines().indexOf(element) * 22 - 40 - (tree.scrollTop - 1000)
+          return { top, bottom: top + 22, height: 22, left: 0, width: 1000 }
+        }
+      }
+    }
+    layOut()
+    harness.mouseClick(lines()[3])
+    assert.equal(harness.document.activeElement, lines()[3])
+    // The choice is made in a menu, which has the focus until the reader comes back.
+    const switchTo = async diffStyle => {
+      harness.document.activeElement.blur()
+      control.current.preserveLine(() => {})
+      render(diffStyle)
+      layOut()
+      await harness.settle()
+      layOut()
+      assert.equal(control.current.restoreFocus(), true)
+    }
+
+    await switchTo('auto')
+    assert.deepEqual(kinds(), ['rewrite', 'context', 'rewrite', 'context'])
+    assert.equal(harness.document.activeElement, lines()[2], 'the deletion reads on in its rewritten line')
+    assert.equal(lines()[2].getBoundingClientRect().top, 26)
+
+    await switchTo('lines')
+    assert.deepEqual(kinds(), ['del', 'add', 'context', 'del', 'add', 'context'])
+    assert.equal(harness.document.activeElement, lines()[4], 'a rewritten line reads on in its addition')
+    assert.equal(lines()[4].getBoundingClientRect().top, 26)
   })
 })
 
@@ -7256,7 +7372,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
       budget,
       folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
       split: false,
-      wrap: false,
+      wrap: false, diffStyle: 'auto',
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
