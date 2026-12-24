@@ -2579,6 +2579,84 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
   })
 })
 
+test('choosing a repository keeps the turn filter and hands focus to its timeline', async () => {
+  const alpha = tileRepo(tileAlpha, [])
+  const beta = tileRepo(tileBeta, [])
+  const other = tileRepo('/fixture/other', [])
+  await withGitPanel([alpha, beta, other], { width: 1200, panelState: { timelineScope: 'all' } }, async ({
+    harness, body, persisted, mountPanel, scopeId,
+  }) => {
+    const graphs = [{ path: beta.path, name: beta.name, files: 3 }, { path: alpha.path, name: alpha.name, files: 1 }]
+    mountPanel({ focusRequest: 1, turnGraph: { scopeId, revision: 1, graphs } })
+    await harness.settle()
+    const chip = () => body.querySelectorAll('.vcs-state-chip').find(el => textOf(el).startsWith('turn.graphFilter'))
+    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const assertFiltered = () => {
+      assert.equal(chip().attributes.get('aria-pressed'), 'true')
+      assert.deepEqual(body.querySelectorAll('[data-repository]').map(el => el.dataset.repository), [beta.path, alpha.path])
+    }
+    harness.keyDown(row(beta.path), 'Enter')
+    await harness.settle()
+    assert.equal(persisted().repo, beta.path)
+    assert.equal(persisted().timelineScope, 'repository')
+    assertFiltered()
+    assert.ok(body.querySelector('.vcs-timeline').contains(harness.document.activeElement), 'the kept filter does not hold focus back')
+
+    harness.mouseClick(row(alpha.path))
+    await harness.settle()
+    assert.equal(persisted().repo, alpha.path)
+    assert.equal(row(alpha.path).attributes.get('aria-current'), 'true')
+    assertFiltered()
+
+    await chooseLayout(harness, body, 'history')
+    await chooseLayout(harness, body, 'repos')
+    assertFiltered()
+    assert.equal(harness.document.activeElement, row(alpha.path), 'reopening the column lands on the current repository, not the top suggestion')
+  })
+})
+
+test('a narrow panel returns from the chosen repository to the same filtered list', async () => {
+  const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
+  const beta = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
+  const gamma = tileRepo('/fixture/gamma', [], undefined, { ahead: 0, behind: 1 })
+  await withGitPanel([alpha, beta, gamma], {
+    width: 620, panelState: { historyFolded: false },
+  }, async ({ harness, body, persisted }) => {
+    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const chip = state => body.querySelector(`.vcs-state-chip[data-state="${state}"]`)
+    const search = () => body.querySelector('[aria-label="overview.searchLabel"]')
+    const listed = () => body.querySelectorAll('[data-repository]').map(el => el.dataset.repository)
+    const back = async () => {
+      harness.keyDown(harness.document.activeElement, 'ArrowLeft')
+      await harness.settle()
+    }
+    if (search() === null) await readColumn(harness, body, 'repos')
+    harness.mouseClick(chip('behind'))
+    search().props.onChange({ target: { value: 'beta' } })
+    await harness.settle()
+    assert.deepEqual(listed(), [beta.path])
+    harness.keyDown(row(beta.path), 'Enter')
+    await harness.settle()
+    assert.equal(persisted().repo, beta.path)
+    assert.equal(search(), null, 'the timeline replaces the list')
+
+    await back()
+    assert.equal(chip('behind').attributes.get('aria-pressed'), 'true')
+    assert.equal(search().props.value, 'beta')
+    assert.deepEqual(listed(), [beta.path])
+    assert.equal(harness.document.activeElement, row(beta.path))
+
+    // A filter the current repository no longer passes still stays.
+    search().props.onChange({ target: { value: 'gamma' } })
+    await harness.settle()
+    await readColumn(harness, body, 'history')
+    await readColumn(harness, body, 'repos')
+    assert.equal(search().props.value, 'gamma')
+    assert.deepEqual(listed(), [gamma.path])
+    assert.equal(harness.document.activeElement, body.querySelector('[data-overview-key="all"]'))
+  })
+})
+
 test('tiling shows all discovered repositories, defaults to attention, and restores a saved directory order', async () => {
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])

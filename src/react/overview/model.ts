@@ -232,6 +232,24 @@ export function repositoryView(repository: OverviewRepository, cwd: string | nul
  */
 export type RepositoryRule = 'active' | 'clean'
 
+/**
+ * What the Repositories list is narrowed to. The panel holds it, not the list:
+ * choosing a repository may take the column off a narrow panel, and coming
+ * back must show the same list. The turn's repositories replace the state and
+ * rule filters rather than combine with them.
+ */
+export type ListFilters =
+  | { kind: 'repositories'; query: string; rule: RepositoryRule | null; state: FilterId | null }
+  | { kind: 'turn'; query: string }
+
+export const NO_LIST_FILTERS: ListFilters = Object.freeze({ kind: 'repositories', query: '', rule: null, state: null })
+export const TURN_LIST_FILTERS: ListFilters = Object.freeze({ kind: 'turn', query: '' })
+
+/** The filters once the turn's repositories are gone; any others stay. */
+export function withoutTurnFilter(filters: ListFilters): ListFilters {
+  return filters.kind === 'turn' ? NO_LIST_FILTERS : filters
+}
+
 /** Days within which a local commit keeps a repository active (DESIGN.md, 活跃仓库). */
 export const ACTIVE_DAYS = 14
 

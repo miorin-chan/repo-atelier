@@ -105,10 +105,11 @@ import { onPanelCommand } from './commands.js'
 import {
   applyReadingSnapshot, extractReadingSnapshot, onReadingHandoff, pendingRevealNode, registerReadingReader,
 } from './handoff.js'
-import type { FilterId, PointerView } from './overview/model.js'
+import type { FilterId, ListFilters, PointerView } from './overview/model.js'
 import {
-  FILTERS,
+  FILTERS, NO_LIST_FILTERS, TURN_LIST_FILTERS,
   buildSkeleton, columnOrder, filterCounts, pointerTarget, repositoryView, selectedPointerId, stashPointerTarget, stepIndex, orderTiles, traversal,
+  withoutTurnFilter,
 } from './overview/model.js'
 import { tileDirectActions, writeReason } from './overview/directActions.js'
 import type { TileDirectAction } from './overview/directActions.js'
@@ -485,7 +486,8 @@ export function RepoAtelier({
   const savingBatchScopeRef = useRef(false)
   const [repositoryManagement, setRepositoryManagement] = useState<RepositoryManagement | null>(null)
   const [turnGraphs, setTurnGraphs] = useState<TurnGraphs>([])
-  const [turnFilter, setTurnFilter] = useState(false)
+  const [listFilters, setListFilters] = useState<ListFilters>(NO_LIST_FILTERS)
+  const turnFilter = listFilters.kind === 'turn'
   const [turnGraphUnavailable, setTurnGraphUnavailable] = useState(false)
   const consumedGraph = useRef<TurnGraphNavigation | null>(null)
   const manageCurrentRepositories = repositoryManagement?.scopeId === scopeId
@@ -1496,9 +1498,12 @@ export function RepoAtelier({
     finishOverviewChoice(keyboard, true)
   }, [finishOverviewChoice, repositories.list, selectNode, switchRepo, update])
 
+  /**
+   * An explicit choice overrides a turn navigation still waiting for discovery.
+   * The list's filters stay, the turn's included, until the user changes them.
+   */
   const cancelTurnNavigation = useCallback(() => {
     if (turnGraph?.scopeId === scopeId) consumedGraph.current = turnGraph
-    setTurnFilter(false)
     setTurnGraphUnavailable(false)
   }, [scopeId, turnGraph])
 
@@ -1612,6 +1617,7 @@ export function RepoAtelier({
     activityScrollRef.current = next.activityScroll
     pendingRevealRef.current = pendingRevealNode(snapshot)
     cancelTurnNavigation()
+    setListFilters(withoutTurnFilter)
     // A warm handoff can name the same node but a different reading position.
     // Change the key with the snapshot. A separate render would restore the
     // previous node's cursor before the new snapshot reached the tree.
@@ -1999,7 +2005,7 @@ export function RepoAtelier({
     setFetchUpdates(new Map())
     setRepositoryManagement(null)
     setTurnGraphs([])
-    setTurnFilter(false)
+    setListFilters(NO_LIST_FILTERS)
     setTurnGraphUnavailable(false)
     consumedGraph.current = null
     overviewFocusRequestRef.current = null
@@ -2024,7 +2030,7 @@ export function RepoAtelier({
   useEffect(() => {
     if (graphRevision !== 0) return
     setTurnGraphs(previous => previous.length === 0 ? previous : [])
-    setTurnFilter(false)
+    setListFilters(withoutTurnFilter)
     setTurnGraphUnavailable(false)
   }, [graphRevision])
 
@@ -2039,7 +2045,7 @@ export function RepoAtelier({
     setTurnGraphUnavailable(graphs.length < turnGraph.graphs.length)
     const choose = turnGraph.graphs.length > 1 && graphs.length > 0
     setTurnGraphs(choose ? turnGraph.graphs : [])
-    setTurnFilter(choose)
+    setListFilters(choose ? TURN_LIST_FILTERS : withoutTurnFilter)
     if (choose) {
       pendingReadyFocusRef.current = true
       if (isTiled(stateRef.current)) setTiled(false)
@@ -2156,13 +2162,15 @@ export function RepoAtelier({
     if (hostFocusPendingRef.current) return
     if (repositories.status === 'loading') return
     if (repositories.status === 'ready' && state.repo === null && repositories.list.length > 0) return
-    const chooseTurnGraph = turnFilter && availableTurnGraphs.length > 0 && !tiled && reposShown
+    // The turn filter outlives the choice, which moves the reading on to History.
+    const readingRepos = reading === 'repos' && reposShown && !tiled
+    const chooseTurnGraph = turnFilter && availableTurnGraphs.length > 0 && readingRepos
     if (repositories.status !== 'ready' || (!chooseTurnGraph && (state.repo === null || missingTool))) {
       pendingReadyFocusRef.current = false
       return
     }
-    // Reading Repositories, or a turn's repositories to choose from, takes focus first.
-    const reposFirst = chooseTurnGraph || (reposShown && !tiled && (reading === 'repos' || (!showTimeline && !showDetail)))
+    // Reading Repositories takes focus first.
+    const reposFirst = readingRepos || (reposShown && !tiled && !showTimeline && !showDetail)
     if (!reposFirst && showTimeline && !timelineSettled) return
     pendingReadyFocusRef.current = false
     if (hasOpenOverlay) return
@@ -3035,8 +3043,8 @@ export function RepoAtelier({
           currentRepo={allScope ? null : state.repo}
           turnGraphs={availableTurnGraphs}
           turnRevision={consumedGraph.current?.revision}
-          turnFilter={turnFilter && availableTurnGraphs.length > 0}
-          onTurnFilter={setTurnFilter}
+          filters={availableTurnGraphs.length > 0 ? listFilters : withoutTurnFilter(listFilters)}
+          onFilters={setListFilters}
           allRepositories={repositories.list.length >= 2 ? { active: allScope, count: repositories.list.length } : null}
           onSelectAll={selectAllRepositories}
           selected={selectedPointer}

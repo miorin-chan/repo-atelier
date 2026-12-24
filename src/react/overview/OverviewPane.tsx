@@ -20,11 +20,11 @@ import { RepositoryName } from '../RepositoryName.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import type { OverviewData } from './useOverview.js'
-import type { FilterId, OverviewRepository, PointerView, RepositoryRule, RepositoryView } from './model.js'
+import type { ListFilters, OverviewRepository, PointerView, RepositoryView } from './model.js'
 import { repositorySync, ruledRepositories, writeReason } from './directActions.js'
 import {
   byAttention, checkoutLabel, elementWithData, filterCounts, gauge, headline, matchesFilter,
-  matchesSearch, relativeTo,
+  matchesSearch, NO_LIST_FILTERS, relativeTo, TURN_LIST_FILTERS,
 } from './model.js'
 import { RULE_CHIPS, ruleSentence, STATE_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
@@ -58,9 +58,10 @@ export interface OverviewPaneProps {
   cwd: string | null
   currentRepo: string | null
   turnGraphs?: readonly TurnRepository[]
-  turnFilter?: boolean
   turnRevision?: number
-  onTurnFilter?: (active: boolean) => void
+  /** The search and chips narrowing the list. */
+  filters: ListFilters
+  onFilters: (filters: ListFilters) => void
   allRepositories: { active: boolean; count: number } | null
   onSelectAll: (keyboard: boolean) => void
   /** The pointer the timeline's selection names. */
@@ -244,15 +245,14 @@ export function OverviewPane({
   data, order, repositories, unlisted, unlistedHint = [], views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
   allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu,
   control, t, locale,
-  turnGraphs = [], turnFilter = false, turnRevision, onTurnFilter,
+  turnGraphs = [], turnRevision, filters, onFilters,
 }: OverviewPaneProps) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
-  const focusAfterFilterRef = useRef(false)
-  const [filter, setFilter] = useState<FilterId | null>(null)
+  const { query } = filters
+  const turnFilter = filters.kind === 'turn'
   // The active and clean filters narrow repositories, not pointers, so they keep the sections and the pointer rows.
-  const [rule, setRule] = useState<RepositoryRule | null>(null)
-  const [query, setQuery] = useState('')
+  const { state: filter, rule } = filters.kind === 'repositories' ? filters : { state: null, rule: null }
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
   const [quietGroup, setQuietGroup] = useState<QuietGroup>({ open: false, foldedFor: null })
   const [cursor, setCursor] = useState<string | null>(null)
@@ -262,7 +262,7 @@ export function OverviewPane({
     quiet: new Map(),
   })
   useLayoutEffect(() => {
-    if (turnFilter) { setQuery(''); setCursor(null); setFilter(null); setRule(null) }
+    if (turnFilter) setCursor(null)
   }, [turnFilter, turnRevision])
   const capabilities = useMemo(
     () => new Map<string, RepositoryCapabilities>(repositories.map(entry => [entry.path, entry.capabilities])),
@@ -382,15 +382,8 @@ export function OverviewPane({
 
   useImperativeHandle(control, () => ({
     focus: () => focusRow(activeKey),
-    focusCurrent: () => {
-      if (!turnFilter && currentKey !== null && !hasRow(currentKey) && (narrowed || rule !== null)) {
-        // A quick close and reopen can reuse a pane that still has a filter.
-        focusAfterFilterRef.current = true
-        setFilter(null)
-        setRule(null)
-        setQuery('')
-      } else focusDefault()
-    },
+    // A filter that hides the current repository stays, and the default row takes focus.
+    focusCurrent: () => { if (!focusRow(currentKey)) focusDefault() },
     focusSearch: () => { searchRef.current?.focus() },
     repositoryRects: () => {
       const list = listRef.current
@@ -402,10 +395,7 @@ export function OverviewPane({
   }))
 
   useLayoutEffect(() => {
-    if (focusAfterFilterRef.current && !narrowed && rule === null) {
-      focusAfterFilterRef.current = false
-      focusDefault()
-    } else if (focusedKey !== undefined) {
+    if (focusedKey !== undefined) {
       const doc = listRef.current?.ownerDocument
       const active = doc?.activeElement
       if (active === focused || active === doc?.body || active === doc?.documentElement) {
@@ -767,12 +757,12 @@ export function OverviewPane({
             placeholder={t(turnFilter ? 'turn.graphSearch' : 'overview.search')}
             aria-label={t(turnFilter ? 'turn.graphSearch' : 'overview.searchLabel')}
             autoComplete="off"
-            onChange={event => { setQuery(event.target.value.trim()) }}
+            onChange={event => { onFilters({ ...filters, query: event.target.value.trim() }) }}
             onKeyDown={event => {
               if (event.key === 'Escape') {
                 event.preventDefault()
                 event.stopPropagation()
-                setQuery('')
+                onFilters({ ...filters, query: '' })
                 focusRow(activeKey)
               } else if (event.key === 'ArrowDown') {
                 event.preventDefault()
@@ -785,23 +775,17 @@ export function OverviewPane({
         </label>
         <StateChips
           counts={counts}
-          active={turnFilter ? null : filter}
+          active={filter}
           mode={{
             kind: 'filter',
-            onToggle: id => {
-              if (turnFilter) onTurnFilter?.(false)
-              setFilter(previous => !turnFilter && previous === id ? null : id)
-            },
+            onToggle: id => { onFilters({ kind: 'repositories', query, rule, state: filter === id ? null : id }) },
           }}
           leading={(
             <>
               {RULE_CHIPS.map(({ id, label }) => ruled[id].size === 0 && rule !== id ? null : (
                 <Tooltip key={id} label={ruleSentence(id, t, locale)} side="bottom" delayMs={350} maxWidth={320}>
-                  <button type="button" className="vcs-state-chip" data-state={id} aria-pressed={!turnFilter && rule === id}
-                    onClick={() => {
-                      if (turnFilter) onTurnFilter?.(false)
-                      setRule(previous => !turnFilter && previous === id ? null : id)
-                    }}>
+                  <button type="button" className="vcs-state-chip" data-state={id} aria-pressed={rule === id}
+                    onClick={() => { onFilters({ kind: 'repositories', query, rule: rule === id ? null : id, state: filter }) }}>
                     {t(label)} <b>{formatCount(ruled[id].size, locale)}</b>
                   </button>
                 </Tooltip>
@@ -809,7 +793,7 @@ export function OverviewPane({
               {turnGraphs.length === 0 ? null : (
                 <Tooltip label={t('turn.graphFilter')} side="bottom" delayMs={350}>
                   <button type="button" className="vcs-state-chip" data-state="turn" aria-pressed={turnFilter}
-                    onClick={() => { setQuery(''); onTurnFilter?.(!turnFilter) }}>
+                    onClick={() => { onFilters(turnFilter ? NO_LIST_FILTERS : TURN_LIST_FILTERS) }}>
                     {t('turn.graphFilter')} <b>{turnGraphs.length}</b>
                   </button>
                 </Tooltip>

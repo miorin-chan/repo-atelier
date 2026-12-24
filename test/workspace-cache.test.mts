@@ -364,7 +364,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
 test('OverviewPane freezes attention order and section membership while hovered during background loading', async () => {
   await withHarness({ width: 900 }, async harness => {
     const { OverviewPane } = await loadClientModule('src/react/overview/OverviewPane.tsx', harness)
-    const { repositoryView } = await loadClientModule('src/react/overview/model.ts', harness)
+    const { NO_LIST_FILTERS, repositoryView } = await loadClientModule('src/react/overview/model.ts', harness)
 
     const repoA = makeRepo('alpha')
     const repoB = makeRepo('beta')
@@ -392,6 +392,8 @@ test('OverviewPane freezes attention order and section membership while hovered 
         currentRepo: repoA.path,
         allRepositories: null,
         onSelectAll() {},
+        filters: NO_LIST_FILTERS,
+        onFilters() {},
         selected: null,
         onSelectRepository() {},
         onSelectPointer() {},

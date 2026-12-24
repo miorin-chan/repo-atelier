@@ -1298,9 +1298,12 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 批量菜单把 `BATCH_SYNC_MODES` 列成 `menuitemradio`，放在以 `all.modeHeading` 命名、
 没有可见标题的 `role="group"` 里，选中经 `onBatchMode` 写回面板状态而不写仓库，批量进行中也可选；
 分隔线下的 `pull-rebase` 是唯一立即执行的项，不可用原因只落在它上面。
-筛选行的「活跃」与「干净」筹码按 `RULE_CHIPS` 放在 `StateChips` 的 `leading` 里，排在本轮筹码之前；
-它们共用 `OverviewPane` 自己的一个 `RepositoryRule | null` 状态，只按 `ruledRepositories` 筛仓库行，
+筛选行的「活跃」与「干净」筹码按 `RULE_CHIPS` 放在 `StateChips` 的 `leading` 里，
+排在本轮筹码之前；它们共用 `ListFilters` 的 `rule` 字段，只按 `ruledRepositories` 筛仓库行，
 不进入 `narrowed`，因此分组与指针行照旧，本轮筛选打开时清除。
+`ListFilters` 合记搜索词、规则与状态筹码或本轮筛选，由 `RepoAtelier` 持有而不放在 `OverviewPane` 里：
+窄面板选中仓库后会卸载仓库栏，筛选要在它重新挂载时原样恢复。
+只有换会话会全部重置；普通打开与阅读位置交接只退出本轮筛选（`withoutTurnFilter`）。
 筛选行的筹码与平铺的遍历是同一个 `overview/StateChips.tsx`：`mode: 'filter'` 隐藏零计数（选中的除外）、
 不显示数字键，`mode: 'traverse'` 七个都在并带位置（`3/9`）。
 仓库行以 `repo:<path>` 为键，流式读取重排时光标与焦点留在原行；
