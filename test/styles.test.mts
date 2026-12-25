@@ -143,6 +143,11 @@ test('the change tree exposes disclosure semantics and one tab stop', () => {
   assert.match(css, /\.vcs-tree\[data-grouped\] \.vcs-tree-file-head-wrap \{\s*top: var\(--vcs-row-height\);/u)
 })
 
+test('a long branch list leaves the worktree list its height in the checkout menu', () => {
+  const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
+  assert.match(css, /\.vcs-checkout-menu\[data-branches\] \.vcs-worktree-section \{\s*flex: none;/u)
+})
+
 test('long refs, menu items, and dialog selects keep single-line ellipsis and stay readable', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = read('styles.css')

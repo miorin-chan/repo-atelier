@@ -656,8 +656,9 @@
   min-height: 0;
 }
 
+/* Only the branch list gives up height; a long one would otherwise squeeze the worktrees out of sight. */
 .vcs-checkout-menu[data-branches] .vcs-worktree-section {
-  flex: 0 1 auto;
+  flex: none;
 }
 
 .vcs-checkout-menu[data-branches] .vcs-worktree-choices {
