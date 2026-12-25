@@ -148,6 +148,12 @@ test('a long branch list leaves the worktree list its height in the checkout men
   assert.match(css, /\.vcs-checkout-menu\[data-branches\] \.vcs-worktree-section \{\s*flex: none;/u)
 })
 
+test('sizes set on host buttons outrank the single class of the host button', () => {
+  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  assert.match(read('styles.css'), /\.vcs-button\.vcs-sha-button \{[^}]*gap: 6px;/u)
+  assert.match(read('diff/FileDiff.css'), /\.vcs-diff-selection-bar \.vcs-diff-selection-btn \{[^}]*height: 24px;/u)
+})
+
 test('long refs, menu items, and dialog selects keep single-line ellipsis and stay readable', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = read('styles.css')

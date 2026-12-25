@@ -334,7 +334,8 @@
   box-shadow: var(--atelier-elevation-panel);
 }
 
-.vcs-diff-selection-btn {
+/* The bar in the selector outranks the host button's own class, which sets the same properties. */
+.vcs-diff-selection-bar .vcs-diff-selection-btn {
   height: 24px;
   padding: 0 10px;
   font-size: 12px;

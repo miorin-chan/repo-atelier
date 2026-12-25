@@ -1951,7 +1951,8 @@ select.vcs-dialog-input {
   margin-inline-end: 8px;
 }
 
-.vcs-sha-button {
+/* `vcs-button` in the selector outranks the host button's own class, which sets the same properties. */
+.vcs-button.vcs-sha-button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
