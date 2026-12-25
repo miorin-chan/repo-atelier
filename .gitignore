@@ -7,3 +7,7 @@ dist/
 .DS_Store
 tmp/
 scratch/
+
+# Uncommitted local instruction overrides
+/AGENTS.local.md
+/CLAUDE.local.md
