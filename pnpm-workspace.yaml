@@ -3,3 +3,5 @@
 # this checkout approves that one package.
 allowBuilds:
   esbuild: true
+minimumReleaseAgeExclude:
+  - '@miorin/workspace-repositories@0.1.1'
