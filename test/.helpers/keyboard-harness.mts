@@ -404,6 +404,29 @@ export function createHarness({ width = 1000 } = {}) {
   let pendingPassive = []
   let rendering = false
   let dirty = false
+  let dispatching = 0
+  let runs = null
+
+  /** Run one component's function with its hooks, and reconcile what it returns. */
+  function renderComponent(inst, isForwardRef) {
+    runs?.push({ component: inst.fn.name, props: inst.props })
+    inst.dirty = false
+    inst.hookIndex = 0
+    inst.localLayout = []
+    inst.localPassive = []
+    const saved = activeInstance
+    activeInstance = inst
+    try {
+      inst.rendered = isForwardRef ? inst.fn(inst.props, inst.ref) : inst.fn(inst.props)
+    } finally {
+      activeInstance = saved
+    }
+    const { localLayout, localPassive } = inst
+    inst.child = reconcile(inst.child, inst.rendered)
+    pendingLayout.push(...localLayout)
+    pendingPassive.push(...localPassive)
+    return inst
+  }
 
   function assignRef(ref, value) {
     if (ref === null || ref === undefined) return
@@ -477,57 +500,23 @@ export function createHarness({ width = 1000 } = {}) {
     const fn = isForwardRef ? inner.render : inner
     if (typeof fn === 'function') {
       if (prev?.kind === 'component' && prev.fn === fn && prev.key === vnode.key) {
-        if (isMemo && shallowEqual(prev.props, vnode.props) && (!isForwardRef || Object.is(prev.ref, vnode.ref)) && !hasDirty(prev)) {
+        // As in React, a component runs again only for new props or its own state;
+        // below one that does not, only components with new state run.
+        const sameProps = prev.vnode === vnode
+          || (isMemo && shallowEqual(prev.props, vnode.props) && (!isForwardRef || Object.is(prev.ref, vnode.ref)))
+        prev.vnode = vnode
+        if (sameProps && prev.dirty !== true) {
+          if (hasDirty(prev.child)) prev.child = reconcile(prev.child, prev.rendered)
           return prev
         }
-        prev.dirty = false
         prev.props = vnode.props
         prev.ref = vnode.ref
-        prev.hookIndex = 0
-        prev.localLayout = []
-        prev.localPassive = []
-        const saved = activeInstance
-        activeInstance = prev
-        let rendered
-        try {
-          rendered = isForwardRef ? fn(vnode.props, vnode.ref) : fn(vnode.props)
-        } finally {
-          activeInstance = saved
-        }
-        const localLayout = prev.localLayout
-        const localPassive = prev.localPassive
-        prev.child = reconcile(prev.child, rendered)
-        pendingLayout.push(...localLayout)
-        pendingPassive.push(...localPassive)
-        return prev
+        return renderComponent(prev, isForwardRef)
       }
       unmountNode(prev)
-      const inst = {
-        kind: 'component',
-        fn,
-        key: vnode.key,
-        props: vnode.props,
-        ref: vnode.ref,
-        hooks: [],
-        hookIndex: 0,
-        child: null,
-        localLayout: [],
-        localPassive: [],
-      }
-      const saved = activeInstance
-      activeInstance = inst
-      let rendered
-      try {
-        rendered = isForwardRef ? fn(vnode.props, vnode.ref) : fn(vnode.props)
-      } finally {
-        activeInstance = saved
-      }
-      const localLayout = inst.localLayout
-      const localPassive = inst.localPassive
-      inst.child = reconcile(null, rendered)
-      pendingLayout.push(...localLayout)
-      pendingPassive.push(...localPassive)
-      return inst
+      return renderComponent({
+        kind: 'component', fn, vnode, key: vnode.key, props: vnode.props, ref: vnode.ref, hooks: [], child: null,
+      }, isForwardRef)
     }
 
     // Host element.
@@ -617,6 +606,21 @@ export function createHarness({ width = 1000 } = {}) {
       dirty = true
       return
     }
+    if (dispatching === 0) renderNow()
+  }
+
+  /** Bubble one event through the React handlers above `target`; as in React, state set on the way renders once they all ran. */
+  function bubble(target, handler, event, isStopped) {
+    dispatching += 1
+    try {
+      for (let node = target; node !== null && node !== undefined && !isStopped(); node = node.parentElement) {
+        if (typeof node.props?.[handler] !== 'function') continue
+        event.currentTarget = node
+        node.props[handler](event)
+      }
+    } finally {
+      dispatching -= 1
+    }
     renderNow()
   }
 
@@ -662,6 +666,11 @@ export function createHarness({ width = 1000 } = {}) {
     intersections,
     resizes,
     installGlobals,
+    /** Record every component run from now on; the returned function hands over the runs so far and starts again. */
+    recordRuns() {
+      runs = []
+      return () => runs.splice(0)
+    },
     setSelection(text) {
       selection = text
         ? { isCollapsed: false, toString: () => text }
@@ -719,15 +728,7 @@ export function createHarness({ width = 1000 } = {}) {
         stopPropagation() { stopped = true },
         ...extra,
       }
-      let cursor = target
-      while (cursor !== null && cursor !== undefined && !stopped) {
-        if (typeof cursor.props?.onKeyDown === 'function') {
-          event.currentTarget = cursor
-          cursor.props.onKeyDown(event)
-        }
-        cursor = cursor.parentElement
-      }
-      renderNow()
+      bubble(target, 'onKeyDown', event, () => stopped)
       return { prevented, stopped }
     },
     mouseClick(target, extra = {}) {
@@ -746,14 +747,7 @@ export function createHarness({ width = 1000 } = {}) {
         preventDefault() { downPrevented = true },
         stopPropagation() { downStopped = true },
       }
-      let cursor = target
-      while (cursor !== null && cursor !== undefined && !downStopped) {
-        if (typeof cursor.props?.onMouseDown === 'function') {
-          downEvent.currentTarget = cursor
-          cursor.props.onMouseDown(downEvent)
-        }
-        cursor = cursor.parentElement
-      }
+      bubble(target, 'onMouseDown', downEvent, () => downStopped)
       if (!downPrevented) {
         let focusable = target
         while (focusable !== null && focusable !== undefined) {
@@ -777,15 +771,7 @@ export function createHarness({ width = 1000 } = {}) {
         stopPropagation() { stopped = true },
         ...extra,
       }
-      cursor = target
-      while (cursor !== null && cursor !== undefined && !stopped) {
-        if (typeof cursor.props?.onClick === 'function') {
-          clickEvent.currentTarget = cursor
-          cursor.props.onClick(clickEvent)
-        }
-        cursor = cursor.parentElement
-      }
-      renderNow()
+      bubble(target, 'onClick', clickEvent, () => stopped)
       return { downPrevented, prevented, stopped }
     },
     keyClick(target, key = 'Enter') {
@@ -801,15 +787,7 @@ export function createHarness({ width = 1000 } = {}) {
           preventDefault() { prevented = true },
           stopPropagation() { stopped = true },
         }
-        let cursor = target
-        while (cursor !== null && cursor !== undefined && !stopped) {
-          if (typeof cursor.props?.onClick === 'function') {
-            clickEvent.currentTarget = cursor
-            cursor.props.onClick(clickEvent)
-          }
-          cursor = cursor.parentElement
-        }
-        renderNow()
+        bubble(target, 'onClick', clickEvent, () => stopped)
       }
       return result
     },
@@ -829,6 +807,7 @@ export async function loadClientModule(entryRelPath, harness) {
       platform: 'browser',
       target: 'es2020',
       jsx: 'automatic',
+      keepNames: true, // `recordRuns` names components as the source does
       external: ['react', 'react/jsx-runtime', '@deepseek-ai/*'],
       loader: { '.css': 'text' },
     })

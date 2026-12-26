@@ -13,7 +13,7 @@ test('no function component receives the reserved ref prop (React 18 drops it)',
   // DSH ships React 18: a plain function component receives no "ref" prop there, so
   // <Badge ref={value}> would render the badge with undefined and crash.
   // ForwardRef primitives explicitly forward ref to their underlying DOM element.
-  const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput'])
+  const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput', 'RowButton'])
   const files = []
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -35,7 +35,7 @@ test('no function component receives the reserved ref prop (React 18 drops it)',
 })
 
 test('Tooltip wraps only DOM-ref-accepting anchors and no raw HTML title attributes leak in src/react', () => {
-  const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput'])
+  const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput', 'RowButton'])
   const files = []
   const walk = dir => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -73,7 +73,7 @@ test('selection styles target the classes and attributes the components set', ()
 
   // The change tree marks the row being read with aria-current="location";
   // the style matches any aria-current value.
-  assert.match(tree, /aria-current=\{readingKey === row\.key \? 'location' : undefined\}/u)
+  assert.match(tree, /aria-current=\{reading \? 'location' : undefined\}/u)
   assert.match(css, /\.vcs-tree-row\[aria-current\]/u)
   assert.doesNotMatch(css, /aria-selected/u)
 })
@@ -136,7 +136,7 @@ test('the change tree exposes disclosure semantics and one tab stop', () => {
   assert.match(tree, /aria-expanded=\{expanded\}/u)
   assert.match(tree, /aria-controls=\{bodyId\}/u)
   // Roving tabindex: the whole tree is one Tab stop.
-  assert.match(tree, /tabIndex: row\.key === cursorKey \? 0 : -1/u)
+  assert.match(tree, /tabIndex=\{atCursor \? 0 : -1\}/u)
   // Hunk jumps locate the markers the diff renderer already writes.
   assert.match(tree, /data-diff-hunk-header/u)
   // The file head sticks below the group head, so at most two rows hold the top.

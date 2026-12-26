@@ -16,10 +16,15 @@
  * wheel and trackpad leave the cursor where it is until the scroll would take
  * it out of view, then move it to the nearest edge; a setting keeps it put
  * instead. `v` holds one end of a line range while the cursor moves the other.
+ *
+ * What changes while the tree scrolls or the cursor moves is kept outside the
+ * tree's state (see `marks.ts`), so that only the rows concerned render.
  */
 
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type {
+  ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode,
+} from 'react'
 import type { Translate } from '../translate.js'
 import type { Api, DiffTarget, StageRequest } from '../api.js'
 import { FileDiff, isValidDiff, MAX_RENDERED_LINES } from '../diff/FileDiff.js'
@@ -56,6 +61,8 @@ import { FileStageMenu } from './FileStageMenu.jsx'
 import { FileText } from './FileText.jsx'
 import type { ChangeSource } from './FileText.jsx'
 import { followKey } from './follow.js'
+import { createRowPointer, createRowSet, EVERY_ROW, useRowMark } from './marks.js'
+import type { RowMark } from './marks.js'
 import { ReadingToggle } from './ReadingToggle.jsx'
 import type { FileVersion } from './browse.js'
 import { counterpartKey, isStageable, mergedStageState, STAGE, stageFiles, UNSTAGE } from './stage.js'
@@ -111,6 +118,9 @@ export type DiffAnswer = ComparisonAnswer<DiffComparison, DiffAnswerResult>
 
 /** Run one staging write; resolves whether the write was accepted. */
 export type ChangeStage = (target: StageRequest, meta?: StageMeta) => Promise<boolean>
+
+/** Run one staging write from a file's comparison. */
+type FileStage = (fileKey: string, target: StageRequest, meta?: StageMeta) => Promise<boolean>
 
 /** How one row expands or collapses. */
 export interface RowExpansion {
@@ -424,7 +434,7 @@ interface FileBodyProps {
   entry: FileEntry
   repo: string
   rev: string | null
-  near: boolean
+  nearFiles: RowMark
   folded: boolean
   foldReason: FoldReason | undefined
   request: DiffFetch
@@ -433,7 +443,7 @@ interface FileBodyProps {
   split: boolean
   wrap: boolean
   diffStyle: DiffStyle
-  onStage: ChangeStage | undefined
+  onStage: FileStage | undefined
   stageDisabled: boolean
   onRegisterHunks: ((fileKey: string, handlers: (HunkHandler | null)[]) => void) | undefined
   onRegisterSelectionClear: ((fileKey: string, clear: (() => boolean) | null) => void) | undefined
@@ -487,10 +497,11 @@ function contentBlock(result: ContentFetchResult, diff: VcsTextDiff & { newOid: 
  * do not jump when the answer arrives.
  */
 const FileBody = memo(function FileBody({
-  fileKey, group, entry, repo, rev, near, folded, foldReason, request, revision, backgroundDiffRevision,
+  fileKey, group, entry, repo, rev, nearFiles, folded, foldReason, request, revision, backgroundDiffRevision,
   split, wrap, diffStyle, onStage, stageDisabled, onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange,
   interacting, requestContent, contextRanges = NO_CONTEXT, onSetContext, whole, wholeLimited, onReportWhole, onRendered, t, locale,
 }: FileBodyProps) {
+  const near = useRowMark(nearFiles, fileKey)
   const [shown, setShown] = useState<DiffAnswer | null>(null)
   const [content, setContent] = useState<ContentAnswer | null>(null)
   const [contentAttempt, setContentAttempt] = useState(0)
@@ -728,9 +739,12 @@ const FileBody = memo(function FileBody({
     return <p className="vcs-tree-folded">{foldedText(foldReason, entry, t, locale)}</p>
   }
   if (answer === null) {
+    // A card far from the viewport waits for nothing yet, and its outline would keep pulsing out of sight.
     return (
       <div className="vcs-tree-placeholder" style={{ height: `${estimateHeight(entry)}px` }}>
-        <FileDiff state="loading" split={split} wrap={wrap} diffStyle={diffStyle} retry={() => undefined} t={t} locale={locale} />
+        {near
+          ? <FileDiff state="loading" split={split} wrap={wrap} diffStyle={diffStyle} retry={() => undefined} t={t} locale={locale} />
+          : null}
       </div>
     )
   }
@@ -739,7 +753,7 @@ const FileBody = memo(function FileBody({
   const retry = () => { setAttempt(value => value + 1) }
   const stageLines = (target: DiffTarget): StageLines | undefined => onStage === undefined
     ? undefined
-    : (fingerprint, lines, meta) => onStage({ ...target, fingerprint, lines }, meta)
+    : (fingerprint, lines, meta) => onStage(fileKey, { ...target, fingerprint, lines }, meta)
   if (combined !== null) {
     const stageSources: Partial<Record<DiffSide, StageSource>> = Object.fromEntries(results.map(({ source, diff }) => [source.scope, {
       fingerprint: diff!.lineStaging === true ? diff!.fingerprint : undefined,
@@ -782,6 +796,37 @@ const FileBody = memo(function FileBody({
       {renderDiff(result, sourceIndex)}
     </div>
   ))
+})
+
+/** Draws part of a card only while the card's row carries a mark, or for as long as `always` holds. */
+function WhileMarked({ mark, rowKey, always = false, children }: { mark: RowMark; rowKey: string; always?: boolean; children: ReactNode }) {
+  const marked = useRowMark(mark, rowKey)
+  return always || marked ? children : null
+}
+
+/** Props of one row's button. */
+interface RowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  rowKey: string
+  cursorRow: RowMark
+  readingRow: RowMark
+}
+
+/** The button of one row, which shows by itself whether the cursor is on the row and whether the row is being read. */
+const RowButton = forwardRef<HTMLButtonElement, RowButtonProps>(function RowButton(
+  { rowKey, cursorRow, readingRow, ...rest }, ref,
+) {
+  const atCursor = useRowMark(cursorRow, rowKey)
+  const reading = useRowMark(readingRow, rowKey)
+  return (
+    <button
+      ref={ref}
+      type="button"
+      data-row-key={rowKey}
+      tabIndex={atCursor ? 0 : -1}
+      aria-current={reading ? 'location' : undefined}
+      {...rest}
+    />
+  )
 })
 
 /** What a changed file's card reads in source: the node's version and the paths that read so. */
@@ -918,17 +963,17 @@ export function ChangeTree({
   const restoredRef = useRef(false)
   const lastInputRef = useRef<'scroll' | 'keyboard'>('scroll')
   const queue = useMemo<RequestQueue>(() => createQueue(MAX_PARALLEL), [])
-  const [near, setNear] = useState<Map<string, boolean>>(() => new Map())
-  const [everyNear, setEveryNear] = useState(false)
-  const [cursor, setCursor] = useState<Cursor>({ row: 0, stop: -1 })
+  // Scrolling and the cursor change these marks without rendering the tree.
+  const [observedFiles] = useState(() => (typeof IntersectionObserver === 'undefined' ? null : createRowSet()))
+  const nearFiles = observedFiles ?? EVERY_ROW
+  const [cursorRow] = useState(() => createRowPointer(null))
+  const [readingRow] = useState(() => createRowPointer(initialAnchor?.key ?? null))
   const cursorRef = useRef<Cursor>({ row: 0, stop: -1 })
   const pendingStopFocusRef = useRef<{ key: string; stop: number } | null>(null)
   const lineCommandsRef = useRef(new Map<string, LineCommands[]>())
   const rangeRef = useRef<RangeMode | null>(null)
   const lineWriteRef = useRef<(LineWrite & { key: string }) | null>(null)
   const pendingLineFocusRef = useRef<PendingLineFocus | null>(null)
-  const readingRef = useRef<string | null>(initialAnchor?.key ?? null)
-  const [readingKey, setReadingKey] = useState<string | null>(initialAnchor?.key ?? null)
 
   const navRows = useMemo(() => rows.filter((row): row is NavRow => row.kind !== 'loading'), [rows])
   const grouped = useMemo(() => rows.some(row => row.kind === 'group'), [rows])
@@ -941,21 +986,36 @@ export function ChangeTree({
     navRows.forEach((row, at) => index.set(row.key, at))
     return index
   }, [navRows])
-  const cursorKey = navRows[Math.max(0, Math.min(cursor.row, navRows.length - 1))]?.key ?? null
 
   /** Whether one file row is folded under the current rules. */
   const isRowFolded = useCallback((row: { key: string }) => isFolded(row.key, folds), [folds])
 
-  // Context lines each open file adds when read whole; absent for files that cannot be.
-  const [wholeExtra, setWholeExtra] = useState<Record<string, number>>({})
-  const reportWhole = useCallback((key: string, lines: number | null) => {
-    setWholeExtra(previous => {
-      if ((previous[key] ?? null) === lines) return previous
-      const { [key]: _, ...rest } = previous
-      return lines === null ? rest : { ...rest, [key]: lines }
-    })
-  }, [])
   const wholeOf = useCallback((key: string) => wholeFiles?.[key] ?? wholeFile, [wholeFile, wholeFiles])
+  // Context lines each open file adds when read whole; absent for files that cannot be. Cards report
+  // them as they load, so a card's switch follows its own mark, and the tree renders only when a
+  // report changes which files the node's line budget turns back to their changes.
+  const wholeExtra = useRef<Record<string, number>>({})
+  const [wholeKnown] = useState(() => createRowSet())
+  const findLimited = useCallback(() => wholeStreamLimits(
+    rows.filter((row): row is FileRow => row.kind === 'file'),
+    key => !isFolded(key, folds),
+    wholeOf,
+    wholeExtra.current,
+  ), [folds, rows, wholeOf])
+  const [limitChanges, setLimitChanges] = useState(0)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const wholeLimited = useMemo(findLimited, [findLimited, limitChanges])
+  const limitsRef = useRef({ findLimited, wholeLimited })
+  limitsRef.current = { findLimited, wholeLimited }
+  const reportWhole = useCallback((key: string, lines: number | null) => {
+    const { [key]: known, ...rest } = wholeExtra.current
+    if ((known ?? null) === lines) return
+    wholeExtra.current = lines === null ? rest : { ...rest, [key]: lines }
+    wholeKnown.set(key, lines !== null)
+    const { findLimited: find, wholeLimited: before } = limitsRef.current
+    const after = find()
+    if (after.size !== before.size || [...after].some(limited => !before.has(limited))) setLimitChanges(count => count + 1)
+  }, [wholeKnown])
   const readsSource = useCallback(
     (row: FileRow) => source !== undefined && hasSource(row.entry) && (row.entry.unchanged === true || source.paths.has(row.entry.path)),
     [source],
@@ -1002,12 +1062,6 @@ export function ChangeTree({
       setTimeout(() => { setCopied(value => (value === key ? null : value)) }, 1600)
     }).catch(() => { setCopied(null) })
   }
-  const wholeLimited = useMemo(() => wholeStreamLimits(
-    rows.filter((row): row is FileRow => row.kind === 'file'),
-    key => !isFolded(key, folds),
-    wholeOf,
-    wholeExtra,
-  ), [folds, rows, wholeExtra, wholeOf])
 
   // Folding reasons describe why some files stay closed while diffs are being
   // read; in the collapsed default they would only repeat the file list.
@@ -1017,10 +1071,9 @@ export function ChangeTree({
   )
 
   const setCursorAt = useCallback((row: number, stop = -1) => {
-    const next = { row, stop }
-    cursorRef.current = next
-    setCursor(next)
-  }, [])
+    cursorRef.current = { row, stop }
+    cursorRow.move(navRows[row]?.key ?? null)
+  }, [cursorRow, navRows])
 
   /** The top offset of one element inside the scrolling tree, ignoring sticky displacement. */
   const flowTop = useCallback((element: ElementLike | null | undefined): number => {
@@ -1130,21 +1183,12 @@ export function ChangeTree({
   // Files near the viewport, as the browser reports them.
   useEffect(() => {
     const root = scrollRef.current
-    if (root === null) return undefined
-    if (typeof IntersectionObserver === 'undefined') {
-      setEveryNear(true)
-      return undefined
-    }
+    if (root === null || observedFiles === null) return undefined
     const observer = new IntersectionObserver(entries => {
-      setNear(previous => {
-        const next = new Map(previous)
-        for (const entry of entries) {
-          const key = dataValue(entry.target, 'fileKey')
-          if (key === undefined) continue
-          next.set(key, entry.isIntersecting)
-        }
-        return next
-      })
+      for (const entry of entries) {
+        const key = dataValue(entry.target, 'fileKey')
+        if (key !== undefined) observedFiles.set(key, entry.isIntersecting)
+      }
     }, { root, rootMargin: PRELOAD_MARGIN })
     observerRef.current = observer
     for (const element of sectionEls.current.values()) observer.observe(element)
@@ -1152,7 +1196,7 @@ export function ChangeTree({
       observer.disconnect()
       observerRef.current = null
     }
-  }, [])
+  }, [observedFiles])
 
   /** The row index of one key, falling back to its nearest rendered ancestor. */
   const indexOfKey = useCallback((key: string | null) => {
@@ -1182,26 +1226,23 @@ export function ChangeTree({
       // While the node is loading, its saved position still belongs to the
       // rows about to arrive. An empty skeleton has no new position to save.
       if (!restoredRef.current) return
-      readingRef.current = null
-      setReadingKey(null)
+      readingRow.move(null)
       onReading(null)
       return
     }
     const offset = root.scrollTop + 1
     if (offset < tops[0]) {
-      readingRef.current = null
-      setReadingKey(null)
+      readingRow.move(null)
       onReading(null)
       return
     }
     const index = rowAt(tops, offset)
     const key = keys[index]
-    readingRef.current = key
-    setReadingKey(previous => (previous === key ? previous : key))
+    readingRow.move(key)
     const anchor = { key, offset: Math.max(0, root.scrollTop - tops[index]) }
     onReading(anchor)
     return anchor
-  }, [awaitingBody, flowTop, navRows, onReading])
+  }, [awaitingBody, flowTop, navRows, onReading, readingRow])
 
   /** Align one row below the sticky rows, but only when it is out of view. */
   const scrollRowIntoView = useCallback((index: number) => {
@@ -1366,10 +1407,9 @@ export function ChangeTree({
 
   /** Report a row as the reading position while leaving the scroll offset explicit. */
   const markReading = useCallback((row: NavRow, offset = 0) => {
-    readingRef.current = row.key
-    setReadingKey(previous => (previous === row.key ? previous : row.key))
+    readingRow.move(row.key)
     onReading({ key: row.key, offset })
-  }, [onReading])
+  }, [onReading, readingRow])
 
   /** Move the keyboard cursor to one row, without entering its diff. */
   const focusRowAt = useCallback((index: number) => {
@@ -1454,16 +1494,12 @@ export function ChangeTree({
     return { row: index, stop }
   }, [flowTop, hunkAtLine, navRows, openStops])
 
-  // The cursor follows its row when rows arrive above it, as "All files" lists a directory.
-  const cursorRowKey = useRef<string | null>(null)
+  // The cursor follows its row when rows arrive above it, as "All files" lists a directory;
+  // when its row is gone it takes the row now in that place.
   useLayoutEffect(() => {
-    const key = cursorRowKey.current
-    const index = key === null ? undefined : navIndexByKey.get(key)
-    if (index !== undefined && index !== cursorRef.current.row) setCursorAt(index, cursorRef.current.stop)
-  }, [navIndexByKey, setCursorAt])
-  useLayoutEffect(() => {
-    cursorRowKey.current = navRows[cursorRef.current.row]?.key ?? null
-  })
+    const index = cursorRow.current === null ? undefined : navIndexByKey.get(cursorRow.current)
+    setCursorAt(index ?? cursorRef.current.row, cursorRef.current.stop)
+  }, [cursorRow, navIndexByKey, setCursorAt])
 
   // The cursor stays inside the rendered rows and their loaded hunks.
   useLayoutEffect(() => {
@@ -2176,7 +2212,7 @@ export function ChangeTree({
     const root = scrollRef.current
     const staging = stageSource.current
     stageSource.current = null
-    const key = staging?.key ?? readingRef.current
+    const key = staging?.key ?? readingRow.current
     if (root === null || key === null) return
     const element = rowEls.current.get(key)
     const rowHeadWrap = element === undefined
@@ -2627,7 +2663,7 @@ export function ChangeTree({
    * owning row (and hunk stop, when applicable) as the anchor across refresh.
    */
   const runStage = async (
-    row: NavRow,
+    key: string,
     target: StageRequest,
     alternate: string | undefined,
     { focusRow = false, hunk = -1, restoreTo = 'row' }: { focusRow?: boolean; hunk?: number; restoreTo?: RestoreTo } = {},
@@ -2635,23 +2671,29 @@ export function ChangeTree({
     // A keyboard line write keeps the cursor on the line stop it started at.
     const keyed = lineWriteRef.current
     lineWriteRef.current = null
-    const line = keyed !== null && keyed.key === row.key && restoreTo === 'line'
+    const line = keyed !== null && keyed.key === key && restoreTo === 'line'
       ? { stop: keyed.stop, direction: keyed.direction, diff: keyed.diff }
       : undefined
-    const source: StageSourceState = { key: row.key, alternate, hunk, restoreTo: line === undefined ? restoreTo : 'stop', line }
+    const source: StageSourceState = { key, alternate, hunk, restoreTo: line === undefined ? restoreTo : 'stop', line }
     stageSource.current = source
-    const index = navIndexByKey.get(row.key)
+    const index = navIndexByKey.get(key)
     if (index !== undefined && line !== undefined) {
       setCursorAt(index, line.stop)
-      focusStopElement(row.key, line.stop)
+      focusStopElement(key, line.stop)
     } else if (index !== undefined) {
-      setCursorAt(index, hunk >= 0 ? hunkStop(row.key, hunk) : -1)
+      setCursorAt(index, hunk >= 0 ? hunkStop(key, hunk) : -1)
     }
-    if (focusRow) focusRowElement(row.key)
+    if (focusRow) focusRowElement(key)
     const accepted = await onStage!(target)
     if (!accepted && stageSource.current === source) stageSource.current = null
     return accepted
   }
+  // `runStage` reads the latest rows, while every card keeps one callback for its line and hunk writes.
+  // Such a write belongs to the displayed comparison: the Host validates its fingerprint even if
+  // newer status now reports a conflict.
+  const runStageRef = useRef(runStage)
+  runStageRef.current = runStage
+  const stageFile = useCallback<FileStage>((key, target, meta) => runStageRef.current(key, target, counterpartKey(key), meta), [])
 
   /**
    * One row's staging: the writes `s` and `u` run, and the gutter control.
@@ -2673,7 +2715,7 @@ export function ChangeTree({
       const writable = onStage !== undefined && !conflict
       const alternate = merged ? undefined : counterpartKey(row.key)
       const write = (target: DiffTarget | undefined) => (writable && target !== undefined
-        ? () => runStage(row, target, alternate, { focusRow: true })
+        ? () => runStage(row.key, target, alternate, { focusRow: true })
         : undefined)
       const label = t(mixed
         ? (unstaging ? 'stage.unstageAllFileChanges' : 'stage.stageRemainingFileChanges')
@@ -2693,7 +2735,7 @@ export function ChangeTree({
       const files = stageFiles(row.group, entries, direction)
       if (onStage === undefined || files.length === 0) return undefined
       const scope = direction === STAGE ? 'unstaged' : 'staged'
-      return () => runStage(row, { scope, files }, merged ? undefined : counterpartKey(row.key), { focusRow: true })
+      return () => runStage(row.key, { scope, files }, merged ? undefined : counterpartKey(row.key), { focusRow: true })
     }
     const stage = write(STAGE)
     const unstage = write(UNSTAGE)
@@ -2761,11 +2803,7 @@ export function ChangeTree({
       </span>
     )
   }
-  const rowProps = (row: NavRow) => ({
-    'data-row-key': row.key,
-    tabIndex: row.key === cursorKey ? 0 : -1,
-    ref: bindRow(row.key),
-  })
+  const rowProps = (row: NavRow) => ({ rowKey: row.key, cursorRow, readingRow, ref: bindRow(row.key) })
   const renderLoading = (row: LoadingRow) => (
     <div
       key={`loading:${row.key}`}
@@ -2786,12 +2824,10 @@ export function ChangeTree({
       <div key={row.key} className="vcs-tree-group">
         <div className="vcs-tree-head vcs-tree-group-head-wrap">
           {renderGutter(row, staging)}
-          <button
-            type="button"
+          <RowButton
             className="vcs-tree-row vcs-tree-group-head"
             aria-expanded={row.expanded}
             aria-controls={bodyId}
-            aria-current={readingKey === row.key ? 'location' : undefined}
             aria-keyshortcuts={stageKeys(staging)}
             {...rowProps(row)}
             onClick={() => { activateRow(row, row.expanded) }}
@@ -2804,7 +2840,7 @@ export function ChangeTree({
               <UntrackedStat added={row.untrackedAdded} t={t} locale={locale} />
               <LineStat added={row.added} deleted={row.deleted} locale={locale} />
             </span>
-          </button>
+          </RowButton>
         </div>
         <div className="vcs-tree-group-body" id={bodyId}>{children}</div>
       </div>
@@ -2818,12 +2854,10 @@ export function ChangeTree({
         <div className="vcs-tree-head vcs-tree-dir-head-wrap">
           {renderGutter(row, staging)}
           <Tooltip label={row.path} side="top" delayMs={450} onlyWhenClipped={row.path === row.name} maxWidth={400}>
-            <button
-              type="button"
+            <RowButton
               className="vcs-tree-row vcs-tree-dir-head"
               aria-expanded={row.expanded}
               aria-controls={bodyId}
-              aria-current={readingKey === row.key ? 'location' : undefined}
               aria-keyshortcuts={stageKeys(staging)}
               {...rowProps(row)}
               onClick={() => { activateRow(row, row.expanded) }}
@@ -2838,7 +2872,7 @@ export function ChangeTree({
                 )
                 : null}
               <span className="vcs-tree-dir-name">{row.name}</span>
-            </button>
+            </RowButton>
           </Tooltip>
         </div>
         <div className="vcs-tree-dir-body" id={bodyId}>{children}</div>
@@ -2852,10 +2886,6 @@ export function ChangeTree({
     const bodyId = rowBodyId(row.key)
     const statusClass = row.entry.untracked === true ? 'vcs-status-untracked' : `vcs-status-${row.entry.status}`
     const staging = rowStaging(row)
-    // A line or hunk write belongs to the displayed comparison. The Host
-    // validates its fingerprint even if newer status now reports a conflict.
-    const stage = onStage === undefined ? undefined
-      : (target: StageRequest, meta?: StageMeta) => runStage(row, target, row.group === 'merged' ? undefined : counterpartKey(row.key), meta)
     const asSource = readsSource(row)
     const unchanged = row.entry.unchanged === true
     // The reading line of this card, when the reading position is in it.
@@ -2883,12 +2913,10 @@ export function ChangeTree({
               onlyWhenClipped={row.entry.origPath === undefined && row.path === row.name}
               maxWidth={420}
             >
-              <button
-                type="button"
+              <RowButton
                 className="vcs-tree-row vcs-tree-file-head"
                 aria-expanded={expanded}
                 aria-controls={bodyId}
-                aria-current={readingKey === row.key ? 'location' : undefined}
                 aria-keyshortcuts={stageKeys(staging)}
                 {...rowProps(row)}
                 onClick={() => { activateRow(row, expanded) }}
@@ -2905,7 +2933,7 @@ export function ChangeTree({
                 {unchanged && followed === row.path && sourceTexts.has(row.key)
                   ? <span className="vcs-tree-stat vcs-dim" aria-hidden="true">{t('tree.unchanged')}</span>
                   : fileStat(row.entry)}
-              </button>
+              </RowButton>
             </Tooltip>
             {expanded && source !== undefined && hasSource(row.entry) && !unchanged ? (
               <ReadingToggle
@@ -2939,19 +2967,21 @@ export function ChangeTree({
                 <EditIcon />
               </IconButton>
             ) : null}
-            {expanded && !asSource && onSetFileWhole !== undefined && wholeExtra[row.key] !== undefined ? (
-              <IconButton
-                className="vcs-card-tool"
-                label={t('diff.wholeAria')}
-                pressed={wholeOf(row.key)}
-                title={t(wholeOf(row.key) ? 'diff.fileWholeOff' : 'diff.fileWholeOn')}
-                description={wholeLimited.has(row.key) ? t('context.wholeStream') : undefined}
-                tooltipSide="top"
-                tooltipAlign="end"
-                onClick={() => { preserveLine(() => { onSetFileWhole(row.key, !wholeOf(row.key)) }) }}
-              >
-                <WholeFileIcon whole={wholeOf(row.key) && !wholeLimited.has(row.key)} />
-              </IconButton>
+            {expanded && !asSource && onSetFileWhole !== undefined ? (
+              <WhileMarked mark={wholeKnown} rowKey={row.key}>
+                <IconButton
+                  className="vcs-card-tool"
+                  label={t('diff.wholeAria')}
+                  pressed={wholeOf(row.key)}
+                  title={t(wholeOf(row.key) ? 'diff.fileWholeOff' : 'diff.fileWholeOn')}
+                  description={wholeLimited.has(row.key) ? t('context.wholeStream') : undefined}
+                  tooltipSide="top"
+                  tooltipAlign="end"
+                  onClick={() => { preserveLine(() => { onSetFileWhole(row.key, !wholeOf(row.key)) }) }}
+                >
+                  <WholeFileIcon whole={wholeOf(row.key) && !wholeLimited.has(row.key)} />
+                </IconButton>
+              </WhileMarked>
             ) : null}
             {expanded && onFollow !== undefined && row.entry.directory !== true ? (
               <IconButton
@@ -2986,26 +3016,28 @@ export function ChangeTree({
         </div>
         <div className={expanded ? 'vcs-tree-file-body vcs-card-body' : 'vcs-tree-file-body'} id={bodyId} ref={bindBody(row.key)}>
           {asSource && source !== undefined ? (
-            expanded && (followed === row.path || everyNear || near.get(row.key) === true) ? (
-              <FileText
-                api={api}
-                repo={repo}
-                version={source.version}
-                path={row.entry.path}
-                freshness={source.freshness}
-                allChanged={row.entry.untracked === true || row.entry.status === 'A'}
-                diffTargets={unchanged || row.entry.untracked === true || row.entry.status === 'A' ? undefined : source.targets(row.entry)}
-                changeSource={source.changes}
-                wrap={wrap}
-                stops
-                fileKey={row.key}
-                targetLine={target?.key === row.key ? target.line : undefined}
-                onText={onSourceText}
-                onRendered={target?.key === row.key ? onTargetDrawn : undefined}
-                onShowChange={(_path, line) => { turnReading(row, false, line) }}
-                t={t}
-                locale={locale}
-              />
+            expanded ? (
+              <WhileMarked mark={nearFiles} rowKey={row.key} always={followed === row.path}>
+                <FileText
+                  api={api}
+                  repo={repo}
+                  version={source.version}
+                  path={row.entry.path}
+                  freshness={source.freshness}
+                  allChanged={row.entry.untracked === true || row.entry.status === 'A'}
+                  diffTargets={unchanged || row.entry.untracked === true || row.entry.status === 'A' ? undefined : source.targets(row.entry)}
+                  changeSource={source.changes}
+                  wrap={wrap}
+                  stops
+                  fileKey={row.key}
+                  targetLine={target?.key === row.key ? target.line : undefined}
+                  onText={onSourceText}
+                  onRendered={target?.key === row.key ? onTargetDrawn : undefined}
+                  onShowChange={(_path, line) => { turnReading(row, false, line) }}
+                  t={t}
+                  locale={locale}
+                />
+              </WhileMarked>
             ) : null
           ) : (
             <FileBody
@@ -3015,7 +3047,7 @@ export function ChangeTree({
               entry={row.entry}
               repo={repo}
               rev={rev}
-              near={everyNear || near.get(row.key) === true}
+              nearFiles={nearFiles}
               folded={!expanded}
               foldReason={foldReason}
               request={request}
@@ -3026,7 +3058,7 @@ export function ChangeTree({
               split={split}
               wrap={wrap}
               diffStyle={diffStyle}
-              onStage={stage}
+              onStage={onStage === undefined ? undefined : stageFile}
               stageDisabled={stageDisabled}
               onRegisterHunks={registerHunks}
               onRegisterSelectionClear={registerSelectionClear}

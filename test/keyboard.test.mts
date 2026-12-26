@@ -156,6 +156,7 @@ test('an open diff restores its offset after a short loading placeholder unless 
       assert.ok(tree.querySelector('.vcs-tree-placeholder'))
       assert.equal(tree.scrollTop, 0)
       assert.deepEqual(control.current.readingAnchor(), anchor, 'the placeholder cannot replace the saved position')
+      assert.equal(tree.querySelector('.vcs-tree-file-head').props['aria-current'], 'location', 'the saved row is the one being read')
       if (moveOn) tree.props.onWheelCapture()
       harness.intersections[0].trigger(() => true)
       await harness.settle()
@@ -1127,6 +1128,204 @@ test('ChangeTree keeps the line being read in place when a file turns whole', as
     render()
     await harness.settle()
     assert.equal(tree.scrollTop, 1200)
+  })
+})
+
+/** A stageable working tree of three open files, each with one hunk that leaves gaps above and below it. */
+function openCards({ added = [1, 1, 1] } = {}) {
+  const entries = ['a.js', 'b.js', 'c.js'].map((path, at) => ({ path, status: 'M', added: added[at], deleted: 1 }))
+  const groups = [{ id: 'unstaged', header: true, entries }]
+  const oid = 'f'.repeat(40)
+  const text = Array.from({ length: 60 }, (_, at) => (at === 29 ? 'new' : `l${at + 1}`)).join('\n') + '\n'
+  const hunk = { oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }
+  const reads = []
+  return {
+    reads,
+    props: {
+      api: {
+        async diff(_repo, target) {
+          reads.push(target.path)
+          return {
+            kind: 'text', path: target.path, before: true, after: true, newOid: oid,
+            lineStaging: true, fingerprint: 'e'.repeat(64), hunks: [hunk],
+          }
+        },
+        async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
+      },
+      repo: '/cards', rev: null, rows: buildNodeRows(groups), budget: budgetFolds(streamSections(groups, {}, null)),
+      folds: Object.fromEntries(entries.map(entry => [`unstaged|${entry.path}`, false])),
+      context: {}, canReadContent: true, onSetContext() {}, wholeFile: false, wholeFiles: {}, onSetFileWhole() {},
+      split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
+      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, onStage: async () => true,
+      partiallyStaged: new Set(), stageDisabled: false, control: { current: null }, t, locale: 'en-US',
+    },
+  }
+}
+
+test('ChangeTree renders only the cards and rows concerned as files load and the cursor moves', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { reads, props } = openCards()
+    harness.mount(harness.react.createElement(ChangeTree, props))
+    await harness.settle()
+    const tree = harness.document.body.querySelector('.vcs-tree')
+    const card = key => tree.querySelector(`[data-file-key="${key}"]`)
+    const count = selector => ['a', 'b', 'c'].map(name => card(`unstaged|${name}.js`).querySelectorAll(selector).length)
+    const takeRuns = harness.recordRuns()
+    /** The rows whose part of the tree ran, by component. */
+    const ran = () => {
+      const runs = takeRuns()
+      const keys = component => [...new Set(runs.filter(run => run.component === component).map(run => run.props.fileKey ?? run.props.rowKey))]
+      return { tree: runs.filter(run => run.component === 'ChangeTree').length, cards: keys('FileBody'), rows: keys('RowButton') }
+    }
+
+    // One file comes near: its comparison and full text load, and its whole-file switch appears.
+    assert.deepEqual(count('.vcs-diff-skeleton'), [0, 0, 0], 'a file far from the viewport only keeps its place')
+    harness.intersections[0].trigger(element => element === card('unstaged|b.js'))
+    assert.deepEqual(count('.vcs-diff-skeleton'), [0, 1, 0])
+    await harness.settle()
+    await harness.settle()
+    assert.deepEqual(reads, ['b.js'])
+    assert.deepEqual(count('[data-diff-hunk-header]'), [0, 1, 0])
+    assert.deepEqual(count('.vcs-card-tool'), [0, 1, 0])
+    assert.deepEqual(ran(), { tree: 0, cards: ['unstaged|b.js'], rows: [] })
+
+    // The cursor steps onto a row, which also becomes the row being read. Without a layout that was the last row.
+    const marks = () => tree.querySelectorAll('.vcs-tree-row').map(row => [row.dataset.rowKey, row.props.tabIndex, row.props['aria-current']])
+    assert.deepEqual(marks(), [
+      ['unstaged|', 0, undefined], ['unstaged|a.js', -1, undefined], ['unstaged|b.js', -1, undefined], ['unstaged|c.js', -1, 'location'],
+    ])
+    harness.keyDown(tree.querySelector('[data-row-key="unstaged|"]'), '}')
+    assert.deepEqual(marks(), [
+      ['unstaged|', -1, undefined], ['unstaged|a.js', 0, 'location'], ['unstaged|b.js', -1, undefined], ['unstaged|c.js', -1, undefined],
+    ])
+    const { rows, ...others } = ran()
+    assert.deepEqual(others, { tree: 0, cards: [] })
+    assert.deepEqual(rows.sort(), ['unstaged|', 'unstaged|a.js', 'unstaged|c.js'])
+
+    // A tree that renders for reasons of its own leaves its cards alone.
+    harness.mount(harness.react.createElement(ChangeTree, { ...props, onLeave() {} }))
+    const { tree: treeRuns, cards } = ran()
+    assert.equal(treeRuns, 1)
+    assert.deepEqual(cards, [])
+  })
+})
+
+test('ChangeTree turns a file back to its changes once loading shows that the line budget is spent', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { props } = openCards({ added: [1, 19_900, 1] })
+    harness.mount(harness.react.createElement(ChangeTree, { ...props, wholeFile: true }))
+    harness.intersections[0].trigger(() => true)
+    await harness.settle()
+    await harness.settle()
+    const limited = harness.document.body.querySelectorAll('.vcs-tree-file')
+      .filter(card => card.querySelector('[data-diff-whole-limit]') !== null).map(card => card.dataset.fileKey)
+    assert.deepEqual(limited, ['unstaged|b.js', 'unstaged|c.js'])
+  })
+})
+
+test('ChangeTree keeps its Tab stop on the same row as rows arrive above it, and in the same place once the row is gone', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { props } = openCards()
+    const show = (...paths) => harness.mount(harness.react.createElement(ChangeTree, {
+      ...props, rows: buildNodeRows([{ id: 'unstaged', header: true, entries: paths.map(path => ({ path, status: 'M' })) }]),
+    }))
+    const tabStops = () => harness.document.body.querySelectorAll('.vcs-tree-row')
+      .filter(row => row.props.tabIndex === 0).map(row => row.dataset.rowKey)
+    show('a.js', 'b.js', 'c.js')
+    harness.mouseClick(harness.document.body.querySelector('[data-row-key="unstaged|b.js"]'))
+    assert.deepEqual(tabStops(), ['unstaged|b.js'])
+    show('0.js', 'a.js', 'b.js', 'c.js')
+    assert.deepEqual(tabStops(), ['unstaged|b.js'])
+    show('0.js', 'a.js', 'c.js')
+    assert.deepEqual(tabStops(), ['unstaged|c.js'])
+  })
+})
+
+test('clicking a directory puts the cursor on it although the same click changes the rows', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { props } = openCards()
+    const groups = [{ id: 'unstaged', header: true, entries: ['docs/a.md', 'src/b.js', 'src/c.js'].map(path => ({ path, status: 'M' })) }]
+    const Panel = () => {
+      const [collapsed, setCollapsed] = harness.react.useState({})
+      return harness.react.createElement(ChangeTree, {
+        ...props, folds: {}, rows: buildNodeRows(groups, { collapsed }),
+        onToggleRow(row, expanded) { setCollapsed({ [row.key]: !expanded }) },
+      })
+    }
+    harness.mount(harness.react.createElement(Panel, {}))
+    const head = key => harness.document.body.querySelector(`[data-row-key="${key}"]`)
+    harness.mouseClick(head('unstaged|src/c.js'))
+    harness.mouseClick(head('unstaged|docs'))
+    assert.equal(head('unstaged|docs/a.md'), null, 'the click folds the directory')
+    assert.equal(head('unstaged|docs').props.tabIndex, 0)
+    harness.keyDown(harness.document.activeElement, '}')
+    assert.equal(harness.document.activeElement, head('unstaged|src'), 'the next row is the one below the directory')
+  })
+})
+
+test('a write from inside a card uses the rows drawn last and follows its file into the other group', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { props } = openCards()
+    const body = harness.document.body
+    const show = (revision, onStage, { staged = [], unstaged }) => {
+      const side = (id, paths) => (paths.length === 0 ? [] : [{ id, header: true, entries: paths.map(path => ({ path, status: 'M' })) }])
+      const rows = buildNodeRows([...side('staged', staged), ...side('unstaged', unstaged)])
+      harness.mount(harness.react.createElement(ChangeTree, { ...props, revision, onStage, rows }))
+    }
+    show(0, async () => { throw new Error('the first writer is out of date') }, { unstaged: ['a.js', 'b.js', 'c.js'] })
+    harness.intersections[0].trigger(() => true)
+    await harness.settle()
+
+    const writes = []
+    const write = async target => { writes.push(target); return true }
+    show(0, write, { unstaged: ['0.js', 'a.js', 'b.js', 'c.js'] })
+    harness.mouseClick(body.querySelector('[data-file-key="unstaged|b.js"]').querySelector('[data-stage-hunk]'))
+    await harness.settle()
+    assert.deepEqual(writes.map(({ scope, path }) => [scope, path]), [['unstaged', 'b.js']])
+    assert.equal(body.querySelector('[data-row-key="unstaged|b.js"]').props.tabIndex, 0, 'the cursor is on the row written from')
+
+    show(1, write, { unstaged: ['0.js', 'a.js', 'b.js', 'c.js'] })
+    show(1, write, { staged: ['b.js'], unstaged: ['0.js', 'a.js', 'c.js'] })
+    await harness.settle()
+    assert.equal(harness.document.activeElement, body.querySelector('[data-row-key="staged|b.js"]'))
+  })
+})
+
+test('ChangeTree reads a source card once it comes near, and the followed one at once', async () => {
+  await withHarness(async harness => {
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { props } = openCards()
+    const texts = []
+    harness.mount(harness.react.createElement(ChangeTree, {
+      ...props,
+      api: { ...props.api, async file(repo, target) { texts.push(target.path); return props.api.file(repo, target) } },
+      source: {
+        version: { scope: 'worktree', rev: null }, freshness: '', targets: () => [], changes: { revision: 0, worktreeRevision: undefined },
+        paths: new Set(['a.js', 'b.js', 'c.js']), onSet() {},
+      },
+      followed: 'c.js',
+    }))
+    await harness.settle()
+    assert.deepEqual(texts, ['c.js'])
+    harness.intersections[0].trigger(element => element.dataset.fileKey === 'unstaged|a.js')
+    await harness.settle()
+    assert.deepEqual(texts, ['c.js', 'a.js'])
+  })
+})
+
+test('ChangeTree loads every open file where the browser cannot observe the viewport', async () => {
+  await withHarness(async harness => {
+    delete globalThis.IntersectionObserver
+    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+    const { reads, props } = openCards()
+    harness.mount(harness.react.createElement(ChangeTree, { ...props, folds: { ...props.folds, 'unstaged|b.js': true } }))
+    await harness.settle()
+    assert.deepEqual(reads, ['a.js', 'c.js'])
   })
 })
 

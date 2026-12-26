@@ -903,7 +903,8 @@ type TurnSummary = {
 | 单仓与全仓后台重验新鲜窗口 | 1.5 s / 20 s（存在脏标记时跳过窗口立即重验） | Client `SINGLE_REPO_FRESH_MS` / `WORKSPACE_SWEEP_FRESH_MS` |
 | 进度线淡出 | 240 ms（`PROGRESS_FADE`） | Client `HistoryHeader.tsx`、`styles.css` |
 
-变更树当前一次渲染全部可见行，仅按需加载 diff 本体。
+变更树当前一次渲染全部可见行，仅按需加载 diff 本体；滚动、按键与卡片加载只重画相关的行，不重画整棵树，
+见[图布局与变更树管线](#图布局与变更树管线)。
 
 ## 面板构建、宿主接口与状态
 
@@ -1096,6 +1097,13 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   `data-gap-start` / `data-gap-end`）或删除行的旧行号（`data-diff-old`）找回它们，
   把前者放回原来的屏幕位置，把光标放回后者。
   展开文件由 `IntersectionObserver` 入队请求，离开视口时经 `AbortController` 取消。
+  远离视口的未加载卡片只保留估算的高度，接近视口时才画加载轮廓，看不见的轮廓因此不播放动画。
+  文件是否接近视口、光标在哪一行、正在读哪一行、文件能否读成整文件，这四项逐行的事实随滚动、按键与加载频繁变化。
+  它们存在 React 状态之外（`detail/marks.ts` 的 `RowSet` 与 `RowPointer`），
+  行按钮与卡片经 `useRowMark` 只跟随自己那一行，所以一次变化只渲染相关的行和卡片。 `useRowMark` 在布局副作用里开始跟随：
+  树在同一次提交的布局副作用里放置光标，`useSyncExternalStore` 到被动副作用才跟随，第一帧可能标错行。
+  `FileBody` 用 `memo` 挡住树自身的渲染，所以各卡片共用同一个写入回调，由 `runStageRef` 转到最近一次渲染的 `runStage`；
+  `reportWhole` 只在上报改变了受行数预算限制的文件时才让树重新渲染。
   `.vcs-diff-surface` 启用 `container-type: inline-size`，
   非折行 hunk 标题以 `position: sticky; left: 0; width: 100cqi`（左右对比 `50cqi`）贴齐可视卡宽，
   避免含超长行时聚焦 hunk 将视野横向拖离行号列；空隙行同样贴齐可视卡宽。
