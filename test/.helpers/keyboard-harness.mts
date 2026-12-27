@@ -885,6 +885,8 @@ export async function withHarness(optionsOrRun, maybeRun) {
   const hasEventSource = 'EventSource' in globalThis
   const savedEventSource = globalThis.EventSource
   const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
+  // Node 26 exposes a process-wide accessor for globalThis.sessionStorage; drop it unless a test installed its own storage.
+  if (savedStorage?.get !== undefined) delete globalThis.sessionStorage
   const harness = createHarness({ width })
   const restore = harness.installGlobals()
   const fakeWin = fakeWindow ? installFakeWindow(width) : null
