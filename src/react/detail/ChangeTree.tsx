@@ -23,7 +23,7 @@
 
 import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
-  ButtonHTMLAttributes, CSSProperties, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode,
+  ButtonHTMLAttributes, CSSProperties, FocusEvent as ReactFocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode,
 } from 'react'
 import type { Translate } from '../translate.js'
 import type { Api, DiffTarget, StageRequest } from '../api.js'
@@ -1331,6 +1331,21 @@ export function ChangeTree({
     diffStops(key)[stop]?.element.focus?.({ preventScroll: true })
   }, [diffStops])
 
+  const cancelStageRestore = useCallback(() => {
+    stageSource.current = null
+    pendingHunkFocusRef.current = null
+    pendingLineFocusRef.current = null
+    if (refreshAnchor.current !== null && refreshAnchor.current.restoreTo !== 'row') {
+      refreshAnchor.current = {
+        ...refreshAnchor.current,
+        hunk: -1,
+        restoreTo: 'row',
+        line: undefined,
+        focused: false,
+      }
+    }
+  }, [])
+
   const registerHunks = useCallback((fileKey: string, handlers: (HunkHandler | null)[]) => {
     if (handlers.length === 0) hunkActionsRef.current.delete(fileKey)
     else hunkActionsRef.current.set(fileKey, handlers)
@@ -1343,11 +1358,15 @@ export function ChangeTree({
     const active = doc?.activeElement
     const section = sectionEls.current.get(fileKey)
     const canMoveFocus = active === doc?.body || (section !== undefined && section.contains?.(active ?? null) === true)
+    if (!canMoveFocus) {
+      pendingHunkFocusRef.current = null
+      return
+    }
     const stop = handlers.length > 0 ? hunkStop(fileKey, pending.hunk) : -1
     if (stop >= 0) {
       pendingHunkFocusRef.current = null
       setCursorAt(index, stop)
-      if (canMoveFocus) focusStopElement(fileKey, stop)
+      focusStopElement(fileKey, stop)
     }
   }, [focusStopElement, hunkStop, navIndexByKey, setCursorAt])
 
@@ -1947,7 +1966,7 @@ export function ChangeTree({
     // The number column's clicks are the comparison's own line gestures.
     if (findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-line-stageable')) !== null) return
     exitRange()
-    pendingLineFocusRef.current = null
+    cancelStageRestore()
     const hunkNode = findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-diff-stop'))
     const selection = typeof window === 'undefined' ? null : window.getSelection?.()
     const selecting = selection !== null && selection !== undefined && selection.isCollapsed === false && String(selection) !== ''
@@ -2017,8 +2036,8 @@ export function ChangeTree({
     // A range whose comparison is gone (folded, or redrawn) ends before the key acts.
     if (rangeRef.current !== null && rangeSpan(rangeRef.current) === null) exitRange()
     if (rangeRef.current !== null) return runRangeKey(event)
-    // A key other than a staging key moves on from a keyboard line write.
-    if (event.key !== 's' && event.key !== 'u' && !MODIFIER_KEYS.has(event.key)) pendingLineFocusRef.current = null
+    // A key other than a staging key moves on from a pending hunk or line write.
+    if (!fromOutside && event.key !== 's' && event.key !== 'u' && !MODIFIER_KEYS.has(event.key)) cancelStageRestore()
     if ((event.key === 'Enter' || event.key === ' ') && !fromOutside && isDiscreteActionButton(event.target, scrollRef.current)) {
       return false
     }
@@ -2153,7 +2172,7 @@ export function ChangeTree({
     }
     return false
   }, [
-    back, clearAnyDiffSelection, commandsFor, diffStops, enterRange, exitRange, focusRowElement, focusStop, forward, stopOffsets,
+    back, cancelStageRestore, clearAnyDiffSelection, commandsFor, diffStops, enterRange, exitRange, focusRowElement, focusStop, forward, stopOffsets,
     isExpanded, isRowFolded, moveChange, movePage, moveRow, moveStop, navRows, onLeave, rangeSpan, report, runRangeKey, setCursorAt,
     stageDisabled, stopHunk,
     toggle, writeLines,
@@ -2192,13 +2211,18 @@ export function ChangeTree({
     }
   }, [])
 
+  const scrollFrameStepRef = useRef<() => void>(() => undefined)
+  scrollFrameStepRef.current = () => {
+    report()
+    if (lastInputRef.current !== 'scroll') return
+    keepCursorInView()
+  }
+
   const onScroll = () => {
     if (frameRef.current !== 0) return
     frameRef.current = requestAnimationFrame(() => {
       frameRef.current = 0
-      report()
-      if (lastInputRef.current !== 'scroll') return
-      keepCursorInView()
+      scrollFrameStepRef.current()
     })
   }
 
@@ -2255,14 +2279,17 @@ export function ChangeTree({
     // Preserve hunk focus when a hunk write refreshes the same file; async
     // diff reloads finish via `pendingHunkFocusRef` once updated hunks mount.
     if (pending.restoreTo === 'hunk' && pending.hunk >= 0 && row !== undefined && row.key === pending.key) {
-      const stop = row.kind === 'file' && !isRowFolded(row) ? hunkStop(row.key, pending.hunk) : -1
-      pendingHunkFocusRef.current = { key: row.key, hunk: pending.hunk }
-      if (stop >= 0) {
-        setCursorAt(index, stop)
-        if (pending.focused || active === doc.body || sectionEls.current.get(row.key)?.contains(active) === true) {
+      const canRestoreHunk = active === doc.body
+        || sectionEls.current.get(row.key)?.contains(active) === true
+        || (pending.focused && !root.contains(active))
+      if (canRestoreHunk) {
+        const stop = row.kind === 'file' && !isRowFolded(row) ? hunkStop(row.key, pending.hunk) : -1
+        pendingHunkFocusRef.current = { key: row.key, hunk: pending.hunk }
+        if (stop >= 0) {
+          setCursorAt(index, stop)
           focusStopElement(row.key, stop)
+          return
         }
-        return
       }
     }
     // A keyboard line write moves on from the line it wrote once its file
@@ -3111,6 +3138,17 @@ export function ChangeTree({
     return renderRange(0, rows.length)
   }
 
+  const onTreeFocusCapture = (event: ReactFocusEvent<HTMLDivElement>) => {
+    const pendingKey = stageSource.current?.key
+      ?? pendingHunkFocusRef.current?.key
+      ?? pendingLineFocusRef.current?.key
+      ?? (refreshAnchor.current !== null && refreshAnchor.current.restoreTo !== 'row' ? refreshAnchor.current.key : undefined)
+    if (pendingKey === undefined) return
+    const file = findAncestor(event.target, event.currentTarget, node => node?.dataset?.fileKey !== undefined)
+    const targetKey = dataValue(file, 'fileKey') ?? dataValue(event.target, 'rowKey')
+    if (targetKey !== undefined && targetKey !== pendingKey) cancelStageRestore()
+  }
+
   return (
     <div
       ref={scrollRef}
@@ -3124,6 +3162,7 @@ export function ChangeTree({
       onPointerDownCapture={cancelPending}
       onKeyDownCapture={cancelPending}
       onWheelCapture={cancelPending}
+      onFocusCapture={onTreeFocusCapture}
       onClick={onTreeClick}
       onKeyDown={onKeyDown}
       onScroll={onScroll}

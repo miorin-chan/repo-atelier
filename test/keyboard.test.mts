@@ -5127,6 +5127,96 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
   })
 })
 
+test('ChangeTree cancels pending hunk restoration when navigating to another file before or after refresh', async () => {
+  for (const moveTiming of ['before-refresh', 'after-refresh']) {
+    await withHarness({ width: 900 }, async harness => {
+      const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
+      const writes = []
+      let refreshed = false
+      let releaseDiff
+      const diffGate = new Promise(resolve => { releaseDiff = resolve })
+      const hunks = [
+        { oldStart: 1, newStart: 1, oldLines: 1, newLines: 2, lines: [' a', '+first'] },
+        { oldStart: 20, newStart: 21, oldLines: 1, newLines: 2, lines: [' b', '+second'] },
+      ]
+      const api = {
+        async diff(_repo, target) {
+          if (target.path === 'a.ts' && refreshed) {
+            await diffGate
+            return {
+              kind: 'text', path: 'a.ts', before: true, after: true, lineStaging: true,
+              fingerprint: 'b'.repeat(64), hunks: hunks.slice(1),
+            }
+          }
+          return {
+            kind: 'text', path: target.path, before: true, after: true, lineStaging: true,
+            fingerprint: 'a'.repeat(64), hunks: target.path === 'a.ts' ? hunks : hunks.slice(0, 1),
+          }
+        },
+      }
+      const entry = (path, added = 1) => ({ path, status: 'M', added, deleted: 0 })
+      const startRows = buildNodeRows([
+        { id: 'unstaged', header: true, entries: [entry('a.ts', 2), entry('b.ts')] },
+      ])
+      const updatedRows = buildNodeRows([
+        { id: 'staged', header: true, entries: [entry('a.ts')] },
+        { id: 'unstaged', header: true, entries: [entry('a.ts'), entry('b.ts')] },
+      ])
+      const renderTree = (revision, rows, stageDisabled = false) => harness.mount(harness.react.createElement(ChangeTree, {
+        api, repo: '/repo', rev: null, rows, budget: new Map(),
+        folds: { 'unstaged|a.ts': false }, split: false, wrap: false, diffStyle: 'auto', revision,
+        cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
+        control: { current: null },
+        onStage: async target => {
+          writes.push(target)
+          return true
+        },
+        partiallyStaged: refreshed ? new Set(['a.ts']) : new Set(), stageDisabled, t, locale: 'en-US',
+      }))
+      renderTree(0, startRows)
+      for (const observer of harness.intersections) observer.trigger(() => true)
+      await harness.settle()
+      const firstHunk = harness.document.body.querySelector('[data-diff-hunk-header]')
+      assert.ok(firstHunk)
+      harness.mouseClick(firstHunk)
+      assert.equal(harness.keyDown(firstHunk, 's').prevented, true)
+      await harness.settle()
+      assert.equal(writes[0]?.path, 'a.ts')
+
+      const rowKeyOf = el => {
+        for (let node = el; node; node = node.parentNode) {
+          if (node.dataset?.rowKey) return node.dataset.rowKey
+          if (node.dataset?.fileKey) return node.dataset.fileKey
+        }
+        return undefined
+      }
+      if (moveTiming === 'before-refresh') {
+        assert.equal(harness.keyDown(harness.document.activeElement, '}').prevented, true)
+        assert.equal(rowKeyOf(harness.document.activeElement), 'unstaged|b.ts')
+      }
+      refreshed = true
+      renderTree(1, startRows, true)
+      renderTree(1, updatedRows, false)
+      await harness.settle()
+      if (moveTiming === 'after-refresh') {
+        assert.equal(harness.keyDown(harness.document.activeElement, '}').prevented, true)
+      }
+      assert.equal(rowKeyOf(harness.document.activeElement), 'unstaged|b.ts')
+      releaseDiff()
+      await harness.settle()
+      assert.equal(rowKeyOf(harness.document.activeElement), 'unstaged|b.ts')
+      assert.deepEqual(
+        harness.document.body.querySelectorAll('.vcs-tree-row').filter(row => row.props.tabIndex === 0).map(row => row.dataset.rowKey),
+        ['unstaged|b.ts'],
+      )
+      assert.equal(harness.keyDown(harness.document.activeElement, 's').prevented, true)
+      await harness.settle()
+      assert.equal(writes[1]?.path, 'b.ts', `expected second stage on b.ts (${moveTiming})`)
+      assert.equal(writes[1]?.lines, undefined, `expected whole-file stage on b.ts (${moveTiming})`)
+    })
+  }
+})
+
 test('ChangeTree stages the line under the cursor with s, moves on to the next line, and writes v ranges', async () => {
   await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
