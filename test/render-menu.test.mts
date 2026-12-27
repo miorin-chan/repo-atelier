@@ -114,7 +114,7 @@ test('the Render menu offers the style of rewritten lines as one choice of three
 
     // The arrow keys walk from the checkboxes into the group; a choice keeps the menu open.
     harness.keyDown(harness.document.activeElement, 'ArrowUp')
-    assert.equal(harness.document.activeElement, items[2])
+    assert.ok(harness.document.activeElement === items[2])
     harness.mouseClick(items[2])
     await harness.settle()
     assert.deepEqual(chosen, ['inline'])

@@ -249,7 +249,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       es.latest()?.dispatchEvent(new Event('ready'))
       await settleWatch()
       assert.ok(reads.length > 0, 'cold mount fetches data')
-      assert.equal(harness.document.body.querySelector('.vcs-skeleton-timeline'), null)
+      assert.ok(harness.document.body.querySelector('.vcs-skeleton-timeline') == null)
       const entry = cache.resolve('session-1', '/ws')
       assert.notEqual(entry, null)
       // Pre-populate a diff entry tied to repoA's current revision to verify monotonic revision preservation.
@@ -260,7 +260,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       clock += 500
       harness.unmount()
       mount('ws:default')
-      assert.equal(harness.document.body.querySelector('.vcs-skeleton-timeline'), null, 'frame 0 skips timeline skeleton on remount')
+      assert.ok(harness.document.body.querySelector('.vcs-skeleton-timeline') == null, 'frame 0 skips timeline skeleton on remount')
       await harness.settle()
       es.latest()?.dispatchEvent(new Event('ready'))
       await settleWatch()
@@ -268,7 +268,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
 
       // 2b. In-place scopeId swap (without unmount) also skips skeleton and performs 0 reads inside 1.5s.
       mount('ws:in-place')
-      assert.equal(harness.document.body.querySelector('.vcs-skeleton-timeline'), null, 'frame 0 skips timeline skeleton on in-place swap')
+      assert.ok(harness.document.body.querySelector('.vcs-skeleton-timeline') == null, 'frame 0 skips timeline skeleton on in-place swap')
       await harness.settle()
       es.latest()?.dispatchEvent(new Event('ready'))
       await settleWatch()
@@ -312,7 +312,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       const nextScope = 'ws:handoff'
       // First switch session-4 to repoB so its status & log are cached, then hand off into a panel seated on repoA.
       const repoBRow = harness.document.body.querySelector(`[data-repository="${repoB.path}"]`)
-      assert.notEqual(repoBRow, null)
+      assert.ok(repoBRow != null)
       repoBRow.props.onClick({ stopPropagation() {}, target: repoBRow, currentTarget: repoBRow })
       await harness.settle()
       assert.equal(entry.repos.has(repoB.path), true, 'repoB status/log cached after switch')
@@ -323,7 +323,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       handoffReadingState(prevScope, 'ws:handoff-live', { preserveTiled: true })
       await harness.settle()
       assert.equal(entry.diffCache.has('sentinel'), true, 'shared diffCache survives cross-repo handoff')
-      assert.equal(harness.document.body.querySelector('.vcs-skeleton-timeline'), null, 'handed-off repo hydrates without timeline skeleton')
+      assert.ok(harness.document.body.querySelector('.vcs-skeleton-timeline') == null, 'handed-off repo hydrates without timeline skeleton')
       assert.ok(entry.background.working >= 1, 'background revisions remain monotonic across mounts')
 
       // 7. Advancing beyond 20s also triggers a workspace sweep.
@@ -415,7 +415,7 @@ test('OverviewPane freezes attention order and section membership while hovered 
 
     renderPane('ready', rawA1, rawB1)
     assert.deepEqual(repoOrder(), [repoA.path, repoB.path])
-    assert.equal(quietHeading(), null, 'both repos start in attention section')
+    assert.ok(quietHeading() == null, 'both repos start in attention section')
 
     // Hover the list, then start background loading with flipped metrics.
     const list = harness.document.body.querySelector('.vcs-overview-list')
@@ -423,12 +423,12 @@ test('OverviewPane freezes attention order and section membership while hovered 
     await harness.settle()
     renderPane('loading', rawA2, rawB2)
     assert.deepEqual(repoOrder(), [repoA.path, repoB.path], 'row order stays frozen while pointer hovers during loading')
-    assert.equal(quietHeading(), null, 'section membership stays frozen while pointer hovers during loading')
+    assert.ok(quietHeading() == null, 'section membership stays frozen while pointer hovers during loading')
 
     // Leaving loading settles immediately to the new attention order and quiet group.
     renderPane('ready', rawA2, rawB2)
     assert.deepEqual(repoOrder(), [repoB.path, repoA.path], 'order settles once loading finishes')
-    assert.notEqual(quietHeading(), null, 'clean repo moves to quiet section once settled')
+    assert.ok(quietHeading() != null, 'clean repo moves to quiet section once settled')
 
     // Verify pointer leave during loading also unfreezes.
     const list2 = harness.document.body.querySelector('.vcs-overview-list')

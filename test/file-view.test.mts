@@ -145,7 +145,7 @@ test('All files lists the unchanged paths beside the changes, one directory at a
     await mountPanel(harness, fetchImpl, 'session-all-files')
     const body = harness.document.body
     assert.deepEqual(reads.tree, [], 'Changed lists no tree')
-    assert.equal(body.querySelector('[data-unchanged]'), null)
+    assert.ok(body.querySelector('[data-unchanged]') == null)
 
     harness.mouseClick(body.querySelector('[data-scope="files"]'))
     await arrive(harness)
@@ -171,8 +171,8 @@ test('All files lists the unchanged paths beside the changes, one directory at a
     assert.equal(String(card.getAttribute('data-open')), 'true')
     assert.deepEqual(reads.file.at(-1), ['worktree', 'src/b.js'])
     assert.equal(card.querySelectorAll('[data-file-line]').length, 2)
-    assert.equal(card.querySelector('[data-reading]'), null)
-    assert.equal(card.querySelector('.vcs-stage-checkbox'), null)
+    assert.ok(card.querySelector('[data-reading]') == null)
+    assert.ok(card.querySelector('.vcs-stage-checkbox') == null)
     // Its head copies the text it shows.
     const copies = []
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { async writeText(text) { copies.push(text) } } } })
@@ -189,7 +189,7 @@ test('All files lists the unchanged paths beside the changes, one directory at a
     const listed = reads.tree.length
     harness.mouseClick(body.querySelector('[data-scope="changes"]'))
     await arrive(harness)
-    assert.equal(body.querySelector('[data-unchanged]'), null)
+    assert.ok(body.querySelector('[data-unchanged]') == null)
     assert.equal(reads.tree.length, listed)
   })
 })
@@ -204,11 +204,11 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
 
     // Only the magnifier stands in the Step tools row until the box opens.
     assert.ok(magnifier() !== null)
-    assert.equal(jump(), null)
+    assert.ok(jump() == null)
 
     // `/` from the tree opens the box over the tools row and focuses it.
     harness.keyDown(headOf(harness, 'merged|README.md'), '/')
-    assert.equal(magnifier(), null)
+    assert.ok(magnifier() == null)
     assert.ok(body.querySelector('.vcs-detail-toolbar').querySelector('.vcs-column-tools').contains(jump()))
     assert.equal(harness.document.activeElement?.tagName, 'INPUT')
     const field = harness.document.activeElement
@@ -230,7 +230,7 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
     // Escape with text clears it and stays in the box.
     const cleared = harness.keyDown(field, 'Escape')
     assert.ok(cleared.prevented)
-    assert.equal(harness.document.activeElement, field)
+    assert.ok(harness.document.activeElement === field)
     field.props.onChange({ currentTarget: { value: 'x.js' } })
     await new Promise(resolve => { setTimeout(resolve, 200) })
     await harness.settle()
@@ -243,7 +243,7 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
     assert.deepEqual(reads.tree.map(([, path]) => path), ['', 'src/', 'src/deep/'])
     assert.equal(String(fileRow(harness, 'tree|src/deep/x.js').getAttribute('data-open')), 'true')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'tree|src/deep/x.js')
-    assert.equal(jump(), null, 'choosing a match closes the box')
+    assert.ok(jump() == null, 'choosing a match closes the box')
     assert.ok(magnifier() !== null)
 
     // The magnifier opens an empty box; Escape in it closes the box and returns to the tree.
@@ -254,7 +254,7 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
     assert.equal(box.props.value, '')
     harness.keyDown(box, 'Escape')
     await harness.settle()
-    assert.equal(jump(), null)
+    assert.ok(jump() == null)
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'tree|src/deep/x.js')
 
     // Focus moving within the box keeps it open; focus leaving it closes it and forgets the query.
@@ -269,7 +269,7 @@ test('jump to file opens a found path in the tree, and Escape clears the box bef
     assert.ok(jump() !== null)
     jump().props.onBlur({ currentTarget: jump(), relatedTarget: null })
     await harness.settle()
-    assert.equal(jump(), null)
+    assert.ok(jump() == null)
     harness.mouseClick(magnifier())
     await harness.settle()
     assert.equal(harness.document.activeElement.props.value, '', 'reopening starts empty')
@@ -306,7 +306,7 @@ test('f reads the cursor file as its diff or its source, and the scope lists the
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     await harness.settle()
-    assert.equal(harness.document.body.querySelector('[data-unchanged]'), null)
+    assert.ok(harness.document.body.querySelector('[data-unchanged]') == null)
     assert.equal(String(filesTab().getAttribute('aria-checked')), 'false')
     assert.deepEqual(reads.file, [['worktree', 'src/a.js']])
     assert.deepEqual(reads.tree, [])
@@ -316,15 +316,15 @@ test('f reads the cursor file as its diff or its source, and the scope lists the
     assert.equal(lines.length, 2)
     assert.equal(lines[1].attributes.get('data-diff-stop'), 'line', 'source lines are stops of the tree')
     assert.equal(String(lines[1].attributes.get('data-diff-new')), '2')
-    assert.equal(card().querySelector('[data-diff-hunk-header]'), null)
+    assert.ok(card().querySelector('[data-diff-hunk-header]') == null)
     const readme = harness.document.body.querySelectorAll('.vcs-tree-file').find(element => /README/u.test(textOf(element)))
-    assert.equal(readme.querySelector('[data-file-line]'), null, 'the other file keeps its own reading')
+    assert.ok(readme.querySelector('[data-file-line]') == null, 'the other file keeps its own reading')
 
     // `f` again reads the diff, with the file still open.
     harness.keyDown(harness.document.activeElement, 'f')
     await harness.settle()
     assert.equal(String(reading('diff').getAttribute('aria-checked')), 'true')
-    assert.equal(card().querySelector('[data-file-line]'), null)
+    assert.ok(card().querySelector('[data-file-line]') == null)
     assert.equal(String(card().getAttribute('data-open')), 'true')
 
     // The card's own pair makes the same choice.
@@ -335,7 +335,7 @@ test('f reads the cursor file as its diff or its source, and the scope lists the
     assert.equal(card().querySelectorAll('[data-file-line]').length, 2)
     harness.mouseClick(reading('diff'))
     await harness.settle()
-    assert.equal(card().querySelector('[data-file-line]'), null)
+    assert.ok(card().querySelector('[data-file-line]') == null)
 
     // The switch keeps the line: a source line read in the diff is the same new-side line, and back.
     harness.mouseClick(reading('source'))
@@ -349,7 +349,7 @@ test('f reads the cursor file as its diff or its source, and the scope lists the
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     await harness.settle()
-    assert.equal(card().querySelector('[data-file-line]'), null)
+    assert.ok(card().querySelector('[data-file-line]') == null)
     assert.equal(String(harness.document.activeElement?.attributes?.get('data-diff-new')), '2', 'the diff opens on the line the source was on')
     harness.keyDown(harness.document.activeElement, 'f')
     await harness.settle()
@@ -367,7 +367,7 @@ test('f reads the cursor file as its diff or its source, and the scope lists the
     assert.equal(filesTab().props.tabIndex, 0)
     harness.keyDown(filesTab(), 'ArrowLeft')
     await arrive(harness)
-    assert.equal(harness.document.body.querySelector('[data-unchanged]'), null)
+    assert.ok(harness.document.body.querySelector('[data-unchanged]') == null)
     assert.equal(String(harness.document.body.querySelector('[data-scope="changes"]').getAttribute('aria-checked')), 'true')
     assert.equal(filesTab().props.tabIndex, -1)
   })
@@ -450,7 +450,7 @@ test('a source card edits its file in a dialog: the save writes the draft, refre
     // The dialog reads the file itself and puts the cursor in it.
     assert.deepEqual(reads.edit, [['/repo', 'src/b.js']])
     assert.equal(area().props.value, 'one\ntwo\n')
-    assert.equal(harness.document.activeElement, area())
+    assert.ok(harness.document.activeElement === area())
     const submit = () => dialog().querySelectorAll('.vcs-button').at(-1)
 
     // Rejected: nothing to save yet, and an input method keeps its own keys.
@@ -460,13 +460,13 @@ test('a source card edits its file in a dialog: the save writes the draft, refre
     harness.keyDown(area(), 'Escape', { nativeEvent: { isComposing: true } })
     await harness.settle()
     assert.deepEqual(saves, [])
-    assert.equal(dialog().querySelector('.vcs-dialog-warning'), null)
+    assert.ok(dialog().querySelector('.vcs-dialog-warning') == null)
 
     const [status, log] = [state.status, state.log]
     assert.equal(harness.keyDown(area(), 's', { metaKey: true }).prevented, true)
     await arrive(harness)
     assert.deepEqual(saves.map(({ scopeId, ...save }) => save), [{ repo: '/repo', path: 'src/b.js', text: 'one\n2\n', lineEnding: 'crlf', version: 'v1' }])
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.ok(state.status > status, 'the working tree is read again')
     assert.equal(state.log, log, 'a Git edit leaves the history alone')
     assert.match(textOf(body), /edit\.saved/u)
@@ -509,7 +509,7 @@ test('a refused save keeps the draft and reloads on request; leaving a draft ask
     await harness.settle()
     assert.equal(reads.edit.length, 2)
     assert.equal(area().props.value, 'theirs\n')
-    assert.equal(dialog().querySelector('.vcs-dialog-error'), null)
+    assert.ok(dialog().querySelector('.vcs-dialog-error') == null)
 
     // Escape with a draft asks, and Escape again returns to the draft.
     await type(harness, area(), 'draft\n')
@@ -518,13 +518,13 @@ test('a refused save keeps the draft and reloads on request; leaving a draft ask
     assert.equal(textOf(dialog().querySelector('.vcs-dialog-warning')), 'edit.unsaved')
     harness.keyDown(area(), 'Escape')
     await harness.settle()
-    assert.equal(dialog().querySelector('.vcs-dialog-warning'), null)
+    assert.ok(dialog().querySelector('.vcs-dialog-warning') == null)
     assert.equal(area().props.value, 'draft\n')
     harness.keyDown(area(), 'Escape')
     await harness.settle()
     harness.mouseClick(button('edit.discard'))
     await harness.settle()
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(saves.length, 1)
 
     // Without a draft, Escape closes at once.
@@ -532,7 +532,7 @@ test('a refused save keeps the draft and reloads on request; leaving a draft ask
     await harness.settle()
     harness.keyDown(area(), 'Escape')
     await harness.settle()
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
   })
 })
 

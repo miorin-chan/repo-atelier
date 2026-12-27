@@ -135,11 +135,11 @@ test('a single comparison moves the cursor both ways and unpinning leaves the un
     await select(2)
     harness.mouseClick(body.querySelector('.vcs-follow-chip-stop'))
     await arrive(harness)
-    assert.equal(body.querySelector('.vcs-follow-chip'), null)
+    assert.ok(body.querySelector('.vcs-follow-chip') == null)
     assert.equal(body.querySelector('[data-file-key="tree|a.js"]')?.getAttribute('data-open'), 'true')
     await select(1)
     await select(2)
-    assert.equal(body.querySelector('[data-file-key="tree|a.js"]'), null)
+    assert.ok((body.querySelector('[data-file-key="tree|a.js"]')) == null)
     assert.equal(reads.compare.length, 3)
   })
 })
@@ -180,11 +180,11 @@ test('missing and deleted versions keep the last readable base, and a failed com
     })
     await select(2)
     assert.ok(body.querySelector('[data-file-key="commit|a.js"]')?.querySelector('[data-diff-line="del"]'))
-    assert.equal(body.querySelector('[data-file-line]'), null)
+    assert.ok(body.querySelector('[data-file-line]') == null)
     await select(0)
     const absent = body.querySelector('[data-file-key="tree|a.js"]')
     assert.match(textOf(absent), /browse.missing/u)
-    assert.equal(absent.querySelector('[aria-label="browse.copy"]'), null)
+    assert.ok((absent.querySelector('[aria-label="browse.copy"]')) == null)
     assert.ok(!reads.diff.some(([rev]) => rev === null), 'no diff request for a missing path on a clean checkout')
     await select(1)
     assert.deepEqual(reads.compare, [[NEW, OLD, 'a.js'], [NEW, null, 'a.js']], 'return to the base needs no third comparison')
@@ -255,7 +255,7 @@ test('a comparison landing inside a collapsed trailing gap keeps it closed and p
     const gap = await enter()
     assert.equal(gap.getAttribute('data-gap-start'), '5')
     assert.equal(gap.getAttribute('data-gap-end'), '6')
-    assert.equal(body.querySelector('[data-diff-new="5"]'), null)
+    assert.ok((body.querySelector('[data-diff-new="5"]')) == null)
   })
 })
 
@@ -269,7 +269,7 @@ test('switching repositories keeps independent follows, even on identical commit
     const chip = () => body.querySelector('.vcs-follow-chip')
     assert.match(textOf(chip()), /a\.js/u)
     await switchTo('/other')
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
     harness.mouseClick(body.querySelector('[data-row-key="commit|src/b.js"]'))
     await arrive(harness)
     harness.mouseClick(body.querySelector('.vcs-follow-pin'))
@@ -377,7 +377,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     harness.mouseClick(head('commit|a.js'))
     await arrive(harness)
     assert.ok(pin('commit|a.js') !== null)
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
 
     harness.mouseClick(pin('commit|a.js'))
     await arrive(harness)
@@ -425,7 +425,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     await harness.settle()
     harness.keyDown(harness.document.activeElement, 'p')
     await arrive(harness)
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
     assert.ok(open('commit|a.js'), 'stopping keeps the card open on this node')
     assert.equal(String(pin('commit|a.js').getAttribute('aria-pressed')), 'false')
     assert.equal(String(card('commit|a.js').querySelector('[data-reading="source"]').getAttribute('aria-checked')), 'true',
@@ -443,7 +443,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     assert.equal(textOf(chip().querySelector('.vcs-follow-chip-name')).trim(), 'b.js')
     harness.mouseClick(head('commit|src/b.js'))
     await arrive(harness)
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
     assert.equal(open('commit|src/b.js'), false)
 
     // Collapse all stops it too.
@@ -452,7 +452,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     assert.ok(chip() !== null)
     harness.mouseClick(body.querySelector('[aria-label="tree.collapseAll"]'))
     await arrive(harness)
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
     assert.equal(open('commit|src/b.js'), false)
 
     // The chip's close button stops it and keeps the card open.
@@ -460,7 +460,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     await arrive(harness)
     harness.mouseClick(chip().querySelector('[aria-label="follow.stop"]'))
     await arrive(harness)
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
     assert.ok(open('commit|src/b.js'))
 
     // Following another file replaces the follow.
@@ -481,7 +481,7 @@ test('a followed file stays open and keeps its reading on every node, until the 
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|src')
     harness.keyDown(harness.document.activeElement, 'p')
     await arrive(harness)
-    assert.equal(chip(), null)
+    assert.ok(chip() == null)
   })
 })
 
@@ -493,10 +493,10 @@ test('a repository that cannot read sources offers no following', async () => {
     const head = key => body.querySelectorAll('.vcs-tree-row').find(element => element.dataset?.rowKey === key)
     harness.mouseClick(head('commit|a.js'))
     await arrive(harness)
-    assert.equal(body.querySelector('[aria-label="follow.pin"]'), null)
+    assert.ok((body.querySelector('[aria-label="follow.pin"]')) == null)
     harness.keyDown(head('commit|a.js'), 'p')
     await arrive(harness)
-    assert.equal(body.querySelector('.vcs-follow-chip'), null)
+    assert.ok(body.querySelector('.vcs-follow-chip') == null)
   })
 })
 

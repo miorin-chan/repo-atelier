@@ -230,11 +230,11 @@ test('background Diff preserves an active gutter selection and sends its origina
 
     mount(3, [])
     assert.equal(tree.querySelector('[data-diff-line]') === line, true, 'a clean status preserves the pending staging row')
-    assert.equal(tree.querySelector('[data-clean]'), null)
+    assert.ok(tree.querySelector('[data-clean]') == null)
     assert.equal(changes.at(-1), true)
     finishStage(false)
     await harness.settle()
-    assert.equal(tree.querySelector('[data-diff-line]'), null)
+    assert.ok(tree.querySelector('[data-diff-line]') == null)
     assert.ok(tree.querySelector('[data-clean]'))
     assert.equal(changes.at(-1), false)
   })
@@ -448,7 +448,7 @@ test('added and untracked rows carry distinct letters and labels', async () => {
     const treeEl = harness.document.body.querySelector('.vcs-tree')
     const [addedHead, newHead] = treeEl.querySelectorAll('.vcs-tree-file-head')
     const [stagedHead, unstagedHead] = treeEl.querySelectorAll('.vcs-tree-group-head')
-    assert.equal(stagedHead.querySelector('.vcs-untracked-stat'), null)
+    assert.ok(stagedHead.querySelector('.vcs-untracked-stat') == null)
     const untrackedStat = unstagedHead.querySelector('.vcs-untracked-stat')
     const untrackedLabel = t('changes.untrackedLines', { count: '27' })
     assert.equal(untrackedStat.props.title, untrackedLabel)
@@ -563,53 +563,53 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
     assert.equal(treeEl.scrollTop, 0)
     press('j')
-    assert.equal(harness.document.activeElement, headers[0])
+    assert.ok(harness.document.activeElement === headers[0])
     assert.equal(treeEl.scrollTop, 0, 'a stop already in view does not scroll')
     press('ArrowDown')
-    assert.equal(harness.document.activeElement, lines[0])
+    assert.ok(harness.document.activeElement === lines[0])
     assert.equal(treeEl.scrollTop, 0)
     press('j')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
     assert.equal(treeEl.scrollTop, 128, 'a stop below the view scrolls just far enough to show it')
     press('k')
-    assert.equal(harness.document.activeElement, lines[0])
+    assert.ok(harness.document.activeElement === lines[0])
     assert.equal(treeEl.scrollTop, 72, 'a stop under the sticky heads scrolls just below them')
 
     // Caps Lock keeps the line stride: only Shift picks the page stride.
     press('J')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
     press('K')
-    assert.equal(harness.document.activeElement, lines[0])
+    assert.ok(harness.document.activeElement === lines[0])
 
     // `]` / `[` jump between hunk headers, putting each right below the sticky
     // heads, and cross into the next file.
     press(']')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
     assert.equal(treeEl.scrollTop, 544)
     press('[')
-    assert.equal(harness.document.activeElement, headers[0])
+    assert.ok(harness.document.activeElement === headers[0])
     assert.equal(treeEl.scrollTop, 44)
     press(']')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
     press(']')
-    assert.equal(harness.document.activeElement, headers[2])
+    assert.ok(harness.document.activeElement === headers[2])
     assert.equal(treeEl.scrollTop, 888)
     assert.equal(fileHeads[1].attributes.get('aria-current'), 'location')
     assert.equal(press(']').prevented, true, 'the last hunk header holds the cursor')
-    assert.equal(harness.document.activeElement, headers[2])
+    assert.ok(harness.document.activeElement === headers[2])
 
     // Inside a hunk, `[` first returns to that hunk's header, then reaches the previous one.
     press('j')
-    assert.equal(harness.document.activeElement, lines[2])
+    assert.ok(harness.document.activeElement === lines[2])
     press('[')
-    assert.equal(harness.document.activeElement, headers[2])
+    assert.ok(harness.document.activeElement === headers[2])
     press('[')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
     assert.equal(treeEl.scrollTop, 544)
 
     // Shift with left or right is no stride, as with `H` and `L`.
     assert.equal(press('ArrowRight', { shiftKey: true }).prevented, false)
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
 
     // Braces skip the hunk and line levels and move one tree row.
     press('}')
@@ -625,25 +625,25 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     press('j')
     press('j')
     press('j')
-    assert.equal(harness.document.activeElement, lines[1])
+    assert.ok(harness.document.activeElement === lines[1])
     press('j')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
     assert.equal(treeEl.scrollTop, 872)
     assert.equal(fileHeads[1].attributes.get('aria-current'), 'location')
     press('j')
-    assert.equal(harness.document.activeElement, headers[2])
+    assert.ok(harness.document.activeElement === headers[2])
     assert.equal(treeEl.scrollTop, 872)
 
     // Clicking a hunk header or a line adopts it as the same stop; the next
     // key continues from there rather than from the previous file.
     treeEl.props.onClick({ target: headers[0], currentTarget: treeEl })
-    assert.equal(harness.document.activeElement, headers[0])
+    assert.ok(harness.document.activeElement === headers[0])
     press('j')
-    assert.equal(harness.document.activeElement, lines[0])
+    assert.ok(harness.document.activeElement === lines[0])
     treeEl.props.onClick({ target: lines[1], currentTarget: treeEl })
-    assert.equal(harness.document.activeElement, lines[1])
+    assert.ok(harness.document.activeElement === lines[1])
     press('k')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
   })
 })
 
@@ -697,37 +697,37 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     press('j')
     press('j')
-    assert.equal(active(), lines[0])
+    assert.ok(active() === lines[0])
     assert.equal(treeEl.scrollTop, 0)
 
     // The view scrolls a page and the cursor moves as far, to the line now in its place.
     press('J', { shiftKey: true })
-    assert.equal(active(), lines[15])
+    assert.ok(active() === lines[15])
     assert.equal(treeEl.scrollTop, 444)
     press('K', { shiftKey: true })
-    assert.equal(active(), lines[0], 'K returns to the line J left')
+    assert.ok(active() === lines[0], 'K returns to the line J left')
     assert.equal(treeEl.scrollTop, 0)
     press('PageDown')
-    assert.equal(active(), lines[15])
+    assert.ok(active() === lines[15])
     press('ArrowDown', { shiftKey: true })
-    assert.equal(active(), lines[30])
+    assert.ok(active() === lines[30])
     assert.equal(treeEl.scrollTop, 888)
 
     // Where the view cannot scroll further, the cursor goes the rest of the way.
     press('J', { shiftKey: true })
-    assert.equal(active(), lines[40], 'the page crosses into the next file')
+    assert.ok(active() === lines[40], 'the page crosses into the next file')
     assert.equal(treeEl.scrollTop, 1000)
     assert.equal(press('J', { shiftKey: true }).prevented, true)
-    assert.equal(active(), lines[40], 'the last stop holds the cursor')
+    assert.ok(active() === lines[40], 'the last stop holds the cursor')
     press('PageUp')
-    assert.equal(active(), lines[29])
+    assert.ok(active() === lines[29])
     assert.equal(treeEl.scrollTop, 556)
     press('ArrowUp', { shiftKey: true })
     press('K', { shiftKey: true })
-    assert.equal(active(), headers[0])
+    assert.ok(active() === headers[0])
     assert.equal(treeEl.scrollTop, 0)
     press('K', { shiftKey: true })
-    assert.equal(active(), treeEl.querySelector('.vcs-tree-group-head'), 'the top page reaches the first row')
+    assert.ok(active() === treeEl.querySelector('.vcs-tree-group-head'), 'the top page reaches the first row')
     assert.equal(treeEl.scrollTop, 0)
   })
 })
@@ -778,33 +778,33 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     press('j')
     press('j')
-    assert.equal(active(), lines[0])
+    assert.ok(active() === lines[0])
 
     // Rejected: a scroll that leaves the line in view leaves the cursor on it.
     wheel(50)
-    assert.equal(active(), lines[0], 'the line at 128 is still below the sticky heads at 106')
+    assert.ok(active() === lines[0], 'the line at 128 is still below the sticky heads at 106')
 
     // Scrolled past the top, the cursor goes to the first line below the sticky heads.
     wheel(100)
-    assert.equal(active(), lines[1], 'the view reads from 156')
+    assert.ok(active() === lines[1], 'the view reads from 156')
     wheel(300)
-    assert.equal(active(), lines[9], 'the first line at or below 356')
+    assert.ok(active() === lines[9], 'the first line at or below 356')
 
     // Scrolled past the bottom, it goes to the last line wholly in view.
     for (let step = 0; step < 11; step += 1) press('j')
-    assert.equal(active(), lines[20])
+    assert.ok(active() === lines[20])
     assert.equal(treeEl.scrollTop, 300, 'a line in view moves the cursor without a scroll')
     wheel(100)
-    assert.equal(active(), lines[15], 'the last line ending above 600')
+    assert.ok(active() === lines[15], 'the last line ending above 600')
 
     // With the setting off a scroll never moves the cursor, and the next key brings the view back.
     cursorInView = false
     render()
     await harness.settle()
     wheel(1000)
-    assert.equal(active(), lines[15])
+    assert.ok(active() === lines[15])
     press('j')
-    assert.equal(active(), lines[16])
+    assert.ok(active() === lines[16])
     assert.equal(treeEl.scrollTop, 520, 'the line at 576 shows right below the sticky heads')
   })
 })
@@ -880,12 +880,12 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
     harness.keyDown(harness.document.activeElement, 'j')
-    assert.equal(harness.document.activeElement, firstGap)
+    assert.ok(harness.document.activeElement === firstGap)
     assert.equal(harness.keyDown(firstGap, 's').prevented, false, 'a gap row stages nothing')
     harness.keyDown(harness.document.activeElement, 'j')
-    assert.equal(harness.document.activeElement, header)
+    assert.ok(harness.document.activeElement === header)
     assert.equal(harness.keyDown(header, ']').prevented, true)
-    assert.equal(harness.document.activeElement, header, 'J skips the gap after the only hunk')
+    assert.ok(harness.document.activeElement === header, 'J skips the gap after the only hunk')
 
     // A hunk write names the hunk, not the stop: the header is the second stop
     // but the first hunk, and the cursor stays on it after the write.
@@ -902,7 +902,7 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
     }
     assert.equal(harness.document.activeElement?.attributes?.get('data-diff-new'), '33')
     press('j')
-    assert.equal(harness.document.activeElement, lastGap)
+    assert.ok(harness.document.activeElement === lastGap)
 
     // Enter expands the whole run; focus keeps the stop index, now the first line the run revealed.
     harness.keyDown(lastGap, 'Enter')
@@ -1260,10 +1260,10 @@ test('clicking a directory puts the cursor on it although the same click changes
     const head = key => harness.document.body.querySelector(`[data-row-key="${key}"]`)
     harness.mouseClick(head('unstaged|src/c.js'))
     harness.mouseClick(head('unstaged|docs'))
-    assert.equal(head('unstaged|docs/a.md'), null, 'the click folds the directory')
+    assert.ok((head('unstaged|docs/a.md')) == null, 'the click folds the directory')
     assert.equal(head('unstaged|docs').props.tabIndex, 0)
     harness.keyDown(harness.document.activeElement, '}')
-    assert.equal(harness.document.activeElement, head('unstaged|src'), 'the next row is the one below the directory')
+    assert.ok(harness.document.activeElement === (head('unstaged|src')), 'the next row is the one below the directory')
   })
 })
 
@@ -1292,7 +1292,7 @@ test('a write from inside a card uses the rows drawn last and follows its file i
     show(1, write, { unstaged: ['0.js', 'a.js', 'b.js', 'c.js'] })
     show(1, write, { staged: ['b.js'], unstaged: ['0.js', 'a.js', 'c.js'] })
     await harness.settle()
-    assert.equal(harness.document.activeElement, body.querySelector('[data-row-key="staged|b.js"]'))
+    assert.ok(harness.document.activeElement === (body.querySelector('[data-row-key="staged|b.js"]')))
   })
 })
 
@@ -1394,7 +1394,7 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
 
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     harness.keyDown(harness.document.activeElement, 'j')
-    assert.equal(harness.document.activeElement, headers[0])
+    assert.ok(harness.document.activeElement === headers[0])
     assert.equal(treeEl.scrollTop, 0)
     harness.keyDown(harness.document.activeElement, 'j')
     assert.equal(harness.document.activeElement?.attributes?.get('data-diff-stop'), 'line')
@@ -1483,17 +1483,17 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
     assert.equal(treeEl.scrollTop, 572)
 
     harness.keyDown(harness.document.activeElement, 'ArrowUp')
-    assert.equal(harness.document.activeElement, lines[1])
+    assert.ok(harness.document.activeElement === lines[1])
     assert.equal(treeEl.scrollTop, 272)
     assert.equal(fileHeads[0].attributes.get('aria-current'), 'location')
 
     harness.keyDown(harness.document.activeElement, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
     harness.keyDown(harness.document.activeElement, 'k')
-    assert.equal(harness.document.activeElement, lines[1])
+    assert.ok(harness.document.activeElement === lines[1])
     assert.equal(treeEl.scrollTop, 272)
     harness.keyDown(harness.document.activeElement, '[')
-    assert.equal(harness.document.activeElement, headers[1])
+    assert.ok(harness.document.activeElement === headers[1])
   })
 })
 
@@ -1697,13 +1697,13 @@ test('RepoAtelier lands keyboard focus on the timeline and completes deferred de
         // While the commit is on its way, the detail draws the outline of its
         // facts and files: one named status region, no spinner sentence.
         const facts = harness.document.body.querySelector('.vcs-meta-skeleton')
-        assert.notEqual(facts, null, 'the commit facts draw their outline while loading')
+        assert.ok(facts != null, 'the commit facts draw their outline while loading')
         assert.equal(facts.attributes.get('role'), 'status')
         assert.equal(facts.attributes.get('aria-busy'), 'true')
         const files = harness.document.body.querySelector('.vcs-tree-skeleton')
-        assert.notEqual(files, null, 'the commit files draw tree rows while loading')
+        assert.ok(files != null, 'the commit files draw tree rows while loading')
         assert.equal(files.attributes.get('aria-hidden'), 'true', 'the file outline does not repeat the status')
-        assert.equal(harness.document.body.querySelector('.vcs-spinner'), null)
+        assert.ok(harness.document.body.querySelector('.vcs-spinner') == null)
         if (width < 760) {
           const root = harness.document.body.querySelector('.vcs-root')
           assert.equal(root.contains(harness.document.activeElement), true, 'narrow view keeps focus inside the panel while loading')
@@ -1713,8 +1713,8 @@ test('RepoAtelier lands keyboard focus on the timeline and completes deferred de
         resolveCommit2()
         await harness.settle()
         assert.match(harness.document.activeElement?.dataset?.rowKey ?? '', /^commit\|src/u)
-        assert.equal(harness.document.body.querySelector('.vcs-meta-skeleton'), null, 'the outline gives way to the facts')
-        assert.equal(harness.document.body.querySelector('.vcs-tree-skeleton'), null)
+        assert.ok(harness.document.body.querySelector('.vcs-meta-skeleton') == null, 'the outline gives way to the facts')
+        assert.ok(harness.document.body.querySelector('.vcs-tree-skeleton') == null)
       } finally {
         globalThis.fetch = savedFetch
       }
@@ -1951,8 +1951,8 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
       const syncButton = body.querySelector('.vcs-sync')
       const moreButton = body.querySelector('.vcs-history-more')
       const progress = body.querySelector('.vcs-progress')
-      assert.notEqual(syncButton, null, 'a branch with an upstream shows the sync button')
-      assert.notEqual(moreButton, null, 'History header exposes its overflow menu')
+      assert.ok(syncButton != null, 'a branch with an upstream shows the sync button')
+      assert.ok(moreButton != null, 'History header exposes its overflow menu')
       const [syncIcon] = syncButton.querySelectorAll('.vcs-turning')
       assert.equal(played.length, 0, 'icons at rest play nothing')
       assert.equal(progress.attributes.get('data-sweeping'), undefined)
@@ -1990,7 +1990,7 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
       assert.equal(glide.options.iterations, undefined)
       assert.equal(progress.attributes.get('data-busy'), undefined)
       assert.equal(progress.attributes.get('data-sweeping'), 'true', 'the progress line fades out with its sweep running')
-      assert.equal(body.querySelector('.vcs-progress'), progress, 'the progress line stays mounted while it fades')
+      assert.ok(body.querySelector('.vcs-progress') === progress, 'the progress line stays mounted while it fades')
       await new Promise(resolve => { setTimeout(resolve, 300) })
       await harness.settle()
       assert.equal(progress.attributes.get('data-sweeping'), undefined, 'the sweep stops once the fade is over')
@@ -2096,9 +2096,9 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
       assert.deepEqual(view.folded('step'), [])
       assert.equal(body.querySelectorAll('.vcs-column-head').length, 2, 'each shown column has one header')
       assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1, 'one layout button, in the Step header')
-      assert.notEqual(body.querySelector('.vcs-content').querySelector('.vcs-layout-button'), null)
+      assert.ok(body.querySelector('.vcs-content').querySelector('.vcs-layout-button') != null)
       for (const retired of ['.vcs-crumb', '.vcs-column-fold', '.vcs-tile-button', '.vcs-title-jump']) {
-        assert.equal(body.querySelector(retired), null, `no column carries its own ${retired} control`)
+        assert.ok(body.querySelector(retired) == null, `no column carries its own ${retired} control`)
       }
 
       // The menu marks the chosen layout and says which layouts the panel is too narrow to show side by side.
@@ -2109,8 +2109,8 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
       assert.equal(item('step').attributes.get('aria-checked'), 'false')
       assert.match(item('repos').attributes.get('aria-description'), /^layout\.narrow/u, 'three columns need 1020px')
       assert.equal(item('history').attributes.get('aria-description'), undefined, 'two columns fit in 1000px')
-      assert.equal(body.querySelector('.vcs-layout-reading'), null, 'every column of the layout shows, so nothing takes turns')
-      assert.equal(body.querySelector('.vcs-view-jump'), null, 'no host jump, no jump item')
+      assert.ok(body.querySelector('.vcs-layout-reading') == null, 'every column of the layout shows, so nothing takes turns')
+      assert.ok(body.querySelector('.vcs-view-jump') == null, 'no host jump, no jump item')
       assert.deepEqual(['repos', 'history', 'step'].map(layout => textOf(item(layout))),
         ['layout.repos.changes', 'layout.history.changes', 'layout.step.changes'], 'Step is named by what its tree shows')
       harness.mouseClick(body.querySelector('.vcs-layout-button'))
@@ -2199,7 +2199,7 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
 
       // Opening a node reads it in Step; History is named before it.
       const row = body.querySelector('[data-timeline-index="0"]')
-      assert.notEqual(row, null)
+      assert.ok(row != null)
       harness.keyDown(row, 'ArrowRight')
       await harness.settle()
       view = columns(body)
@@ -2233,7 +2233,7 @@ const foldedNames = (body, column) => (body.querySelector(`.vcs-column-head[data
 /** Open the layout menu, run a step inside it, and leave it closed. */
 async function inLayoutMenu(harness, body, step) {
   const trigger = body.querySelector('.vcs-layout-button')
-  assert.notEqual(trigger, null, 'expected the layout button')
+  assert.ok(trigger != null, 'expected the layout button')
   harness.mouseClick(trigger)
   await harness.settle()
   const result = step()
@@ -2245,7 +2245,7 @@ async function inLayoutMenu(harness, body, step) {
 function chooseLayout(harness, body, layout) {
   return inLayoutMenu(harness, body, () => {
     const item = body.querySelector(`.vcs-layout-item[data-layout="${layout}"]`)
-    assert.notEqual(item, null, `expected the ${layout} layout`)
+    assert.ok(item != null, `expected the ${layout} layout`)
     harness.mouseClick(item)
   })
 }
@@ -2253,7 +2253,7 @@ function chooseLayout(harness, body, layout) {
 function readColumn(harness, body, column) {
   return inLayoutMenu(harness, body, () => {
     const item = body.querySelector(`.vcs-layout-reading[data-column="${column}"]`)
-    assert.notEqual(item, null, `expected ${column} among the columns in turn`)
+    assert.ok(item != null, `expected ${column} among the columns in turn`)
     harness.mouseClick(item)
   })
 }
@@ -2267,10 +2267,10 @@ const shownColumns = body => body.querySelector('.vcs-root').attributes.get('dat
 /** Open the History overflow menu and click its refresh item. */
 function clickHistoryRefresh(harness, body = harness.document.body, label = 'top.refresh') {
   const trigger = body.querySelector('.vcs-history-more')
-  assert.notEqual(trigger, null, 'expected history overflow trigger')
+  assert.ok(trigger != null, 'expected history overflow trigger')
   harness.mouseClick(trigger)
   const item = body.querySelector(`[aria-label="${label}"]`)
-  assert.notEqual(item, null, `expected ${label} inside history actions menu`)
+  assert.ok(item != null, `expected ${label} inside history actions menu`)
   harness.mouseClick(item)
 }
 
@@ -2411,7 +2411,7 @@ async function withGitPanel(repositories, {
     const escape = async () => {
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
-      assert.equal(dialog(), null)
+      assert.ok(dialog() == null)
     }
     await run({
       harness, body, columns, chip, bar, note, action, dialog, submit, escape, reads, writes, waits, discovery, mountPanel, scopeId,
@@ -2434,15 +2434,15 @@ test('tiled direct actions wait for another repository’s status and share the 
     harness.keyDown(body.querySelector('.vcs-root'), '2', { code: 'Digit2' })
     await harness.settle()
     const selected = chip(tileBeta, 'topic')
-    assert.equal(harness.document.activeElement, selected)
+    assert.ok(harness.document.activeElement === selected)
     assert.equal(selected.props.tabIndex, 0)
     // The selected pointer's card closes the row that holds its chip, in that column only.
     const card = bar()
     assert.ok(selected.parentElement.parentElement.classList.contains('vcs-tile-row'))
-    assert.equal(card.parentElement, selected.parentElement)
-    assert.equal(selected.parentElement.children.at(-1), card)
+    assert.ok(card.parentElement === selected.parentElement)
+    assert.ok(selected.parentElement.children.at(-1) === card)
     assert.equal(body.querySelectorAll('.vcs-tile-selected').length, 1)
-    assert.equal(body.querySelector('.vcs-tile-actionbar'), null)
+    assert.ok(body.querySelector('.vcs-tile-actionbar') == null)
     assert.equal(harness.keyDown(selected, 'Tab').prevented, false)
     const merge = action('merge')
     const buttons = bar().querySelectorAll('.vcs-button')
@@ -2461,14 +2461,14 @@ test('tiled direct actions wait for another repository’s status and share the 
     assert.deepEqual(columns(), order)
     assert.equal(textOf(body.querySelector('.vcs-state-position')), '1/1')
     assert.ok(reads.status.some(([repo, worktree]) => repo === tileBeta && worktree === null))
-    assert.equal(dialog(), null)
-    assert.equal(body.querySelector('.vcs-ref-ops'), null)
+    assert.ok(dialog() == null)
+    assert.ok(body.querySelector('.vcs-ref-ops') == null)
 
     betaStatus.resolve()
     await harness.settle()
     assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main"\}/u)
     await escape()
-    assert.equal(harness.document.activeElement, merge)
+    assert.ok(harness.document.activeElement === merge)
 
     harness.mouseClick(buttons[2])
     await harness.settle()
@@ -2486,7 +2486,7 @@ test('tiled direct actions wait for another repository’s status and share the 
     assert.equal(dialog().querySelector('[id="vcs-branch-name"]').props.value, 'next')
     assert.match(textOf(dialog()), /branch\.checkoutRemoteText:\{"branch":"origin\/next","remote":"origin"\}/u)
     await escape()
-    assert.equal(harness.document.activeElement, checkout)
+    assert.ok(harness.document.activeElement === checkout)
     assert.deepEqual(writes, [])
   })
 })
@@ -2521,7 +2521,7 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
     await harness.settle()
 
     const checkbox = dialog().querySelector('[id="vcs-branch-fast-forward"]')
-    assert.notEqual(checkbox, null)
+    assert.ok(checkbox != null)
     assert.equal(checkbox.props.checked, false)
     assert.equal(dialog().querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
 
@@ -2532,7 +2532,7 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
 
     submit()
     await harness.settle()
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(writes.length, 1)
     assert.equal(
       textOf(note(tileBeta)),
@@ -2574,7 +2574,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     harness.mouseClick(action('push'))
     await harness.settle()
     assert.deepEqual(writes, [['/api/vcs.branch', { scopeId: 'tiled-git', repo: tileBeta, action: 'push', branch: 'publish' }]])
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(action('merge').attributes.get('title'), 'branch.pushing')
     assert.equal(action('push').attributes.get('aria-disabled'), 'true')
     harness.mouseClick(action('push'))
@@ -2586,7 +2586,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     await harness.settle()
     assert.equal(writes.length, 2)
     assert.deepEqual(writes[1], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha }])
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(current(), tileAlpha)
     assert.deepEqual(persisted().worktrees, [alphaSibling])
     assert.ok(reads.status.some(([repo, worktree]) => repo === tileAlpha && worktree === alphaSibling))
@@ -2604,13 +2604,13 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     const published = chip(tileBeta, 'publish')
     assert.equal(published.dataset.state, 'synced')
     harness.mouseClick(published)
-    assert.notEqual(bar(), null)
+    assert.ok(bar() != null)
 
     harness.mouseClick(action('checkout'))
     await harness.settle()
     assert.deepEqual(writes[2], ['/api/vcs.switch', { scopeId: 'tiled-git', repo: tileBeta, branch: 'publish' }])
-    assert.equal(dialog(), null)
-    assert.equal(body.querySelector('.vcs-ref-ops'), null)
+    assert.ok(dialog() == null)
+    assert.ok(body.querySelector('.vcs-ref-ops') == null)
     assert.match(textOf(note(tileBeta)), /^switch\.done:/u)
   })
 })
@@ -2651,7 +2651,7 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     submit()
     await harness.settle()
     assert.deepEqual(writes[0], ['/api/vcs.commit-op', { scopeId: 'tiled-git', repo: tileAlpha, action: 'branch', sha: uniqueHead, name: 'keep' }])
-    assert.equal(harness.document.activeElement, create, 'the still-present opener gets focus after a successful dialog')
+    assert.ok(harness.document.activeElement === create, 'the still-present opener gets focus after a successful dialog')
 
     harness.mouseClick(chip(tileAlpha, 'retired'))
     harness.mouseClick(action('delete'))
@@ -2665,9 +2665,9 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     submit()
     await harness.settle()
     assert.equal(writes[2][1].force, true)
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(chip(tileAlpha, 'retired'), undefined)
-    assert.equal(harness.document.activeElement, chip(tileAlpha, 'main'))
+    assert.ok(harness.document.activeElement === (chip(tileAlpha, 'main')))
     // The outcome shows in the repository's own column head, not in a bar under the columns.
     const alphaHead = body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === tileAlpha)
     assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^branch\.deleted:/u)
@@ -2686,13 +2686,13 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     assert.deepEqual(writes[3], ['/api/vcs.worktree', {
       scopeId: 'tiled-git', repo: tileAlpha, action: 'remove', worktree: loosePath, expectedBranch: null, expectedHead: tileLoose,
     }])
-    assert.equal(dialog(), null)
-    assert.equal(harness.document.activeElement, remove, 'closing before the overview settles still restores the pressed button')
+    assert.ok(dialog() == null)
+    assert.ok(harness.document.activeElement === remove, 'closing before the overview settles still restores the pressed button')
     reread.resolve()
     await harness.settle()
     assert.ok(reads.log.length > logCount)
     assert.equal(chip(tileAlpha, loosePath), undefined)
-    assert.equal(harness.document.activeElement, body.querySelector('.vcs-tile-head'))
+    assert.ok(harness.document.activeElement === body.querySelector('.vcs-tile-head'))
     assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^worktree\.removed:/u)
   })
 })
@@ -2719,7 +2719,7 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
     assert.equal(persisted().timelineScope, 'repository')
-    assert.equal(body.querySelector('.vcs-tiled'), null)
+    assert.ok(body.querySelector('.vcs-tiled') == null)
     assert.equal(reads.log.at(-1), beta.path)
     discovery.repositories = [alpha]
     navigate(3)
@@ -2755,7 +2755,7 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
     const chip = () => body.querySelectorAll('.vcs-state-chip').find(el => textOf(el).startsWith('turn.graphFilter'))
     const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
     assert.equal(chip().attributes.get('aria-pressed'), 'true')
-    assert.equal(row(other.path), null)
+    assert.ok(row(other.path) == null)
     assert.deepEqual(body.querySelectorAll('[data-repository]').map(el => el.dataset.repository), [beta.path, alpha.path])
     assert.equal(persisted().repo, alpha.path, 'presenting candidates does not choose a repository for the user')
     harness.keyClick(chip())
@@ -2763,11 +2763,11 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
     harness.keyClick(chip())
     const search = body.querySelector('[aria-label="turn.graphSearch"]')
     search.props.onChange({ target: { value: 'no match' } })
-    assert.equal(row(beta.path), null)
+    assert.ok(row(beta.path) == null)
     mountPanel({ focusRequest: 2, turnGraph: { scopeId, revision: 2, graphs } })
     await harness.settle()
     const choice = row(beta.path)
-    assert.equal(harness.document.activeElement, choice, 'a new revision resets the search and focuses the top suggestion')
+    assert.ok(harness.document.activeElement === choice, 'a new revision resets the search and focuses the top suggestion')
     assert.ok(harness.keyDown(choice, 'Enter').prevented)
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
@@ -2810,7 +2810,7 @@ test('choosing a repository keeps the turn filter and hands focus to its timelin
     await chooseLayout(harness, body, 'history')
     await chooseLayout(harness, body, 'repos')
     assertFiltered()
-    assert.equal(harness.document.activeElement, row(alpha.path), 'reopening the column lands on the current repository, not the top suggestion')
+    assert.ok(harness.document.activeElement === row(alpha.path), 'reopening the column lands on the current repository, not the top suggestion')
   })
 })
 
@@ -2837,13 +2837,13 @@ test('a narrow panel returns from the chosen repository to the same filtered lis
     harness.keyDown(row(beta.path), 'Enter')
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
-    assert.equal(search(), null, 'the timeline replaces the list')
+    assert.ok(search() == null, 'the timeline replaces the list')
 
     await back()
     assert.equal(chip('behind').attributes.get('aria-pressed'), 'true')
     assert.equal(search().props.value, 'beta')
     assert.deepEqual(listed(), [beta.path])
-    assert.equal(harness.document.activeElement, row(beta.path))
+    assert.ok(harness.document.activeElement === row(beta.path))
 
     // A filter the current repository no longer passes still stays.
     search().props.onChange({ target: { value: 'gamma' } })
@@ -2852,7 +2852,7 @@ test('a narrow panel returns from the chosen repository to the same filtered lis
     await readColumn(harness, body, 'repos')
     assert.equal(search().props.value, 'gamma')
     assert.deepEqual(listed(), [gamma.path])
-    assert.equal(harness.document.activeElement, body.querySelector('[data-overview-key="all"]'))
+    assert.ok(harness.document.activeElement === (body.querySelector('[data-overview-key="all"]')))
   })
 })
 
@@ -2866,7 +2866,7 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       // The order is a menu in the Repositories header; the tiles' chips sit under the header, all seven.
       const trigger = body.querySelector('.vcs-order-button')
       assert.equal(trigger.attributes.get('aria-haspopup'), 'menu')
-      assert.equal(body.querySelector('.vcs-column-head[data-column="repos"]').querySelector('.vcs-state-chip'), null)
+      assert.ok((body.querySelector('.vcs-column-head[data-column="repos"]').querySelector('.vcs-state-chip')) == null)
       assert.equal(body.querySelector('.vcs-main-tiled').querySelectorAll('.vcs-state-chip').length, 7)
       assert.deepEqual(columns(), reposOrder === 'directory' ? directory : attention)
       assert.equal(persisted().reposOrder, reposOrder ?? 'attention')
@@ -2876,11 +2876,11 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.deepEqual(items.map(textOf), ['overview.orderAttention', 'overview.orderDirectory'])
       assert.deepEqual(items.map(item => item.attributes.get('aria-checked')), reposOrder === 'directory'
         ? ['false', 'true'] : ['true', 'false'])
-      assert.equal(harness.document.activeElement, items[reposOrder === 'directory' ? 1 : 0], 'the menu opens on the current order')
+      assert.ok(harness.document.activeElement === (items[reposOrder === 'directory' ? 1 : 0]), 'the menu opens on the current order')
       harness.mouseClick(items[reposOrder === 'directory' ? 0 : 1])
       await harness.settle()
-      assert.equal(body.querySelector('.vcs-order-menu'), null)
-      assert.equal(harness.document.activeElement, trigger, 'choosing an order returns to the menu button')
+      assert.ok(body.querySelector('.vcs-order-menu') == null)
+      assert.ok(harness.document.activeElement === trigger, 'choosing an order returns to the menu button')
       assert.deepEqual(columns(), reposOrder === 'directory' ? attention : directory)
       assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
       // Escape leaves the order as it is and returns to the button.
@@ -2888,20 +2888,20 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       await harness.settle()
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
-      assert.equal(body.querySelector('.vcs-order-menu'), null)
-      assert.equal(harness.document.activeElement, trigger)
+      assert.ok(body.querySelector('.vcs-order-menu') == null)
+      assert.ok(harness.document.activeElement === trigger)
       assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
 
       // The tiles fold History and Step and fill the panel; the layout button ends the Repositories header and wears the tiles.
       assert.equal(shownColumns(body), 'repos')
-      assert.equal(body.querySelector('[data-column="step"]'), null, 'no change tree or diff beside the tiles')
+      assert.ok((body.querySelector('[data-column="step"]')) == null, 'no change tree or diff beside the tiles')
       const reposHead = body.querySelector('.vcs-column-head[data-column="repos"]')
       assert.equal(reposHead.querySelectorAll('.vcs-layout-button').length, 1)
       assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1)
       assert.equal(reposHead.querySelector('.vcs-layout-button').dataset.layout, 'tiles')
       assert.deepEqual(foldedNames(body, 'repos'), [])
       await chooseLayout(harness, body, 'repos')
-      assert.equal(body.querySelector('.vcs-tiled'), null)
+      assert.ok(body.querySelector('.vcs-tiled') == null)
       assert.equal(persisted().historyFolded, false)
       assert.equal(persisted().reposFolded, false, 'leaving the tiles keeps Repositories open as a list')
       assert.equal(shownColumns(body), 'history step', 'at this width the list folds behind History')
@@ -2958,7 +2958,7 @@ test('overview navigation restores each repository’s worktrees, commit, range,
 
     await chooseLayout(harness, body, 'repos')
     assert.equal(shownColumns(body), 'repos history step', 'a wide panel shows all three columns')
-    assert.equal(harness.document.activeElement, repoRow(tileAlpha))
+    assert.ok(harness.document.activeElement === repoRow(tileAlpha))
     await setReading(alphaTree, 'HEAD', 5, 148)
     harness.mouseClick(repoRow(tileBeta))
     await harness.settle()
@@ -2978,9 +2978,9 @@ test('overview navigation restores each repository’s worktrees, commit, range,
       assert.deepEqual(persisted().worktrees, [tree], 'the selected worktree is restored even when its row is offscreen')
       assert.equal(timeline().scrollTop, offset)
       assert.equal(timelineRow(index).attributes.get('aria-current'), 'true')
-      assert.equal(harness.document.activeElement, timelineRow(index))
+      assert.ok(harness.document.activeElement === timelineRow(index))
       assert.ok(harness.keyDown(timelineRow(index), 'ArrowLeft').prevented)
-      assert.equal(harness.document.activeElement, row, 'left returns to the overview cursor')
+      assert.ok(harness.document.activeElement === row, 'left returns to the overview cursor')
       assert.equal(body.querySelectorAll('.vcs-timeline').length, 1)
     }
 
@@ -3018,7 +3018,7 @@ test('the active timeline follows discovery when the current repository disappea
     assert.equal(reads.log.at(-1), first.path)
     await refresh([])
     assert.equal(persisted().repo, null)
-    assert.equal(body.querySelector('.vcs-timeline'), null)
+    assert.ok(body.querySelector('.vcs-timeline') == null)
     assert.equal(textOf(body.querySelector('.vcs-repo-title')), 'top.noRepository')
     assert.equal(reads.log.at(-1), first.path, 'empty discovery does not read another repository')
   })
@@ -3087,17 +3087,17 @@ test('the overview switches to pending and failed repositories and follows the f
     const status = activeStatus()
     assert.equal(status.length, 1, 'only the section heading announces while loading')
     const allSync = () => q('.vcs-batch-sync')
-    assert.equal(q('[data-all-repositories]').querySelector('.vcs-sync'), null, 'the batch sync is the header’s, not the row’s')
+    assert.ok(q('[data-all-repositories]').querySelector('.vcs-sync') == null, 'the batch sync is the header’s, not the row’s')
     assert.equal(allSync().attributes.get('aria-disabled'), 'true')
     assert.equal(allSync().attributes.get('title'), 'loading.repositories')
     assert.match(textOf(status[0]), /"count":"3"/u)
     assert.equal(textOf(row(failedPath).querySelector('.vcs-overview-repo-name')), 'failed plugins', 'the name leads its directory')
-    assert.notEqual(row(failedPath).querySelector('.vcs-repo-name').querySelector('.vcs-icon'), null)
+    assert.ok(row(failedPath).querySelector('.vcs-repo-name').querySelector('.vcs-icon') != null)
     assert.equal(row(failedPath).querySelector('.vcs-overview-twist').props.disabled, true)
     assert.equal(q('.vcs-overview-pending').attributes.get('aria-hidden'), 'true')
 
     harness.keyDown(active(), 'ArrowDown')
-    assert.equal(active(), row(tileBeta))
+    assert.ok(active() === row(tileBeta))
     harness.keyDown(active(), 'Enter')
     await harness.settle()
     assert.equal(textOf(title()), beta.name)
@@ -3105,7 +3105,7 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.ok(row(tileBeta).attributes.has('data-pending'), 'the timeline switches before overview data arrives')
     assert.ok(q('.vcs-sidebar').contains(active()))
     harness.keyDown(active(), 'ArrowLeft')
-    assert.equal(active(), row(tileBeta))
+    assert.ok(active() === row(tileBeta))
 
     send({ type: 'repository', repository: alpha })
     send({ type: 'repository', repository: beta })
@@ -3113,7 +3113,7 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.deepEqual(sections(), ['overview.attention.one', 'overview.loading.one', 'overview.quietTitle.one'])
     assert.ok(row(tileBeta).classList.contains('vcs-overview-quiet-row'))
     assert.equal(row(tileBeta).attributes.get('aria-current'), 'true')
-    assert.equal(active(), row(tileBeta), 'settling into the quiet group preserves focus')
+    assert.ok(active() === row(tileBeta), 'settling into the quiet group preserves focus')
     assert.equal(row(tileBeta).props.tabIndex, 0)
 
     send({ type: 'error', path: failedPath, registered: true, error: { code: 'not-a-repo' } })
@@ -3124,7 +3124,7 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.deepEqual(list().querySelectorAll('[data-repository]').map(item => item.dataset.repository), [tileAlpha, failedPath, tileBeta])
     assert.ok(row(failedPath).attributes.has('data-failed'))
     assert.equal(textOf(row(failedPath).querySelector('.vcs-overview-error')), 'error.notARepo')
-    assert.equal(row('/fixture/not-discovered'), null)
+    assert.ok(row('/fixture/not-discovered') == null)
     // An unlisted repository's failed read stays silent, as before the overview navigated.
     assert.deepEqual(list().querySelectorAll('.vcs-note').map(textOf), [])
     harness.mouseClick(row(failedPath))
@@ -3146,7 +3146,7 @@ test('restoring an open overview expands the current quiet group and sets its cu
     assert.ok(current.classList.contains('vcs-overview-quiet-row'))
     assert.equal(current.props.tabIndex, 0)
     assert.equal(textOf(current.querySelector('[data-current]')), 'overview.current')
-    assert.equal(harness.document.activeElement, body, 'restoring the layout is not an explicit overview focus request')
+    assert.ok(harness.document.activeElement === body, 'restoring the layout is not an explicit overview focus request')
   })
 })
 
@@ -3164,17 +3164,17 @@ test('the in-sync heading folds its group on the same button and holds the fold 
     heading.focus()
     harness.keyClick(heading)
     await harness.settle()
-    assert.equal(row(), null, 'folding hides the in-sync rows, the current one included')
+    assert.ok(row() == null, 'folding hides the in-sync rows, the current one included')
     const summary = q('.vcs-overview-quiet')
     assert.equal(summary, heading, 'the heading turns into the summary in place')
     assert.equal(summary.attributes.get('aria-expanded'), 'false')
     assert.match(textOf(summary), /overview\.quiet\.one/u)
-    assert.equal(harness.document.activeElement, summary, 'focus stays on the toggle')
+    assert.ok(harness.document.activeElement === summary, 'focus stays on the toggle')
     assert.equal(q('.vcs-overview-quiet-heading'), null)
     harness.mouseClick(q(`[data-overview-key="repo:${tileAlpha}"]`))
     await harness.settle()
     assert.equal(shownColumns(body), 'repos history step', 'a choice beside History keeps the list on show')
-    assert.equal(row(), null, 'switching to a repository that needs attention keeps the fold')
+    assert.ok(row() == null, 'switching to a repository that needs attention keeps the fold')
 
     summary.focus()
     harness.keyClick(summary)
@@ -3182,7 +3182,7 @@ test('the in-sync heading folds its group on the same button and holds the fold 
     assert.equal(q('.vcs-overview-quiet-heading'), summary)
     assert.equal(summary.attributes.get('aria-expanded'), 'true')
     assert.ok(row())
-    assert.equal(harness.document.activeElement, summary)
+    assert.ok(harness.document.activeElement === summary)
   })
 })
 
@@ -3203,14 +3203,14 @@ test('a narrow panel reads Repositories alone and moves the reading to History o
     assert.equal(persisted().repo, tileBeta)
     assert.equal(shownColumns(body), 'history')
     assert.deepEqual(foldedNames(body, 'history'), ['repos'], 'History names the Repositories column the width hides')
-    assert.notEqual(q('.vcs-sidebar').querySelector('.vcs-layout-button'), null, 'the lone column ends with the layout button')
+    assert.ok(q('.vcs-sidebar').querySelector('.vcs-layout-button') != null, 'the lone column ends with the layout button')
     assert.equal(persisted().reposFolded, false, 'the reading moved right; nothing was folded')
     assert.equal(reads.log.at(-1), tileBeta)
 
     await open()
     const before = reads.log.length
     const current = q(`[data-overview-key="repo:${tileBeta}"]`)
-    assert.equal(harness.document.activeElement, current)
+    assert.ok(harness.document.activeElement === current)
     assert.ok(harness.keyDown(current, 'Enter').prevented)
     await harness.settle()
     assert.equal(persisted().repo, tileBeta)
@@ -3269,45 +3269,45 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
     await harness.settle()
     const body = harness.document.body
     const checkoutBtn = body.querySelector('.vcs-checkout-button')
-    assert.notEqual(checkoutBtn, null)
+    assert.ok(checkoutBtn != null)
 
     // Header checkout menu ignores both internal and external scroll (so toggling worktrees
     // or history range does not dismiss it mid-interaction) and closes on Escape.
     checkoutBtn.props.onClick()
     await harness.settle()
     const checkoutMenu = body.querySelector('.vcs-checkout-menu')
-    assert.notEqual(checkoutMenu, null)
+    assert.ok(checkoutMenu != null)
     const branchItem = checkoutMenu.querySelector('[data-branch-item]')
-    assert.notEqual(branchItem, null)
+    assert.ok(branchItem != null)
     harness.fakeWindow.dispatch('scroll', { target: branchItem }, true)
     await harness.settle()
-    assert.notEqual(body.querySelector('.vcs-checkout-menu'), null, 'internal scroll keeps checkout menu open')
+    assert.ok(body.querySelector('.vcs-checkout-menu') != null, 'internal scroll keeps checkout menu open')
     harness.fakeWindow.dispatch('scroll', { target: body }, true)
     await harness.settle()
-    assert.notEqual(body.querySelector('.vcs-checkout-menu'), null, 'external scroll keeps checkout menu open for multi-step toggles')
+    assert.ok(body.querySelector('.vcs-checkout-menu') != null, 'external scroll keeps checkout menu open for multi-step toggles')
     harness.keyDown(checkoutMenu, 'Escape')
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-checkout-menu'), null)
+    assert.ok(body.querySelector('.vcs-checkout-menu') == null)
 
     // RefActionsMenu for current branch without upstream disables Push with reason,
     // stays open on internal scroll, and closes on Tab/blur outside the menu.
     checkoutBtn.props.onContextMenu({ clientX: 40, clientY: 50, preventDefault() {}, stopPropagation() {} })
     await harness.settle()
     const opsMenu = body.querySelector('.vcs-ref-ops')
-    assert.notEqual(opsMenu, null)
+    assert.ok(opsMenu != null)
     const opsItems = opsMenu.querySelectorAll('[data-ops-item]')
     const pushItem = opsItems.find(item => textOf(item) === 'branch.push')
-    assert.notEqual(pushItem, undefined)
+    assert.ok(pushItem != null)
     assert.equal(pushItem.attributes.get('aria-disabled'), 'true')
     assert.equal(pushItem.attributes.get('title'), 'top.syncNoUpstream')
 
     harness.fakeWindow.dispatch('scroll', { target: opsItems[0] }, true)
     await harness.settle()
-    assert.notEqual(body.querySelector('.vcs-ref-ops'), null, 'internal scroll keeps ref ops menu open')
+    assert.ok(body.querySelector('.vcs-ref-ops') != null, 'internal scroll keeps ref ops menu open')
 
     opsMenu.props.onBlur({ currentTarget: opsMenu, relatedTarget: null })
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-ref-ops'), null, 'blur outside ref ops closes the menu')
+    assert.ok(body.querySelector('.vcs-ref-ops') == null, 'blur outside ref ops closes the menu')
   })
 })
 
@@ -3364,13 +3364,13 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     const body = harness.document.body
     const timeline = body.querySelector('.vcs-timeline')
     const detail = body.querySelector('.vcs-detail')
-    assert.notEqual(timeline, null)
-    assert.notEqual(detail, null)
+    assert.ok(timeline != null)
+    assert.ok(detail != null)
 
     // Timeline keeps row spans (no button tab stops) and summarizes 4th ref as +1.
     assert.equal(timeline.querySelectorAll('.vcs-ref-button').length, 0)
     const more = timeline.querySelector('.vcs-ref-more')
-    assert.notEqual(more, null)
+    assert.ok(more != null)
     assert.equal(textOf(more), '+1')
     assert.ok(more.attributes.get('title').includes('v2.0'))
 
@@ -3383,14 +3383,14 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     await harness.settle()
 
     const menu = body.querySelector('.vcs-ref-ops')
-    assert.notEqual(menu, null)
+    assert.ok(menu != null)
     assert.equal(menu.attributes.get('data-ref-kind'), 'tag')
     assert.equal(textOf(menu.querySelector('.vcs-ref-ops-name')), 'v2.0')
 
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-ref-ops'), null)
-    assert.equal(harness.document.activeElement, badges[3])
+    assert.ok(body.querySelector('.vcs-ref-ops') == null)
+    assert.ok(harness.document.activeElement === badges[3])
   })
 })
 
@@ -3428,7 +3428,7 @@ test('ReposHeader names the scope in its title row and keeps its actions in the 
     harness.mouseClick(head().querySelector('.vcs-overview-manage'))
     assert.deepEqual(calls, ['manage'])
     for (const retired of ['.vcs-tile-button', '.vcs-column-fold', '.vcs-title-jump', '.vcs-layout-button']) {
-      assert.equal(head().querySelector(retired), null, `Repositories carries no ${retired}`)
+      assert.ok(head().querySelector(retired) == null, `Repositories carries no ${retired}`)
     }
 
     // A load limit makes the count a floor, and the host's scope control replaces the scope name.
@@ -3436,12 +3436,12 @@ test('ReposHeader names the scope in its title row and keeps its actions in the 
     render({ unlisted: { limit: 2 }, leading })
     assert.match(textOf(head().querySelector('.vcs-column-meta')), /^overview\.countUnlisted\./u)
     assert.equal(head().querySelector('.vcs-column-subject').children[0].props.className, 'host-scope-crumb')
-    assert.equal(head().querySelector('.vcs-column-title'), null)
+    assert.ok(head().querySelector('.vcs-column-title') == null)
 
     // Without a scope name the count is the title; without a scope the column takes its own name.
     render({ leading: false })
     assert.match(textOf(head().querySelector('.vcs-column-title')), /^all\.count\.other.*"count":"2"/u)
-    assert.equal(head().querySelector('.vcs-column-meta'), null)
+    assert.ok(head().querySelector('.vcs-column-meta') == null)
     render({ cwd: null })
     assert.equal(textOf(head().querySelector('.vcs-column-title')), 'overview.title')
   })
@@ -3481,14 +3481,14 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     const items = body.querySelectorAll('.vcs-layout-item')
     assert.deepEqual(items.map(item => item.dataset.layout), ['repos', 'history', 'step', 'tiles'])
     assert.deepEqual(items.map(textOf), ['layout.repos.changes', 'layout.history.changes', 'layout.step.changes', 'layout.tiles'])
-    assert.equal(harness.document.activeElement, items[2], 'the menu opens on the chosen layout')
+    assert.ok(harness.document.activeElement === items[2], 'the menu opens on the chosen layout')
     // Before the panel is measured no layout is called too wide.
     assert.deepEqual(items.map(item => item.attributes.get('aria-description')), [undefined, undefined, undefined, undefined])
-    assert.equal(body.querySelector('.vcs-layout-reading'), null)
+    assert.ok(body.querySelector('.vcs-layout-reading') == null)
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-layout-menu'), null)
-    assert.equal(harness.document.activeElement, trigger(), 'Escape returns to the button')
+    assert.ok(body.querySelector('.vcs-layout-menu') == null)
+    assert.ok(harness.document.activeElement === trigger(), 'Escape returns to the button')
     assert.deepEqual(calls, [])
 
     // Choosing a layout closes the menu and leaves focus to the column it opens.
@@ -3497,7 +3497,7 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     harness.mouseClick(body.querySelector('.vcs-layout-item[data-layout="tiles"]'))
     await harness.settle()
     assert.deepEqual(calls, ['layout:tiles'])
-    assert.equal(body.querySelector('.vcs-layout-menu'), null)
+    assert.ok(body.querySelector('.vcs-layout-menu') == null)
 
     // A panel narrower than its layout lists the layout's columns, marks the one on show, and reads the chosen one.
     render({ layout: 'repos', width: 500, reading: { current: 'repos', columns: ['repos', 'history', 'step'], onRead: column => { calls.push(`read:${column}`) } } })
@@ -3512,7 +3512,7 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     harness.mouseClick(reading[2])
     await harness.settle()
     assert.equal(calls.at(-1), 'read:step')
-    assert.equal(body.querySelector('.vcs-layout-menu'), null)
+    assert.ok(body.querySelector('.vcs-layout-menu') == null)
 
     // A Step that shows the whole file tree is named for it, in the layouts and in the columns taking turns.
     render({ layout: 'step', width: 500, stepScope: 'files', reading: { current: 'step', columns: ['history', 'step'], onRead() {} } })
@@ -3548,8 +3548,8 @@ test('HistoryHeader names the repository in its title row and the folded columns
       .map(child => child.classList.contains('vcs-picker-wrap') ? child.querySelector('.vcs-history-more') : child)
     assert.deepEqual(end.map(button => button.attributes.get('aria-label')), ['history.more'])
     harness.mouseClick(end[0])
-    assert.equal(body.querySelector('.vcs-history-more-menu')?.querySelector('[aria-label="repositoryConfig.manage"]'), null)
-    assert.equal(body.querySelector('.vcs-menu-item-keys'), null, 'without a host shortcut the item names no key')
+    assert.ok((body.querySelector('.vcs-history-more-menu')?.querySelector('[aria-label="repositoryConfig.manage"]')) == null)
+    assert.ok(body.querySelector('.vcs-menu-item-keys') == null, 'without a host shortcut the item names no key')
     assert.equal(body.querySelector('[aria-label="top.refresh"]').attributes.get('aria-keyshortcuts'), undefined)
     harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
     assert.deepEqual(calls, ['refresh'])
@@ -3571,10 +3571,10 @@ test('HistoryHeader names the repository in its title row and the folded columns
     // A binding the host cannot present, such as an unbound command, names nothing.
     render({ path: '/project/backend/shared', name: 'shared' }, { refreshShortcut: { keys: [], aria: undefined } })
     harness.mouseClick(head().querySelector('.vcs-history-more'))
-    assert.equal(body.querySelector('.vcs-menu-item-keys'), null)
+    assert.ok(body.querySelector('.vcs-menu-item-keys') == null)
     assert.equal(body.querySelector('[aria-label="top.refresh"]').attributes.get('aria-keyshortcuts'), undefined)
     harness.mouseClick(head().querySelector('.vcs-history-more'))
-    assert.equal(head().querySelector('.vcs-column-fold'), null, 'folding belongs to the layout menu')
+    assert.ok(head().querySelector('.vcs-column-fold') == null, 'folding belongs to the layout menu')
 
     // When Repositories is folded, the history overflow menu also exposes repository management.
     render({ path: '/project/backend/shared', name: 'shared' }, {
@@ -3650,7 +3650,7 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
       await harness.settle()
       const jumpItem = () => inLayoutMenu(harness, body, () => {
         const item = body.querySelector('.vcs-view-jump')
-        assert.notEqual(item, null, 'the layout menu ends with the host jump')
+        assert.ok(item != null, 'the layout menu ends with the host jump')
         assert.equal(item.dataset.direction, 'up-left')
         assert.equal(textOf(item), 'jump.workbench')
         assert.equal(item.attributes.get('title'), 'Open in workbench')
@@ -3659,11 +3659,11 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
 
       // Two columns: no title carries the jump; the layout menu does.
       assert.equal(shownColumns(body), 'history step')
-      assert.equal(body.querySelector('.vcs-title-jump'), null)
+      assert.ok(body.querySelector('.vcs-title-jump') == null)
       assert.equal(textOf(body.querySelector('.vcs-sidebar').querySelector('.vcs-repo-title')), 'alpha')
       await jumpItem()
       assert.equal(jumps.length, 1)
-      assert.equal(body.querySelector('.vcs-layout-menu'), null, 'the jump closes the menu')
+      assert.ok(body.querySelector('.vcs-layout-menu') == null, 'the jump closes the menu')
 
       // Step alone: the working tree's title is a name, and the jump is still in the menu.
       harness.mouseClick(body.querySelector('[data-timeline-index="0"]'))
@@ -3680,7 +3680,7 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
       await harness.settle()
       await chooseLayout(harness, body, 'step')
       assert.equal(shownColumns(body), 'step')
-      assert.equal(body.querySelector('.vcs-sha-jump'), null)
+      assert.ok(body.querySelector('.vcs-sha-jump') == null)
       const shaButton = body.querySelector('.vcs-content').querySelector('.vcs-sha-button')
       assert.match(textOf(shaButton), new RegExp(sha.slice(0, 7), 'u'))
       harness.mouseClick(shaButton)
@@ -3741,7 +3741,7 @@ test('the worktree menu keeps its icon action in the header and explains only lo
     assert.deepEqual(notes(), ['top.keepWorktree'], 'the note explains the one locked row')
 
     render(['/project', '/topic'])
-    assert.notEqual(checkoutMenu(), null)
+    assert.ok(checkoutMenu() != null)
     assert.deepEqual(notes(), [], 'with no row locked the note stays away')
     harness.keyClick(create)
     assert.equal(created.length, 1)
@@ -3784,10 +3784,10 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       sessionPath: null,
     })
     const pairedGroup = body.querySelector('.vcs-checkout-group')
-    assert.notEqual(pairedGroup, null)
-    assert.notEqual(pairedGroup.querySelector('.vcs-checkout-button'), null)
-    assert.equal(pairedGroup.querySelector('.vcs-checkout-button .vcs-chevron'), null)
-    assert.notEqual(pairedGroup.querySelector('.vcs-sync'), null)
+    assert.ok(pairedGroup != null)
+    assert.ok(pairedGroup.querySelector('.vcs-checkout-button') != null)
+    assert.ok(pairedGroup.querySelector('.vcs-checkout-button .vcs-chevron') == null)
+    assert.ok(pairedGroup.querySelector('.vcs-sync') != null)
     let menu = open()
     assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1, 'removable sole worktree stays expanded')
     assert.equal(menu.querySelectorAll('[data-branch-item]').length, 1)
@@ -3802,9 +3802,9 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       sessionPath: '/project',
     })
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), 'top.unborn')
-    assert.equal(body.querySelector('.vcs-checkout-group .vcs-sync'), null)
+    assert.ok(body.querySelector('.vcs-checkout-group .vcs-sync') == null)
     menu = open()
-    assert.equal(menu.querySelector('.vcs-branch-section'), null)
+    assert.ok(menu.querySelector('.vcs-branch-section') == null)
     assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1)
     harness.keyDown(menu, 'Escape')
 
@@ -3837,10 +3837,10 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       sessionPath: '/project',
     })
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@klyzpqrs')
-    assert.equal(body.querySelector('.vcs-checkout-group .vcs-sync'), null)
-    assert.equal(body.querySelector('.vcs-checkout-group .vcs-working-copy'), null)
+    assert.ok(body.querySelector('.vcs-checkout-group .vcs-sync') == null)
+    assert.ok(body.querySelector('.vcs-checkout-group .vcs-working-copy') == null)
     const extras = body.querySelector('.vcs-working-copy')
-    assert.notEqual(extras, null)
+    assert.ok(extras != null)
     assert.match(textOf(extras), /main/u)
     assert.match(textOf(extras), /status\.conflict/u)
 
@@ -3853,7 +3853,7 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       checkedPaths: ['/project'],
       sessionPath: '/project',
     })
-    assert.equal(body.querySelector('.vcs-checkout-group'), null)
+    assert.ok(body.querySelector('.vcs-checkout-group') == null)
   })
 })
 
@@ -3892,7 +3892,7 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
       await harness.settle()
 
       await chooseLayout(harness, body, 'repos')
-      assert.equal(harness.document.activeElement, row(tileAlpha))
+      assert.ok(harness.document.activeElement === row(tileAlpha))
       assert.deepEqual(reads.log, [tileAlpha], 'opening the overview does not mount preview timelines')
       harness.mouseClick(row(tileBeta))
       await harness.settle()
@@ -3938,7 +3938,7 @@ test('overview rows sync their own repository in place and keep turning until th
       const headerSync = () => body.querySelector('.vcs-sidebar').querySelector('.vcs-sync')
       const trigger = () => body.querySelector('.vcs-repo-title')
 
-      assert.equal(rowSync('/fixture/gamma'), null, 'a detached entry has no branch to sync')
+      assert.ok(rowSync('/fixture/gamma') == null, 'a detached entry has no branch to sync')
       assert.match(rowSync(tileBeta).attributes.get('aria-label'), /^top\.syncLabel:.*"ahead":"1"/u)
       assert.equal(rowSync(tileAlpha).props.tabIndex, 0, 'the cursor row’s control is in Tab order')
       assert.equal(rowSync(tileBeta).props.tabIndex, -1)
@@ -4009,8 +4009,8 @@ test('overview rows open a context menu on Sync without changing panel selection
     const selected = () => textOf(body.querySelector('.vcs-repo-title'))
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
     assert.equal(selected(), 'alpha')
-    assert.equal(body.querySelector('.vcs-fetch-button'), null, 'no standalone fetch buttons exist')
-    assert.equal(rowSync('/fixture/detached'), null, 'detached repository cannot sync')
+    assert.ok(body.querySelector('.vcs-fetch-button') == null, 'no standalone fetch buttons exist')
+    assert.ok(rowSync('/fixture/detached') == null, 'detached repository cannot sync')
     assert.equal(rowSync(tileBeta).attributes.get('aria-haspopup'), undefined)
     // Let the initial watch catch-up settle before measuring the fetch's own reads.
     await new Promise(resolve => { setTimeout(resolve, 180) })
@@ -4020,13 +4020,13 @@ test('overview rows open a context menu on Sync without changing panel selection
     rowSync(tileBeta).focus()
     harness.keyDown(rowSync(tileBeta), 'F10', { shiftKey: true })
     await harness.settle()
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     const items = menuItems()
     assert.deepEqual(items.map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
     harness.mouseClick(items[0])
     await harness.settle()
     assert.deepEqual(writes, [['/api/vcs.fetch', { scopeId, repo: tileBeta, mode: 'manual' }]])
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(selected(), 'alpha')
     assert.ok(harness.document.activeElement === rowSync(tileBeta), 'focus returns to row sync button')
     assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), 'true', 'keeps turning until the debounced overview reread finishes')
@@ -4081,7 +4081,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       const menu = () => body.querySelector('.vcs-ref-ops')
       const menuItems = () => menu()?.querySelectorAll('[data-ops-item]') ?? []
 
-      assert.equal(body.querySelector('.vcs-fetch-button'), null)
+      assert.ok(body.querySelector('.vcs-fetch-button') == null)
       assert.equal(headerSync().attributes.get('aria-haspopup'), undefined)
       assert.equal(headerSync().attributes.get('aria-disabled'), 'true', 'left-click disabled without upstream')
 
@@ -4163,12 +4163,12 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
     const group = items[0].parentElement.parentElement
     assert.equal(group.attributes.get('role'), 'group')
     assert.equal(group.attributes.get('aria-label'), 'all.modeHeading')
-    assert.equal(group.querySelector('.vcs-picker-section-header'), null)
+    assert.ok(group.querySelector('.vcs-picker-section-header') == null)
 
     // Choosing a mode writes nothing: it only becomes the next click.
     harness.mouseClick(items[1])
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-ref-ops'), null)
+    assert.ok(body.querySelector('.vcs-ref-ops') == null)
     assert.deepEqual(writes, [])
     assert.equal(allSync().dataset.mode, 'fetch')
     assert.equal(allSync().attributes.get('aria-label'), 'all.fetch:{"ahead":"0","behind":"0"}')
@@ -4306,7 +4306,7 @@ test('a narrowed scope with nothing to sync says so and keeps the batch from run
     const allSync = () => body.querySelector('.vcs-batch-sync')
     assert.equal(scope().dataset.scope, 'clean')
     assert.equal(textOf(scope()), '0')
-    assert.equal(body.querySelector('.vcs-state-chip[data-state="clean"]'), null, 'a zero clean chip hides')
+    assert.ok((body.querySelector('.vcs-state-chip[data-state="clean"]')) == null, 'a zero clean chip hides')
     assert.equal(allSync().attributes.get('aria-description'), 'all.noCleanTargets')
     harness.mouseClick(allSync())
     await harness.settle()
@@ -4380,7 +4380,7 @@ test('tiled column headers and action bar sync button expose sync and context me
     const colNote = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync-note')
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
 
-    assert.equal(body.querySelector('.vcs-fetch-button'), null)
+    assert.ok(body.querySelector('.vcs-fetch-button') == null)
     assert.ok(colSync(tileAlpha))
     assert.ok(colSync(tileBeta))
     assert.equal(colSync(tileBeta).attributes.get('aria-haspopup'), undefined)
@@ -4466,7 +4466,7 @@ test('automatic fetch waits for the panel, document and window, then reattempts 
     assert.equal(writes.length, 1, 'in-flight fetch is shared across return to foreground')
     answer.resolve()
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-notice'), null)
+    assert.ok(body.querySelector('.vcs-notice') == null)
     focused = false
     harness.dispatchWindow('blur')
     focused = true
@@ -4510,7 +4510,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       // The result ends the tools row's start, after every button there, and stays out of the title row.
       const head = q('.vcs-repos-column').querySelector('.vcs-column-head')
       assert.ok([...head.querySelector('.vcs-column-tools-start').children].at(-1) === summary())
-      assert.equal(head.querySelector('.vcs-column-title-row').querySelector('.vcs-batch-note'), null)
+      assert.ok(head.querySelector('.vcs-column-title-row').querySelector('.vcs-batch-note') == null)
       assert.equal(button().attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"2"}')
       assert.equal(textOf(button().querySelector('.vcs-ahead')), '3')
       assert.equal(textOf(button().querySelector('.vcs-behind')), '2')
@@ -4521,7 +4521,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       assert.equal(textOf(summary()), 'top.syncing')
       assert.deepEqual(tallies(), [], 'a running batch shows no counts yet')
       assert.equal(button().attributes.get('aria-busy'), 'true')
-      assert.equal(harness.document.activeElement, button())
+      assert.ok(harness.document.activeElement === button())
       harness.mouseClick(button())
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileBeta])
       first.resolve()
@@ -4529,7 +4529,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileBeta])
       assert.equal(persisted().timelineScope, 'repository')
       assert.equal(persisted().repo, tileAlpha)
-      assert.equal(harness.document.activeElement, button())
+      assert.ok(harness.document.activeElement === button())
       assert.equal(button().attributes.get('aria-busy'), undefined)
       assert.match(textOf(summary()), /all.syncResult:\{"succeeded":"1","failed":"1","skipped":"1"\}/u)
       assert.match(textOf(summary()), /all.syncCommits:\{"pushed":"1","pulled":"0"\}/u)
@@ -4655,7 +4655,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     const redo = () => body.querySelector('[data-stage-history="redo"]')
     assert.equal(await layoutMerged(), 'true', 'working tree starts in the merged view by default')
     assert.ok(merged())
-    assert.equal(unstaged(), null)
+    assert.ok(unstaged() == null)
     assert.equal(undo().attributes.get('aria-disabled'), 'true')
     assert.equal(redo().attributes.get('aria-disabled'), 'true')
     await toggleLayout()
@@ -4694,14 +4694,14 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     await harness.settle()
     assert.match(textOf(body.querySelector('.vcs-notice')), /error\.stageHistoryStale/u)
     assert.ok(body.querySelector('[data-file-key="staged|example.txt"]'))
-    assert.equal(harness.document.activeElement, undo())
+    assert.ok(harness.document.activeElement === undo())
 
     blockUndo = false
     harness.keyClick(undo())
     await harness.settle()
     assert.deepEqual(writes[2], { scopeId: 'stage-session', repo, action: 'undo', id: action.id })
     assert.equal(undo().attributes.get('aria-disabled'), 'true')
-    assert.equal(body.querySelector('[data-file-key="staged|example.txt"]'), null)
+    assert.ok((body.querySelector('[data-file-key="staged|example.txt"]')) == null)
     harness.keyClick(redo())
     await harness.settle()
     assert.deepEqual(writes[3], { scopeId: 'stage-session', repo, action: 'redo', id: action.id })
@@ -4718,7 +4718,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     harness.mouseClick(stagedBox)
     await harness.settle()
     assert.deepEqual(writes[4], { scopeId: 'stage-session', repo, path, scope: 'staged' })
-    assert.equal(body.querySelector('[data-file-key="staged|example.txt"]'), null)
+    assert.ok((body.querySelector('[data-file-key="staged|example.txt"]')) == null)
 
     assert.equal(await layoutMerged(), 'false')
     await toggleLayout()
@@ -4726,7 +4726,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     await harness.settle()
     const stageLine = () => merged().querySelector('[data-stage-line="0:2"]')
     assert.equal(await layoutMerged(), 'true')
-    assert.equal(unstaged(), null)
+    assert.ok(unstaged() == null)
     assert.equal(merged().querySelector('.vcs-tree-file-head').attributes.get('aria-expanded'), 'true')
     assert.equal(merged().querySelector('[data-stage-state="unstaged"]') !== null, true, 'merged unstaged lines carry dashed-bar state')
     harness.mouseClick(stageLine())
@@ -4755,7 +4755,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     assert.equal(merged().querySelector('.vcs-stage-file').attributes.get('aria-checked'), 'false')
     await toggleLayout()
     assert.equal(await layoutMerged(), 'false')
-    assert.equal(merged(), null)
+    assert.ok(merged() == null)
     assert.equal(unstaged().querySelector('.vcs-tree-file-head').attributes.get('aria-expanded'), 'true')
 
     await toggleLayout()
@@ -4771,7 +4771,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     assert.equal(hunkUnstageBtn(), null)
     // Focus the hunk header and press `s` to stage the hunk directly via keyboard.
     harness.mouseClick(hunkHeader())
-    assert.equal(harness.document.activeElement, hunkHeader())
+    assert.ok(harness.document.activeElement === hunkHeader())
     harness.keyDown(hunkHeader(), 's')
     await harness.settle()
     assert.deepEqual(writes[9], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint,
@@ -4781,7 +4781,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     assert.equal(hunkHeader().attributes.get('aria-keyshortcuts'), 's u')
     assert.equal(textOf(hunkStageBtn()), 'stage.stageRemainingHunkButton')
     assert.equal(textOf(hunkUnstageBtn()), 'stage.unstageHunkButton')
-    assert.equal(harness.document.activeElement, hunkHeader(), 'focus stays on the hunk header after refresh')
+    assert.ok(harness.document.activeElement === hunkHeader(), 'focus stays on the hunk header after refresh')
     harness.mouseClick(hunkStageBtn())
     await harness.settle()
     assert.deepEqual(writes[10], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint: 'c'.repeat(64),
@@ -4833,7 +4833,7 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     assert.equal(head('staged|').attributes.get('aria-keyshortcuts'), 'u')
     assert.equal(head('unstaged|src').attributes.get('aria-keyshortcuts'), 's')
     assert.equal(control('unstaged|src/a.js').attributes.get('data-partial'), '')
-    assert.equal(head('unstaged|src/a.js').querySelector('.vcs-chevron'), null, 'a file shows its status in the chevron slot')
+    assert.ok((head('unstaged|src/a.js').querySelector('.vcs-chevron')) == null, 'a file shows its status in the chevron slot')
     assert.ok(head('unstaged|src').querySelector('.vcs-chevron'))
     assert.equal(control('unstaged|src/conflict.js'), null, 'a conflict is resolved elsewhere')
     assert.equal(head('unstaged|src/conflict.js').attributes.get('aria-keyshortcuts'), undefined)
@@ -4841,7 +4841,7 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     harness.mouseClick(control('unstaged|'))
     await harness.settle()
     assert.deepEqual(writes.at(-1), { scope: 'unstaged', files: [{ path: 'src/a.js' }, { path: 'notes/' }] })
-    assert.equal(harness.document.activeElement, head('unstaged|'), 'a row command leaves focus on its row')
+    assert.ok(harness.document.activeElement === (head('unstaged|')), 'a row command leaves focus on its row')
     assert.equal((await press('unstaged|src', 's')).prevented, true)
     assert.deepEqual(writes.at(-1), { scope: 'unstaged', files: [{ path: 'src/a.js' }] })
     assert.equal((await press('staged|src', 'u')).prevented, true)
@@ -4877,7 +4877,7 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     await harness.settle()
     assert.equal(writes.length, before)
     await mount([{ id: 'commit', header: false, entries: [{ path: 'src/a.js', status: 'M' }] }], { writable: false })
-    assert.equal(tree().querySelector('.vcs-stage-gutter'), null, 'a commit has nothing to stage')
+    assert.ok(tree().querySelector('.vcs-stage-gutter') == null, 'a commit has nothing to stage')
     assert.equal((await press('commit|src/a.js', 's')).prevented, false)
   })
 })
@@ -4901,10 +4901,10 @@ test('ChangeTree keeps the cursor on the focused row when a refresh restores the
     await mount(0)
     const head = key => harness.document.body.querySelector(`[data-row-key="${key}"]`)
     harness.mouseClick(head('unstaged|src'))
-    assert.equal(harness.document.activeElement, head('unstaged|src'))
+    assert.ok(harness.document.activeElement === (head('unstaged|src')))
     // An automatic refresh anchors on the reading row at the top of the tree.
     await mount(1)
-    assert.equal(harness.document.activeElement, head('unstaged|src'))
+    assert.ok(harness.document.activeElement === (head('unstaged|src')))
     assert.equal(head('unstaged|src').props.tabIndex, 0, 'the focused row stays the cursor')
     assert.equal(head('staged|').props.tabIndex, -1)
   })
@@ -5045,7 +5045,7 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
     head.focus()
     harness.keyDown(head, 'Escape')
     await harness.settle()
-    assert.equal(bar(), null, 'first Escape dismisses the floating selection bar')
+    assert.ok(bar() == null, 'first Escape dismisses the floating selection bar')
     assert.equal(leftTree, 0, 'first Escape stays inside the change tree')
     harness.keyDown(head, 'Escape')
     assert.equal(leftTree, 1, 'second Escape leaves the change tree')
@@ -5055,7 +5055,7 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
     await harness.settle()
     harness.mouseClick(bar().querySelector('[data-stage-selection="stage"]'))
     await harness.settle()
-    assert.equal(bar(), null, 'submitting clears the selection bar')
+    assert.ok(bar() == null, 'submitting clears the selection bar')
     assert.deepEqual(writes.at(-1), {
       scope: 'unstaged',
       path: 'example.txt',
@@ -5109,7 +5109,7 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
     const hunks = () => body.querySelectorAll('[data-diff-hunk-header]')
     assert.equal(hunks().length, 2)
     harness.mouseClick(hunks()[0])
-    assert.equal(harness.document.activeElement, hunks()[0])
+    assert.ok(harness.document.activeElement === hunks()[0])
     assert.equal(harness.keyDown(hunks()[0], 'u').prevented, false, 'u is a no-op on an unstaged hunk')
     assert.equal(harness.keyDown(hunks()[0], 's').prevented, true, 's stages the focused hunk')
     await harness.settle()
@@ -5123,7 +5123,7 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
     renderTree(1)
     await harness.settle()
     assert.equal(hunks().length, 1)
-    assert.equal(harness.document.activeElement, hunks()[0], 'focus stays on the next remaining hunk header after refresh')
+    assert.ok(harness.document.activeElement === hunks()[0], 'focus stays on the next remaining hunk header after refresh')
   })
 })
 
@@ -5258,10 +5258,10 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
     // A context line takes no write; a changed line writes only its direction.
     harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
     press('j')
-    assert.equal(harness.document.activeElement, line('a'))
+    assert.ok(harness.document.activeElement === line('a'))
     assert.equal(press('s').prevented, false, 's on a context line writes nothing')
     press('j')
-    assert.equal(harness.document.activeElement, line('old1'))
+    assert.ok(harness.document.activeElement === line('old1'))
     assert.equal(press('u').prevented, false, 'u on an unstaged line writes nothing')
     assert.equal(press('s').prevented, true, 's stages the line under the cursor')
     await harness.settle()
@@ -5272,33 +5272,33 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
     renderTree(1)
     await harness.settle()
     assert.equal(line('old1'), undefined)
-    assert.equal(harness.document.activeElement, line('new1'), 'the cursor moves on to the next stageable line')
+    assert.ok(harness.document.activeElement === line('new1'), 'the cursor moves on to the next stageable line')
 
     // `v` holds one end while `j` / `k` move the other, inside the comparison.
     press('v')
     assert.deepEqual(selected(), ['new1'])
     press('j')
-    assert.equal(harness.document.activeElement, line('new2'))
+    assert.ok(harness.document.activeElement === line('new2'))
     assert.deepEqual(selected(), ['new1', 'new2'])
     for (const key of ['h', 'l', 'ArrowLeft', 'ArrowRight', '{', '}', 'Enter', ' ', 'f']) {
       assert.equal(press(key).prevented, true, `${key} is held back in v mode`)
-      assert.equal(harness.document.activeElement, line('new2'))
+      assert.ok(harness.document.activeElement === line('new2'))
     }
     assert.deepEqual(selected(), ['new1', 'new2'])
 
     // Every vertical move extends the range, stopping at its comparison's
     // edge: a page, or Home and End, reach its first or last line.
     press('PageDown')
-    assert.equal(harness.document.activeElement, line('b'))
+    assert.ok(harness.document.activeElement === line('b'))
     press('Home')
-    assert.equal(harness.document.activeElement, line('a'))
+    assert.ok(harness.document.activeElement === line('a'))
     assert.deepEqual(selected(), ['new1'])
     press('End')
-    assert.equal(harness.document.activeElement, line('b'))
+    assert.ok(harness.document.activeElement === line('b'))
     press('K', { shiftKey: true })
-    assert.equal(harness.document.activeElement, line('a'))
+    assert.ok(harness.document.activeElement === line('a'))
     press('J', { shiftKey: true })
-    assert.equal(harness.document.activeElement, line('b'))
+    assert.ok(harness.document.activeElement === line('b'))
     assert.deepEqual(selected(), ['new1', 'new2'])
     press('k')
     press('k')
@@ -5307,10 +5307,10 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
     // `]` / `[` extend to a hunk edge: its last line going down, its first
     // going up. Like a gutter range, the selection marks only changed lines.
     press(']')
-    assert.equal(harness.document.activeElement, line('b'))
+    assert.ok(harness.document.activeElement === line('b'))
     assert.deepEqual(selected(), ['new1', 'new2'])
     press('[')
-    assert.equal(harness.document.activeElement, line('a'))
+    assert.ok(harness.document.activeElement === line('a'))
     assert.deepEqual(selected(), ['new1'])
 
     // Escape clears the range and leaves the mode; keys move the cursor again.
@@ -5319,13 +5319,13 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
     assert.equal(escape.stopped, true, 'Escape ends the range without leaving the tree')
     assert.deepEqual(selected(), [])
     press('j')
-    assert.equal(harness.document.activeElement, line('new1'))
+    assert.ok(harness.document.activeElement === line('new1'))
 
     // `s` writes the range's changed lines, leaves the mode, and keeps the cursor at its top.
     press('v')
     press('j')
     press('j')
-    assert.equal(harness.document.activeElement, line('b'))
+    assert.ok(harness.document.activeElement === line('b'))
     assert.deepEqual(selected(), ['new1', 'new2'])
     assert.equal(press('s').prevented, true)
     await harness.settle()
@@ -5333,9 +5333,9 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
       scope: 'unstaged', path: 'src/lines.js', fingerprint: 'b'.repeat(64), lines: [{ hunk: 0, line: 1 }, { hunk: 0, line: 2 }],
     })
     assert.deepEqual(selected(), [])
-    assert.equal(harness.document.activeElement, line('new1'))
+    assert.ok(harness.document.activeElement === line('new1'))
     press('j')
-    assert.equal(harness.document.activeElement, line('new2'), 'after the write j moves one line again')
+    assert.ok(harness.document.activeElement === line('new2'), 'after the write j moves one line again')
 
     // A Shift+Click range in the number column enters the same mode: the line
     // first clicked is the anchor and the line reached is the cursor.
@@ -5343,15 +5343,15 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
     await harness.settle()
     body.querySelector('[data-stage-line="0:2"]').props.onClick({ shiftKey: true, stopPropagation() {} })
     await harness.settle()
-    assert.equal(harness.document.activeElement, line('new2'))
+    assert.ok(harness.document.activeElement === line('new2'))
     assert.deepEqual(selected(), ['new1', 'new2'])
     press('k')
-    assert.equal(harness.document.activeElement, line('new1'))
+    assert.ok(harness.document.activeElement === line('new1'))
     assert.deepEqual(selected(), ['new1'], 'the keyboard moves the end the pointer reached')
     press('v')
     assert.deepEqual(selected(), [])
     press('j')
-    assert.equal(harness.document.activeElement, line('new2'))
+    assert.ok(harness.document.activeElement === line('new2'))
     assert.deepEqual(selected(), [], 'v left the mode, so j moves without selecting')
   })
 })
@@ -5391,20 +5391,20 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
     const columns = body.querySelector('.vcs-diff-columns')
     harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
     press('j')
-    assert.equal(harness.document.activeElement, leftLines[0])
+    assert.ok(harness.document.activeElement === leftLines[0])
     columns.props.onFocus({ target: leftLines[0] })
     assert.equal(rightLines[0].attributes.get('data-diff-peer-cursor'), '')
     press('j')
-    assert.equal(harness.document.activeElement, leftLines[1])
+    assert.ok(harness.document.activeElement === leftLines[1])
 
     // Clicking a right cell puts the cursor on its row; the next key moves on from that row.
     harness.mouseClick(rightLines[0])
-    assert.equal(harness.document.activeElement, rightLines[0])
+    assert.ok(harness.document.activeElement === rightLines[0])
     columns.props.onFocus({ target: rightLines[0] })
     assert.equal(leftLines[0].attributes.get('data-diff-peer-cursor'), '')
     assert.equal(rightLines[0].attributes.get('data-diff-peer-cursor'), undefined)
     press('j')
-    assert.equal(harness.document.activeElement, leftLines[1])
+    assert.ok(harness.document.activeElement === leftLines[1])
     columns.props.onBlur({})
     assert.equal(leftLines[0].attributes.get('data-diff-peer-cursor'), undefined, 'leaving the columns clears the mark')
 
@@ -5453,7 +5453,7 @@ test('ChangeTree writes both halves of a rewritten line by its number, with s, a
     harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
     press('j')
     press('j')
-    assert.equal(harness.document.activeElement, rewrite, 'the merged row is one stop')
+    assert.ok(harness.document.activeElement === rewrite, 'the merged row is one stop')
     assert.equal(press('s').prevented, true)
     await harness.settle()
     assert.deepEqual(writes.pop(), both)
@@ -5509,7 +5509,7 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
     }
     layOut()
     harness.mouseClick(lines()[3])
-    assert.equal(harness.document.activeElement, lines()[3])
+    assert.ok(harness.document.activeElement === lines()[3])
     // The choice is made in a menu, which has the focus until the reader comes back.
     const switchTo = async diffStyle => {
       harness.document.activeElement.blur()
@@ -5523,12 +5523,12 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
 
     await switchTo('auto')
     assert.deepEqual(kinds(), ['rewrite', 'context', 'rewrite', 'context'])
-    assert.equal(harness.document.activeElement, lines()[2], 'the deletion reads on in its rewritten line')
+    assert.ok(harness.document.activeElement === lines()[2], 'the deletion reads on in its rewritten line')
     assert.equal(lines()[2].getBoundingClientRect().top, 26)
 
     await switchTo('lines')
     assert.deepEqual(kinds(), ['del', 'add', 'context', 'del', 'add', 'context'])
-    assert.equal(harness.document.activeElement, lines()[4], 'a rewritten line reads on in its addition')
+    assert.ok(harness.document.activeElement === lines()[4], 'a rewritten line reads on in its addition')
     assert.equal(lines()[4].getBoundingClientRect().top, 26)
   })
 })
@@ -5601,8 +5601,8 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     // With one protected Git worktree and switchable local branches, the worktree section stays compact.
     await open()
     assert.equal(rows().length, 0, 'single protected Git worktree omits its non-toggleable checkbox row')
-    assert.notEqual(menu().querySelector('.vcs-worktree-create'), null, '+ New stays reachable in compact mode')
-    assert.equal(harness.document.activeElement, branchItems()[0], 'opening focuses the current branch first')
+    assert.ok(menu().querySelector('.vcs-worktree-create') != null, '+ New stays reachable in compact mode')
+    assert.ok(harness.document.activeElement === branchItems()[0], 'opening focuses the current branch first')
     harness.keyDown(branchItems()[0], 'ArrowUp')
     assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'), 'ArrowUp from the first branch reaches + New')
     harness.keyDown(ranges()[0], 'ArrowRight')
@@ -5819,11 +5819,11 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     const ranges = () => menu().querySelectorAll('.vcs-range-option')
     const branchItems = () => menu().querySelectorAll('[data-branch-item]')
     const rows = () => body.querySelectorAll('.vcs-worktree-row')
-    assert.equal(body.querySelector('[aria-label="history.refLabel"]'), null, 'the closed menu leaves no range control in the header')
+    assert.ok((body.querySelector('[aria-label="history.refLabel"]')) == null, 'the closed menu leaves no range control in the header')
     assert.equal(body.querySelectorAll('.vcs-picker-button').length, 1, 'worktrees and branches share one header trigger')
     assert.equal(textOf(button()), 'main')
     assert.equal(button().attributes.get('data-filtered'), undefined)
-    assert.equal(button().querySelector('.vcs-filter-icon'), null)
+    assert.ok(button().querySelector('.vcs-filter-icon') == null)
 
     // The unified menu puts commits range at the top, worktrees above, and local branches below.
     button().focus()
@@ -5833,65 +5833,65 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.equal(textOf(menu().querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
     assert.deepEqual(ranges().map(textOf), ['history.all', 'history.head'])
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(harness.document.activeElement, branchItems()[0], 'opening focuses the checked-out branch first')
+    assert.ok(harness.document.activeElement === branchItems()[0], 'opening focuses the checked-out branch first')
     harness.keyDown(branchItems()[0], 'ArrowUp')
-    assert.equal(harness.document.activeElement, items()[1], 'ArrowUp from the first branch reaches the worktree section')
+    assert.ok(harness.document.activeElement === items()[1], 'ArrowUp from the first branch reaches the worktree section')
     harness.keyDown(ranges()[0], 'ArrowRight')
-    assert.equal(harness.document.activeElement, ranges()[1], 'ArrowRight moves across the segmented range toggle')
+    assert.ok(harness.document.activeElement === ranges()[1], 'ArrowRight moves across the segmented range toggle')
     harness.keyClick(ranges()[1])
     await harness.settle()
-    assert.notEqual(menu(), null, 'toggling range keeps the menu open')
+    assert.ok(menu() != null, 'toggling range keeps the menu open')
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
     assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [] })
     assert.equal(button().attributes.get('data-filtered'), '', 'narrowing marks the single trigger with a funnel indicator')
-    assert.notEqual(button().querySelector('.vcs-filter-icon'), null)
+    assert.ok(button().querySelector('.vcs-filter-icon') != null)
 
     harness.keyDown(ranges()[1], 'ArrowLeft')
-    assert.equal(harness.document.activeElement, ranges()[0], 'ArrowLeft moves across the segmented range toggle')
+    assert.ok(harness.document.activeElement === ranges()[0], 'ArrowLeft moves across the segmented range toggle')
     harness.keyClick(ranges()[0])
     await harness.settle()
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
     assert.equal(button().attributes.get('data-filtered'), undefined, 'returning to All clears the filter indicator')
-    assert.equal(button().querySelector('.vcs-filter-icon'), null)
+    assert.ok(button().querySelector('.vcs-filter-icon') == null)
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
 
     harness.keyDown(ranges()[0], 'ArrowDown')
-    assert.equal(harness.document.activeElement, ranges()[1])
+    assert.ok(harness.document.activeElement === ranges()[1])
     harness.keyDown(ranges()[1], 'ArrowDown')
     assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'))
     harness.keyDown(harness.document.activeElement, 'ArrowDown')
-    assert.equal(harness.document.activeElement, items()[0])
+    assert.ok(harness.document.activeElement === items()[0])
     assert.equal(items()[0].attributes.get('aria-checked'), 'true')
     assert.equal(items()[0].attributes.get('aria-disabled'), 'true')
     items()[0].props.onClick()
     await harness.settle()
     assert.equal(rows().length, 1, 'the last checked option stays checked')
     harness.keyDown(items()[0], 'ArrowDown')
-    assert.equal(harness.document.activeElement, items()[1])
+    assert.ok(harness.document.activeElement === items()[1])
     items()[1].props.onClick()
     await harness.settle()
     assert.equal(items()[1].attributes.get('aria-checked'), 'true')
-    assert.equal(harness.document.activeElement, items()[1], 'checking a box keeps the menu and its keyboard focus')
-    assert.equal(menu().querySelector('.vcs-branch-section'), null, 'multi-worktree selection hides local branch switching below without shifting worktree rows')
+    assert.ok(harness.document.activeElement === items()[1], 'checking a box keeps the menu and its keyboard focus')
+    assert.ok(menu().querySelector('.vcs-branch-section') == null, 'multi-worktree selection hides local branch switching below without shifting worktree rows')
     assert.deepEqual(ranges().map(textOf), ['history.all', 'history.selectedWorktrees'])
     assert.equal(textOf(button()), t('top.worktreeSelection', { count: '2' }))
     harness.keyDown(items()[1], 'Home')
-    assert.equal(harness.document.activeElement, ranges()[0])
+    assert.ok(harness.document.activeElement === ranges()[0])
     harness.keyDown(ranges()[0], 'ArrowRight')
-    assert.equal(harness.document.activeElement, ranges()[1])
+    assert.ok(harness.document.activeElement === ranges()[1])
     harness.keyClick(ranges()[1])
     await harness.settle()
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
     assert.equal(button().attributes.get('data-filtered'), '', 'multi-worktree Git keeps the funnel indicator on the trigger')
-    assert.notEqual(button().querySelector('.vcs-filter-icon'), null)
+    assert.ok(button().querySelector('.vcs-filter-icon') != null)
     assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [source, sibling] })
     assert.deepEqual(rows().map(row => row.attributes.get('title')), [source, sibling])
     assert.match(textOf(body.querySelector('.vcs-timeline')), /topic-only commit/u)
-    assert.equal(body.querySelector('.vcs-sync'), null)
+    assert.ok(body.querySelector('.vcs-sync') == null)
     harness.keyDown(ranges()[1], 'Escape')
     await harness.settle()
-    assert.equal(harness.document.activeElement, button())
-    assert.equal(menu(), null)
+    assert.ok(harness.document.activeElement === button())
+    assert.ok(menu() == null)
 
     rows()[0].props.onClick()
     await harness.settle()
@@ -5923,14 +5923,14 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     await harness.settle()
     harness.keyDown(harness.document.activeElement, 'Home')
     const all = ranges()[0]
-    assert.equal(harness.document.activeElement, all)
+    assert.ok(harness.document.activeElement === all)
     harness.keyClick(all)
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
     assert.equal(button().attributes.get('data-filtered'), undefined)
-    assert.equal(button().querySelector('.vcs-filter-icon'), null)
-    assert.equal(harness.document.activeElement, all, 'switching range keeps focus in the menu')
+    assert.ok(button().querySelector('.vcs-filter-icon') == null)
+    assert.ok(harness.document.activeElement === all, 'switching range keeps focus in the menu')
     assert.equal(button().attributes.get('title'), 'history.allTitle')
     assert.equal(rows().length, 2)
     const requestCount = historyReads.length
@@ -5938,7 +5938,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.keyDown(all, 'ArrowDown')
     harness.keyDown(harness.document.activeElement, 'ArrowDown')
     harness.keyDown(harness.document.activeElement, 'ArrowDown')
-    assert.equal(harness.document.activeElement, items()[0])
+    assert.ok(harness.document.activeElement === items()[0])
     harness.keyClick(items()[0], ' ')
     await harness.settle()
     assert.equal(historyReads.length, requestCount, 'checking changes only the worktree rows in all-history scope')
@@ -5946,8 +5946,8 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.equal(rows()[0].attributes.get('title'), sibling)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /main-only commit/u)
     assert.equal(textOf(button()), 'other tree · topic/preview', 'a single sibling preview identifies both its worktree and branch')
-    assert.equal(menu().querySelector('.vcs-branch-section'), null, 'a single sibling stays read-only')
-    assert.equal(body.querySelector('.vcs-sync'), null)
+    assert.ok(menu().querySelector('.vcs-branch-section') == null, 'a single sibling stays read-only')
+    assert.ok(body.querySelector('.vcs-sync') == null)
     harness.keyDown(items()[0], 'Escape')
 
     offered = false
@@ -5957,7 +5957,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.equal(rows()[0].attributes.get('title'), source, 'a removed selection falls back to the session worktree')
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] }, 'refresh preserves the chosen history range')
     assert.equal(textOf(button()), 'main')
-    assert.notEqual(body.querySelector('.vcs-sync'), null)
+    assert.ok(body.querySelector('.vcs-sync') != null)
     assert.deepEqual(writes, [])
   } finally {
     releaseMainDirectory?.()
@@ -6046,11 +6046,11 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     const timeline = () => textOf(body.querySelector('.vcs-timeline'))
     const copies = () => body.querySelectorAll('.vcs-working-copy-row')
     assert.equal(textOf(trigger), 'default@main', 'single Jujutsu workspace folds @ and change id into the trigger')
-    assert.equal(body.querySelector('.vcs-working-copy'), null, 'no extra working-copy span when there are no bookmarks or conflict')
+    assert.ok(body.querySelector('.vcs-working-copy') == null, 'no extra working-copy span when there are no bookmarks or conflict')
     assert.deepEqual(statusReads, [null])
     assert.deepEqual(historyReads, [{ ref: 'all', paths: [] }])
-    assert.equal(body.querySelector('.vcs-worktree-row'), null, 'commits, not synthetic working-tree rows')
-    assert.equal(body.querySelector('[aria-label="history.refLabel"]'), null)
+    assert.ok(body.querySelector('.vcs-worktree-row') == null, 'commits, not synthetic working-tree rows')
+    assert.ok((body.querySelector('[aria-label="history.refLabel"]')) == null)
 
     trigger.focus()
     harness.keyDown(trigger, 'ArrowDown')
@@ -6064,21 +6064,21 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(ranges().map(textOf), ['history.all', 'history.selectedWorktrees'])
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
     assert.equal(trigger.attributes.get('data-filtered'), undefined)
-    assert.equal(harness.document.activeElement, ranges()[0])
+    assert.ok(harness.document.activeElement === ranges()[0])
 
     harness.keyDown(ranges()[0], 'ArrowRight')
-    assert.equal(harness.document.activeElement, ranges()[1])
+    assert.ok(harness.document.activeElement === ranges()[1])
     harness.keyClick(ranges()[1])
     await harness.settle()
     assert.equal(trigger.attributes.get('data-filtered'), '')
-    assert.notEqual(trigger.querySelector('.vcs-filter-icon'), null)
+    assert.ok(trigger.querySelector('.vcs-filter-icon') != null)
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [] })
     const readsBeforeOther = historyReads.length
     blockSnapshot = true
     harness.keyDown(ranges()[1], 'ArrowDown')
     assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'))
     harness.keyDown(harness.document.activeElement, 'ArrowDown')
-    assert.equal(harness.document.activeElement, current)
+    assert.ok(harness.document.activeElement === current)
     harness.keyDown(current, 'ArrowDown')
     harness.keyClick(other, ' ')
     await harness.settle()
@@ -6086,7 +6086,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(statusReads, [null, null, sibling])
     assert.equal(historyReads.length, readsBeforeOther + 1, 'history can read while sibling status is pending')
     assert.deepEqual(snapshotReads, [], 'mount and selection only read existing snapshots')
-    assert.equal(harness.document.activeElement, other)
+    assert.ok(harness.document.activeElement === other)
     blockSnapshot = false
     releaseSnapshot()
     await harness.settle()
@@ -6094,7 +6094,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.equal(copies().length, 2)
     assert.match(timeline(), /review preview@/u)
     harness.keyDown(other, 'Escape')
-    assert.equal(harness.document.activeElement, trigger)
+    assert.ok(harness.document.activeElement === trigger)
 
     harness.mouseClick(copies().find(row => textOf(row).includes('Preview work')))
     await harness.settle()
@@ -6135,7 +6135,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(snapshotReads, [sibling, null], 'discover removed workspaces before manual snapshotting')
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
     assert.equal(textOf(body.querySelector('.vcs-node-title')), 'Source work')
-    assert.equal(body.querySelector('.vcs-worktree-row'), null)
+    assert.ok(body.querySelector('.vcs-worktree-row') == null)
   } finally {
     releaseSnapshot?.()
   }
@@ -6183,7 +6183,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     await harness.settle()
     const btns = body.querySelectorAll('.vcs-button')
     btns[1].focus()
-    assert.equal(harness.document.activeElement, btns[1])
+    assert.ok(harness.document.activeElement === btns[1])
     harness.mount(harness.react.createElement(BranchDialog, {
       key: 'unmerged-test',
       request: { kind: 'delete', branch: 'topic' },
@@ -6194,7 +6194,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
       t,
     }))
     await harness.settle()
-    assert.equal(harness.document.activeElement, body.querySelectorAll('.vcs-button')[0], 'unmerged bounce focuses Cancel')
+    assert.ok(harness.document.activeElement === body.querySelectorAll('.vcs-button')[0], 'unmerged bounce focuses Cancel')
 
     // BranchDialog checkout-remote handles existing, current, occupied, and reactive branch-exists states.
     const existingBranches = [
@@ -6233,7 +6233,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     // Editing to a non-existent name hides fast-forward and resets checkbox state.
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'topic-new' } })
     await harness.settle()
-    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.checkoutRemoteAction')
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
     assert.deepEqual(remoteSubmitted, { local: 'topic-new' })
@@ -6253,7 +6253,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'busy-branch' } })
     await harness.settle()
     assert.match(textOf(body.querySelector('.vcs-dialog-text')), /branch\.checkoutRemoteOccupiedHint:\{"local":"busy-branch"\}/u)
-    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
     assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
 
     // Reactive fallback: when branches list missed an existing branch, branch-exists reveals the option and retains it after clearing error.
@@ -6270,7 +6270,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
       t,
     }))
     await harness.settle()
-    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
     harness.mount(harness.react.createElement(BranchDialog, {
       key: 'remote-reactive-test',
       request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
@@ -6283,7 +6283,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
       t,
     }))
     await harness.settle()
-    assert.notEqual(body.querySelector('[id="vcs-branch-fast-forward"]'), null)
+    assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) != null)
     body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
     assert.ok(clearedErrors >= 1)
     harness.mount(harness.react.createElement(BranchDialog, {
@@ -6439,8 +6439,8 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     await harness.settle()
     const body = harness.document.body
     assert.ok(reads.includes('status:jujutsu'))
-    assert.notEqual(body.querySelector('.vcs-working-copy-row'), null)
-    assert.equal(body.querySelector('.vcs-branch-name'), null, 'Jujutsu offers no branch switch')
+    assert.ok(body.querySelector('.vcs-working-copy-row') != null)
+    assert.ok(body.querySelector('.vcs-branch-name') == null, 'Jujutsu offers no branch switch')
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@vvvvvvvv')
 
     // Read the working copy in Step, as a reader would.
@@ -6454,7 +6454,7 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     await harness.settle()
     assert.ok(reads.filter(read => read === 'status:git').length > 0, 'status is reread through Git')
     assert.ok(reads.filter(read => read === 'log:git').length > 0, 'history is reread through Git')
-    assert.equal(body.querySelector('.vcs-working-copy-row'), null, 'the old working-copy commit leaves the view')
+    assert.ok(body.querySelector('.vcs-working-copy-row') == null, 'the old working-copy commit leaves the view')
     assert.equal(textOf(body.querySelector('.vcs-branch-name')), 'main')
     assert.doesNotMatch(textOf(body.querySelector('.vcs-content')), /working copy/u, 'Step leaves the vanished working copy')
     assert.match(textOf(body.querySelector('.vcs-content')), /git history/u)
@@ -6582,18 +6582,18 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     const [selectedWorktrees, allCommits] = body.querySelector('.vcs-checkout-menu').querySelectorAll('.vcs-range-option')
     harness.mouseClick(allCommits)
     await harness.settle()
-    assert.equal(harness.document.activeElement, allCommits)
+    assert.ok(harness.document.activeElement === allCommits)
     assert.equal(body.querySelector('[data-timeline-index="1"]').attributes.get('aria-current'), 'true')
     harness.mouseClick(selectedWorktrees)
     await harness.settle()
     harness.keyDown(selectedWorktrees, 'Escape')
-    assert.equal(harness.document.activeElement, checkoutButton)
+    assert.ok(harness.document.activeElement === checkoutButton)
     harness.keyDown(checkoutButton, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
     const loadMore = body.querySelector('.vcs-load-more')
-    assert.notEqual(loadMore, null)
+    assert.ok(loadMore != null)
     harness.mouseClick(loadMore)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
@@ -6636,10 +6636,10 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     // Every rendering preference is in the one Render menu, at every width; only collapse-all stands beside it.
     const display = () => body.querySelector('[aria-label="detail.render"]')
     const option = id => body.querySelector(`[data-render-option="${id}"]`)
-    assert.equal(body.querySelector('.vcs-diff-split'), null)
-    assert.equal(body.querySelector('.vcs-diff-whole'), null)
-    assert.equal(body.querySelector('[aria-label="diff.wrapAria"]'), null, 'no display toggle stands in the header')
-    assert.notEqual(body.querySelector('[aria-label="tree.collapseAll"]'), null)
+    assert.ok(body.querySelector('.vcs-diff-split') == null)
+    assert.ok(body.querySelector('.vcs-diff-whole') == null)
+    assert.ok((body.querySelector('[aria-label="diff.wrapAria"]')) == null, 'no display toggle stands in the header')
+    assert.ok((body.querySelector('[aria-label="tree.collapseAll"]')) != null)
     // The tools row starts with collapse-all and the tree's scope, and ends with the magnifier and the Render menu.
     const toolbar = body.querySelector('.vcs-detail-toolbar')
     const toolsStart = toolbar.querySelector('.vcs-column-tools-start')
@@ -6670,7 +6670,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.equal(option('split').attributes.get('aria-checked'), 'true')
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
-    assert.equal(body.querySelector('[role="menu"]'), null)
+    assert.ok((body.querySelector('[role="menu"]')) == null)
     assert.ok(harness.document.activeElement === display(), 'Escape returns focus to the menu button')
 
     // Too narrow for side-by-side diffs, the same menu stays put; the split
@@ -6700,8 +6700,8 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     details.clientWidth = 1000
     for (const observer of harness.resizes) observer.callback()
     await harness.settle()
-    assert.notEqual(display(), null, 'widening keeps the same menu')
-    assert.equal(body.querySelector('.vcs-diff-split'), null)
+    assert.ok(display() != null, 'widening keeps the same menu')
+    assert.ok(body.querySelector('.vcs-diff-split') == null)
     body.querySelector('[data-diff-hunk-header]').focus()
 
     // Collapse All while on a hunk falls back synchronously to the owning file row.
@@ -6732,10 +6732,10 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     harness.keyClick(moreBtn, 'Enter')
     await harness.settle()
     const refreshItem = body.querySelector('[aria-label="top.refresh"]')
-    assert.equal(harness.document.activeElement, refreshItem)
+    assert.ok(harness.document.activeElement === refreshItem)
     harness.keyClick(refreshItem, 'Enter')
     await harness.settle()
-    assert.equal(harness.document.activeElement, moreBtn, 'keyboard Enter returns focus to the Tab-focused trigger')
+    assert.ok(harness.document.activeElement === moreBtn, 'keyboard Enter returns focus to the Tab-focused trigger')
     harness.keyDown(moreBtn, 'j')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '3', 'movement key routes back to navigation stop')
@@ -6744,7 +6744,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     const { sendPanelCommand } = await loadClientModule('src/react/commands.ts', harness)
     sendPanelCommand('session-nav', 'refresh')
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-history-more-menu'), null)
+    assert.ok(body.querySelector('.vcs-history-more-menu') == null)
   } finally {
     if (savedClipboard === undefined) delete globalThis.navigator.clipboard
     else Object.defineProperty(globalThis.navigator, 'clipboard', savedClipboard)
@@ -6829,7 +6829,7 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     harness.mouseClick(checkoutBtn)
     await harness.settle()
     const featureItem = body.querySelector('[title="feature"]')
-    assert.notEqual(featureItem, null)
+    assert.ok(featureItem != null)
     harness.mouseClick(featureItem)
     await harness.settle()
     assert.equal(body.querySelector('.vcs-branch-name')?.props?.children, 'feature')
@@ -6847,7 +6847,7 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     })
     await harness.settle()
     const pushItem = body.querySelector('[title="branch.push"]')
-    assert.notEqual(pushItem, null)
+    assert.ok(pushItem != null)
     harness.mouseClick(pushItem)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
@@ -6858,10 +6858,10 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     harness.keyDown(activeCheckoutBtn, 'ArrowDown')
     await harness.settle()
     const menu = body.querySelector('.vcs-checkout-menu')
-    assert.notEqual(menu, null)
+    assert.ok(menu != null)
     harness.keyDown(menu, 'Escape')
     await harness.settle()
-    assert.equal(harness.document.activeElement, activeCheckoutBtn)
+    assert.ok(harness.document.activeElement === activeCheckoutBtn)
     harness.keyDown(activeCheckoutBtn, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
@@ -6933,9 +6933,9 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-hidden', t, locale: 'en-US', visible: false, focusRequest: 1 }))
       await harness.settle()
-      assert.equal(harness.document.activeElement, harness.document.body)
+      assert.ok(harness.document.activeElement === harness.document.body)
       harness.dispatchWindow('focus')
-      assert.equal(harness.document.activeElement, harness.document.body)
+      assert.ok(harness.document.activeElement === harness.document.body)
     })
 
     // Visible tab claims idle focus at focusRequest 0, and respects external textarea / modal + tree scrollTop.
@@ -6961,7 +6961,7 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
       composer.focus()
       harness.dispatchWindow('focus')
       harness.dispatchDocument('visibilitychange')
-      assert.equal(harness.document.activeElement, composer)
+      assert.ok(harness.document.activeElement === composer)
 
       // External modal dialog blocks background focus stealing even when body holds focus.
       harness.document.body.focus?.()
@@ -6969,7 +6969,7 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
       harness.mount(harness.react.createElement(ModalShell, { showModal: true }))
       await harness.settle()
       harness.dispatchWindow('focus')
-      assert.equal(harness.document.activeElement, harness.document.body)
+      assert.ok(harness.document.activeElement === harness.document.body)
 
       // With modal gone, enter ChangeTree, scroll, drop focus to body, and return to the window.
       harness.mount(harness.react.createElement(ModalShell, { showModal: false }))
@@ -7087,7 +7087,7 @@ test('the overview gear opens repository management with an empty drawer and ref
       gear().focus()
       harness.keyClick(gear())
       await harness.settle()
-      assert.equal(document.activeElement, q('[id="ws-repo-config-title"]'))
+      assert.ok(document.activeElement === (q('[id="ws-repo-config-title"]')))
       assert.ok(q('.vcs-overview'), 'opening management does not dismiss the drawer')
     }
     harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
@@ -7096,16 +7096,16 @@ test('the overview gear opens repository management with an empty drawer and ref
     // An empty scope still offers the three-column layout.
     await chooseLayout(harness, document.body, 'repos')
     assert.notEqual(q('.vcs-repos-column'), null)
-    assert.equal(document.activeElement, gear(), 'an empty overview lands at the management entry')
-    assert.equal(q('.vcs-repos-column').querySelector('.vcs-column-head').querySelector('.vcs-overview-manage'), gear())
+    assert.ok(document.activeElement === gear(), 'an empty overview lands at the management entry')
+    assert.ok(q('.vcs-repos-column').querySelector('.vcs-column-head').querySelector('.vcs-overview-manage') === gear())
     assert.equal(gear().attributes.get('aria-label'), 'repositoryConfig.manage')
     assert.equal(gear().attributes.get('title'), 'repositoryConfig.manage')
     assert.equal(scans.length, 0, 'opening the overview does not scan')
     await open()
     assert.equal(scans.length, 0, 'opening the settings does not scan')
     const scanButton = button('repositoryConfig.scanUnlisted')
-    assert.equal(dialog().querySelector('.ws-repo-footer').querySelector('.ws-repo-scan'), scanButton)
-    assert.equal(dialog().querySelector('.ws-repo-body').querySelector('.ws-repo-scan'), null)
+    assert.ok(dialog().querySelector('.ws-repo-footer').querySelector('.ws-repo-scan') === scanButton)
+    assert.ok(dialog().querySelector('.ws-repo-body').querySelector('.ws-repo-scan') == null)
     const scanStatus = dialog().querySelector('.ws-repo-scan-results').querySelector('[role="status"]')
     assert.equal(textOf(scanStatus), '')
     harness.keyClick(scanButton)
@@ -7115,8 +7115,8 @@ test('the overview gear opens repository management with an empty drawer and ref
     harness.keyDown(document.activeElement, 'Escape')
     assert.equal(scans[0].aborted, true, 'closing the settings aborts its pending scan')
     pendingScan.resolve(response({ roots: [], truncated: false }))
-    assert.equal(dialog(), null)
-    assert.equal(document.activeElement, gear())
+    assert.ok(dialog() == null)
+    assert.ok(document.activeElement === gear())
     assert.ok(q('.vcs-overview'), 'dismissing management leaves the drawer open')
     await open()
     assert.match(textOf(dialog()), /repositoryConfig.scope.*\/workspace/u)
@@ -7135,7 +7135,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     const scanDirBtn = dialog().querySelectorAll('[type="button"]').find(control =>
       control.attributes.get('aria-label')?.includes('repositoryConfig.addScannedDirectory'))
     assert.ok(scanDirBtn, 'multi-repo container directory is suggested for scanDirectories')
-    assert.equal(document.activeElement, scanDirBtn, 'focus moves from Scan to the first container suggestion')
+    assert.ok(document.activeElement === scanDirBtn, 'focus moves from Scan to the first container suggestion')
     const scanButtons = dialog().querySelectorAll('[type="button"]').filter(control =>
       control.attributes.get('aria-label')?.includes('repositoryConfig.addScannedPath'))
     assert.equal(scanButtons.length, 50)
@@ -7143,7 +7143,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     assert.equal(scanButtons[0].attributes.get('title'), scanButtons[0].attributes.get('aria-label'))
     harness.keyClick(scanButtons[0])
     await harness.settle()
-    assert.equal(document.activeElement, scanButtons[1], 'focus moves to the next result')
+    assert.ok(document.activeElement === scanButtons[1], 'focus moves to the next result')
     const removeScanned = button(t('repositoryConfig.removePath', { path: 'unlisted/repo-0' }))
     harness.keyClick(removeScanned)
     await harness.settle()
@@ -7171,7 +7171,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     assert.match(textOf(dialog().querySelector('[role="status"]')), /repositoryConfig.addedDraft.*deep\/path/u)
     submit()
     await harness.settle()
-    assert.equal(document.activeElement, q('[id="ws-repo-config-title"]'))
+    assert.ok(document.activeElement === (q('[id="ws-repo-config-title"]')))
     assert.ok(dialog().querySelectorAll('[role="status"]').some(status => textOf(status) === 'repositoryConfig.saving'))
     assert.equal(button('branch.cancel').attributes.get('aria-disabled'), 'true')
     harness.keyDown(document.activeElement, 'Escape')
@@ -7219,9 +7219,9 @@ test('the overview gear opens repository management with an empty drawer and ref
       scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
       batchConcurrency: 4,
     })
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(textOf(q('.vcs-repo-title')), 'repo deep/path')
-    assert.equal(document.activeElement, gear())
+    assert.ok(document.activeElement === gear())
     assert.equal(requests.filter(path => path === '/api/vcs.repositories').length, 2)
 
     await open()
@@ -7233,7 +7233,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     harness.keyClick(disclosure)
     assert.equal(disclosure.attributes.get('aria-expanded'), 'true')
     assert.equal(sources.props.hidden, false)
-    assert.equal(document.activeElement, disclosure)
+    assert.ok(document.activeElement === disclosure)
     assert.match(textOf(sources), /repositoryConfig.sourceRepository/u)
     assert.match(textOf(sources), /repositoryConfig.sourceDirectory/u)
     const backend = sources.querySelector('.ws-repo-backend-select')
@@ -7317,7 +7317,7 @@ test('repository management offers the load limit, keeps a hand-written count, a
       scopeId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited', backends: [],
       batchConcurrency: 4,
     }])
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.match(textOf(q('.vcs-overview-unlisted')), /overview\.unlistedDirectoryLimit/u,
       'a raised limit that still stops at the directory bound advises narrowing instead')
   })
@@ -7387,7 +7387,7 @@ test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above
     assert.equal(hint().attributes.get('data-advisory'), undefined)
     dialog().props.onSubmit({ preventDefault() {} })
     await harness.settle()
-    assert.equal(dialog(), null)
+    assert.ok(dialog() == null)
     assert.equal(savedConfig.batchConcurrency, 2)
 
     const batchButton = q('.vcs-batch-sync')
@@ -7427,7 +7427,7 @@ test('RepoAtelier leaves repository configuration read-only when the Host report
     await harness.settle()
     const dialog = body.querySelector('[role="dialog"]')
     assert.match(textOf(dialog), /error.repositoryConfigInvalid/u)
-    assert.equal(dialog.querySelector('[id="vcs-repository-config-path"]'), null)
+    assert.ok((dialog.querySelector('[id="vcs-repository-config-path"]')) == null)
     assert.equal(dialog.querySelector('[type="submit"]').props.disabled, true)
   })
 })
@@ -7530,7 +7530,7 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     await settleWatch()
     assert.deepEqual(takeReads(), ['/api/vcs.status'], 'the working read gets one trailing request')
     assert.ok(row(file))
-    assert.equal(document.activeElement, document.body.querySelector('.composer'))
+    assert.ok(document.activeElement === document.body.querySelector('.composer'))
 
     mount(false, 1)
     await harness.settle()
@@ -7581,7 +7581,7 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     assert.deepEqual(takeReads(), ['/api/vcs.status', '/api/vcs.untracked', '/api/vcs.untracked'])
     assertUntrackedLines('+36')
     assert.ok(row('outer/inner/new.txt'))
-    assert.equal(row('outer/inner/old.txt'), null)
+    assert.ok(row('outer/inner/old.txt') == null)
     harness.mouseClick(directory('outer/inner'))
     await harness.settle()
     nestedFile = 'while-closed.txt'
@@ -7601,8 +7601,8 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     untrackedAdded = 0
     emit(currentWatch, 'working')
     await settleWatch()
-    assert.equal(document.body.querySelector('.vcs-untracked-stat'), null)
-    assert.notEqual(narrowStat(), null)
+    assert.ok(document.body.querySelector('.vcs-untracked-stat') == null)
+    assert.ok(narrowStat() != null)
     assert.equal(textOf(narrowStat().querySelector('.vcs-add')), '+1')
   } finally {
     pendingStatus?.resolve()
@@ -7675,32 +7675,32 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     assert.equal(dots[0].props.cy, (firstIndex + 0.5) * ROW_HEIGHT)
     assert.equal(svg.props.height, dots.length * ROW_HEIGHT)
     const mountedRow1 = scrollEl.querySelector('[data-timeline-index="1"]')
-    assert.notEqual(mountedRow1, null, 'focused row stays mounted past overscan')
-    assert.equal(harness.document.activeElement, mountedRow1)
+    assert.ok(mountedRow1 != null, 'focused row stays mounted past overscan')
+    assert.ok(harness.document.activeElement === mountedRow1)
 
     harness.keyDown(mountedRow1, 'j')
-    assert.equal(selected, 2)
+    assert.ok(selected === 2)
     assert.equal(scrollEl.scrollTop, 2 * ROW_HEIGHT, 'selectedRow scrolls back into view synchronously')
     assert.equal(graph().props.style.top, 0)
     assert.equal(graph().querySelector('.vcs-graph-dot-selected').props.cy, 2.5 * ROW_HEIGHT)
     scrollEl.querySelector('[data-timeline-index="2"]').focus()
 
     harness.keyDown(harness.document.activeElement, 'PageDown')
-    assert.equal(selected, 5)
+    assert.ok(selected === 5)
     // `J` / `K` and Shift with the arrows page as the paging keys do.
     scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
     harness.keyDown(harness.document.activeElement, 'J', { shiftKey: true })
-    assert.equal(selected, 8)
+    assert.ok(selected === 8)
     scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
     harness.keyDown(harness.document.activeElement, 'ArrowUp', { shiftKey: true })
-    assert.equal(selected, 5)
+    assert.ok(selected === 5)
     harness.keyDown(harness.document.activeElement, 'End')
-    assert.equal(selected, commits.length)
+    assert.ok(selected === commits.length)
     scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
     harness.keyDown(harness.document.activeElement, 'PageUp')
-    assert.equal(selected, commits.length - 3)
+    assert.ok(selected === commits.length - 3)
     harness.keyDown(harness.document.activeElement, 'Home')
-    assert.equal(selected, 0)
+    assert.ok(selected === 0)
   })
 
   // Part B: ChangeTree `→` enters hunk 0, `↑`/`{` at top row scroll header to 0, PageUp/PageDown/Home/End, diff click vs selection.
@@ -7781,28 +7781,28 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     harness.keyDown(groupBtn, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
     harness.keyDown(harness.document.activeElement, 'ArrowRight')
-    assert.equal(harness.document.activeElement, headers[0], 'Right on open file steps into its first hunk')
+    assert.ok(harness.document.activeElement === headers[0], 'Right on open file steps into its first hunk')
 
     // PageDown, PageUp, End, Home.
     harness.keyDown(headers[0], 'PageDown')
     assert.equal(treeEl.scrollTop > 0, true)
     harness.keyDown(harness.document.activeElement, 'End')
-    assert.equal(harness.document.activeElement, [...treeEl.querySelectorAll('[data-diff-stop="line"]')].at(-1))
+    assert.ok(harness.document.activeElement === ([...treeEl.querySelectorAll('[data-diff-stop="line"]')].at(-1)))
     harness.keyDown(harness.document.activeElement, 'PageUp')
     assert.equal(treeEl.scrollTop < 1000, true)
     harness.keyDown(harness.document.activeElement, 'Home')
     assert.equal(treeEl.scrollTop, 0)
-    assert.equal(harness.document.activeElement, groupBtn)
+    assert.ok(harness.document.activeElement === groupBtn)
 
     // Clicking a diff line puts the cursor on that line; a non-collapsed text selection keeps selection intact.
     const diffLineA1 = fileA.querySelector('[data-diff-line]')
     harness.mouseClick(diffLineA1)
-    assert.equal(harness.document.activeElement, diffLineA1)
+    assert.ok(harness.document.activeElement === diffLineA1)
 
     harness.setSelection('copied diff text')
     const fileBLine = fileB.querySelector('[data-diff-line]')
     harness.mouseClick(fileBLine)
-    assert.equal(harness.document.activeElement, diffLineA1, 'text selection preserves focus/selection instead of jumping')
+    assert.ok(harness.document.activeElement === diffLineA1, 'text selection preserves focus/selection instead of jumping')
     harness.setSelection('')
   })
 
@@ -7983,7 +7983,7 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
     const items = menu().querySelectorAll('[role="menuitem"]')
     assert.deepEqual(items.map(textOf), ['stash.apply', 'stash.branch', 'stash.drop'])
     assert.ok(items[2].classList.contains('vcs-ref-ops-danger'))
-    assert.equal(harness.document.activeElement, items[0])
+    assert.ok(harness.document.activeElement === items[0])
     harness.keyClick(items[0])
     await harness.settle()
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
@@ -8026,8 +8026,8 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
     assert.equal(submit().props['aria-disabled'], undefined)
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
-    assert.equal(modal(), null)
-    assert.equal(harness.document.activeElement, row())
+    assert.ok(modal() == null)
+    assert.ok(harness.document.activeElement === row())
     assert.deepEqual(writes, [])
   } finally {
     for (const check of checks) check.resolve(Response.json({}))
@@ -8076,14 +8076,14 @@ test('the overview pins All repositories through filtering and hands off the act
     assert.equal(reads.activity[0].get('limit'), '200')
     assert.equal(reads.activity[0].has('until'), false)
     let selected = timeline().querySelector('[aria-current="true"]')
-    assert.equal(harness.document.activeElement, selected)
+    assert.ok(harness.document.activeElement === selected)
     assert.equal(harness.keyDown(selected, 'ArrowDown').prevented, true)
     await harness.settle()
     selected = timeline().querySelector('[aria-current="true"]')
     assert.match(textOf(selected), /beta previous day/)
     assert.equal(selected.dataset.timelineIndex, '3', 'the second date heading is not a keyboard stop')
     harness.keyDown(selected, 'ArrowLeft')
-    assert.equal(harness.document.activeElement, all())
+    assert.ok(harness.document.activeElement === all())
 
     // Clearing the search and state filter lets the previous repository show again.
     q('[aria-label="overview.searchLabel"]').props.onChange({ target: { value: '' } })

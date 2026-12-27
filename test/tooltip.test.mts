@@ -271,13 +271,13 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
 
     // Fallback mode explains the target through the native hover `title`, with no focus-shown preview.
     harness.mount(react.createElement(DetailPane, detailProps))
-    assert.equal(document.body.querySelector('.vcs-stage-history-preview'), null, 'no focus-shown preview')
+    assert.ok(document.body.querySelector('.vcs-stage-history-preview') == null, 'no focus-shown preview')
     assert.match(document.body.querySelector('[data-stage-history="undo"]').attributes.get('title'), /stage\.undoTarget/u)
 
     // Host Tooltip mode carries the same text in the hover-only host bubble.
     await withHostTooltip(harness, async () => {
       harness.mount(react.createElement(DetailPane, detailProps))
-      assert.equal(document.body.querySelector('.vcs-stage-history-preview'), null, 'no focus-shown preview')
+      assert.ok(document.body.querySelector('.vcs-stage-history-preview') == null, 'no focus-shown preview')
       const undo = document.body.querySelector('[data-stage-history="undo"]')
       assert.equal(undo.attributes.get('title'), undefined)
       assert.match(undo.attributes.get('data-host-tip-label'), /stage\.undoTarget/u)
