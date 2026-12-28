@@ -4,19 +4,17 @@
  * workbench).
  *
  * A handoff transfers what the user is reading — repository, selected checkout
- * paths, timeline node, history range, tree scope, the paths open under All files, the followed file, diff
+ * paths, timeline node, history range, the file tree's open directories, diff
  * expansions, scroll anchors, aggregate activity selection, and optionally the
  * tiled layout — while letting each surface keep its own layout geometry
  * (which columns it folded, their widths, and display toggles).
  */
 
-import type { BrowseState } from './detail/browse.js'
-import type { FollowState } from './detail/follow.js'
 import type { LineRange } from './diff/context.js'
 import {
   isTiled, loadState, sanitizeState, saveState, tilePatch, WORKING_COPY, WORKTREE, worktreePath,
 } from './state.js'
-import type { DetailView, PanelState, ReadingAnchor, ReposOrder, TimelineScope } from './state.js'
+import type { PanelState, ReadingAnchor, ReposOrder, TimelineScope } from './state.js'
 
 /** The reading-content slice of {@link PanelState} carried across two views. */
 export interface ReadingSnapshot {
@@ -29,11 +27,8 @@ export interface ReadingSnapshot {
   collapsed: Record<string, boolean>
   folds: Record<string, boolean>
   context: Record<string, LineRange[]>
-  wholeFiles: Record<string, boolean>
   anchor: ReadingAnchor | null
-  detailView: DetailView
-  browse: BrowseState
-  follow: FollowState | null
+  treeDirs: string[]
   timelineScroll: number
   timelineScope: TimelineScope
   activitySelected: string | null
@@ -80,11 +75,8 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     collapsed: clean.collapsed,
     folds: clean.folds,
     context: clean.context,
-    wholeFiles: clean.wholeFiles,
     anchor: clean.anchor,
-    detailView: clean.detailView,
-    browse: clean.browse,
-    follow: clean.follow,
+    treeDirs: clean.treeDirs,
     timelineScroll: clean.timelineScroll,
     timelineScope: clean.timelineScope,
     activitySelected: clean.activitySelected,
@@ -141,11 +133,8 @@ export function applyReadingSnapshot(
     collapsed: snapshot.collapsed,
     folds: snapshot.folds,
     context: snapshot.context,
-    wholeFiles: snapshot.wholeFiles,
     anchor: snapshot.anchor,
-    detailView: snapshot.detailView,
-    browse: snapshot.browse,
-    follow: snapshot.follow,
+    treeDirs: snapshot.treeDirs,
     timelineScroll: snapshot.timelineScroll,
     timelineScope: snapshot.timelineScope,
     activitySelected: snapshot.activitySelected,

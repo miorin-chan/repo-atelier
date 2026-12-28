@@ -85,14 +85,14 @@ export interface AtelierFileSystem {
   streamText(target: AtelierFsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>>
   /** List one directory's direct children. */
   listDir(target: AtelierFsTarget, signal?: AbortSignal): Promise<AtelierFsDirEntry[]>
-  /** Write one whole text file under a freshness guard and a write policy. */
+  /** Write one whole text file under a freshness guard and a write policy, and name the version it left. */
   writeText(
     target: AtelierFsTarget,
     content: string,
     expected: AtelierFsWriteIntent | undefined,
     signal: AbortSignal | undefined,
     policy: AtelierFsWritePolicy,
-  ): Promise<unknown>
+  ): Promise<{ version: AtelierFsVersion }>
 }
 
 /** Bounded access to one collected output stream. */

@@ -24,7 +24,7 @@ export type RenderOptionId = 'staging' | 'whole' | 'split' | 'wrap' | 'cursor'
 /** The icon each option leads with. */
 const OPTION_ICON: Record<RenderOptionId, ComponentType> = {
   staging: StagingLayersIcon,
-  whole: () => <WholeFileIcon whole />,
+  whole: WholeFileIcon,
   split: CompareSplitIcon,
   wrap: WrapLinesIcon,
   cursor: CursorInViewIcon,

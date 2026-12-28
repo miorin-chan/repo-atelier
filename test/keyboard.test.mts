@@ -1000,7 +1000,7 @@ test('ChangeTree explains why separate staged and unstaged comparisons of one ro
   })
 })
 
-test('ChangeTree reads files whole by default or by their own choice, within the node budget', async () => {
+test('ChangeTree reads files whole on request, within the node budget', async () => {
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     // b.js states enough changed lines that reading both files whole would pass the node budget.
@@ -1020,61 +1020,38 @@ test('ChangeTree reads files whole by default or by their own choice, within the
       },
       async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
     }
-    const choices = []
-    const render = (wholeFile, wholeFiles) => harness.mount(harness.react.createElement(ChangeTree, {
-      api, repo: '/whole', rev: null, rows, budget, folds: { 'unstaged|a.js': false, 'unstaged|b.js': false },
-      context: {}, canReadContent: true, onSetContext() {},
-      wholeFile, wholeFiles, onSetFileWhole(key, whole) { choices.push([key, whole]) },
+    const render = (wholeFile, folds = { 'unstaged|a.js': false, 'unstaged|b.js': false }) => harness.mount(harness.react.createElement(ChangeTree, {
+      api, repo: '/whole', rev: null, rows, budget, folds,
+      context: {}, canReadContent: true, onSetContext() {}, wholeFile,
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
     }))
     const file = key => harness.document.body.querySelectorAll('.vcs-tree-file').find(section => section.attributes.get('data-file-key') === key)
     const count = (key, selector) => file(key).querySelectorAll(selector).length
-    const button = key => file(key).querySelector('.vcs-card-tool')
 
-    render(false, {})
+    render(false)
     harness.intersections.at(-1).trigger(() => true)
     await harness.settle()
     await harness.settle()
     assert.equal(count('unstaged|a.js', '[data-diff-gap]'), 2, 'files show only their changes by default')
-    assert.equal(button('unstaged|a.js').attributes.get('aria-pressed'), 'false')
-    assert.equal(button('unstaged|a.js').attributes.get('title'), 'diff.fileWholeOn')
-    harness.mouseClick(button('unstaged|a.js'))
-    assert.deepEqual(choices, [['unstaged|a.js', true]])
 
-    // The default reads every file whole; b.js passes the node budget, so its hunks render alone.
-    render(true, {})
+    // b.js passes the node budget, so its hunks render alone.
+    render(true)
     await harness.settle()
     assert.equal(count('unstaged|a.js', '[data-diff-gap]'), 0)
     assert.equal(count('unstaged|a.js', '[data-diff-context]'), 53)
     assert.equal(count('unstaged|b.js', '[data-diff-gap]'), 2)
     assert.equal(count('unstaged|b.js', '[data-diff-whole-limit]'), 1)
-    assert.equal(button('unstaged|b.js').attributes.get('aria-pressed'), 'true', 'the button keeps the file’s choice')
-    assert.equal(button('unstaged|b.js').attributes.get('aria-description'), 'context.wholeStream')
 
-    // A file's own choice overrides the default, and frees the budget for the file below it.
-    render(true, { 'unstaged|a.js': false })
+    // Folding the file above frees the budget for it.
+    render(true, { 'unstaged|a.js': true, 'unstaged|b.js': false })
     await harness.settle()
-    assert.equal(count('unstaged|a.js', '[data-diff-gap]'), 2)
-    assert.equal(button('unstaged|a.js').attributes.get('title'), 'diff.fileWholeOn')
     assert.equal(count('unstaged|b.js', '[data-diff-gap]'), 0)
     assert.equal(count('unstaged|b.js', '[data-diff-whole-limit]'), 0)
-
-    // Rejected: a tree without the setter offers no per-file choice.
-    harness.unmount()
-    harness.mount(harness.react.createElement(ChangeTree, {
-      api, repo: '/whole', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
-      context: {}, canReadContent: true, onSetContext() {}, wholeFile: true,
-      split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
-      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
-    }))
-    harness.intersections.at(-1).trigger(() => true)
-    await harness.settle()
-    assert.equal(harness.document.body.querySelectorAll('.vcs-card-tool').length, 0)
   })
 })
 
-test('ChangeTree keeps the line being read in place when a file turns whole', async () => {
+test('ChangeTree keeps the line being read in place when files turn whole', async () => {
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const groups = [{ id: 'unstaged', header: false, entries: [{ path: 'a.js', status: 'M', added: 1, deleted: 1 }] }]
@@ -1087,13 +1064,14 @@ test('ChangeTree keeps the line being read in place when a file turns whole', as
       async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, newOid: oid, hunks: [hunk] } },
       async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
     }
-    let wholeFiles = {}
+    let wholeFile = false
+    const control = { current: null }
     const render = () => harness.mount(harness.react.createElement(ChangeTree, {
       api, repo: '/anchor', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {},
-      wholeFile: false, wholeFiles, onSetFileWhole(key, whole) { wholeFiles = { ...wholeFiles, [key]: whole } },
+      wholeFile,
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
-      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
+      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
     }))
     render()
     harness.intersections.at(-1).trigger(() => true)
@@ -1113,17 +1091,18 @@ test('ChangeTree keeps the line being read in place when a file turns whole', as
       const top = 300 + grown - (tree.scrollTop - 1000)
       return { top, bottom: top + 22, height: 22, left: 0, width: 1000 }
     }
-    harness.mouseClick(body.parentElement.querySelector('.vcs-card-tool'))
-    assert.deepEqual(wholeFiles, { 'unstaged|a.js': true })
-    grown = 26 * 22
-    render()
+    control.current.preserveLine(() => {
+      wholeFile = true
+      grown = 26 * 22
+      render()
+    })
     await harness.settle()
     assert.equal(body.querySelectorAll('[data-diff-context]').length, 53)
     assert.ok(body.querySelector('[data-diff-line="add"]') === added, 'the added line keeps its element')
     assert.equal(tree.scrollTop, 1000 + 26 * 22, 'the tree scrolls by what appeared above the line')
     assert.equal(added.getBoundingClientRect().top, 300)
 
-    // Rejected: a change that leaves the whole-file choices alone moves nothing.
+    // Rejected: a render that keeps the choice moves nothing.
     tree.scrollTop = 1200
     render()
     await harness.settle()
@@ -1154,7 +1133,7 @@ function openCards({ added = [1, 1, 1] } = {}) {
       },
       repo: '/cards', rev: null, rows: buildNodeRows(groups), budget: budgetFolds(streamSections(groups, {}, null)),
       folds: Object.fromEntries(entries.map(entry => [`unstaged|${entry.path}`, false])),
-      context: {}, canReadContent: true, onSetContext() {}, wholeFile: false, wholeFiles: {}, onSetFileWhole() {},
+      context: {}, canReadContent: true, onSetContext() {}, wholeFile: false,
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, onStage: async () => true,
       partiallyStaged: new Set(), stageDisabled: false, control: { current: null }, t, locale: 'en-US',
@@ -1179,7 +1158,7 @@ test('ChangeTree renders only the cards and rows concerned as files load and the
       return { tree: runs.filter(run => run.component === 'ChangeTree').length, cards: keys('FileBody'), rows: keys('RowButton') }
     }
 
-    // One file comes near: its comparison and full text load, and its whole-file switch appears.
+    // One file comes near: its comparison and full text load.
     assert.deepEqual(count('.vcs-diff-skeleton'), [0, 0, 0], 'a file far from the viewport only keeps its place')
     harness.intersections[0].trigger(element => element === card('unstaged|b.js'))
     assert.deepEqual(count('.vcs-diff-skeleton'), [0, 1, 0])
@@ -1187,7 +1166,6 @@ test('ChangeTree renders only the cards and rows concerned as files load and the
     await harness.settle()
     assert.deepEqual(reads, ['b.js'])
     assert.deepEqual(count('[data-diff-hunk-header]'), [0, 1, 0])
-    assert.deepEqual(count('.vcs-card-tool'), [0, 1, 0])
     assert.deepEqual(ran(), { tree: 0, cards: ['unstaged|b.js'], rows: [] })
 
     // The cursor steps onto a row, which also becomes the row being read. Without a layout that was the last row.
@@ -1293,28 +1271,6 @@ test('a write from inside a card uses the rows drawn last and follows its file i
     show(1, write, { staged: ['b.js'], unstaged: ['0.js', 'a.js', 'c.js'] })
     await harness.settle()
     assert.ok(harness.document.activeElement === (body.querySelector('[data-row-key="staged|b.js"]')))
-  })
-})
-
-test('ChangeTree reads a source card once it comes near, and the followed one at once', async () => {
-  await withHarness(async harness => {
-    const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const { props } = openCards()
-    const texts = []
-    harness.mount(harness.react.createElement(ChangeTree, {
-      ...props,
-      api: { ...props.api, async file(repo, target) { texts.push(target.path); return props.api.file(repo, target) } },
-      source: {
-        version: { scope: 'worktree', rev: null }, freshness: '', targets: () => [], changes: { revision: 0, worktreeRevision: undefined },
-        paths: new Set(['a.js', 'b.js', 'c.js']), onSet() {},
-      },
-      followed: 'c.js',
-    }))
-    await harness.settle()
-    assert.deepEqual(texts, ['c.js'])
-    harness.intersections[0].trigger(element => element.dataset.fileKey === 'unstaged|a.js')
-    await harness.settle()
-    assert.deepEqual(texts, ['c.js', 'a.js'])
   })
 })
 
@@ -2112,24 +2068,10 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
       assert.ok(body.querySelector('.vcs-layout-reading') == null, 'every column of the layout shows, so nothing takes turns')
       assert.ok(body.querySelector('.vcs-view-jump') == null, 'no host jump, no jump item')
       assert.deepEqual(['repos', 'history', 'step'].map(layout => textOf(item(layout))),
-        ['layout.repos.changes', 'layout.history.changes', 'layout.step.changes'], 'Step is named by what its tree shows')
+        ['layout.repos', 'layout.history', 'layout.step'])
+      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history')
       harness.mouseClick(body.querySelector('.vcs-layout-button'))
       await harness.settle()
-
-      // Reading the whole file tree renames Step in the menu, and reading changes again names it back.
-      const scope = value => body.querySelector(`.vcs-scope-option[data-scope="${value}"]`)
-      harness.mouseClick(scope('files'))
-      await harness.settle()
-      harness.mouseClick(body.querySelector('.vcs-layout-button'))
-      await harness.settle()
-      assert.deepEqual(['repos', 'history', 'step'].map(layout => textOf(item(layout))),
-        ['layout.repos.files', 'layout.history.files', 'layout.step.files'])
-      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history.files')
-      harness.mouseClick(body.querySelector('.vcs-layout-button'))
-      await harness.settle()
-      harness.mouseClick(scope('changes'))
-      await harness.settle()
-      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history.changes')
 
       // Step only hands History's place to its name at the start of the Step header.
       await chooseLayout(harness, body, 'step')
@@ -3480,7 +3422,7 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     await harness.settle()
     const items = body.querySelectorAll('.vcs-layout-item')
     assert.deepEqual(items.map(item => item.dataset.layout), ['repos', 'history', 'step', 'tiles'])
-    assert.deepEqual(items.map(textOf), ['layout.repos.changes', 'layout.history.changes', 'layout.step.changes', 'layout.tiles'])
+    assert.deepEqual(items.map(textOf), ['layout.repos', 'layout.history', 'layout.step', 'layout.tiles'])
     assert.ok(harness.document.activeElement === items[2], 'the menu opens on the chosen layout')
     // Before the panel is measured no layout is called too wide.
     assert.deepEqual(items.map(item => item.attributes.get('aria-description')), [undefined, undefined, undefined, undefined])
@@ -3508,20 +3450,11 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     const reading = body.querySelectorAll('.vcs-layout-reading')
     assert.deepEqual(reading.map(item => [item.dataset.column, item.attributes.get('aria-checked')]),
       [['repos', 'true'], ['history', 'false'], ['step', 'false']])
-    assert.deepEqual(reading.map(textOf), ['column.repos', 'column.history', 'column.step.changes'])
+    assert.deepEqual(reading.map(textOf), ['column.repos', 'column.history', 'column.step'])
     harness.mouseClick(reading[2])
     await harness.settle()
     assert.equal(calls.at(-1), 'read:step')
     assert.ok(body.querySelector('.vcs-layout-menu') == null)
-
-    // A Step that shows the whole file tree is named for it, in the layouts and in the columns taking turns.
-    render({ layout: 'step', width: 500, stepScope: 'files', reading: { current: 'step', columns: ['history', 'step'], onRead() {} } })
-    harness.mouseClick(trigger())
-    await harness.settle()
-    assert.deepEqual(body.querySelectorAll('.vcs-layout-item').map(textOf),
-      ['layout.repos.files', 'layout.history.files', 'layout.step.files', 'layout.tiles'])
-    assert.deepEqual(body.querySelectorAll('.vcs-layout-reading').map(textOf), ['column.history', 'column.step.files'])
-    assert.equal(trigger().attributes.get('aria-description'), 'layout.step.files')
   })
 })
 
@@ -6640,15 +6573,13 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.ok(body.querySelector('.vcs-diff-whole') == null)
     assert.ok((body.querySelector('[aria-label="diff.wrapAria"]')) == null, 'no display toggle stands in the header')
     assert.ok((body.querySelector('[aria-label="tree.collapseAll"]')) != null)
-    // The tools row starts with collapse-all and the tree's scope, and ends with the magnifier and the Render menu.
+    // The tools row starts with collapse-all, and ends with the way into the files and the Render menu.
     const toolbar = body.querySelector('.vcs-detail-toolbar')
     const toolsStart = toolbar.querySelector('.vcs-column-tools-start')
     const toolsEnd = toolbar.querySelector('.vcs-column-tools-end')
     assert.ok(toolsStart.contains(body.querySelector('[aria-label="tree.collapseAll"]')))
-    assert.ok(toolsStart.contains(body.querySelector('.vcs-tree-scope')))
-    assert.ok(toolsEnd.contains(body.querySelector('.vcs-jump-open')))
+    assert.ok(toolsEnd.contains(body.querySelector('.vcs-files-button')))
     assert.ok(toolsEnd.contains(display()))
-    assert.equal(body.querySelector('.vcs-tree').contains(body.querySelector('.vcs-tree-scope')), false)
     assert.equal(display().attributes.get('aria-haspopup'), 'menu')
     harness.mouseClick(display())
     await harness.settle()

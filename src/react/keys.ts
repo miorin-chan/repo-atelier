@@ -327,3 +327,13 @@ export function canClaimFocusFrom(active: unknown, root: unknown): boolean {
   }
   return false
 }
+
+/** Whether the command key of shortcuts is ⌘. */
+function isApple(): boolean {
+  return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/u.test(navigator.platform ?? '')
+}
+
+/** Keycap labels of a shortcut with the command key, such as `⌘S` or `Ctrl+S`. */
+export function commandKeys(key: string): readonly string[] {
+  return isApple() ? ['⌘', key] : ['Ctrl', '+', key]
+}

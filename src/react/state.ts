@@ -9,10 +9,7 @@
  */
 
 import { isRowKey } from './detail/tree.js'
-import { EMPTY_BROWSE, sanitizeBrowse } from './detail/browse.js'
-import type { BrowseState } from './detail/browse.js'
-import { sanitizeFollow } from './detail/follow.js'
-import type { FollowState } from './detail/follow.js'
+import { sanitizeTreeDirs } from './detail/browse.js'
 import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import { isDiffStyle } from './diff/inline.js'
@@ -81,9 +78,6 @@ export interface ReadingAnchor {
   offset: number
 }
 
-/** The tree's two scopes: the files the step changed, or every file of its version. */
-export type DetailView = 'changes' | 'files'
-
 /** What the panel remembers per Session. */
 export interface PanelState {
   /** The selected repository root, or null before one is chosen. */
@@ -104,8 +98,6 @@ export interface PanelState {
   folds: Record<string, boolean>
   /** Unchanged new-side line ranges expanded in each file's comparison, by row key. */
   context: Record<string, LineRange[]>
-  /** Files whose own whole-file choice overrides {@link wholeFile}, by row key. */
-  wholeFiles: Record<string, boolean>
   /** The reading position in the change tree. */
   anchor: ReadingAnchor | null
   /** Whether the diff renders split rather than unified. */
@@ -118,12 +110,8 @@ export interface PanelState {
   cursorInView: boolean
   /** Whether open files show their whole text rather than only their changes. */
   wholeFile: boolean
-  /** The tree's scope: the files the step changed, or every file of its version. */
-  detailView: DetailView
-  /** The unchanged paths "All files" has open, kept across nodes of the repository. */
-  browse: BrowseState
-  /** The file followed along the timeline, kept per repository across nodes. */
-  follow: FollowState | null
+  /** The open directories of the file tree, kept across nodes of the repository. */
+  treeDirs: string[]
   /** Whether staged and unstaged rows merge into one tree. */
   mergeStaging: boolean
   /** Whether the user folded the History column. */
@@ -173,16 +161,13 @@ export function defaultState(): PanelState {
     collapsed: {},
     folds: {},
     context: {},
-    wholeFiles: {},
     anchor: null,
     split: false,
     wrap: true,
     diffStyle: 'auto',
     cursorInView: true,
     wholeFile: false,
-    detailView: 'changes',
-    browse: EMPTY_BROWSE,
-    follow: null,
+    treeDirs: [],
     mergeStaging: true,
     historyFolded: false,
     sidebarWidth: 320,
@@ -291,13 +276,10 @@ export function sanitizeState(raw: unknown): PanelState {
   state.collapsed = trueKeys(stored.collapsed)
   state.folds = booleanKeys(stored.folds)
   state.context = contextRanges(stored.context)
-  state.wholeFiles = booleanKeys(stored.wholeFiles)
   state.anchor = anchorOrNull(stored.anchor)
   state.split = stored.split === true
   state.wholeFile = stored.wholeFile === true
-  if (stored.detailView === 'files') state.detailView = 'files'
-  state.browse = sanitizeBrowse(stored.browse)
-  state.follow = sanitizeFollow(stored.follow)
+  state.treeDirs = sanitizeTreeDirs(stored.treeDirs)
   // Line wrap, the cursor kept in view, and merged staging are the defaults;
   // only an explicit `false` turns them off.
   state.wrap = stored.wrap !== false
@@ -391,20 +373,20 @@ export function preferredNode(
 /**
  * The state patch that moves the selection to another node.
  *
- * Reading position, fold choices, expanded context, and whole-file choices describe one node's diff stream, and
- * commit-group folders belong to one commit, so they reset with the node.
- * Working-tree folders and the followed file persist across nodes.
+ * Reading position, fold choices, and expanded context describe one node's diff
+ * stream, and commit-group folders belong to one commit, so they reset with
+ * the node. Working-tree folders persist across nodes.
  */
 export function nodePatch(state: PanelState, node: string, chosen: boolean): Partial<PanelState> {
   if (state.node === node) return chosen === state.nodeChosen ? {} : { nodeChosen: chosen }
   if ((worktreePath(state.node) ?? state.repo) !== (worktreePath(node) ?? state.repo)) {
-    return { node, nodeChosen: chosen, anchor: null, folds: {}, context: {}, wholeFiles: {}, collapsed: {}, dirs: {} }
+    return { node, nodeChosen: chosen, anchor: null, folds: {}, context: {}, collapsed: {}, dirs: {} }
   }
   const collapsed: Record<string, boolean> = {}
   for (const key of Object.keys(state.collapsed ?? {})) {
     if (!REVISION_DIR_PREFIX.test(key)) collapsed[key] = true
   }
-  return { node, nodeChosen: chosen, anchor: null, folds: {}, context: {}, wholeFiles: {}, collapsed }
+  return { node, nodeChosen: chosen, anchor: null, folds: {}, context: {}, collapsed }
 }
 
 /** The storage key for one Session. */

@@ -34,7 +34,7 @@ import type {
   TreeEntry, TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison,
 } from '../core/tree.js'
 import type { DiffHunk } from '../core/diff.js'
-import type { EditableFile } from '../core/edit.js'
+import type { EditableFile, SavedFile } from '../core/edit.js'
 import type { FetchAnswer } from '../core/fetch-schedule.js'
 import type { OverviewRepository } from './overview/model.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
@@ -498,10 +498,10 @@ export interface Api {
   diff(repo: string, target: DiffTarget, signal?: AbortSignal): Promise<FileComparison>
   /** One file's full text at one version. */
   file(repo: string, target: ContentTarget, signal?: AbortSignal): Promise<FileContent>
-  /** One working-tree file opened for a quick edit. */
+  /** One working-tree file opened for editing. */
   editableFile(repo: string, path: string, signal?: AbortSignal): Promise<EditableFile>
-  /** Write one quick edit back, unless the file changed since it was opened. */
-  saveFile(repo: string, file: EditableFile): Promise<{ path: string }>
+  /** Write one edit back, unless the file changed since it was opened. */
+  saveFile(repo: string, file: EditableFile): Promise<SavedFile>
   /** One directory's direct children at one version. */
   tree(repo: string, target: TreeTarget, signal?: AbortSignal): Promise<TreeListing>
   /** The paths of one version that match a query. */

@@ -75,7 +75,7 @@ export interface CachedRepositoryListing {
 
 export type CachedRepoSelection = Pick<
   PanelState,
-  'node' | 'nodeChosen' | 'worktrees' | 'dirs' | 'collapsed' | 'ref' | 'anchor' | 'folds' | 'context' | 'wholeFiles' | 'browse' | 'follow'
+  'node' | 'nodeChosen' | 'worktrees' | 'dirs' | 'collapsed' | 'ref' | 'anchor' | 'folds' | 'context' | 'treeDirs'
 > & {
   historyLength: number
 }

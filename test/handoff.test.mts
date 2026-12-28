@@ -24,8 +24,7 @@ test('extractReadingSnapshot clones reading fields and hasReadingContent guards 
     worktrees: ['/ws/alpha', '/ws/alpha-wt'],
     node: 'abcdef1234567',
     nodeChosen: true,
-    detailView: 'files',
-    browse: { dirs: ['src/'], files: ['src/app.ts'] },
+    treeDirs: ['src/'],
   })
   assert.equal(hasReadingContent(populated), true)
   populated.worktrees.push('/mutated')
@@ -53,8 +52,7 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
     node: 'abcdef1234567',
     nodeChosen: true,
     ref: 'HEAD',
-    detailView: 'files' as const,
-    browse: { dirs: ['src/'], files: ['src/main.ts'] },
+    treeDirs: ['src/'],
     folds: { 'commit|src/main.ts': true },
     anchor: { key: 'commit|src/main.ts', offset: 96 },
     sidebarWidth: 300,
@@ -88,8 +86,7 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
   assert.equal(ascended.node, 'abcdef1234567')
   assert.equal(ascended.nodeChosen, true)
   assert.equal(ascended.ref, 'HEAD')
-  assert.equal(ascended.detailView, 'files')
-  assert.deepEqual(ascended.browse, { dirs: ['src/'], files: ['src/main.ts'] })
+  assert.deepEqual(ascended.treeDirs, ['src/'])
   assert.deepEqual(ascended.folds, { 'commit|src/main.ts': true })
   assert.deepEqual(ascended.anchor, { key: 'commit|src/main.ts', offset: 96 })
   assert.equal(isTiled(ascended), true)

@@ -185,7 +185,7 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
       }))
       const layoutBtn = document.body.querySelector('.vcs-layout-button')
       assert.equal(layoutBtn.attributes.get('title'), undefined)
-      assert.equal(layoutBtn.attributes.get('data-host-tip-label'), 'layout.menu · layout.history.changes')
+      assert.equal(layoutBtn.attributes.get('data-host-tip-label'), 'layout.menu · layout.history')
       assert.equal(layoutBtn.attributes.get('data-host-tip-align'), 'end')
       layoutBtn.props.onClick()
       await harness.settle()
@@ -249,8 +249,6 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
       onSetFolds: () => {},
       context: {},
       onSetContext: () => {},
-      wholeFiles: {},
-      onSetFileWhole: () => {},
       split: false,
       wrap: true, diffStyle: 'auto',
       onToggleSplit: () => {},

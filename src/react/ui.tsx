@@ -756,30 +756,12 @@ export function CopyIcon() {
   )
 }
 
-/** Pencil glyph: edit this file. */
-export function EditIcon() {
-  return (
-    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M10.8 2.9a1.4 1.4 0 0 1 2 0l.3.3a1.4 1.4 0 0 1 0 2L5.8 12.5l-3 .7.7-3zM9.5 4.2l2.3 2.3" />
-    </Icon>
-  )
-}
-
-/** Pushpin glyph: a file kept open as the timeline moves. */
-export function PinIcon() {
-  return (
-    <Icon stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M5.5 2.5h5M6.5 2.5v3.4L4.5 9.5h7l-2-3.6V2.5M8 9.5v4" />
-    </Icon>
-  )
-}
-
-/** A page of text lines for the whole file, or two changed lines with the unchanged run between them hidden. */
-export function WholeFileIcon({ whole }: { whole?: boolean }) {
+/** A page of text lines: the whole file. */
+export function WholeFileIcon() {
   return (
     <Icon stroke="currentColor" strokeWidth="1.1" strokeLinecap="round">
       <rect x="2.5" y="1.5" width="11" height="13" rx="1.5" />
-      <path d={whole ? 'M5 4.5h6M5 7h6M5 9.5h6M5 12h4' : 'M5 4.5h6M5 11.5h6M5.5 8h.01M8 8h.01M10.5 8h.01'} />
+      <path d="M5 4.5h6M5 7h6M5 9.5h6M5 12h4" />
     </Icon>
   )
 }

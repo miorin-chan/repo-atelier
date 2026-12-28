@@ -63,7 +63,10 @@ test('core and react load no Node module and no engine module at runtime', () =>
   const { bare } = graphOf(join(ROOT, 'dist/react/index.js'))
   assert.deepEqual(
     [...bare].sort(),
-    ['@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime'],
+    [
+      ...['commands', 'language', 'merge', 'search', 'state', 'view'].map(name => `@codemirror/${name}`),
+      '@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime',
+    ],
   )
 })
 

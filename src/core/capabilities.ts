@@ -59,7 +59,7 @@ export interface VcsCapabilities {
   stashOps: boolean
   /** Whether a comparison's new side can be read in full, to fill the gaps between hunks. */
   contentRead: boolean
-  /** Whether a version's file tree can be listed and searched, for "All files" and jump to file. */
+  /** Whether a version's file tree can be listed and searched, for the file layer. */
   browse: boolean
   /** Whether a text file of the entry checkout can be edited on disk. */
   fileEdit: boolean

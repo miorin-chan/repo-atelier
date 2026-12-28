@@ -59,6 +59,7 @@ function serve(t: TestContext, setup: (cwd: string) => void, { below = '', failW
         assert.equal(guard.kind, 'replaceIfVersion')
         if (guard.version !== versionOf(target.targetKey)) throw Object.assign(new Error('changed'), { code: 'FS_STALE_VERSION' })
         writeFileSync(target.targetKey, text)
+        return { version: versionOf(target.targetKey) }
       },
     },
     subprocess: createFakeSubprocess(),
@@ -96,7 +97,10 @@ test('a save writes the working tree alone and keeps the index and the line endi
   const opened = await open('src/a.txt')
   assert.equal(opened.status, 200)
   assert.deepEqual({ ...opened.body, version: '' }, { path: 'src/a.txt', text: 'one\ntwo\n', lineEnding: 'lf', version: '' })
-  assert.deepEqual(await save({ ...opened.body, text: 'one\n2\n' }), { status: 200, body: { path: 'src/a.txt' } })
+  const saved = await save({ ...opened.body, text: 'one\n2\n' })
+  assert.equal(saved.status, 200)
+  // The answer names the version now on disk, so the next save starts from it.
+  assert.deepEqual(saved.body, { path: 'src/a.txt', version: (await open('src/a.txt')).body.version })
   assert.equal(readFileSync(join(root, 'src/a.txt'), 'utf8'), 'one\n2\n')
   assert.equal(git(root, ['diff', '--cached', '--name-only']), '')
   assert.equal(git(root, ['diff', '--name-only']), 'src/a.txt')

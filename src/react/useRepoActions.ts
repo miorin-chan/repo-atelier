@@ -42,6 +42,7 @@ import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
 import type { EditableFile } from '../core/edit.js'
+import type { SaveOutcome } from './detail/FileView.jsx'
 
 /** One write domain under the per-repository lock. */
 export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
@@ -233,19 +234,8 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
   | { kind: StashMenuAction; stash: StashTarget; detail?: StashDetail }
 )
 
-/** One quick edit of a working-tree file. */
-export interface EditDialogRequest {
-  domain: 'edit'
-  kind: 'save'
-  repo: string
-  path: string
-  /** The line being read, where the edit opens. */
-  line: number | null
-}
-
 /** The open confirmation dialog. */
 export type RepoDialogRequest = BranchDialogRequest | TagDialogRequest | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
-  | EditDialogRequest
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
   | { kind: 'create'; detach?: string }
@@ -363,8 +353,8 @@ export interface RepoActions {
   openStashSave: (returnElement: HTMLElement) => void
   confirmStash: (request: StashRequest) => void
   branchFromStash: () => void
-  openFileEdit: (path: string, line: number | null, restore: () => void) => void
-  confirmEdit: (file: EditableFile) => void
+  /** Save one edited file of the current repository's checkout, and read the repository again. */
+  saveFile: (file: EditableFile) => Promise<SaveOutcome>
   clearDialogError: () => void
   onRefActions: (reference: RefEntry, event: RefActionEvent, returnElement?: HTMLElement | null) => void
   closeMenu: (restoreFocus: boolean) => void
@@ -1169,34 +1159,16 @@ export function useRepoActions({
   }, [abortBranches, api, capabilities, clearBranches, commitIndex, dialog, refresh, resetReadingForNewHead, restoreFocus,
     runRepoWrite, selectStashResult, scopeId, sessionRef, setNotice, stateRef, t])
 
-  /** Open one working-tree file in the edit dialog. A write in flight only holds back its save. */
-  const openFileEdit = useCallback((path: string, line: number | null, restore: () => void): void => {
+  /** Save one edited working-tree file. The file layer shows a refused save beside the draft it keeps. */
+  const saveFile = useCallback(async (file: EditableFile): Promise<SaveOutcome> => {
     const repo = writeRootRef.current
-    if (repo === null || capabilities?.fileEdit !== true) return
-    menuReturnRef.current = { element: null, domain: 'edit', restore }
-    setDialogError(null)
-    setDialog({ domain: 'edit', kind: 'save', repo, path, line })
-  }, [capabilities])
-
-  /** Save the open edit; a refused save keeps the dialog and its draft. */
-  const confirmEdit = useCallback((file: EditableFile): void => {
-    if (dialog?.domain !== 'edit' || writeRootRef.current !== dialog.repo) return
-    const { repo } = dialog
-    setDialogError(null)
-    setNotice(null, repo)
-    void runRepoWrite(repo, 'edit', dialog.kind, () => api.saveFile(repo, file), run => {
-      if (sessionRef.current !== scopeId) return
-      const current = stateRef.current.repo === repo
-      if (!run.ok) {
-        if (current) setDialogError(run.error)
-        return
-      }
-      if (current) setDialog(null)
-      refresh('edit', repo)
-      setNotice({ tone: 'info', text: t('edit.saved', { path: file.path }) }, repo)
-      if (current) restoreFocus()
+    if (repo === null || capabilities?.fileEdit !== true) return { status: 'busy' }
+    const run = await runRepoWrite(repo, 'edit', 'save', () => api.saveFile(repo, file), result => {
+      if (result.ok && sessionRef.current === scopeId) refresh('edit', repo)
     })
-  }, [api, dialog, refresh, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
+    if (!run.started) return { status: 'busy' }
+    return run.ok ? { status: 'saved', version: run.value.version } : { status: 'failed', error: run.error }
+  }, [api, capabilities, refresh, runRepoWrite, scopeId, sessionRef])
 
   const confirmWorktree = useCallback((create?: WorktreeCreateRequest): void => {
     if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo) return
@@ -1282,8 +1254,7 @@ export function useRepoActions({
     openStashSave,
     confirmStash,
     branchFromStash,
-    openFileEdit,
-    confirmEdit,
+    saveFile,
     clearDialogError,
     onRefActions,
     closeMenu,

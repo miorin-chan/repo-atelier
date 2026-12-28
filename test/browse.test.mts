@@ -1,32 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ancestorDirs, changeMarks, EMPTY_BROWSE, parentDir, revealPath, sanitizeBrowse } from '../dist/react/detail/browse.js'
+import { ancestorDirs, changeMarks, openTreeDirs, parentDir } from '../dist/react/detail/browse.js'
 
 const hunk = (oldStart: number, newStart: number, lines: string[]) => ({ oldStart, newStart, lines })
 
-test('sanitizeBrowse keeps repository-relative open paths', () => {
-  assert.deepEqual(sanitizeBrowse({
-    dirs: ['src/', 'src/', 'src/lib/', '../up/', '/abs/', 'no-slash', 7],
-    files: ['src/a.ts', 'src/', 'a/../b', ''],
-    cursor: 'src/lib/',
-    anchor: { path: 'src/a.ts', line: 12 },
-  }), { dirs: ['src/', 'src/lib/'], files: ['src/a.ts'] }, 'a retired cursor and reading line are dropped')
-  // Rejected: a stored value of the wrong shape, and paths past the limit.
-  assert.deepEqual(sanitizeBrowse([]), EMPTY_BROWSE)
-  assert.deepEqual(sanitizeBrowse('src/'), EMPTY_BROWSE)
-  assert.deepEqual(sanitizeBrowse({ dirs: Array.from({ length: 600 }, (_, at) => `d${at}/`) }).dirs.length, 500)
-})
-
-test('paths name their parents, and revealing one opens every directory above it', () => {
+test('paths name their parents, and opened directories become the newest', () => {
   assert.deepEqual(ancestorDirs('a/b/c.ts'), ['a/', 'a/b/'])
   assert.deepEqual(ancestorDirs('a/b/'), ['a/'])
   assert.deepEqual(ancestorDirs('top.ts'), [])
   assert.equal(parentDir('a/b/c.ts'), 'a/b/')
   assert.equal(parentDir('a/b/'), 'a/')
   assert.equal(parentDir('top.ts'), '')
-  assert.deepEqual(revealPath({ ...EMPTY_BROWSE, dirs: ['a/'] }, 'a/b/c.ts', true), { dirs: ['a/', 'a/b/'], files: ['a/b/c.ts'] })
-  assert.deepEqual(revealPath(EMPTY_BROWSE, 'a/b/', false), { dirs: ['a/', 'a/b/'], files: [] })
+  assert.deepEqual(openTreeDirs(['a/', 'b/'], ['a/', 'a/c/']), ['b/', 'a/', 'a/c/'])
 })
 
 test('changeMarks marks added and rewritten lines, and where a pure deletion was', () => {

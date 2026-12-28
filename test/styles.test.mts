@@ -53,7 +53,6 @@ test('Tooltip wraps only DOM-ref-accepting anchors and no raw HTML title attribu
       if (!FORWARD_REF_COMPONENTS.has(match[1])) badTooltipChildren.push(`${path}: <Tooltip><${match[1]}>`)
     }
     for (const match of source.matchAll(/<([a-z][a-z0-9]*)\b[^>]*?\stitle=/gsu)) {
-      if (path.endsWith('/FileText.tsx') && source.includes('title={hostTooltip ? undefined :')) continue
       rawHtmlTitles.push(`${path}: <${match[1]} title=...>`)
     }
   }
@@ -84,7 +83,7 @@ test('text fields show focus on the rounded wrapper without a second outline ins
   assert.ok(!controls.includes('input') && !controls.includes('[tabindex]'), 'exclude even tabbable text inputs')
   assert.ok(controls.includes("input[type='checkbox']"), 'checkboxes keep their own focus ring')
   const fields = css.match(/:is\(([^)]+)\) input:focus \{\s*outline: none;/u)?.[1].split(/,\s*/u) ?? []
-  for (const field of ['.vcs-overview-search', '.vcs-jump', '.vcs-dialog-input-wrap']) {
+  for (const field of ['.vcs-overview-search', '.vcs-finder-search', '.vcs-dialog-input-wrap']) {
     assert.ok(fields.includes(field), `suppress the inner focus outline in ${field}`)
   }
   for (const wrap of ['.vcs-overview-search', '.vcs-input-fallback[data-vcs-fallback]']) {

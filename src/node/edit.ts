@@ -1,5 +1,5 @@
 /**
- * Quick edits: read one working-tree file for editing, and write it back only
+ * Edits of one working-tree file: read it for editing, and write it back only
  * while it still holds the content that was read.
  *
  * The path is contained twice: inside the repository, like every read, and
@@ -13,7 +13,7 @@ import type { AtelierFsTarget, AtelierHost } from './host.js'
 
 import { decodeFileContent } from '../core/diff.js'
 import { EDIT_MAX_BYTES, lineEndingOf, toLineFeeds, withLineEnding } from '../core/edit.js'
-import type { EditableFile } from '../core/edit.js'
+import type { EditableFile, SavedFile } from '../core/edit.js'
 import { badRequest, errorCode, isAbortError, notFound, VcsError } from '../core/errors.js'
 import { containPath } from './contain.js'
 import { isGitMetadataPath } from './paths.js'
@@ -58,7 +58,7 @@ async function editTarget(
   return { target, workspace }
 }
 
-/** Open one working-tree file for a quick edit. */
+/** Open one working-tree file for editing. */
 export async function readEditableFile(ctx: AtelierHost, place: EditPlace, path: string, signal: AbortSignal): Promise<EditableFile> {
   const { target } = await editTarget(ctx, place, path, signal)
   // The version is taken before the bytes: a write in between leaves an older
@@ -80,15 +80,16 @@ export async function readEditableFile(ctx: AtelierHost, place: EditPlace, path:
   return { path, text: toLineFeeds(decoded.text), lineEnding, version: info.version }
 }
 
-/** Write one quick edit back, refusing it once the file has changed since it was opened. */
-export async function writeEditableFile(ctx: AtelierHost, place: EditPlace, file: EditableFile, signal: AbortSignal): Promise<{ path: string }> {
+/** Write one edit back, refusing it once the file has changed since it was opened. */
+export async function writeEditableFile(ctx: AtelierHost, place: EditPlace, file: EditableFile, signal: AbortSignal): Promise<SavedFile> {
   const content = withLineEnding(file.text, file.lineEnding)
   if (Buffer.byteLength(content) > EDIT_MAX_BYTES) throw tooLarge()
   const { target, workspace } = await editTarget(ctx, place, file.path, signal)
   try {
-    await ctx.fs.writeText(target, content, { kind: 'replaceIfVersion', version: file.version }, signal, {
+    const { version } = await ctx.fs.writeText(target, content, { kind: 'replaceIfVersion', version: file.version }, signal, {
       mode: 'workspace-write', workspaceRoot: ctx.fs.processPath(workspace), scope: place.scopeId,
     })
+    return { path: file.path, version }
   } catch (error) {
     if (signal.aborted || isAbortError(error)) throw error
     if (CHANGED_CODES.has(errorCode(error) ?? '')) {
@@ -96,5 +97,4 @@ export async function writeEditableFile(ctx: AtelierHost, place: EditPlace, file
     }
     throw new VcsError('file-write-failed', 'The file could not be saved.')
   }
-  return { path: file.path }
 }

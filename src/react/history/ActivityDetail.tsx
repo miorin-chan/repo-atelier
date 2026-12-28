@@ -1,9 +1,11 @@
 /** The usual detail pane, with reading state private to the activity row and no writes. */
 
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ActivityEntry } from '../../core/activity.js'
 import { DetailPane } from '../detail/DetailPane.jsx'
-import type { DetailPaneProps } from '../detail/DetailPane.jsx'
+import type { DetailPaneProps, FileLayer } from '../detail/DetailPane.jsx'
+import type { OpenFile } from '../detail/FilePane.jsx'
+import type { ReadingLines } from '../detail/reading-line.js'
 import type { ReadingAnchor } from '../state.js'
 import { withContext } from '../diff/context.js'
 import type { LineRange } from '../diff/context.js'
@@ -17,7 +19,8 @@ interface Reading {
   collapsed: Record<string, boolean>
   folds: Record<string, boolean>
   context: Record<string, LineRange[]>
-  wholeFiles: Record<string, boolean>
+  /** The open directories of the file tree. */
+  treeDirs: string[]
   anchor: ReadingAnchor | null
 }
 
@@ -35,8 +38,8 @@ type ActivityDetailProps = Pick<DetailPaneProps,
 
 const EMPTY = Object.freeze({})
 
-export function ActivityDetail({ row, repository, memory, onReveal, onToggleWholeFile, ...props }: ActivityDetailProps) {
-  const [reading, setReading] = useState<Reading>(() => memory.get(row.key) ?? { collapsed: {}, folds: {}, context: {}, wholeFiles: {}, anchor: null })
+export function ActivityDetail({ row, repository, memory, onReveal, ...props }: ActivityDetailProps) {
+  const [reading, setReading] = useState<Reading>(() => memory.get(row.key) ?? { collapsed: {}, folds: {}, context: {}, treeDirs: [], anchor: null })
   const live = useRef(reading)
   const initialAnchor = useRef(reading.anchor)
   const remember = useCallback((patch: Partial<Reading>) => {
@@ -46,6 +49,13 @@ export function ActivityDetail({ row, repository, memory, onReveal, onToggleWhol
     if (patch.anchor === undefined) setReading(next)
   }, [memory, row.key])
   const onReading = useCallback((anchor: ReadingAnchor | null) => { remember({ anchor }) }, [remember])
+  // Activity rows belong to different repositories, so an open file stays with its row.
+  const [open, setOpen] = useState<OpenFile | null>(null)
+  const [lines] = useState<ReadingLines>(() => new Map())
+  const files = useMemo<FileLayer>(() => ({
+    open, onOpen: setOpen, node: row.key, dirs: reading.treeDirs, onDirs: treeDirs => { remember({ treeDirs }) }, lines,
+    access: { kind: 'read' },
+  }), [lines, open, reading.treeDirs, remember, row.key])
   const { entry } = row
   const title = props.t('all.open', { repo: repository.name })
   return (
@@ -69,12 +79,7 @@ export function ActivityDetail({ row, repository, memory, onReveal, onToggleWhol
       onSetFolds={folds => { remember({ folds }) }}
       context={reading.context}
       onSetContext={(key, ranges) => { remember({ context: withContext(live.current.context, key, ranges) }) }}
-      wholeFiles={reading.wholeFiles}
-      onSetFileWhole={(key, whole) => { remember({ wholeFiles: { ...live.current.wholeFiles, [key]: whole } }) }}
-      onToggleWholeFile={onToggleWholeFile === undefined ? undefined : whole => {
-        remember({ wholeFiles: {} })
-        onToggleWholeFile(whole)
-      }}
+      files={files}
       initialAnchor={initialAnchor.current}
       onReading={onReading}
       backgroundDiffRevision={undefined}

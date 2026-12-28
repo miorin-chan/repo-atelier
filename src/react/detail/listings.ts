@@ -1,8 +1,9 @@
 /**
  * Directory listings of one version, read as the tree opens directories.
  *
- * "All files" adds the version's unchanged paths to the change tree one
- * directory at a time: the root first, then each directory the reader opens.
+ * The file layer lists a version one directory at a time: the root first,
+ * then each directory the reader opens. A directory that could not be read is
+ * asked for again the next time the open directories change.
  * Listings of a commit or a stash never change, so they are kept for the
  * page; a working tree's are read again when the working tree changes.
  */
@@ -83,6 +84,7 @@ export function useListings(
       ).then(state => {
         if (controller.signal.aborted) return
         inflight.current.delete(path)
+        if (state.status === 'error') requested.current.delete(path)
         setListings(previous => new Map(previous).set(path, state))
         pump()
       })

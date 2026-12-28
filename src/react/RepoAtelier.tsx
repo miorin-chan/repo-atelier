@@ -23,14 +23,13 @@ import {
   expandActivity, isTiled, LAYOUT_FOLDS, loadState, nodePatch, OVERVIEW_MAX, OVERVIEW_MIN, panelLayout, resolveReposDefault,
   resolveTimelineScope, saveState, SIDEBAR_MAX, SIDEBAR_MIN, tilePatch, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
 } from './state.js'
-import type { DetailView, PanelState, ReadingAnchor } from './state.js'
-import { EMPTY_BROWSE } from './detail/browse.js'
-import type { BrowseState } from './detail/browse.js'
-import type { FollowAnchor, FollowState } from './detail/follow.js'
+import type { PanelState, ReadingAnchor } from './state.js'
+import type { FileAccess, OpenFile } from './detail/FilePane.jsx'
+import type { ReadingLines } from './detail/reading-line.js'
 import { withContext } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import type { DirRow, GroupRow, UntrackedChild } from './detail/tree.js'
-import type { RevisionState, DetailPaneControl, DetailStatusState } from './detail/DetailPane.jsx'
+import type { RevisionState, DetailPaneControl, DetailStatusState, FileLayer } from './detail/DetailPane.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
 import type { CommitActionsHandler, RefActionsHandler, StashActionsHandler } from './history/Timeline.jsx'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
@@ -76,7 +75,6 @@ import { BranchDialog } from './BranchDialogs.jsx'
 import { TagDialog } from './TagDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { StashDialog } from './StashDialog.jsx'
-import { FileEditDialog } from './FileEditDialog.jsx'
 import { WorktreeDialog } from './WorktreeDialog.jsx'
 import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
 import { BATCH_CONCURRENCY_DEFAULT, parseBatchConcurrency, parseDiscoveryTruncation } from '../core/repository-config-limits.js'
@@ -464,10 +462,9 @@ export function RepoAtelier({
   activityAtRef.current = activityAt
   // Live reading positions: written on every scroll, persisted lazily.
   const anchorRef = useRef<ReadingAnchor | null>(state.anchor)
-  // A null scroll anchor can also mean the reader was at the top. Only an
-  // actual node change requests a new comparison, even if Step is folded away.
-  const [arrival, setArrival] = useState<{ node: string | null, follow: FollowState } | null>(null)
-  const finishArrival = useCallback(() => { setArrival(null) }, [])
+  // The open file stays open as the timeline moves; each file's line outlives its closing.
+  const [opened, setOpened] = useState<{ repo: string | null, file: OpenFile } | null>(null)
+  const [readingLines] = useState<ReadingLines>(() => new Map())
   const handoff = useRef(0)
   const timelineScrollRef = useRef(state.timelineScroll)
   const activityScrollRef = useRef(state.activityScroll)
@@ -783,29 +780,13 @@ export function RepoAtelier({
     if (onTitleChange !== undefined && titleSnapshot !== null) onTitleChange(titleSnapshot)
   }, [onTitleChange, titleSnapshot])
 
-  // Step can unmount before the next selection (e.g. Esc in a narrow panel).
-  // Keep the last readable line only for the follow it was captured from.
-  const lastLine = useRef<{ follow: FollowState, anchor: FollowAnchor } | null>(null)
-  const rememberLine = useCallback((follow: FollowState, anchor: FollowAnchor) => {
-    lastLine.current = { follow, anchor }
-  }, [])
-  const liveFollow = useCallback((): FollowState | null => {
-    const follow = stateRef.current.follow
-    if (follow === null) return null
-    const anchor = detailControl.current?.followAnchor?.() ?? null
-    if (anchor !== null) rememberLine(follow, anchor)
-    const saved = lastLine.current
-    return saved?.follow === follow ? { ...follow, anchor: saved.anchor } : follow
-  }, [rememberLine])
-
   /** The state as it should be stored, including the live reading positions. */
   const persisted = useCallback(() => ({
     ...stateRef.current,
     anchor: anchorRef.current,
-    follow: liveFollow(),
     timelineScroll: timelineScrollRef.current,
     activityScroll: activityScrollRef.current,
-  }), [liveFollow])
+  }), [])
 
   /** Persist reading positions a moment after the last scroll event. */
   const persistSoon = useCallback(() => {
@@ -895,14 +876,8 @@ export function RepoAtelier({
     const patch = nodePatch(stateRef.current, node as string, chosen)
     if ('anchor' in patch) anchorRef.current = null
     if ('dirs' in patch) resetDirectories()
-    // Leaving a node takes the followed file's reading line along.
-    if ('node' in patch) {
-      const follow = liveFollow()
-      patch.follow = follow
-      setArrival(follow === null ? null : { node, follow })
-    }
     if (Object.keys(patch).length > 0) update(patch)
-  }, [liveFollow, resetDirectories, update])
+  }, [resetDirectories, update])
 
   /** Refresh the domains affected by the explicit action. */
   const refresh = useCallback((requester = 'refresh', targetRepo = stateRef.current.repo, keepNotice = false): void => {
@@ -957,8 +932,8 @@ export function RepoAtelier({
     resetDirectories()
     diffCacheRef.current.clear()
     detailCacheRef.current.clear()
-    update({ node: null, nodeChosen: false, anchor: null, folds: {}, context: {}, wholeFiles: {}, collapsed: {}, dirs: {}, follow: liveFollow() })
-  }, [liveFollow, resetDirectories, update])
+    update({ node: null, nodeChosen: false, anchor: null, folds: {}, context: {}, collapsed: {}, dirs: {} })
+  }, [resetDirectories, update])
 
   const clearBranches = useCallback(() => {
     setBranches({ status: 'idle', list: [], truncated: false, error: null })
@@ -1096,9 +1071,7 @@ export function RepoAtelier({
       anchor: current.anchor,
       folds: current.folds,
       context: current.context,
-      wholeFiles: current.wholeFiles,
-      browse: current.browse,
-      follow: current.follow,
+      treeDirs: current.treeDirs,
       historyLength: resume?.repo === current.repo && resume.ref === current.ref ? resume.length : loadedHistoryLength.current,
     }
     repositoryScrollRef.current.set(current.repo, current.timelineScroll)
@@ -1160,10 +1133,7 @@ export function RepoAtelier({
     clearRepoReadState(cacheEntry !== null)
     if (!isTiled(current)) setNotice(null, nextRepo)
     anchorRef.current = reading?.anchor ?? null
-    // The open unchanged paths and the followed file belong to the repository, whichever node opens.
-    const browse = saved?.browse ?? EMPTY_BROWSE
-    const follow = saved?.follow ?? null
-    setArrival(node !== undefined && reading === undefined && follow !== null ? { node, follow } : null)
+    setOpened(null)
     timelineScrollRef.current = node === undefined && nextRepo !== null
       ? repositoryScrollRef.current.get(nextRepo) ?? savedRepo?.timelineScroll ?? 0 : 0
     const nextWorktrees = selectDiscoveredWorktrees(entry, saved?.worktrees ?? [])
@@ -1176,10 +1146,9 @@ export function RepoAtelier({
       collapsed: reading?.collapsed ?? {},
       folds: reading?.folds ?? {},
       context: reading?.context ?? {},
-      wholeFiles: reading?.wholeFiles ?? {},
       anchor: anchorRef.current,
-      browse,
-      follow,
+      // The file tree belongs to the repository, whichever node opens.
+      treeDirs: saved?.treeDirs ?? [],
       ref,
     }
     hydrateRepoReadState({ ...current, ...patch }, entry)
@@ -1409,7 +1378,6 @@ export function RepoAtelier({
   /** Unfold a column, if the user folded it, and read it: the layout menu, `←`, or the overview shortcut. */
   const openColumn = useCallback((id: ColumnId) => {
     const current = stateRef.current
-    if (id !== 'step') liveFollow()
     if (id === 'repos') {
       overviewFocusRequestRef.current = { from: rootRef.current?.ownerDocument.activeElement ?? null }
       if (current.reposFolded !== false) update({ reposFolded: false })
@@ -1421,7 +1389,7 @@ export function RepoAtelier({
       pendingRestoreFocusRef.current = true
     }
     setReading(id)
-  }, [liveFollow, setTiled, update])
+  }, [setTiled, update])
 
   /** The overview shortcut: fold Repositories while it shows, else unfold it. */
   const toggleRepos = useCallback(() => {
@@ -1621,7 +1589,7 @@ export function RepoAtelier({
     // A warm handoff can name the same node but a different reading position.
     // Change the key with the snapshot. A separate render would restore the
     // previous node's cursor before the new snapshot reached the tree.
-    setArrival(null)
+    setOpened(null)
     handoff.current += 1
     setState(next)
     saveState(scopeId, next)
@@ -1976,7 +1944,7 @@ export function RepoAtelier({
     activityReading.current.clear()
     activityDiffCache.current.clear()
     activityDetailCache.current.clear()
-    setArrival(null)
+    setOpened(null)
     setState(nextHydrated.state)
     setManual(nextHydrated.manual)
     setBackground(nextHydrated.background)
@@ -2327,15 +2295,8 @@ export function RepoAtelier({
     update({ context: withContext(stateRef.current.context, key, ranges) })
   }, [update])
 
-  /** Choose whole text or only changes for one file, over the toolbar default. */
-  const setFileWhole = useCallback((key: string, whole: boolean) => {
-    update({ wholeFiles: { ...stateRef.current.wholeFiles, [key]: whole } })
-  }, [update])
-
-  /** Change the default for every file; the toolbar choice replaces each file's own. */
-  const toggleWholeFile = useCallback((wholeFile: boolean) => {
-    update({ wholeFile, wholeFiles: {} })
-  }, [update])
+  /** Show open files whole, or only their changes. */
+  const toggleWholeFile = useCallback((wholeFile: boolean) => { update({ wholeFile }) }, [update])
 
   /** Focus and select one timeline node; without Step beside the timeline, read it in Step. */
   const activateTimelineNode = useCallback((node: string) => {
@@ -2521,14 +2482,28 @@ export function RepoAtelier({
     persistSoon()
   }, [persistSoon])
 
-  const onBrowse = useCallback((browse: BrowseState) => { update({ browse }) }, [update])
-  const onFollow = useCallback((follow: FollowState | null) => {
-    setArrival(null)
-    update({ follow })
-  }, [update])
-
-  /** Change the tree's scope: the step's changed files, or all files of its version. */
-  const setDetailView = useCallback((detailView: DetailView) => { update({ detailView }) }, [update])
+  // The file layer covers one repository's steps; the activity of every repository keeps its own.
+  const openFile = !allScope && opened?.repo === state.repo ? opened.file : null
+  useEffect(() => { if (allScope) setOpened(null) }, [allScope])
+  const { repo: fileRepo, node: fileNode, treeDirs } = state
+  const { saveFile } = actions
+  const previewed = selectedTree !== null && selectedTree.path !== state.repo
+  const fileAccess = useMemo<FileAccess>(() => (
+    canEdit ? { kind: 'write', onSave: saveFile } : { kind: previewed ? 'other-worktree' : 'read' }
+  ), [canEdit, previewed, saveFile])
+  const files = useMemo<FileLayer>(() => ({
+    open: openFile,
+    onOpen: file => {
+      setOpened(file === null ? null : { repo: fileRepo, file })
+      // Reading a file is a choice of its node: a working tree that turns clean must not move on to HEAD.
+      if (file !== null && !stateRef.current.nodeChosen) update({ nodeChosen: true })
+    },
+    node: fileNode ?? '',
+    dirs: treeDirs,
+    onDirs: dirs => { update({ treeDirs: dirs }) },
+    lines: readingLines,
+    access: fileAccess,
+  }), [fileAccess, fileNode, fileRepo, openFile, readingLines, treeDirs, update])
 
   /** Load the next history page. */
   const loadMore = useCallback(async () => {
@@ -2915,8 +2890,6 @@ export function RepoAtelier({
         },
       } : null}
       jump={viewJump}
-      // DetailPane falls back to changes without a file listing; activity detail has no file tree.
-      stepScope={allScope || capabilities?.browse !== true ? 'changes' : state.detailView}
       t={t}
       locale={locale}
     />
@@ -3194,8 +3167,6 @@ export function RepoAtelier({
         onSetContext={setContext}
         wholeFile={state.wholeFile}
         onToggleWholeFile={toggleWholeFile}
-        wholeFiles={state.wholeFiles}
-        onSetFileWhole={setFileWhole}
         split={state.split}
         wrap={state.wrap}
         onToggleSplit={split => { update({ split }) }}
@@ -3204,15 +3175,7 @@ export function RepoAtelier({
         onSetDiffStyle={diffStyle => { update({ diffStyle }) }}
         cursorInView={state.cursorInView}
         onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
-        detailView={state.detailView}
-        onSetDetailView={setDetailView}
-        browse={state.browse}
-        onBrowse={onBrowse}
-        follow={state.follow}
-        onFollow={onFollow}
-        arriving={arrival !== null && arrival.node === state.node && arrival.follow === state.follow}
-        onArrived={finishArrival}
-        onRememberLine={rememberLine}
+        files={files}
         mergeStaging={state.mergeStaging}
         onToggleStageLayout={(mergeStaging, anchor, folds) => {
           anchorRef.current = anchor
@@ -3236,7 +3199,6 @@ export function RepoAtelier({
         capabilities={capabilities}
         onStage={canStage ? actions.stage : undefined}
         onStageHistory={canStage ? actions.stageHistory : undefined}
-        onEditFile={canEdit ? actions.openFileEdit : undefined}
         onSaveStash={canStage && capabilities?.stashOps === true ? actions.openStashSave : undefined}
         onStashActions={timelineStashActions}
         stageDisabled={actions.repoBusy || refreshing !== null || detailStatus.status !== 'ready'}
@@ -3373,15 +3335,6 @@ export function RepoAtelier({
           onClearError={actions.clearDialogError}
           onMissing={refreshMissingStash}
           locale={locale}
-        />
-      ) : actions.dialog.domain === 'edit' ? (
-        <FileEditDialog
-          key={`${actions.dialog.repo}:${actions.dialog.path}`}
-          {...dialogCommon}
-          api={api}
-          request={actions.dialog}
-          onConfirm={actions.confirmEdit}
-          onClearError={actions.clearDialogError}
         />
       ) : (
         <CommitDialog

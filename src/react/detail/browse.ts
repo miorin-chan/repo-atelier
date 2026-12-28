@@ -1,35 +1,17 @@
 /**
- * What "All files" keeps of a version: the unchanged paths open in the tree,
- * and which lines of a file the node changed.
- *
- * Unchanged paths keep their state by path, not by node, because the reader
- * follows the same path across versions: an open directory stays open and an
- * open file stays open as the timeline moves. Everything here is pure.
+ * Paths of one version, and which lines of a file the node changed.
+ * Everything here is pure.
  */
 
-/** Directories and files the stored state remembers, newest last. */
-export const BROWSE_DIRS_MAX = 500
-export const BROWSE_FILES_MAX = 100
+/** Open directories of the file tree the stored state remembers, newest last. */
+export const TREE_DIRS_MAX = 500
 
-/** Lines one segment of a full text renders before "show more". */
-export const TEXT_SEGMENT = 5_000
-
-/** One version of the repository a source is read at. */
+/** One version of the repository a file is read at. */
 export interface FileVersion {
   scope: 'worktree' | 'commit' | 'stash'
   /** The commit or stash; null for a working tree. */
   rev: string | null
 }
-
-/** The unchanged paths "All files" has open in one repository. */
-export interface BrowseState {
-  /** Open directories, each with its trailing slash. */
-  dirs: string[]
-  /** Open files. */
-  files: string[]
-}
-
-export const EMPTY_BROWSE: BrowseState = Object.freeze({ dirs: [], files: [] }) as BrowseState
 
 /** Whether a value is a repository-relative path, a directory's ending with one slash. */
 export function isBrowsePath(value: unknown, dir: boolean): value is string {
@@ -39,21 +21,10 @@ export function isBrowsePath(value: unknown, dir: boolean): value is string {
   return body !== '' && !body.startsWith('/') && body.split('/').every(part => part !== '' && part !== '.' && part !== '..')
 }
 
-/** Keep the newest distinct paths of one kind. */
-function newestPaths(value: unknown, dir: boolean, max: number): string[] {
+/** Rebuild the stored open directories, keeping the newest well-formed ones. */
+export function sanitizeTreeDirs(value: unknown): string[] {
   if (!Array.isArray(value)) return []
-  const seen = [...new Set(value.filter(path => isBrowsePath(path, dir)))]
-  return seen.slice(-max)
-}
-
-/** Rebuild a stored state, keeping only well-formed paths. */
-export function sanitizeBrowse(value: unknown): BrowseState {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return EMPTY_BROWSE
-  const stored = value as Record<string, unknown>
-  return {
-    dirs: newestPaths(stored.dirs, true, BROWSE_DIRS_MAX),
-    files: newestPaths(stored.files, false, BROWSE_FILES_MAX),
-  }
+  return [...new Set(value.filter((path): path is string => isBrowsePath(path, true)))].slice(-TREE_DIRS_MAX)
 }
 
 /** The directories above a path, outermost first, each with its slash. */
@@ -69,21 +40,9 @@ export function parentDir(path: string): string {
   return slash < 0 ? '' : body.slice(0, slash + 1)
 }
 
-/** Add paths to a remembered list, keeping it bounded with the newest last. */
-export function withPaths(paths: readonly string[], added: readonly string[], max: number): string[] {
-  const kept = paths.filter(path => !added.includes(path))
-  return [...kept, ...added].slice(-max)
-}
-
-/**
- * Open every directory a row path needs to be seen, and the path itself when
- * it is a file. A folded chain names each directory it passes through, so the
- * same directories stay open where another version does not fold them.
- */
-export function revealPath(state: BrowseState, path: string, openFile: boolean): BrowseState {
-  const dirs = withPaths(state.dirs, path.endsWith('/') ? [...ancestorDirs(path), path] : ancestorDirs(path), BROWSE_DIRS_MAX)
-  const files = openFile && !path.endsWith('/') ? withPaths(state.files, [path], BROWSE_FILES_MAX) : state.files
-  return { dirs, files }
+/** Open directories in the remembered list, keeping it bounded with the newest last. */
+export function openTreeDirs(dirs: readonly string[], opened: readonly string[]): string[] {
+  return [...dirs.filter(dir => !opened.includes(dir)), ...opened].slice(-TREE_DIRS_MAX)
 }
 
 /** One hunk as the markers and the line mapping read it. */
@@ -93,12 +52,20 @@ export interface MarkHunk {
   lines: readonly string[]
 }
 
+/** The new-side lines a node changed. */
+export interface LineMarks {
+  /** Lines it added or rewrote. */
+  changed: ReadonlySet<number>
+  /** Lines a pure deletion sits right above; one past the last line for a deletion at the end. */
+  deletedBefore: ReadonlySet<number>
+}
+
 /**
  * The lines a node changed in the new side of a file: lines it added or
  * rewrote, and the new-side lines a pure deletion sits right above. A
  * deletion followed by additions is a rewrite and marks only the additions.
  */
-export function changeMarks(hunks: readonly MarkHunk[]): { changed: Set<number>, deletedBefore: Set<number> } {
+export function changeMarks(hunks: readonly MarkHunk[]): LineMarks {
   const changed = new Set<number>()
   const deletedBefore = new Set<number>()
   for (const hunk of hunks) {

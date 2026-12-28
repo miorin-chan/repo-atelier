@@ -210,6 +210,9 @@ function shallowEqual(left, right) {
   return leftKeys.every(key => Object.is(left[key], right[key]))
 }
 
+/** Renders one change may set off before it counts as a loop, as React's own limit does. */
+const MAX_RENDER_ROUNDS = 100
+
 /**
  * Create an isolated React + DOM test harness that supports stateful re-renders,
  * layout/passive effects, refs, IntersectionObserver, ResizeObserver, and rAF.
@@ -222,7 +225,8 @@ export function createHarness({ width = 1000 } = {}) {
 
   const docListeners = new Map()
   const winListeners = new Map()
-  let selection = { isCollapsed: true, toString: () => '' }
+  const NO_SELECTION = { isCollapsed: true, toString: () => '', removeAllRanges() {} }
+  let selection = NO_SELECTION
 
   const addListener = (map, type, fn) => {
     if (!map.has(type)) map.set(type, new Set())
@@ -320,25 +324,33 @@ export function createHarness({ width = 1000 } = {}) {
     forwardRef(render) {
       return { $$typeof: FORWARD_REF, render }
     },
-    useSyncExternalStore(_subscribe, getSnapshot) {
+    useSyncExternalStore(subscribe, getSnapshot) {
+      const [, setSeen] = react.useState(getSnapshot)
+      react.useEffect(() => {
+        const read = () => { setSeen(() => getSnapshot()) }
+        read()
+        return subscribe(read)
+      }, [subscribe, getSnapshot])
       return getSnapshot()
     },
     useState(initial) {
       const inst = activeInstance
       const idx = inst.hookIndex++
       if (idx >= inst.hooks.length) {
-        inst.hooks.push({ value: typeof initial === 'function' ? initial() : initial })
-      }
-      const slot = inst.hooks[idx]
-      const setState = action => {
-        const next = typeof action === 'function' ? action(slot.value) : action
-        if (!Object.is(next, slot.value)) {
-          slot.value = next
-          inst.dirty = true
-          scheduleRender()
+        const slot = { value: typeof initial === 'function' ? initial() : initial, setState: undefined }
+        // One setter for as long as the component lives, as in React.
+        slot.setState = action => {
+          const next = typeof action === 'function' ? action(slot.value) : action
+          if (!Object.is(next, slot.value)) {
+            slot.value = next
+            inst.dirty = true
+            scheduleRender()
+          }
         }
+        inst.hooks.push(slot)
       }
-      return [slot.value, setState]
+      const { value, setState } = inst.hooks[idx]
+      return [value, setState]
     },
     useRef(initial) {
       const inst = activeInstance
@@ -587,8 +599,11 @@ export function createHarness({ width = 1000 } = {}) {
       return
     }
     rendering = true
+    let rounds = 0
     try {
       do {
+        rounds += 1
+        if (rounds > MAX_RENDER_ROUNDS) throw new Error('A component keeps rendering itself')
         dirty = false
         rootInstance = reconcile(rootInstance, rootElement)
         const nodes = domNodesOf(rootInstance)
@@ -673,8 +688,8 @@ export function createHarness({ width = 1000 } = {}) {
     },
     setSelection(text) {
       selection = text
-        ? { isCollapsed: false, toString: () => text }
-        : { isCollapsed: true, toString: () => '' }
+        ? { isCollapsed: false, toString: () => text, removeAllRanges() { selection = NO_SELECTION } }
+        : NO_SELECTION
     },
     dispatchWindow(type, event = {}) {
       for (const fn of [...(winListeners.get(type) ?? [])]) fn(event)
@@ -794,6 +809,16 @@ export function createHarness({ width = 1000 } = {}) {
   }
 }
 
+/** CodeMirror needs a real layout, so the editor a test puts in `globalThis.__TEST_EDITOR__` takes its place. */
+const TEST_EDITOR = {
+  name: 'test-editor',
+  setup(context) {
+    context.onLoad({ filter: /editor.codemirror\.ts$/ }, () => ({
+      contents: 'export const createEditor = options => globalThis.__TEST_EDITOR__(options)',
+    }))
+  },
+}
+
 /** Bundle a client module in memory and evaluate it against a harness's React. */
 const compiledCache = new Map()
 export async function loadClientModule(entryRelPath, harness) {
@@ -810,6 +835,7 @@ export async function loadClientModule(entryRelPath, harness) {
       keepNames: true, // `recordRuns` names components as the source does
       external: ['react', 'react/jsx-runtime', '@deepseek-ai/*'],
       loader: { '.css': 'text' },
+      plugins: [TEST_EDITOR],
     })
     code = built.outputFiles[0].text
     compiledCache.set(entryRelPath, code)
@@ -873,6 +899,8 @@ export function fakeStorage() {
     getItem: key => (map.has(key) ? map.get(key) : null),
     setItem: (key, value) => { map.set(key, String(value)) },
     removeItem: key => { map.delete(key) },
+    get length() { return map.size },
+    key: at => [...map.keys()][at] ?? null,
     map,
   }
 }
