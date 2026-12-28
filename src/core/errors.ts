@@ -77,7 +77,7 @@ export const ERROR_STATUS = Object.freeze({
   'worktree-stale': 409,
   'worktree-failed': 409,
   'worktree-partial': 409,
-  // Quick edits of a working-tree file.
+  // Edits of a working-tree file.
   'file-changed': 409,
   'file-not-editable': 409,
   'file-outside-scope': 409,

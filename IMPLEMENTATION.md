@@ -23,8 +23,9 @@
 
 引擎只经 [`AtelierHost`](src/node/host.ts) 碰宿主：
 
-- **`fs`**：DSH `FileSystem` 中引擎实际使用的子集（`resolve`、`processPath`、可选的 `processPathFromHostPath`、
-  `contains`、`stat`、`lstat`、`readBytes`、`streamText`、`listDir` 与带新鲜度守卫的 `writeText`）。
+- **`fs`**：DSH `FileSystem` 中引擎实际使用的子集（`resolve`、`processPath`、
+  可选的 `processPathFromHostPath`、`contains`、`stat`、`lstat`、`readBytes`、
+  `streamText`、`listDir` 与带新鲜度守卫、返回写入后 `version` 的 `writeText`）。
   路径授权与宿主/进程路径映射由端口实现承担，写入策略带作用域，供宿主归属写入。
 - **`subprocess`**：`resolveExecutable` 与 `spawn`。
   argv 白名单、环境清洗、截止时间与输出上限留在 `CommandRunner`。
@@ -59,10 +60,10 @@
   取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
 省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
 以 `DiagonalArrowIcon` 画方向，`title` 作悬停提示；名称与短 SHA 不承担跳转。
-`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、工作树、
-选中节点、历史范围、树的范围与「全部文件」里打开的路径、跟随的文件及其阅读行、diff 展开、
-滚动锚点、全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；
-来源未就绪时拒绝覆盖，目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
+`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、
+工作树、选中节点、历史范围、文件树里打开的目录、diff 展开、滚动锚点、全部仓库活动选择与可选平铺态），
+同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；来源未就绪时拒绝覆盖，
+目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
 
 ### 分发
 
@@ -106,8 +107,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.untracked` | `scopeId`、`repo`、`worktree?`、`path`（`/` 结尾） | `path`、`entries[]`（`name`、`path`、`type`）、`truncated`（仅 `capabilities.untracked` 为真时可用） |
 | `GET /api/vcs.diff` | `scopeId`、`repo`、`worktree?`、`scope`、`path`、`oldPath?`、`rev?` | `VcsFileDiff` |
 | `GET /api/vcs.file` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`index`、`commit`、`stash`、`stash-untracked`）、`path`、`rev?` | `FileContent`，见[全文读取](#全文读取)（仅 `capabilities.contentRead` 为真时可用） |
-| `GET /api/vcs.edit` | `scopeId`、`repo`、`path` | `EditableFile`：`path`、`text`（LF）、`lineEnding`（`lf` 或 `crlf`）、`version`，见[简短编辑](#简短编辑)（仅 `capabilities.fileEdit` 为真时可用） |
-| `POST /api/vcs.edit` | JSON `{ scopeId, repo, path, text, lineEnding, version }` | `{ path }`（仅 `capabilities.fileEdit` 为真时可用） |
+| `GET /api/vcs.edit` | `scopeId`、`repo`、`path` | `EditableFile`：`path`、`text`（LF）、`lineEnding`（`lf` 或 `crlf`）、`version`，见[编辑工作区文件](#编辑工作区文件)（仅 `capabilities.fileEdit` 为真时可用） |
+| `POST /api/vcs.edit` | JSON `{ scopeId, repo, path, text, lineEnding, version }` | `{ path, version }`（仅 `capabilities.fileEdit` 为真时可用） |
 | `GET /api/vcs.tree` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`commit`、`stash`）、`path`（空串为根，其余以 `/` 结尾）、`rev?` | `TreeListing`，见[目录读取与搜索](#目录读取与搜索)（仅 `capabilities.browse` 为真时可用） |
 | `GET /api/vcs.tree-search` | `scopeId`、`repo`、`worktree?`、`scope`、`rev?`、`query`（1–200 个字符，不能只有空白） | `TreeSearchAnswer`（同上） |
 | `GET /api/vcs.compare` | `scopeId`、`repo`、`worktree?`、`path`、`baseScope`、`baseRev?`、`scope`、`rev?`（两侧不能都是 `worktree`） | `VersionComparison`，见[两个版本之间的比较](#两个版本之间的比较)（同上） |
@@ -635,28 +636,29 @@ Client 只在全文的 `oid` 以 `newOid` 开头时填空隙，
 不一致时 `FileBody` 绕过缓存重读一次 diff 并重读全文，仍不一致时空隙行报告文件已变化。
 全文缓存只保存不会在原键下改变的结果：对象 ID 与 diff 一致的文本，或提交与贮藏里的二进制、超大结果。
 
-### 简短编辑
+### 编辑工作区文件
 
 `GET /api/vcs.edit` 打开一个工作文件，`POST /api/vcs.edit` 写回它（[edit.ts](src/node/edit.ts)）。
 两者只作用于会话的仓库入口，带 `worktree` 的请求返回 `403 forbidden`。
-Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工作区时显示按钮；
-旧版 Host 不返回这个字段，按钮随之不出现。
+Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工作区时请求它们；旧版 Host 不返回这个字段，
+打开的文件随之只读。
 
 - **路径。** 路径经 `validateRelPath` 校验，拒绝任何一段为 `.git` 或 `.jj` 的路径。
   父目录与文件都经 `containPath` 限制在仓库内，最后一段用 `lstat` 读取且不跟随链接。
   仓库可能始于会话目录的上级，所以文件还必须位于会话工作目录内，否则返回 `file-outside-scope`。
 - **内容。** 读取上限是 `EDIT_MAX_BYTES`（512 KB），超过时返回 `file-too-large`。
   非普通文件、非 UTF-8 内容与混用换行符的文本返回 `file-not-editable`。
-  浏览器文本框会把换行统一成 LF，因此应答给出 LF 文本与 `lineEnding`，写回时由 Host 恢复原有换行符。
+  编辑器只处理 LF，因此应答给出 LF 文本与 `lineEnding`，写回时由 Host 恢复原有换行符。
 - **新鲜度。** `version` 是读取内容之前取得的文件版本。
-  写回以 `replaceIfVersion` 作前置条件调用 `writeText`，版本不符时返回 `file-changed`，磁盘内容不变；
-  其他写入失败返回 `file-write-failed`。
+  写回以 `replaceIfVersion` 作前置条件调用 `writeText`，版本不符时返回 `file-changed`，
+  磁盘内容不变；其他写入失败返回 `file-write-failed`。
+  写入成功时应答带上新的 `version`，编辑器据此接着改、接着保存，不必先重读文件。
 - **刷新。** 写回在仓库写入锁内执行，不碰 index。 Git 只失效 `working`；Jujutsu 的工作副本提交会随下一次快照改变，
   因此同时失效 `history`。
 
 ### 目录读取与搜索
 
-「全部文件」一次只读一个目录：`vcs.tree` 返回某个版本里一个目录的直接子项，
+打开的文件层一次只读一个目录：`vcs.tree` 返回某个版本里一个目录的直接子项，
 `vcs.tree-search` 在这一版本的全部路径里找子串。
 `scope` 的含义与[全文读取](#全文读取)相同，`stash` 把贮藏的 W 与 U 两个提交合成一棵树，同名路径以 W 为准。
 目录参数为空串或以 `/` 结尾的相对路径，`validateRelPath` 拒绝逃逸与 `.git` 段；
@@ -878,7 +880,7 @@ type TurnSummary = {
 | 单文件 diff 输出 / 渲染行数 | 2 MB / 5,000 行 | Host `diff`、Client `FileDiff` |
 | “全部展开”的 diff 预算 | 单文件 1,000 行；单节点累计 20,000 行 | Client `budgetFolds`、`expandedFileFolds` |
 | 全文读取 / 二进制探测 | 2 MB / 前 8,000 字符 | Host `node/content.js` |
-| 简短编辑的文件 | 512 KB | `core/edit.js` |
+| 可编辑的文件 | 512 KB | `core/edit.js` |
 | 空隙一步展开 / 展开的上下文 | 20 行 / 计入单文件 5,000 行渲染上限 | Client `diff/context.ts`、`FileDiff` |
 | 改写行的比较：一对行的词数乘积 / 一处改动的行数乘积 | 40,000（超过时中间整段算一处改动）/ 1,024（超过时按位置配对） | Client `diff/inline.ts` |
 | 整文件的上下文 | 计入单文件 5,000 行；打开的文件连同改动行按阅读顺序合计 20,000 行 | Client `wholeFileRanges`、`wholeStreamLimits` |
@@ -886,8 +888,8 @@ type TurnSummary = {
 | diff 请求并发 / 视口预载距离 / 结果缓存 | 4 个并发 / 800 px / 最近 300 条 | Client 请求队列与缓存 |
 | 目录子项 / 目录链折叠 / 单轮折叠输出 | 1,000 项 / 16 层 / 1 MB | Host `core/tree.js`、`node/git-tree.js` |
 | 路径搜索：扫描 / 结果 / 查询长度 | 100,000 个路径 / 200 条 / 200 个字符 | Host `core/tree.js` |
-| 「全部文件」：记住的目录 / 文件；全文分段 | 500 / 100 个路径；每段 5,000 行 | Client `detail/browse.ts`、`FileText` |
-| 「全部文件」：目录读取并发 / 目录与全文缓存 | 4 个 / 各 200 份（只存提交与贮藏） | Client `detail/listings.ts`、`FileText` |
+| 文件层：记住的目录 / 目录读取并发 / 目录与全文缓存 | 500 个 / 4 个 / 各 200 份（只存提交与贮藏） | Client `detail/browse.ts`、`detail/listings.ts`、`detail/version-file.ts` |
+| 编辑器：一次着色 / 两份文本的比较 | 5,000 行 / 扫描上限 1,000、100 ms，超过时整段算一处改动 | Client `editor/codemirror.ts` |
 | 历史分页 / 最多加载提交数 | 300 条/页，最多 10,000 条 | Host `log` |
 | 全部仓库分页 / 累计条目 / 并发读取 / 记住的展开活动 | 默认 200、可请求 1–300 条，已读的同秒条目一起返回 / 10,000 条 / 4 个仓库 / 200 个 | Host `activity`、Client `useActivity` / `state.ts` |
 | 全部仓库的页边界 | Jujutsu 先取拓扑上的前 N 条，Host 再按时间排序；时间与拓扑不一致时是近似页。 Git 的 `--date-order` 同样将子提交排在父提交前，回拨时钟可能影响取样。 单个仓库同一秒超过 N 个提交时，游标会跳过未读到的同秒提交。 | Host Git / Jujutsu 后端与 `mergeActivity` |
@@ -962,10 +964,8 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 会话状态保存在 `sessionStorage` 的 `vcs:<scopeId>`，包含 `repo`、`worktrees`、`node`、
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
-`wholeFiles`（行键到文件自己的整文件选择）、`anchor`（`{ key, offset }`）、
-`detailView`（树的范围：`changes` 即「改动」，`files` 即「全部文件」，默认 `changes`）、
-`browse`（「全部文件」里打开的未改动目录 `dirs` 与文件 `files`）、`follow`（跟随的文件，默认 `null`）、
-`split`、`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
+`anchor`（`{ key, offset }`）、`treeDirs`（文件树里打开的目录，以 `/` 结尾）、`split`、
+`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
 `mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
 以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、`overviewWidth`（仓库栏宽度，
 280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量左键动作 `batchMode`（默认 `sync`，
@@ -973,13 +973,13 @@ CSS 类名统一使用 `vcs-` 前缀。
 平铺不单独保存，由 `isTiled`（仓库栏展开且历史栏折叠）推出；`tilePatch` 是进入与退出平铺的折叠补丁。
 批量范围不在这里：它保存在工作区的 `.dsh/repo-atelier.json`，
 面板从 `vcs.repositories` 的 `batchScope` 与 `configRevision` 读取，旧会话存储中的同名字段按未知字段丢弃。
-旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder` 与 `browse` 的 `cursor`、
-`anchor` 按未知字段丢弃，不做迁移。
+旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder`、
+`detailView`、`browse`、`follow` 与 `wholeFiles` 按未知字段丢弃，不做迁移。
 全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
 活动展开集 `activityExpanded` 与时间线滚动偏移 `activityScroll`。 发现结果少于两个仓库时回到单个仓库。
 切换仓库时，`perRepoRef` 在内存按仓库保留勾选、选中节点、历史范围、详情锚点与展开状态；
-`browse` 和 `follow` 也按仓库保留，回到仓库时无论选中哪个节点都恢复。
-`nodePatch` 换节点时保留这两项。
+`treeDirs` 也按仓库保留，回到仓库时无论选中哪个节点都恢复，`nodePatch` 换节点时同样保留它。
+打开的文件与各文件的阅读行只留在内存里，见[打开的文件](#打开的文件)；草稿单独保存在 `vcs-draft:` 前缀的键下。
 `repositoryScrollRef` 单独保留各仓库时间线的滚动偏移；恢复时重读之前已加载的历史页，让偏移仍有对应的内容。
 页签身份与右侧栏布局由宿主的 `sidebarRight` 存储按会话保存，应用重启后恢复；面板自己的阅读状态（含时间线宽度）单独保存。
 
@@ -1035,7 +1035,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 补充时间线每行最多 3 个徽标、超出展示 `+N` 的限制）均只上报目标与焦点归还元素。
 标签推送对话框打开时加载 `/api/vcs.remotes` 并在关闭或切换仓库时中止。
 检出（含创建分支立即检出）、远程检出、分支切换与 Hard 重置成功后清空旧 `HEAD` 阅读状态；从贮藏创建分支同样清空。
-上述操作均保留按仓库记住的 `browse` 和 `follow`。 `StashDialog` 按动作复用确认框；
+上述操作均保留按仓库记住的 `treeDirs`。 `StashDialog` 按动作复用确认框；
 取回预检随「恢复暂存状态」重读并取消旧请求，锁内检查拒绝时用返回的阻挡原因更新对话框。 存放后选中 `stash:<sha>`，
 应用后选中默认工作区，丢弃正选中的贮藏时选中已加载的基底，或回到默认节点。
 其他写操作保留当前阅读位置，若节点消失则由详情的 `onMissing` 回退。
@@ -1087,7 +1087,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   改写行按片段从新旧两行各自的语法着色里切出词元（`sliceSpans`），所以并行后着色与分行时一致；
   它的两个行号格各有一个按钮，`data-stage-line` 写两个以空格分隔的键，点击任一个都一起写入两半。
   删去的文字以 `user-select: none` 排除在复制之外。
-  整文件由「渲染」菜单的默认值 `wholeFile` 与卡片头按钮写入的 `wholeFiles[key]` 决定，菜单切换清空各文件的选择。
+  整文件由「渲染」菜单的 `wholeFile` 决定，对所有打开的卡片生效。
   `FileBody` 把整文件会补上的上下文行数报给 `ChangeTree`（`wholeFileRanges` 先保留读者展开的区间，
   再按从小到大补整段空隙，不超过单文件上限），`wholeStreamLimits` 按阅读顺序累计打开文件的改动行与这些行数，
   超过 20,000 行的文件只显示 hunk 并带 `context.wholeStream` 说明；这一预算对所有打开的文件生效，
@@ -1144,71 +1144,11 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   滚动或点击 hunk 与无选区 diff 正文时同步光标、焦点与吸顶阅读位置；横向滚动保持 `overflow-x: auto` 零跳动，
   通过默认透明滑块与 `:hover` / `data-h-scrolling` 仅在悬停或横滚时显露滚动条。
   键盘匹配排除 `AltGraph`，保证需要 AltGr 输入括号的键盘布局可用。
-- **树的范围**：`detail/TreeScope.tsx` 在这一步栏工具行左端、
-  全部收起之后画「改动 N ⇄ 全部文件」的单选对（`.vcs-tree-scope`，`role=radiogroup`，`←`/`→` 切换），不随树滚动。
-  `capabilities.browse` 为假时只有「改动」，工具行里也没有范围与「跳到文件」。
-  `detailView` 为 `files` 时，`DetailPane` 用 `detail/listings.ts` 的 `useListings` 读目录：
-  `neededListings(rows, group)` 给出根目录与展开着的未改动目录，`request` 排进最多 4 个并发的 `vcs.tree` 读取，
-  进行中的读取按版本记在 ref 里，换版本时全部中止；提交与贮藏的应答按仓库、版本与目录进 LRU 缓存。
-  `missing` 与非目录应答按空目录处理。 切换范围经 `ChangeTree` 的 `preserveRow` 保持光标行的屏幕位置。
-  - 行模型：`buildTree` 收到 `TreeState.listed`（`{ group, listings, open }`）时，把列表按父目录先后插进该分组：
-    已有的改动行不重复，未改动的条目带 `unchanged`，Host 折成链的目录沿链建出中间目录（`chained`）。
-    `UNCHANGED_GROUP`（`tree`）是未改动行的键前缀（`tree|<path>`），所以它们的折叠不与改动行混用：
-    未改动目录在 `open` 含 `path/` 时展开，展开了而列表未到时画加载行；`entriesBelow` 不计未改动条目。
-    改动目录在列表分组里不压缩单子目录链，未改动目录只沿 Host 的链压缩。
-    分组不在节点里时（干净的工作区）`buildNodeRows` 在末尾补出它。
-    插入的分组：提交与贮藏是唯一的一组，工作区合并暂存时是 `merged`，分开显示时是 `unstaged`。
-  - 未改动行：`rowStaging` 返回 `null`，所以没有暂存复选框；行与卡片带 `data-unchanged`，读屏文本补 `tree.unchanged`。
-    它们的打开状态写进 `browse`（`withPaths`，上限 `BROWSE_DIRS_MAX` / `BROWSE_FILES_MAX`），
-    `treeFolds` 把 `browse.files` 读成 `tree|<path>` 的展开；全部收起同时清空 `browse.files`。
-  - 跳到文件：`detail/JumpField.tsx` 收起时是工具行右端的放大镜（`.vcs-jump-open`）；
-    打开后 `.vcs-jump` 以绝对定位盖住整条 `.vcs-column-tools`，`.vcs-jump-results` 悬在它下方。
-    输入以 150 ms 防抖调用 `vcs.tree-search`，`↑`/`↓`、`Enter` 与 `Esc` 在结果里移动、选中与清空；
-    空输入时 `Esc` 收起并回到树，选中结果或焦点离开 `.vcs-jump` 时收起并清空查询。
-    `/` 由 `DetailPane` 经 `JumpControl.open()` 打开它（`isJumpKey`）。 选中改动过的文件时 `jumpTo` 展开
-    它的改动祖先与文件并 `focusRow(section.key)`；选中未改动的文件时用 `revealPath` 打开祖先目录与文件，
-    切到 `files` 并 `focusRow('tree|<path>')`。 `focusRow` 等行出现再聚焦，至多 `REVEAL_WAIT_MS`。
-    光标跟着行键走（`cursorRowKey`），所以行表变化时光标不跳到别的行。
-- **文件的读法**：
-  `detail/ReadingToggle.tsx` 在改动文件的卡片头画「差异 ⇄ 源码」（`.vcs-reading-option[data-reading]`）。
-  `TreeSource` 给出版本、新鲜度、每个条目的 diff 目标与读「源码」的路径集；
-  读法保存在 `DetailPane` 的 `sourceChoice`，键是 `[repo, version.scope, version.rev]`，换节点时清空。
-  跟随的路径另用 `follow.reading` 记住读法。
-  `hasSource` 排除删除的文件与目录，未改动的行总是读「源码」。
-  版本由节点决定：工作区节点读 `worktree`，贮藏读 `stash`，其余读 `commit` 与完整提交 ID。
-  - 源码卡片：`FileText` 读全文（贮藏先读 `stash`，没有再读 `stash-untracked`），每段 5,000 行；
-    `stops` 为真时每一行带 `data-diff-stop="line"`、`data-diff-line="source"` 与 `data-diff-new`，所以光标、
-    翻页、光标留在视口与焦点规则和 diff 行相同；没有 hunk header，`[` / `]` 跳过它。
-    `changeMarks` 由节点对该文件的 diff 给出改写的行与删除的位置。
-    未改动行不读 diff，新增与未跟踪文件整篇标为新增。
-    diff 经 `readFileChange` 读写与 `FileBody` 同一份缓存，键由 `diffCacheKey` 统一给出，
-    工作区还带后台修订号，所以保存后两边都会重读。 卡片头的复制按钮复制 `onText` 报告的全文。
-  - 切换：`f` 由 `DetailPane` 交给 `ChangeTree` 的 `toggleReading`，输入框里不生效；
-    卡片头的单选对走同一条 `turnReading`。
-    它取光标所在文件与行的新一侧行号（「差异」的 `data-diff-new` 或空隙起点，「源码」的行号），
-    收起的文件先展开，`FileBody` 或 `FileText` 画好当前目标卡片后通知 `ChangeTree` 定位。
-    源码按需显示到目标所在段，差异里未展开的行停在对应的空隙行。
-  - 「在预览中打开」尚未实现：插件可用的 DSH 包里没有文档化的会话文件地址，见 `TODO.md`。
-- **跟随一个文件。** `detail/follow.ts` 定义 `FollowState`。
-  `path` 是仓库相对路径，`reading` 记住最后选的 `diff` 或 `source`。
-  `anchor` 为空或包含新一侧的行号 `line` 与读到它的 `version`（`scope`、`rev`、检出目录 `root`）。
-  `sanitizeFollow` 校验存储内容。版本无法识别时保留有效行号，跳过比较。
-  只有能读源码的仓库才提供图钉和 `p`。
-  - `DetailPane` 从现有改动行找卡片，分开暂存时同时展开两张，`followKey` 优先未暂存行。
-    没有改动行时，`tree.ts` 以 `tree|` 行键补入路径和未改动祖先，沿用 `browse.dirs`。
-    补入的未改动行不参与计数或暂存。`treeFolds` 只覆盖传给树的折叠状态。
-    主动取消跟随时把展开和读法留在当前节点，收起则同时清除跟随。
-  - `FollowChip` 常驻这一步栏工具行，在树的范围之后。
-    点击名称先打开必要的分组和目录，再把焦点交给卡片头。
-  - 离开节点和保存时，`liveFollow` 优先取卡片的光标行，否则取吸顶区下方首条可见行。
-    删除、缺失或定位尚未完成时保留上一次的锚点。
-    换节点后，`compareBase` 决定能否进行[一次比较](#两个版本之间的比较)。
-    `mapLine` 按增删行数平移行号，改写或删除的行落在对应改动起点。
-    无法比较时沿用原行号，越界时停在末行。
-    再次换节点或读者接手时取消待完成的比较。
-  - `ChangeTree` 复用读法切换的定位逻辑，光标移到目标行，焦点留在原栏。
-    刷新、切回仓库和交接优先恢复滚动锚点，加载占位不覆盖已保存的位置。
-    原位置就在跟随的文件上时，等正文画好再恢复偏移和该版本的光标行。
+- **打开入口**：`DetailPane` 收到 `files`（`FileLayer`）且仓库声明 `browse` 与 `contentRead` 时，
+  才提供卡片的「打开」、工具行的「文件」、`f`、`/` 与双击。 `canOpen` 排除删除的文件与目录。
+  `ChangeTree` 的 `openTarget()` 给出光标所在的文件与新一侧行号：diff 行取 `data-diff-new`，
+  空隙取第一条隐藏行，删除行取它上方最近的一行。
+  `DetailPane` 先把这一行记进阅读行，再打开文件，所以打开与沿时间线移动走同一条定位路径。
 - **提交菜单的新工作树**：`commitActions` 在 `worktree` 为真（Git、`worktreeCreate`）时追加 `checkout-worktree`，
   它的 `dialogKind` 为 `null`：`useRepoActions` 打开工作树新建表单并传入 `detach: <sha>`，
   `WorktreeDialog` 以分离 `HEAD` 与该提交为初值，确认与写入走原有的 `vcs.worktree` 路径。
@@ -1232,6 +1172,56 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   面板窄于所选排版时，菜单另列 `reading` 组，选中即读那一栏。 仓库就在作用域根目录时，
   `folded` 省去仓库栏，免得作用域与仓库同名写两次。
   `reposFolded` 为 `null` 时，第一次列举到两个以上仓库展开仓库栏并把焦点放在列表上，否则折叠。
+
+### 打开的文件
+
+[「文件」](DESIGN.md#打开文件)是盖在这一步栏上的一层，变更树一直挂在下面，
+所以返回时折叠、滚动与光标不需要另行保存和恢复。
+分工如下：
+
+| 模块 | 负责 |
+| --- | --- |
+| `RepoAtelier` | 哪个文件开着（`opened`）、各文件的阅读行（`readingLines`）、能否写入（`FileAccess`） |
+| `detail/DetailPane.tsx` | 从变更树打开，返回时落到行、卡片或某一处改动 |
+| `detail/FilePane.tsx` | 头部、按键、两列与窄面板的轮换 |
+| `detail/FileFinder.tsx`、`detail/file-tree.ts`、`detail/listings.ts` | 文件名搜索、文件树的行、目录读取 |
+| `detail/FileView.tsx`、`detail/version-file.ts` | 读取全文与改动标记，处理草稿、保存与磁盘变化 |
+| `drafts.ts` | 整个窗口共用的草稿 |
+| `editor/editor.ts`、`editor/codemirror.ts` | 编辑器的接口与 CodeMirror 实现 |
+
+- **开着的文件**留在时间线节点之上，所以换节点时这一层不关闭，只换 `version`。 切换仓库、
+  进入「全部仓库」或重新挂载面板时关闭它。
+  `OpenFile.focus` 是一次性的焦点请求，`FilePane` 取走后清空。
+  `OpenFile.node` 记住打开时的节点，返回时节点已不同，就把光标放到这个文件的行上。
+  「全部仓库」的活动详情自己保存一份 `opened`，文件跟着那一条活动，换到另一条活动即关闭。
+- **能否写入**由 `FileAccess` 的三个变体表示：`write` 带着保存函数，`other-worktree` 表示预览的是另一棵工作树，
+  其余是 `read`。 只有 `write` 才请求 `vcs.edit`；Host 拒绝编辑时退回只读全文，
+  并把错误码换成标题行的原因（`EditRefusal`）。
+- **阅读行**按 `[repo, path]` 记住行号、读到它的版本与离视口顶端的距离。
+  `compareBase` 决定能否进行[一次比较](#两个版本之间的比较)，`mapLine` 按增删行数平移行号；不能比较时沿用原行号。
+  比较未回来就离开时不改写阅读行，所以连续换节点总从最后真正读到的版本出发。
+- **文件树**由 `fileTreeRows` 从目录应答与打开的目录算出，同时给出还需要读取的目录；
+  `useListings` 最多并发读 4 个，提交与贮藏的应答进 LRU 缓存。 文件打开时 `FileFinder` 展开它的上级目录；
+  它那一行还没读到时，键盘先停在树的容器上，行出现后再移过去。
+- **行号都指磁盘上的文本。** 改动标记、阅读行与 `vcs.compare` 都按磁盘或版本里的文本计数，草稿却会增删行。
+  编辑器因此保存从磁盘文本到当前文本的 `ChangeSet`，标记与位置都经它换算，输入时标记跟着文字移动。
+- **草稿**是一对值：读者输入的文本，与它开始时的磁盘文件（文本、
+  换行符与 `version`）。 键入 250 ms 后写进 `sessionStorage`，`pagehide` 时立即写入；
+  放不下时删掉旧的那一份并留在内存，`isDraftStored` 让界面说明刷新会丢失它。
+- **磁盘变化**由 `diskChange` 判定：没有改过、只有 `version` 变化，或两份文本相同，
+  就接着新的磁盘文件改（`adopt`）；否则是冲突。
+  保存遇到 `file-changed` 或 `not-found` 时重读文件，进入同一判定。
+  保存期间继续输入的内容成为新的草稿，它的起点是刚写入的文本。
+- **编辑器**在文本的种类（可编辑或只读）不变时只创建一次，重读磁盘以最小改动更新文本，所以光标、滚动与撤销步骤都保留。
+  语法颜色来自宿主的 `useCodeHighlighter`，停止输入 120 ms 后重算，期间颜色随文字移动。
+  只读时换用变更树的按键（`readingKeys`）。
+  比较使用 `@codemirror/merge` 的合并视图，两份文本不再有差异时自动结束。
+  CodeMirror 以静态 `import` 引入：DSH 插件的构建把动态 `import()` 的整条依赖都算进启动时就加载的 `client.js`，
+  而面板本身已在按需加载的文件里。
+- **测试。** CodeMirror 需要真实布局，假 DOM 里跑不了，测试以 `globalThis.__TEST_EDITOR__` 换掉 `editor/codemirror.ts`，
+  只检查这一层怎样使用编辑器。 编辑器本身、它的样式与合并视图在一次性 DSH 里检查。
+
+已知限制：从部分暂存文件的“已暂存”卡片打开时，行号来自 index，而全文读的是磁盘，两者之间有未暂存的增删时会差几行。
 
 ### 全部仓库管线
 

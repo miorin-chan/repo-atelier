@@ -4,10 +4,11 @@ English | [中文](README.zh.md)
 
 A version control panel for **Git** and **Jujutsu** that any host can embed.
 Three columns read left to right: a Repositories column (which tiles into side-by-side repositories) shows the branches,
-worktrees, and stashes across many repositories, a History column shows working changes and history with a lane graph,
-and a Step column's change tree reads each step's diffs, its sources, and every other file at that version.
-Pin a file or press `p` on its row to follow the same path through History.
-The panel tracks the line you were reading and shows the source on steps that left the file unchanged.
+worktrees, and stashes across many repositories, a History column shows working changes
+and history with a lane graph, and a Step column's change tree reads each step's diffs.
+Press `f` on a line to open its whole file there, or `/` to find any other file of that version, and `Esc` to return.
+Files of the current working tree can be edited in place, and an open file keeps its line
+while you move through History.
 
 The Node engine reads and writes repositories through narrow host ports, so the same panel runs
 in the DeepSeek Harness sidebar today and can back a cross-project panel or an editor extension next.
