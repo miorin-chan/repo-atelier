@@ -11,6 +11,7 @@
  */
 
 import type { LineRange } from './diff/context.js'
+import { clearPendingCommands } from './commands.js'
 import {
   isTiled, loadState, sanitizeState, saveState, tilePatch, WORKING_COPY, WORKTREE, worktreePath,
 } from './state.js'
@@ -37,6 +38,8 @@ export interface ReadingSnapshot {
   activityScroll: number
   tiled: boolean
   reposOrder: ReposOrder
+  listFilters: PanelState['listFilters']
+  overviewScroll: number
   tileExpanded: string[]
 }
 
@@ -62,6 +65,13 @@ const readers = new Map<string, ReadingReader>()
 const listeners = new Map<string, Set<HandoffListener>>()
 const pending = new Map<string, ReadingHandoff>()
 
+/** Release queued work without touching the user's persisted reading positions. */
+export function clearPendingPanelRequests(scopeId?: string): void {
+  clearPendingCommands(scopeId)
+  if (scopeId === undefined) pending.clear()
+  else pending.delete(scopeId)
+}
+
 /** Extract a clean, detached reading snapshot from a full panel state. */
 export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
   const clean = sanitizeState(state)
@@ -85,6 +95,8 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     activityScroll: clean.activityScroll,
     tiled: isTiled(clean),
     reposOrder: clean.reposOrder,
+    listFilters: clean.listFilters,
+    overviewScroll: clean.overviewScroll,
     tileExpanded: clean.tileExpanded,
   }
 }
@@ -143,6 +155,8 @@ export function applyReadingSnapshot(
     activityScroll: snapshot.activityScroll,
     // The order is the Repositories column's, in the list and the tiles alike.
     reposOrder: snapshot.reposOrder,
+    listFilters: snapshot.listFilters,
+    overviewScroll: snapshot.overviewScroll,
     ...folds,
     ...(nextTiled ? { tileExpanded: snapshot.tileExpanded } : {}),
   })

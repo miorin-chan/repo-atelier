@@ -12,6 +12,7 @@ import { BOOKMARK_CONFLICT_KEY, OPERATION_KEYS } from './labels.js'
 import { stashNode, stashSha } from '../stash.js'
 import type { StashTarget } from '../stash.js'
 import { worktreePath } from '../state.js'
+import { FILTERS, NO_LIST_FILTERS, type FilterId, type ListFilters } from './filters.js'
 
 export type { OverviewCheckout, OverviewPointer, OverviewRepository } from '../../core/protocol.js'
 
@@ -28,8 +29,8 @@ export const STATE_RANK: Readonly<Record<PointerState, number>> = Object.freeze(
 export const LOUD_STATES: ReadonlySet<PointerState> = new Set(['op', 'unsaved', 'unique', 'diverged', 'stash', 'behind'])
 
 /** The seven filters, in the order of the state buttons and their number keys. */
-export const FILTERS = ['unsaved', 'unique', 'diverged', 'behind', 'merged', 'stash', 'op'] as const
-export type FilterId = typeof FILTERS[number]
+export { FILTERS, NO_LIST_FILTERS }
+export type { FilterId, ListFilters, RepositoryRule } from './filters.js'
 
 /** One pointer with what the view derives from it. */
 export interface PointerView extends OverviewPointer {
@@ -226,23 +227,6 @@ export function repositoryView(repository: OverviewRepository, cwd: string | nul
   }
 }
 
-/**
- * A rule that keeps some repositories: the active ones, or the clean ones
- * whose sync goes one way (DESIGN.md, 活跃仓库 and 干净仓库).
- */
-export type RepositoryRule = 'active' | 'clean'
-
-/**
- * What the Repositories list is narrowed to. The panel holds it, not the list:
- * choosing a repository may take the column off a narrow panel, and coming
- * back must show the same list. The turn's repositories replace the state and
- * rule filters rather than combine with them.
- */
-export type ListFilters =
-  | { kind: 'repositories'; query: string; rule: RepositoryRule | null; state: FilterId | null }
-  | { kind: 'turn'; query: string }
-
-export const NO_LIST_FILTERS: ListFilters = Object.freeze({ kind: 'repositories', query: '', rule: null, state: null })
 export const TURN_LIST_FILTERS: ListFilters = Object.freeze({ kind: 'turn', query: '' })
 
 /** The filters once the turn's repositories are gone; any others stay. */

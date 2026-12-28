@@ -8,8 +8,8 @@
 在一行上按 `f` 就在原处打开整份文件，按 `/` 找这一版本里的其他文件，`Esc` 返回。
 当前工作区的文件可以直接编辑；打开着文件沿时间线移动时，它停在同一段代码上。
 
-Node 引擎经窄小的宿主端口读写仓库，同一套面板如今跑在 DeepSeek Harness 的侧栏里，
-之后也能用于跨项目的全局面板或编辑器插件。
+Node 引擎经窄小的宿主端口读写仓库。
+DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他宿主也能把它嵌入编辑器插件。
 
 ## 子路径导出
 
@@ -25,6 +25,11 @@ Node 引擎经窄小的宿主端口读写仓库，同一套面板如今跑在 De
 并提供 `createAtelierRoutes(host, { signal })` 返回的路由。 浏览器端注入 `atelierStyles(prefix)`，
 按需装入自己的原语与主题 token 前缀，再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
 请求只携带作用域身份，由宿主解析成面板可读的目录。
+
+需要跨挂载复用数据时，宿主实现 `WorkspaceCacheOptions['createStore']`，
+将 `createWorkspaceCache({ createStore })` 传给 `cache`，将已知工作目录传给 `workspaceKey`。
+宿主接管可见性时，隐藏就卸载面板，初始传 `refresh={null}`，随后每次刷新递增 `{ reason, revision }` 的修订号。
+只有用户明确要求刷新时才传 `reason: 'manual'`，因为它会为 Jujutsu 工作副本做快照。
 
 DeepSeek Harness 适配层 `dsh-repo-atelier` 是参考宿主。 宿主契约、
 不变量与路由表见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，产品设计见 [DESIGN.md](DESIGN.md)。

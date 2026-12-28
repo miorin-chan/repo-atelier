@@ -3,6 +3,26 @@ import assert from 'node:assert/strict'
 
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
 import { loadClientModule, t, withHarness } from './.helpers/keyboard-harness.mts'
+import type { WorkspaceCacheOptions } from '../dist/react/index.js'
+
+// This fixture has one canonical directory per panel. Aliasing, capacity,
+// coalescing and disposal of requests are tested by the host store.
+const createStore: WorkspaceCacheOptions['createStore'] = ({ create }) => {
+  const values = new Map<string, ReturnType<typeof create>>()
+  return {
+    resolve: (_, key) => values.get(key ?? '') ?? null,
+    bind(_, _hint, key) {
+      const entry = values.get(key) ?? create(key)
+      values.set(key, entry)
+      return entry
+    },
+    request: (_, _key, _resource, read, signal) => read(signal),
+    forEach: run => values.forEach(run),
+    cancel() {},
+    drop(_, key) { if (key) values.delete(key) },
+    dispose() { values.clear() },
+  }
+}
 
 function makeRepo(name: string, path = `/ws/${name}`) {
   return { path, name, enclosing: false, vcs: 'git', capabilities: GIT_CAPABILITIES }
@@ -82,7 +102,7 @@ function installEventSources() {
   }
 }
 
-test('workspace cache enforces capacity LRU bounds, alias resolution, dirty marks, and listener cleanup', async () => {
+test('repo snapshots bound each domain, keep readings scope-local and advance dirty marks monotonically', async () => {
   await withHarness({ fakeWindow: true }, async harness => {
     const {
       WORKSPACE_ACTIVITY_ENTRIES_MAX,
@@ -92,19 +112,15 @@ test('workspace cache enforces capacity LRU bounds, alias resolution, dirty mark
       createWorkspaceCache,
     } = await loadClientModule('src/react/workspace-cache.ts', harness)
 
-    let clock = 1_000
-    const cache = createWorkspaceCache({ maxWorkspaces: 2, maxRepos: 2, now: () => clock })
-    const a = cache.bind('s-1', '/alias/a', '/real/a')
+    const clock = 1_000
+    const cache = createWorkspaceCache({ createStore, maxRepos: 2, now: () => clock })
+    const a = cache.bind('s-1', '/real/a', '/real/a')
     a.sweptAt = clock
-    const b = cache.bind('s-2', '/alias/b', '/real/b')
-    b.sweptAt = clock
-
-    // Resolving a via its alias promotes it over b before inserting c.
-    assert.equal(cache.resolve('brand-new', '/alias/a'), a)
-    const c = cache.bind('s-3', '/alias/c', '/real/c')
-    c.sweptAt = clock
-    assert.equal(cache.resolve('s-2', '/alias/b'), null, 'LRU workspace b was evicted')
-    assert.equal(cache.resolve('s-1', '/alias/a'), a)
+    cache.saveReading(a, 's-1', 'r1', { ref: 'HEAD' }, 150)
+    cache.saveReading(a, 'ws:id', 'r1', { ref: 'all' }, 42)
+    assert.equal(a.readings.get('s-1').get('r1').timelineScroll, 150)
+    assert.equal(a.readings.get('ws:id').get('r1').ref, 'all')
+    assert.ok(!a.readings.has('other'))
 
     // Per-repo LRU bound inside one workspace.
     cache.saveRepo(a, '/real/a/r1', { statusSettledAt: 10 })
@@ -142,25 +158,12 @@ test('workspace cache enforces capacity LRU bounds, alias resolution, dirty mark
     assert.equal(bigActivity.entries.length, WORKSPACE_ACTIVITY_ENTRIES_MAX)
     assert.equal(bigActivity.next, 10_000 - (WORKSPACE_ACTIVITY_ENTRIES_MAX - 1))
 
-    // Frozen clock still advances dirtyAt monotonically on blur and hidden visibility, not visible.
-    harness.document.visibilityState = 'visible'
-    harness.dispatchDocument('visibilitychange')
-    assert.equal(a.dirtyAt, 0, 'visible visibilitychange does not mark dirty')
-    harness.fakeWindow.dispatch('blur')
-    assert.ok(a.dirtyAt > a.sweptAt, 'window blur marks cached workspace dirty even with frozen clock')
+    cache.markAllDirty()
+    assert.ok(a.dirtyAt > a.sweptAt)
     const afterBlur = a.dirtyAt
-    harness.document.visibilityState = 'hidden'
-    harness.dispatchDocument('visibilitychange')
-    assert.ok(a.dirtyAt > afterBlur, 'hidden visibilitychange advances dirtyAt monotonically')
-
-    // drop() clears entry and aliases; dispose() removes listeners and clears everything.
-    cache.drop('/alias/c')
-    assert.equal(cache.resolve('s-3', '/alias/c'), null)
+    cache.markDirty('/real/a')
+    assert.ok(a.dirtyAt > afterBlur)
     cache.dispose()
-    assert.equal(cache.resolve('s-1', '/alias/a'), null)
-    const disposedBefore = a.dirtyAt
-    harness.fakeWindow.dispatch('blur')
-    assert.equal(a.dirtyAt, disposedBefore, 'disposed cache stops listening to blur events')
   })
 })
 
@@ -172,7 +175,6 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       RepoAtelier,
       createWorkspaceCache,
       handoffReadingState,
-      sendPanelCommand,
     } = await loadClientModule('src/react/index.ts', harness)
     const {
       SINGLE_REPO_FRESH_MS,
@@ -180,7 +182,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
     } = await loadClientModule('src/react/workspace-cache.ts', harness)
 
     let clock = 10_000
-    const cache = createWorkspaceCache({ now: () => clock })
+    const cache = createWorkspaceCache({ createStore, now: () => clock })
     const repoA = makeRepo('repo-a')
     const repoB = makeRepo('repo-b')
     const reads: string[] = []
@@ -238,8 +240,8 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       await harness.settle()
     }
     const takeReads = () => reads.splice(0).sort()
-    const mount = (scopeId: string, activityAt: number | null = null) => harness.mount(
-      harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', cache, workspaceKey: '/ws', activityAt }),
+    const mount = (scopeId: string, activityAt: number | null = null, refresh: object | null = null) => harness.mount(
+      harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', cache, workspaceKey: '/ws', activityAt, refresh }),
     )
 
     try {
@@ -284,7 +286,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       assert.ok(entry.background.working >= 1 && entry.background.history >= 1, 'background revisions persist on cache entry')
 
       // 4. Mid-debounce unmount preserves dirty mark (activityAt > sweptAt or blur).
-      harness.fakeWindow.dispatch('blur')
+      cache.markAllDirty()
       mount('session-3')
       await harness.settle()
       es.latest()?.dispatchEvent(new Event('ready'))
@@ -338,7 +340,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       // 7b. Explicit refresh while All repositories/Overview is inactive marks the workspace dirty.
       const beforeRefreshDirty = entry.dirtyAt
       holdReposGate = new Promise<void>(resolve => { holdRepos = { resolve } })
-      sendPanelCommand('session-5', 'refresh')
+      mount('session-5', null, { reason: 'manual', revision: 1 })
       await harness.settle()
       assert.ok(entry.dirtyAt > beforeRefreshDirty && entry.dirtyAt > entry.sweptAt,
         'explicit refresh with inactive overview or activity marks entry dirty')

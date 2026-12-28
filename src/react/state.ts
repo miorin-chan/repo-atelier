@@ -20,6 +20,7 @@ import { isBatchSyncMode } from './sync.js'
 import type { BatchSyncMode } from './sync.js'
 import { COLUMN_MIN } from './columns.js'
 import type { PanelLayout } from './columns.js'
+import { NO_LIST_FILTERS, restoreListFilters, type ListFilters } from './overview/filters.js'
 
 /** Prefix that keeps this plugin's keys apart from any other tab state. */
 const KEY_PREFIX = 'vcs:'
@@ -131,6 +132,8 @@ export interface PanelState {
   overviewWidth: number
   /** The Repositories column's order. */
   reposOrder: ReposOrder
+  listFilters: ListFilters
+  overviewScroll: number
   /** The batch sync's left-click action. */
   batchMode: BatchSyncMode
   /** Quiet repositories whose spine the user opened into a column. */
@@ -180,6 +183,8 @@ export function defaultState(): PanelState {
     reposFolded: null,
     overviewWidth: OVERVIEW_WIDTH,
     reposOrder: 'attention',
+    listFilters: NO_LIST_FILTERS,
+    overviewScroll: 0,
     batchMode: 'sync',
     tileExpanded: [],
   }
@@ -307,6 +312,10 @@ export function sanitizeState(raw: unknown): PanelState {
     state.overviewWidth = clamp(Math.round(stored.overviewWidth), OVERVIEW_MIN, OVERVIEW_MAX)
   }
   if (stored.reposOrder === 'directory') state.reposOrder = 'directory'
+  state.listFilters = restoreListFilters(stored.listFilters)
+  if (typeof stored.overviewScroll === 'number' && Number.isFinite(stored.overviewScroll) && stored.overviewScroll >= 0) {
+    state.overviewScroll = stored.overviewScroll
+  }
   if (typeof stored.batchMode === 'string' && isBatchSyncMode(stored.batchMode)) state.batchMode = stored.batchMode
   return state
 }
@@ -392,6 +401,15 @@ export function nodePatch(state: PanelState, node: string, chosen: boolean): Par
 /** The storage key for one Session. */
 export function storageKey(scopeId: string): string {
   return `${KEY_PREFIX}${scopeId}`
+}
+
+/** Remove the saved panel position when its scope is permanently removed. */
+export function clearPanelState(scopeId: string, storage: Storage | undefined = globalThis.sessionStorage): void {
+  try {
+    storage?.removeItem(storageKey(scopeId))
+  } catch {
+    // Storage may have become unavailable since the last save.
+  }
 }
 
 /** Read one Session's panel state. */

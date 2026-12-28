@@ -15,6 +15,7 @@ export type { PanelCommand } from './commands.js'
 export {
   applyReadingSnapshot,
   captureReadingSnapshot,
+  clearPendingPanelRequests,
   extractReadingSnapshot,
   handoffReadingState,
   hasReadingContent,
@@ -28,7 +29,7 @@ export { DICTIONARIES } from './locales.js'
 export type { LocaleDict } from './locales.js'
 export { hasHostTooltip, provideAtelierPrimitives, Tooltip } from './primitives.js'
 export type { AtelierPrimitives, HostIconName, PrimitiveTooltipProps, ShortcutHint, TooltipSide } from './primitives.js'
-export { isRecord } from './state.js'
+export { clearPanelState, isRecord } from './state.js'
 export { atelierStyles } from './stylesheet.jsx'
 export { createTabTitleStore, fallbackTabTitleSnapshot, formatTabTitle } from './tab-title.js'
 export type { TabTitleSnapshot, TabTitleStore, TabTitleView } from './tab-title.js'

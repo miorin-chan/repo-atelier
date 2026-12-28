@@ -38,6 +38,12 @@ interface WatchLatest {
 /** Why a watch subscription asked to catch up. */
 export type CatchUpReason = 'mount' | 'focus' | 'reconnect'
 
+/** Explicit refresh and read-only catch-up have different effects on a Jujutsu checkout. */
+export interface PanelRefresh {
+  revision: number
+  reason: 'manual' | 'focus' | 'visible' | 'reset' | 'activity'
+}
+
 /** The panel state and callbacks one watch subscription reads. */
 export interface VcsWatchOptions {
   /** The Session-scoped API client. */
@@ -50,6 +56,8 @@ export interface VcsWatchOptions {
   pathsKey: string
   /** Whether the panel is visible. */
   visible: boolean
+  /** Hosts supplying a refresh revision already observe focus and visibility. */
+  refresh?: PanelRefresh | null
   /** Whether a write or overlay must hold invalidations back. */
   blocked: boolean
   /** Whether a working-tree read is in flight. */
@@ -70,11 +78,13 @@ export interface VcsWatchOptions {
 /** Merge invalidations while reads or writes are in flight, with one trailing batch. */
 export function useVcsWatch({
   api, repo, vcs, pathsKey, visible, blocked, working, history, repositories, activity = false, catchUpDomains, onRefresh, onReconnect,
+  refresh,
 }: VcsWatchOptions): void {
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === 'visible')
   const [queued, setQueued] = useState<WatchQueue | null>(null)
   const latest = useRef<(WatchLatest & { catchUpDomains?: VcsWatchOptions['catchUpDomains'] }) | null>(null)
-  const active = visible && documentVisible
+  const managed = refresh !== undefined
+  const active = visible && (managed || documentVisible)
   // A backend change reopens the stream so it observes the right metadata.
   const scope = JSON.stringify([repo, vcs, pathsKey])
   const queue = useCallback((domains: readonly unknown[]) => {
@@ -90,10 +100,18 @@ export function useVcsWatch({
   latest.current = { active, api, onRefresh, queued, scope, catchUpDomains }
 
   useEffect(() => {
+    if (managed) return
     const onVisibility = () => { setDocumentVisible(document.visibilityState === 'visible') }
     document.addEventListener('visibilitychange', onVisibility)
     return () => { document.removeEventListener('visibilitychange', onVisibility) }
-  }, [])
+  }, [managed])
+
+  const observedRevision = useRef(refresh?.revision)
+  useEffect(() => {
+    if (!active || !refresh || observedRevision.current === refresh.revision) return
+    observedRevision.current = refresh.revision
+    if (refresh.reason !== 'manual') queue(latest.current?.catchUpDomains?.('mount') ?? DOMAINS)
+  }, [active, queue, refresh])
 
   useEffect(() => {
     if (!active) return undefined
@@ -110,12 +128,12 @@ export function useVcsWatch({
     const paths = JSON.parse(pathsKey) as string[]
     const worktrees = paths.length === 1 && paths[0] === repo ? [] : paths
     const close = api.watch(repo, worktrees, () => { catchUp('mount') }, queue, handleReconnect)
-    window.addEventListener('focus', onFocus)
+    if (!managed) window.addEventListener('focus', onFocus)
     return () => {
       close()
-      window.removeEventListener('focus', onFocus)
+      if (!managed) window.removeEventListener('focus', onFocus)
     }
-  }, [active, api, onReconnect, pathsKey, queue, repo, vcs])
+  }, [active, api, managed, onReconnect, pathsKey, queue, repo, vcs])
 
   useEffect(() => {
     if (!active || blocked || queued?.api !== api || queued.scope !== scope) return undefined

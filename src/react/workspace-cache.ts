@@ -17,8 +17,6 @@ import type { OverviewData } from './overview/useOverview.js'
 import type { ColumnHistory } from './overview/useTileHistories.js'
 import type { PanelState } from './state.js'
 
-/** Most recently visited workspaces kept in memory (no time-based eviction). */
-export const WORKSPACE_CACHE_MAX = 10
 /** Most recently visited repositories cached inside one workspace. */
 export const WORKSPACE_REPO_CACHE_MAX = 16
 /** Commits retained per cached repository log; deeper pages re-read on demand. */
@@ -29,9 +27,6 @@ export const WORKSPACE_ACTIVITY_ENTRIES_MAX = 300
 export const SINGLE_REPO_FRESH_MS = 1_500
 /** Skip re-sweeping every repository when nothing went dirty inside this window. */
 export const WORKSPACE_SWEEP_FRESH_MS = 20_000
-
-const SCOPE_INDEX_MAX = 128
-const ALIAS_INDEX_MAX = 64
 
 export interface CachedRevisions {
   working: number
@@ -87,8 +82,6 @@ export interface CachedRepoEntry {
   log: CachedHistoryLog | null
   historyScope: string
   historySettledAt: number
-  selection?: CachedRepoSelection
-  timelineScroll?: number
 }
 
 export interface WorkspaceCacheEntry {
@@ -101,12 +94,26 @@ export interface WorkspaceCacheEntry {
   activity: ActivityAnswer | null
   tileHistories: ReadonlyMap<string, ColumnHistory>
   repos: Map<string, CachedRepoEntry>
+  readings: Map<string, Map<string, CachedRepoSelection & { timelineScroll: number }>>
   diffCache: Map<string, DiffFetchResult>
   detailCache: Map<string, RevisionState>
   dirtyAt: number
 }
 
+/** The host supplies residency and request sharing. No host package enters the panel. */
+interface WorkspaceStore {
+  resolve(scopeId: string, key?: string | null): WorkspaceCacheEntry | null
+  bind(scopeId: string, hint: string | null | undefined, key: string): WorkspaceCacheEntry
+  request<R>(scopeId: string, key: string | null | undefined, resource: string,
+    read: (signal: AbortSignal) => Promise<R>, signal: AbortSignal): Promise<R>
+  forEach(run: (entry: WorkspaceCacheEntry) => void): void
+  cancel(scopeId: string, key: string): void
+  drop(scopeId: string, key?: string): void
+  dispose(): void
+}
+
 export interface WorkspaceCacheOptions {
+  createStore(options: { create(key: string): WorkspaceCacheEntry; maxWorkspaces?: number }): WorkspaceStore
   maxWorkspaces?: number
   maxRepos?: number
   now?: () => number
@@ -114,13 +121,16 @@ export interface WorkspaceCacheOptions {
 
 export interface WorkspaceCache {
   readonly now: () => number
-  resolve(scopeId: string, workspaceKey?: string | null): WorkspaceCacheEntry | null
-  bind(scopeId: string, workspaceKey: string | null | undefined, cwd: string): WorkspaceCacheEntry
+  resolve: WorkspaceStore['resolve']
+  bind: WorkspaceStore['bind']
+  request: WorkspaceStore['request']
+  saveReading(entry: WorkspaceCacheEntry, scope: string, repo: string, state: CachedRepoSelection, scroll: number): void
   saveRepo(entry: WorkspaceCacheEntry, repo: string, patch: Partial<CachedRepoEntry>): CachedRepoEntry
   saveActivity(entry: WorkspaceCacheEntry, answer: ActivityAnswer): void
   markDirty(keyOrCwd: string): void
   markAllDirty(): void
   drop(keyOrCwd: string): void
+  dropScope(scopeId: string): void
   dispose(): void
 }
 
@@ -161,66 +171,34 @@ function emptyEntry(cwd: string): WorkspaceCacheEntry {
     activity: null,
     tileHistories: new Map(),
     repos: new Map(),
+    readings: new Map(),
     diffCache: new Map(),
     detailCache: new Map(),
     dirtyAt: 0,
   }
 }
 
-/** Create one shared cache, tracking external window blur/hide as zero-cost dirty marks. */
+/** Store only settled data. The host owns focus, visibility, and connection events. */
 export function createWorkspaceCache({
-  maxWorkspaces = WORKSPACE_CACHE_MAX,
+  createStore,
+  maxWorkspaces,
   maxRepos = WORKSPACE_REPO_CACHE_MAX,
   now = Date.now,
-}: WorkspaceCacheOptions = {}): WorkspaceCache {
-  const entries = new Map<string, WorkspaceCacheEntry>()
-  const scopeToCwd = new Map<string, string>()
-  const aliasToCwd = new Map<string, string>()
+}: WorkspaceCacheOptions): WorkspaceCache {
+  const store = createStore({ create: emptyEntry, maxWorkspaces })
 
   const bumpDirty = (entry: WorkspaceCacheEntry) => {
     entry.dirtyAt = Math.max(now(), entry.dirtyAt + 1, entry.sweptAt + 1)
   }
-  const markAllDirty = () => {
-    for (const entry of entries.values()) bumpDirty(entry)
-  }
-  const onVisibilityChange = () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') markAllDirty()
-  }
-
-  const hasWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
-  const hasDocument = typeof document !== 'undefined' && typeof document.addEventListener === 'function'
-  if (hasWindow) window.addEventListener('blur', markAllDirty)
-  if (hasDocument) document.addEventListener('visibilitychange', onVisibilityChange)
-
-  function canonicalKey(keyOrCwd: string): string {
-    return aliasToCwd.get(keyOrCwd) ?? keyOrCwd
-  }
-
-  function bind(scopeId: string, workspaceKey: string | null | undefined, cwd: string): WorkspaceCacheEntry {
-    const existing = entries.get(cwd) ?? emptyEntry(cwd)
-    touchLru(entries, cwd, existing, maxWorkspaces)
-    touchLru(scopeToCwd, scopeId, cwd, SCOPE_INDEX_MAX)
-    if (workspaceKey != null && workspaceKey !== '' && workspaceKey !== cwd) {
-      touchLru(aliasToCwd, workspaceKey, cwd, ALIAS_INDEX_MAX)
-    }
-    return existing
-  }
-
   return {
     now,
-    resolve(scopeId, workspaceKey) {
-      const candidates = [
-        ...(workspaceKey != null && workspaceKey !== '' ? [aliasToCwd.get(workspaceKey), workspaceKey] : []),
-        scopeToCwd.get(scopeId),
-      ]
-      for (const key of candidates) {
-        if (key === undefined) continue
-        const entry = entries.get(key)
-        if (entry !== undefined) return touchLru(entries, key, entry, maxWorkspaces)
-      }
-      return null
+    resolve: store.resolve,
+    bind: store.bind,
+    request: store.request,
+    saveReading(entry, scope, repo, state, timelineScroll) {
+      const readings = touchLru(entry.readings, scope, entry.readings.get(scope) ?? new Map(), 16)
+      touchLru(readings, repo, { ...state, timelineScroll }, maxRepos)
     },
-    bind,
     saveRepo(entry, repo, patch) {
       const current = entry.repos.get(repo) ?? {
         statuses: {}, statusPathsKey: '', statusSettledAt: 0, log: null, historyScope: '', historySettledAt: 0,
@@ -236,22 +214,13 @@ export function createWorkspaceCache({
       entry.activity = boundCachedActivity(answer)
     },
     markDirty(keyOrCwd) {
-      const entry = entries.get(canonicalKey(keyOrCwd))
-      if (entry !== undefined) bumpDirty(entry)
+      store.cancel('', keyOrCwd)
+      const entry = store.resolve('', keyOrCwd)
+      if (entry !== null) bumpDirty(entry)
     },
-    markAllDirty,
-    drop(keyOrCwd) {
-      const target = canonicalKey(keyOrCwd)
-      entries.delete(target)
-      for (const [scope, cwd] of scopeToCwd) if (cwd === target) scopeToCwd.delete(scope)
-      for (const [alias, cwd] of aliasToCwd) if (cwd === target || alias === keyOrCwd) aliasToCwd.delete(alias)
-    },
-    dispose() {
-      if (hasWindow) window.removeEventListener('blur', markAllDirty)
-      if (hasDocument) document.removeEventListener('visibilitychange', onVisibilityChange)
-      entries.clear()
-      scopeToCwd.clear()
-      aliasToCwd.clear()
-    },
+    markAllDirty() { store.forEach(bumpDirty) },
+    drop(keyOrCwd) { store.drop('', keyOrCwd) },
+    dropScope(scopeId) { store.drop(scopeId) },
+    dispose: store.dispose,
   }
 }

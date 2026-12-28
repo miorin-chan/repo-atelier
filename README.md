@@ -10,8 +10,9 @@ Press `f` on a line to open its whole file there, or `/` to find any other file 
 Files of the current working tree can be edited in place, and an open file keeps its line
 while you move through History.
 
-The Node engine reads and writes repositories through narrow host ports, so the same panel runs
-in the DeepSeek Harness sidebar today and can back a cross-project panel or an editor extension next.
+The Node engine reads and writes repositories through narrow host ports.
+DeepSeek Harness embeds the same panel in the session sidebar and the global workbench.
+Other hosts can embed it in an editor extension.
 
 ## Subpath exports
 
@@ -30,6 +31,12 @@ turn records, and logging) and serves the routes from `createAtelierRoutes(host,
 In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
 and, optionally, its own primitives and theme token prefix.
 The scope identity is all a request carries; the host resolves it to the directory the panel may read.
+
+To share data between mounts, supply `createWorkspaceCache({ createStore })` as the `cache` prop.
+The host implements `WorkspaceCacheOptions['createStore']` and passes the known working directory as `workspaceKey`.
+When the host manages visibility, unmount hidden panels, pass `refresh={null}` initially,
+and send `{ reason, revision }` with a new revision on each refresh.
+Reserve `reason: 'manual'` for explicit user actions because it can snapshot Jujutsu working copies.
 
 The DeepSeek Harness adapter, `dsh-repo-atelier`, is the reference host.
 The host contract, invariants, and route table are in [IMPLEMENTATION.md](IMPLEMENTATION.md);

@@ -60,8 +60,8 @@
   取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
 省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
 以 `DiagonalArrowIcon` 画方向，`title` 作悬停提示；名称与短 SHA 不承担跳转。
-`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、
-工作树、选中节点、历史范围、文件树里打开的目录、diff 展开、滚动锚点、全部仓库活动选择与可选平铺态），
+`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、工作树、
+选中节点、历史范围、仓库列表筛选、文件树里打开的目录、diff 展开、滚动锚点、全部仓库活动选择与可选平铺态），
 同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；来源未就绪时拒绝覆盖，
 目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
 
@@ -900,7 +900,7 @@ type TurnSummary = {
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
 | 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |
 | 活跃仓库的本地提交窗口 | 14 天（`ACTIVE_DAYS`） | Client `overview/model.ts` |
-| 缓存工作区 / 单工作区缓存仓库 | 10 个 / 16 个（纯容量 LRU，无时间 TTL 定时器） | Client `createWorkspaceCache` |
+| 缓存工作区 / 单工作区缓存仓库 | 宿主决定 / 16 个 | Client `createWorkspaceCache` |
 | 缓存日志提交 / 跨仓库活动条目 | 600 条 / 300 条（超限保留分页游标） | Client `workspace-cache.ts` |
 | 单仓与全仓后台重验新鲜窗口 | 1.5 s / 20 s（存在脏标记时跳过窗口立即重验） | Client `SINGLE_REPO_FRESH_MS` / `WORKSPACE_SWEEP_FRESH_MS` |
 | 进度线淡出 | 240 ms（`PROGRESS_FADE`） | Client `HistoryHeader.tsx`、`styles.css` |
@@ -938,12 +938,21 @@ CSS 类名统一使用 `vcs-` 前缀。
 - **属性。** `scopeId`（作用域身份，也是状态存储键的一部分）、`t`、`locale`、`visible`、`focusRequest`、
   `presentation`（窗格是否全屏或浮动，以及请求全屏的回调）、`turnGraph`（从一轮改动导航到候选仓库）、
   `refreshShortcut`（宿主发送 `refresh` 面板命令的按键，`ShortcutHint` 即 `{ keys, aria? }`）、
-  可选的 `cache?: WorkspaceCache`、`workspaceKey?: string | null`、`activityAt?: number | null` 与 `onTitleChange`。
-- **工作区共享数据缓存。** `createWorkspaceCache()` 按规范化工作目录 `cwd` 保存纯数据快照（仓库目录、全景、跨仓活动、
-  平铺各列历史、最近仓库的状态与首页历史、共享 `diffCache`/`detailCache` 以及单调递增的 `manual`/`background` 修订号），
+  可选的 `cache?: WorkspaceCache`、`workspaceKey?: string | null`、`activityAt?: number | null`、`refresh` 与 `onTitleChange`。
+- **回合导航。** 面板完成仓库发现并处理导航，或用户主动选择仓库取消等待时，按修订号调用一次 `turnGraph.onConsumed?.()`。
+  宿主据此在下次挂载时跳过已处理的导航，保留仍在等待发现的请求。
+- **工作区共享数据缓存。** `createWorkspaceCache({ createStore })` 将容量管理、
+  作用域与目录映射、相同请求合并交给宿主注入的存储。
+  仓库发现、只读状态和历史页分别用资源名及读取参数合并。
+  Jujutsu 的显式快照单独串行执行。
+  面板按规范化工作目录 `cwd` 保存纯数据快照（仓库目录、全景、跨仓活动、平铺各列历史、
+  最近仓库的状态与首页历史、共享 `diffCache`/`detailCache` 以及单调递增的 `manual`/`background` 修订号），
   以别名索引支持新作用域第 0 帧命中；UI 几何与滚动位置仍按 `vcs:<scopeId>` 独立存在 `sessionStorage`。
-  窗口 `blur`、文档 `hidden`、
-  `activityAt > sweptAt` 与显式 `markDirty`/`markAllDirty` 单调推进 `dirtyAt`（不设后台定时淘汰）；
+  宿主可在窗口失焦、文档隐藏、断线时调用 `markAllDirty`，在恢复时更新 `refresh`。
+  传入 `refresh`（初始为 `null`）时，面板只监听仓库事件流。
+  宿主将焦点、可见性、活动与重连事件转为递增的修订号，`reason` 仅为 `manual` 时允许 Jujutsu 快照。
+  省略此属性时，面板自行观察焦点与文档可见性。
+  `activityAt > sweptAt` 或 `markDirty`/`markAllDirty` 标记的变化均会触发重验。
   重显挂载时按分级 SWR 决定只重验当前焦点仓（`>= 1.5 s`）或全仓后台重验（脏或 `>= 20 s`），后台追赶复用 `ProgressLine`，
   `no-cwd` 错误时定向摘除条目，跨仓阅读交接保留共享 `diffCache`/`detailCache` 并第 0 帧水合目标仓。
   DOM、SSE、`fs.watch` 与自动抓取仍随面板隐藏或卸载立即释放。
@@ -952,6 +961,9 @@ CSS 类名统一使用 `vcs-` 前缀。
   `fallbackTabTitleSnapshot` 在正文尚未挂载时从 `sessionStorage` 恢复视角，`formatTabTitle` 生成标签与悬停提示。
 - **面板命令。** `sendPanelCommand(scope, 'overview' | 'tile')` 按作用域投递切换仓库栏或平铺的命令，
   面板尚未挂载时命令等它订阅。
+  `clearPendingPanelRequests(scopeId)` 丢弃未送达的命令与阅读交接，省略参数时清空全部队列。
+  作用域永久移除后，宿主调用 `cache.dropScope(scopeId)`、
+  `clearPanelState(scopeId)` 与 `tabTitles.drop(scopeId)` 清理该作用域。
 - **回合摘要。** `createTurnSummaryStore` 按 `(scope, turn, seq)` 读一次 `vcs.turn`，
   已解析结果按 LRU 缓存，`404`/`400`/`409` 记为缺失不再重复请求。
   `outside` 超出整轮合计时按无效丢弃，横幅退回整轮统计。
@@ -962,7 +974,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 
 ### 状态持久化与锚点恢复
 
-会话状态保存在 `sessionStorage` 的 `vcs:<scopeId>`，包含 `repo`、`worktrees`、`node`、
+作用域状态保存在 `sessionStorage` 的 `vcs:<scopeId>`，包含 `repo`、`worktrees`、`node`、
 `nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
 `anchor`（`{ key, offset }`）、`treeDirs`（文件树里打开的目录，以 `/` 结尾）、`split`、
 `wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
@@ -975,7 +987,8 @@ CSS 类名统一使用 `vcs-` 前缀。
 面板从 `vcs.repositories` 的 `batchScope` 与 `configRevision` 读取，旧会话存储中的同名字段按未知字段丢弃。
 旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder`、
 `detailView`、`browse`、`follow` 与 `wholeFiles` 按未知字段丢弃，不做迁移。
-全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
+`listFilters` 保存仓库列表搜索、规则与状态筛选，`overviewScroll` 保存纵向滚动偏移。
+恢复时丢弃已过期的回合筛选。全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
 活动展开集 `activityExpanded` 与时间线滚动偏移 `activityScroll`。 发现结果少于两个仓库时回到单个仓库。
 切换仓库时，`perRepoRef` 在内存按仓库保留勾选、选中节点、历史范围、详情锚点与展开状态；
 `treeDirs` 也按仓库保留，回到仓库时无论选中哪个节点都恢复，`nodePatch` 换节点时同样保留它。

@@ -66,6 +66,7 @@ export interface TabTitleInput {
 /** Per-Session store connecting `RepoAtelier` updates to `VcsTabTitle`. */
 export interface TabTitleStore {
   get(scopeId: string): TabTitleSnapshot | null
+  drop(scopeId: string): void
   set(scopeId: string, snapshot: TabTitleSnapshot): void
   subscribe(scopeId: string, listener: () => void): () => void
   dispose(): void
@@ -377,6 +378,11 @@ export function createTabTitleStore({ maxIdle = DEFAULT_MAX_IDLE }: { maxIdle?: 
     get(scopeId) {
       if (disposed || scopeId === '') return null
       return snapshots.get(scopeId) ?? null
+    },
+
+    drop(scopeId) {
+      if (!snapshots.delete(scopeId)) return
+      for (const listener of [...listeners.get(scopeId) ?? []]) listener()
     },
 
     set(scopeId, snapshot) {

@@ -645,6 +645,13 @@ test('createTabTitleStore notifies session subscribers, avoids redundant emits, 
   assert.notEqual(store.get('s4'), null)
   assert.notEqual(store.get('s2'), null)
 
+  let dropCalls = 0
+  const stop = store.subscribe('s4', () => { dropCalls++ })
+  store.drop('s4')
+  store.drop('s4')
+  assert.equal(store.get('s4'), null)
+  assert.equal(dropCalls, 1)
+  stop()
   store.dispose()
   assert.equal(store.get('s2'), null)
   store.set('s6', { mode: 'empty' })

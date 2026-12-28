@@ -2646,8 +2646,9 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     harness, body, persisted, reads, waits, mountPanel, scopeId, discovery,
   }) => {
     const graph = { path: beta.path, name: beta.name, files: 2 }
+    const consumed: number[] = []
     const navigate = (revision, session = scopeId) => mountPanel({
-      focusRequest: revision, turnGraph: { scopeId: session, revision, graphs: [graph] },
+      focusRequest: revision, turnGraph: { scopeId: session, revision, graphs: [graph], onConsumed: () => consumed.push(revision) },
     })
     navigate(1, 'another-session')
     await harness.settle()
@@ -2657,6 +2658,7 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     navigate(2)
     await harness.settle()
     assert.equal(persisted().repo, alpha.path, 'the old catalog cannot fulfill the navigation')
+    assert.deepEqual(consumed, [])
     gate.resolve()
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
@@ -2672,6 +2674,7 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.equal(persisted().repo, alpha.path, 'refresh does not replay a consumed recommendation')
+    assert.deepEqual(consumed, [2, 3])
     const secondGate = Promise.withResolvers()
     waits.repositories = secondGate.promise
     navigate(4)
@@ -2680,9 +2683,11 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
       await chooseLayout(harness, body, 'repos')
     }
     harness.mouseClick(body.querySelector(`[data-overview-key="repo:${alpha.path}"]`))
+    assert.deepEqual(consumed, [2, 3, 4], 'an explicit choice consumes pending navigation immediately')
     secondGate.resolve()
     await harness.settle()
     assert.equal(persisted().repo, alpha.path, 'a later explicit choice cancels the pending recommendation')
+    assert.deepEqual(consumed, [2, 3, 4])
   })
 })
 

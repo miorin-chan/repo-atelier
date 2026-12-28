@@ -62,6 +62,9 @@ export interface OverviewPaneProps {
   /** The search and chips narrowing the list. */
   filters: ListFilters
   onFilters: (filters: ListFilters) => void
+  initialScrollTop?: number
+  scrollRequest?: number
+  onScrollOffset?: (top: number) => void
   allRepositories: { active: boolean; count: number } | null
   onSelectAll: (keyboard: boolean) => void
   /** The pointer the timeline's selection names. */
@@ -246,6 +249,7 @@ export function OverviewPane({
   allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu,
   control, t, locale,
   turnGraphs = [], turnRevision, filters, onFilters,
+  initialScrollTop = 0, scrollRequest, onScrollOffset,
 }: OverviewPaneProps) {
   const listRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
@@ -414,8 +418,19 @@ export function OverviewPane({
     }
   })
 
-  // Follow the timeline: the selected pointer's row comes into view.
+  const restored = useRef<number | undefined>(undefined)
+  const lastSelection = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (data.status !== 'ready' || listRef.current === null || restored.current === (scrollRequest ?? 0)) return
+    listRef.current.scrollTop = initialScrollTop
+    if (initialScrollTop > 0) lastSelection.current = selected
+    restored.current = scrollRequest ?? 0
+  }, [data.status, initialScrollTop, scrollRequest, selected])
+
+  // Follow new timeline selections without displacing a restored position.
   useEffect(() => {
+    if (lastSelection.current === selected) return
+    lastSelection.current = selected
     if (selected === null || listRef.current?.contains(listRef.current.ownerDocument.activeElement)) return
     elementWithData(listRef.current, 'data-pointer-id', selected)?.scrollIntoView?.({ block: 'nearest' })
   }, [selected])
@@ -809,6 +824,7 @@ export function OverviewPane({
         role="tree"
         aria-label={t('overview.list')}
         ref={listRef}
+        onScroll={event => { onScrollOffset?.(event.currentTarget.scrollTop) }}
         onPointerEnter={() => { setPointerInside(true) }}
         onPointerLeave={() => { setPointerInside(false) }}
         onKeyDown={onKeyDown}

@@ -13,6 +13,12 @@ type Listener = (command: PanelCommand) => void
 const listeners = new Map<string, Set<Listener>>()
 const pending = new Map<string, PanelCommand>()
 
+/** Forget undelivered commands when their scope or the owning adapter goes away. */
+export function clearPendingCommands(scopeId?: string): void {
+  if (scopeId === undefined) pending.clear()
+  else pending.delete(scopeId)
+}
+
 /** Send a command to the Session's panel, or keep it until the panel listens. */
 export function sendPanelCommand(scopeId: string, command: PanelCommand): void {
   const set = listeners.get(scopeId)

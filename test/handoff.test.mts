@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import {
   applyReadingSnapshot,
   captureReadingSnapshot,
+  clearPendingPanelRequests,
   extractReadingSnapshot,
   handoffReadingState,
   hasReadingContent,
@@ -11,8 +12,29 @@ import {
   pendingRevealNode,
   registerReadingReader,
 } from '../dist/react/handoff.js'
-import { defaultState, isTiled, loadState, saveState, WORKING_COPY, WORKTREE, worktreeNode } from '../dist/react/state.js'
+import { clearPanelState, defaultState, isTiled, loadState, saveState, WORKING_COPY, WORKTREE, worktreeNode } from '../dist/react/state.js'
+import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
+
+test('removed scopes lose queued navigation and storage, disposal keeps other saved positions', () => {
+  const storage = fakeStorage()
+  saveState('s', { ...defaultState(), repo: '/ws/repo' }, storage)
+  for (const scope of ['a', 'b']) {
+    sendPanelCommand(scope, 'tile')
+    handoffReadingState('s', scope, {}, storage)
+  }
+  clearPanelState('a', storage)
+  clearPendingPanelRequests('a')
+  assert.equal(loadState('a', storage).repo, null)
+  onReadingHandoff('a', () => assert.fail('unexpected handoff'))()
+  onPanelCommand('a', () => assert.fail('unexpected command'))()
+  const commands: string[] = []
+  onPanelCommand('b', command => commands.push(command))()
+  assert.deepEqual(commands, ['tile'])
+  clearPendingPanelRequests()
+  onReadingHandoff('b', () => assert.fail('unexpected handoff after disposal'))()
+  assert.equal(loadState('b', storage).repo, '/ws/repo')
+})
 
 test('extractReadingSnapshot clones reading fields and hasReadingContent guards empty views', () => {
   const empty = extractReadingSnapshot(defaultState())
@@ -62,6 +84,8 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
     split: false,
     wrap: false,
     reposOrder: 'directory' as const,
+    listFilters: { kind: 'repositories' as const, query: 'beta', state: 'behind' as const, rule: 'clean' as const },
+    overviewScroll: 42,
     tileExpanded: ['/ws/beta'],
   }
 
@@ -93,6 +117,11 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
   assert.equal(ascended.reposFolded, false)
   assert.equal(ascended.historyFolded, true)
   assert.equal(ascended.reposOrder, 'directory')
+  assert.deepEqual(ascended.listFilters, sidebar.listFilters)
+  assert.equal(ascended.overviewScroll, 42)
+  const invalid = extractReadingSnapshot({ ...sidebar, listFilters: { kind: 'turn', query: 'old' }, overviewScroll: -1 })
+  assert.deepEqual(invalid.listFilters, defaultState().listFilters)
+  assert.equal(invalid.overviewScroll, 0)
   assert.deepEqual(ascended.tileExpanded, ['/ws/beta'])
   // Destination surface geometry & display toggles stay intact.
   assert.equal(ascended.sidebarWidth, 420)
