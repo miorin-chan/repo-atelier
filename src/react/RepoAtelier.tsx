@@ -41,7 +41,7 @@ import {
   toggleWorktree, workingCopyLabel, worktreeRefLabel,
 } from './worktrees.js'
 import {
-  errorMessage, formatPlural, sessionRelativePath,
+  errorMessage, formatPlural, sessionRelativePath, shortChangeId,
 } from './format.js'
 import {
   BACK, canClaimFocusFrom, changeStep, findAncestor, hasClass, isDiscreteActionButton, isEditableTarget,
@@ -275,6 +275,8 @@ type TurnGraphs = TurnGraphNavigation['graphs']
 /** Standard Sidebar tab props plus locale, visibility, and one-shot navigation requests. */
 export interface RepoAtelierProps {
   scopeId: string
+  /** Only a conversation session can change its current working copy. */
+  sessionScope?: boolean
   t: Translate
   locale?: string
   visible?: boolean
@@ -454,7 +456,7 @@ const ALL_WATCH_DOMAINS: readonly WatchDomain[] = ['working', 'history', 'reposi
 
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
-  scopeId, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, refreshShortcut,
+  scopeId, sessionScope, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, refreshShortcut,
   cache, workspaceKey, activityAt, refresh: hostRefresh, onTitleChange,
 }: RepoAtelierProps) {
   const initialGraphRevision = turnGraph?.scopeId === scopeId ? turnGraph.revision : 0
@@ -691,7 +693,7 @@ export function RepoAtelier({
   })
   const reposShown = isShown(columns, 'repos')
   const showTimeline = isShown(columns, 'history')
-  const panelResult = !tiled && notice && (notice.domain === 'merge-pending'
+  const panelResult = !tiled && notice && (notice.domain === 'merge-pending' || notice.domain === 'change'
     || (!showTimeline && (notice.domain === undefined || !reposShown || notice.domain === 'worktree')))
   const showDetail = isShown(columns, 'step')
   // The changes on show without the timeline beside them.
@@ -719,7 +721,8 @@ export function RepoAtelier({
   } = computeReadKeys(scopeId, state, repoInfo, manual, background, graphRevision, fetchRevision, checkedTrees, baseCapabilities)
   const actionStatus = tileAnchorActions && state.repo !== null ? statuses[state.repo] ?? IDLE_STATUS : status
   const missingTool = !allScope && status.data === null && status.status === 'error' && status.error?.code === 'vcs-missing'
-  const waitingForRepositories = (refreshing === 'refresh' || refreshing === 'worktree') && settledRepositoriesKey !== repositoriesKey
+  const waitingForRepositories = (refreshing === 'refresh' || refreshing === 'worktree' || refreshing === 'change')
+    && settledRepositoriesKey !== repositoriesKey
   const waitingForSnapshots = snapshots && refreshing === 'refresh' && settledStatusKey !== statusKey
   const capabilities = useMemo(() => showCurrentHead || baseCapabilities === null ? baseCapabilities : {
     ...baseCapabilities, sync: false, branchSwitch: false, branchOps: false, tagOps: false, commitOps: false, stageOps: false, fileEdit: false,
@@ -920,14 +923,15 @@ export function RepoAtelier({
       // The existing foreground refresh already rereads both tile models. A
       // write in another repository needs those reads without resetting this timeline.
       setOverviewWriteRevision(previous => previous + 1)
-      if (requester === 'worktree') advanceBackground(['repositories'])
+      if (requester === 'worktree' || requester === 'change') advanceBackground(['repositories'])
       return
     }
     // An edit of a Jujutsu working copy also moves its commit.
     const domains = requester === 'stage' || (requester === 'edit' && baseCapabilities?.workingCopy !== 'commit') ? ['working']
       : historyOnlyRefresh(requester) ? ['history']
         : requester === 'repositories' ? ['repositories']
-          : requester === 'refresh' || requester === 'worktree' ? ['working', 'history', 'repositories'] : ['working', 'history']
+          : requester === 'refresh' || requester === 'worktree' || requester === 'change'
+            ? ['working', 'history', 'repositories'] : ['working', 'history']
     setRefreshing(requester)
     if (domains.includes('working')) {
       resetDirectories()
@@ -985,9 +989,17 @@ export function RepoAtelier({
   }, [selectNode])
   const refreshMissingStash = useCallback((repo: string) => { refresh('stash-drop', repo) }, [refresh])
 
+  // A workspace cache can serve both the workbench and a conversation session.
+  const workingCopyId = status.data?.workingCopy?.commitId
+  const newChangeHead = sessionScope === true && visible && !allScope && !tiled && repositoryReady && commitBased
+    && repoInfo.enclosing === true && repoInfo.capabilities?.newChange === true
+    && checkedPaths.length === 1 && checkedPaths[0] === state.repo && status.status === 'ready'
+    && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
+    ? workingCopyId : null
   const actions = useRepoActions({
     api,
     scopeId,
+    newChangeHead,
     repo: showCurrentHead || tileAnchorActions ? state.repo : null,
     stateRef,
     sessionRef,
@@ -2918,6 +2930,7 @@ export function RepoAtelier({
 
   const headerWrite: RepoWrite | null = actions.activeWrite
     ?? (refreshing === 'worktree' ? { domain: 'worktree', action: 'create' }
+      : refreshing === 'change' ? { domain: 'change', action: 'new' }
       : refreshing === 'sync' ? { domain: 'sync', action: 'sync' }
       : refreshing === 'stage' ? { domain: 'stage', action: 'stage' }
       : refreshing === 'edit' ? { domain: 'edit', action: 'save' }
@@ -3157,6 +3170,11 @@ export function RepoAtelier({
         worktrees={worktrees}
         checkedPaths={checkedPaths}
         onToggleWorktree={toggleCheckedWorktree}
+        onNewChange={newChangeHead ? element => {
+          // A late pane-open focus request must not override dialog cancellation.
+          pendingReadyFocusRef.current = false
+          actions.newChange(element)
+        } : undefined}
         onCreateWorktree={actions.openWorktreeCreate}
         onWorktreeActions={actions.openWorktreeActions}
         repoBusy={actions.repoBusy}
@@ -3433,6 +3451,14 @@ export function RepoAtelier({
             <div className="vcs-dialog-actions"><Button onClick={actions.cancelDialog}>{t('branch.cancel')}</Button></div>
           </Dialog>
         )
+      ) : actions.dialog.domain === 'change' ? (
+        <Dialog {...dialogCommon} titleId="vcs-new-change-title" title={t('change.new')}
+          canSubmit={newChangeHead === actions.dialog.impact.head} cancelAutofocus
+          busyLabel={t('change.working')} confirmLabel={t('change.new')} onSubmit={actions.confirmChange}>
+          <p className="vcs-dialog-text">{t('change.conflict', {
+            workspace: actions.dialog.impact.workspace, id: shortChangeId(actions.dialog.impact.changeId),
+          })}</p>
+        </Dialog>
       ) : actions.dialog.domain === 'worktree' ? (
         <WorktreeDialog
           key={`${actions.dialog.repo}:${actions.dialog.kind}:${actions.dialog.kind === 'create' ? actions.dialog.detach ?? '' : ''}`}

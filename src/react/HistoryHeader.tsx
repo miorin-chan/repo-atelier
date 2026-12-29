@@ -179,6 +179,7 @@ export interface HistoryHeaderProps {
   repoBusy?: boolean
   activeWrite?: RepoWrite | null
   sessionPath?: string | null
+  onNewChange?: (element: HTMLButtonElement) => void
   onSync: () => void
   onSyncMenu?: (point: MenuPoint, element: HTMLElement) => void
   branches?: readonly BranchChoice[]
@@ -767,7 +768,7 @@ export function HistoryHeader({
   layout = null,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, refreshShortcut, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
-  onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
+  onNewChange, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
   onRestoreFocus = () => {}, onBrowseRefs, notice, allRepositoryCount = null, t, locale,
 }: HistoryHeaderProps) {
@@ -887,6 +888,15 @@ export function HistoryHeader({
               t={t}
               locale={locale}
             />
+          ) : null}
+          {onNewChange ? (
+            <Tooltip label={t('change.newHint')} side="top" delayMs={250} disabled={repoBusy}>
+              <button type="button" className="vcs-picker-button vcs-new-change" aria-label={t('change.newHint')}
+                aria-disabled={repoBusy || undefined} aria-busy={activeWrite?.domain === 'change' || undefined}
+                onClick={event => { if (!repoBusy) onNewChange(event.currentTarget) }}>
+                <PlusIcon /><span className="vcs-picker-label">{t('change.new')}</span>
+              </button>
+            </Tooltip>
           ) : null}
           {syncable ? (
             <SyncButton

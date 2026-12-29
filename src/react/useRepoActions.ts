@@ -10,7 +10,7 @@
  * - graph-aware commit action pruning and upstream-aware Push disabling
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject, RefObject } from 'react'
 import type { Translate } from './translate.js'
 
@@ -31,7 +31,7 @@ import type { BrowseRefs, MergeAction, RefAction, RefBadgeTarget, RefChoice, Ref
 import type { RefIdentity } from '../core/refs.js'
 import { commitBranchRelation, reachableCommits } from './history/commits.js'
 import {
-  branchOpMessage, commitOpMessage, errorMessage, formatPlural, shortSha, switchMessage, syncMessage,
+  branchOpMessage, commitOpMessage, errorMessage, formatPlural, shortChangeId, shortSha, switchMessage, syncMessage,
 } from './format.js'
 import { hasClass } from './keys.js'
 import type { PanelState } from './state.js'
@@ -44,13 +44,13 @@ import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
 import type { EditableFile } from '../core/edit.js'
-import type { ExpectedCheckout, PublishTarget } from '../core/protocol.js'
+import type { ChangeImpact, ExpectedCheckout, PublishTarget } from '../core/protocol.js'
 import type { FileAction } from '../core/files.js'
 import type { SaveOutcome } from './detail/FileView.jsx'
 import type { OrganizeOutcome } from './detail/organize.js'
 
 /** One write domain under the per-repository lock. */
-export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
+export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'change' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
 
 /** One write in flight for one repository. */
 export interface RepoWrite {
@@ -66,7 +66,7 @@ export interface RepoWrite {
 export interface Notice {
   tone: 'error' | 'info'
   text: string
-  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending'
+  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending' | 'change'
 }
 
 /** The outcome of one write that was under the lock. */
@@ -220,6 +220,7 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
 /** The open confirmation dialog. */
 export type RepoDialogRequest = BranchDialogRequest | RefDialog | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
   | { domain: 'sync'; kind: 'push'; repo: string }
+  | { domain: 'change'; kind: 'new'; repo: string; impact: ChangeImpact }
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
   | { kind: 'create'; detach?: string; source?: RefIdentity }
@@ -257,6 +258,8 @@ export interface UseRepoActionsParams {
   sessionRef: MutableRefObject<string>
   /** The working-tree answer of the shown repository. */
   statusData: StatusData | null
+  /** The full working-copy commit id while this session may create a child. */
+  newChangeHead: string | null
   worktrees?: readonly WorktreeInfo[]
   /** Its backend's capabilities. */
   capabilities: RepositoryCapabilities | null
@@ -314,6 +317,8 @@ export interface RepoActions {
   activeWrite: RepoWrite | null
   repoBusy: boolean
   dialogWriting: boolean
+  newChange: (element: HTMLButtonElement) => void
+  confirmChange: () => void
   openWorktreeCreate: (restore: () => void) => void
   openWorktreeActions: (tree: WorktreeInfo, sessionPath: string | null | undefined, point: MenuPoint, restore: () => void) => void
   confirmWorktree: (request?: WorktreeCreateRequest) => void
@@ -372,7 +377,7 @@ function expectedCheckout(status: StatusData | null, repo: string): ExpectedChec
 
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
-  api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees,
+  api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees, newChangeHead,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, batchConcurrency, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
@@ -441,6 +446,7 @@ export function useRepoActions({
           || hasClass(entry.element, 'vcs-ref-button')
           || hasClass(entry.element, 'vcs-timeline-row')
           || hasClass(entry.element, 'vcs-sync')
+          || domain === 'change'
           || domain === 'refs'
           || domain === 'stash'
         )
@@ -1206,6 +1212,72 @@ export function useRepoActions({
     return run.ok ? { status: 'answered', answer: run.value } : { status: 'failed', error: run.error }
   }, [api, capabilities, refresh, runRepoWrite, scopeId, sessionRef])
 
+  // Only the inspection is cancellable. A change of context, even one that is
+  // subsequently undone, invalidates both that lookup and any confirmation.
+  useLayoutEffect(() => {
+    if (newChangeHead === null) return
+    return () => { lookupRef.current?.abort() }
+  }, [scopeId, repo, newChangeHead])
+
+  useEffect(() => {
+    if (dialog?.domain !== 'change' || dialogWriting || dialog.impact.head === newChangeHead) return
+    setDialog(null)
+    if (dialog.repo === repo && scopeId === sessionRef.current) {
+      setNotice({ domain: 'change', tone: 'error', text: t('change.stale') }, repo)
+      restoreFocus()
+    }
+  }, [dialog, dialogWriting, newChangeHead, repo, restoreFocus, scopeId, sessionRef, setDialog, setNotice, t])
+
+  const runChange = (source: { element: HTMLButtonElement } | { impact: ChangeImpact }): void => {
+    if (!repo || !newChangeHead || repo !== writeRootRef.current || sessionRef.current !== scopeId || isRepoWriting(repo)) return
+    const confirmed = 'impact' in source
+    if (confirmed && source.impact.head !== newChangeHead) return
+    const controller = new AbortController()
+    lookupRef.current?.abort()
+    lookupRef.current = controller
+    setNotice(null, repo)
+    setDialogError(null)
+    let submitted = false
+    const warnShared = (workspaces: string[]) => {
+      const names = new Intl.ListFormat(locale).format(workspaces)
+      setNotice({ domain: 'change', tone: 'error', text: t('change.shared', { names }) }, repo)
+    }
+    void runRepoWrite(repo, 'change', 'new', async () => {
+      const impact = confirmed ? source.impact : await api.changeImpact(repo, newChangeHead, controller.signal)
+      if (controller.signal.aborted || repo !== writeRootRef.current || sessionRef.current !== scopeId) return
+      if (impact.affectedWorkspaces.length > 0) return warnShared(impact.affectedWorkspaces)
+      if (impact.conflict && !confirmed) {
+        menuReturnRef.current = { domain: 'change', element: source.element }
+        setDialog({ domain: 'change', kind: 'new', repo, impact })
+        return
+      }
+      submitted = true
+      return api.newChange(repo, impact)
+    }, run => {
+      if (sessionRef.current !== scopeId || (!submitted && controller.signal.aborted)) return
+      const current = stateRef.current.repo === repo
+      if (confirmed && current) {
+        setDialog(null)
+        if (!controller.signal.aborted) restoreFocus()
+      }
+      if (!run.ok) {
+        const { code, affectedWorkspaces } = run.error
+        if (affectedWorkspaces?.length) return warnShared(affectedWorkspaces)
+        const key = code === 'worktree-stale' ? 'change.stale'
+          : code === 'worktree-protected' ? 'change.protected'
+          : code === 'worktree-partial' || (submitted && ['network', 'internal', 'timeout'].includes(code ?? '')) ? 'change.partial'
+          : code === 'busy' ? 'error.busy' : 'change.failed'
+        setNotice({ domain: 'change', tone: 'error', text: t(key) }, repo)
+        if (key === 'change.stale' || key === 'change.partial') refresh('change', repo, true)
+        return
+      }
+      if (!run.value) return
+      if (current && !controller.signal.aborted) resetReadingForNewHead()
+      setNotice({ domain: 'change', tone: 'info', text: t('change.created', { id: shortChangeId(run.value.changeId) }) }, repo)
+      refresh('change', repo, true)
+    })
+  }
+
   const confirmWorktree = useCallback((create?: WorktreeCreateRequest): void => {
     if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo) return
     const request: WorktreeRequest | undefined = dialog.kind === 'create'
@@ -1271,6 +1343,8 @@ export function useRepoActions({
     activeWrite,
     repoBusy,
     dialogWriting,
+    newChange: element => { runChange({ element }) },
+    confirmChange: () => { if (dialog?.domain === 'change') runChange(dialog) },
     openWorktreeCreate,
     openWorktreeActions,
     confirmWorktree,

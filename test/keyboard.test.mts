@@ -6354,6 +6354,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   }
   const primary = { ...base, sha: 'b'.repeat(40), changeId: 'main', parents: [base.sha], subject: 'Source work', workingCopy: true }
   let preview = { ...base, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work' }
+  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true }
   const historyReads = []
   const statusReads = []
   let requestedDiff = null
@@ -6368,7 +6369,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     if (pathname === '/api/vcs.repositories') {
       const worktrees = [{ path: repo, name: 'default', head: primary.sha }]
       if (offered) worktrees.push({ path: sibling, name: 'review preview', head: preview.sha })
-      return json({ repositories: [{ path: repo, name: 'jj-repo', enclosing: true, capabilities: JUJUTSU_CAPABILITIES, worktrees }] })
+      return json({ repositories: [{ path: repo, name: 'jj-repo', enclosing: true, capabilities, worktrees }] })
     }
     assert.equal(params.get('repo'), repo)
     if (pathname === '/api/vcs.status') {
@@ -6415,9 +6416,19 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   }
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
-    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-range-menu', t }))
+    const mount = sessionScope => harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-range-menu', t, sessionScope }))
+    mount(undefined)
     await harness.settle()
     const body = harness.document.body
+    const newChange = () => body.querySelector('.vcs-new-change')
+    assert.ok(body.querySelector('.vcs-checkout-button'))
+    assert.ok(!newChange(), 'a host must explicitly identify a conversation session')
+    mount(false)
+    await harness.settle()
+    assert.ok(!newChange(), 'the global workbench cannot use a capability cached by a session')
+    mount(true)
+    await harness.settle()
+    assert.ok(newChange(), 'the session can create a child from the current working copy')
     const trigger = body.querySelector('.vcs-checkout-button')
     const menu = () => body.querySelector('.vcs-checkout-menu')
     const choices = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
@@ -6471,6 +6482,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [repo, sibling] })
     assert.equal(copies().length, 2)
+    assert.ok(!newChange(), 'a multi-workspace selection has no single editing target')
     assert.match(timeline(), /review preview@/u)
     harness.keyDown(other, 'Escape')
     assert.ok(harness.document.activeElement === trigger)
@@ -6490,6 +6502,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     harness.keyClick(choices()[0])
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [sibling] })
+    assert.ok(!newChange(), 'the sibling preview cannot create a child change')
     assert.doesNotMatch(timeline(), /Source work/u)
     assert.equal(textOf(body.querySelector('.vcs-node-title')), 'Preview work')
     harness.keyDown(harness.document.activeElement, 'Home')

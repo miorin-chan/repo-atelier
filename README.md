@@ -49,7 +49,12 @@ On the server, it implements `AtelierHost` (filesystem, subprocess, and scope lo
 turn records, and logging) and serves the routes from `createAtelierRoutes(host, { signal })`.
 In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
 and, optionally, its own primitives and theme token prefix.
-The scope identity is all a request carries; the host resolves it to the directory the panel may read.
+The host resolves each scope identity to the directory the panel may read.
+
+To let users create a Jujutsu child of `@`, return `kind: 'session'` from the server's scope lookup
+and pass `sessionScope` to the conversation panel.
+Only the workspace enclosing the session can be selected.
+Omit the prop on shared workbenches and return `kind: 'workspace'` for their scopes.
 
 To share data between mounts, supply `createWorkspaceCache({ createStore })` as the `cache` prop.
 The host implements `WorkspaceCacheOptions['createStore']` and passes the known working directory as `workspaceKey`.

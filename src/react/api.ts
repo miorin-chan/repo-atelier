@@ -20,6 +20,7 @@ import type {
 } from '../core/refs.js'
 import type {
   BranchListing as BranchesAnswer,
+  ChangeImpact,
   CommitFile,
   ConfigBackendEntry as RepositoryConfigBackend,
   ConfigPathEntry as RepositoryConfigPath,
@@ -27,6 +28,7 @@ import type {
   ExpectedCheckout,
   FileContent,
   CommitNode as HistoryCommit,
+  NewChangeResult,
   PublishTarget,
   RemoteListing as RemotesAnswer,
   RepositoryConfigDescription as RepositoryConfigAnswer,
@@ -86,6 +88,7 @@ export interface ApiFailure {
   readonly path?: string
   /** Original relative paths of retained deletions, when available. */
   readonly paths?: string[]
+  readonly affectedWorkspaces?: string[]
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 }
@@ -112,6 +115,7 @@ export class ApiError extends Error {
   readonly fetched?: string | null
   readonly path?: string
   readonly paths?: string[]
+  readonly affectedWorkspaces?: string[]
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 
@@ -120,6 +124,9 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.code = code
     this.status = status
+    if (code === 'worktree-protected' && Array.isArray(error?.affectedWorkspaces)) {
+      this.affectedWorkspaces = error.affectedWorkspaces.filter(name => typeof name === 'string' && name !== '')
+    }
     if (typeof error?.path === 'string') this.path = error.path
     if (code === 'worktree-trash' && Array.isArray(error?.paths)) {
       this.paths = error.paths.slice(0, UNRECORDED_SAMPLE_MAX).filter((path): path is string => typeof path === 'string' && path !== '')
@@ -582,6 +589,10 @@ export interface Api {
   tagOp(repo: string, request: TagRequest): Promise<TagResult>
   /** Run one commit action on an existing commit. */
   commitOp(repo: string, action: CommitMenuAction, target: CommitOpTarget): Promise<CommitOpAnswer>
+  /** Inspect the session's current working copy without taking a snapshot. */
+  changeImpact(repo: string, head: string, signal: AbortSignal): Promise<ChangeImpact>
+  /** Start editing a child of the exact working copy that was inspected. */
+  newChange(repo: string, target: Pick<ChangeImpact, 'head' | 'workspace'>): Promise<NewChangeResult>
   /** Create, remove, or forget a checkout of the selected repository. */
   worktree(repo: string, request: WorktreeRequest): Promise<{ path: string }>
 }
@@ -950,6 +961,26 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
     worktree(repo, request) {
       return post('/api/vcs.worktree', { repo, ...request })
+    },
+
+    async changeImpact(repo, head, signal) {
+      const impact = await get<ChangeImpact>('/api/vcs.change', { repo, selected: repo, head }, signal)
+      if (impact.head !== head) throw new ApiError('worktree-stale', 'The working copy changed.', 409)
+      if (typeof impact.workspace !== 'string' || !impact.workspace || typeof impact.changeId !== 'string' || !impact.changeId
+        || typeof impact.conflict !== 'boolean' || typeof impact.immutable !== 'boolean'
+        || !Array.isArray(impact.affectedWorkspaces) || !impact.affectedWorkspaces.every(name => typeof name === 'string' && name)) {
+        throw new ApiError('worktree-protected', 'Could not verify the working copy.', 409)
+      }
+      return impact
+    },
+
+    async newChange(repo, { head, workspace }) {
+      const result = await post<NewChangeResult>('/api/vcs.change', { repo, selected: [repo], head, workspace, action: 'new' })
+      if (typeof result.head !== 'string' || !result.head || result.head === head || !result.changeId
+        || typeof result.changeId !== 'string' || typeof result.conflict !== 'boolean') {
+        throw new ApiError('worktree-partial', 'Could not verify the new change.', 409)
+      }
+      return result
     },
 
     commitOp(repo, action, target) {
