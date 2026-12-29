@@ -2433,6 +2433,34 @@ test('tiled direct actions wait for another repository’s status and share the 
   })
 })
 
+test('remote deletion displays and sends the original full tip and refuses a stale retry', async () => {
+  const pointer = tilePointer('team/fork/topic', tileTopic, { kind: 'remote', remote: 'team/fork', branch: 'topic' })
+  await withGitPanel([tileRepo(tileAlpha, [pointer])], {
+    expanded: [tileAlpha],
+    write: (_route, _request, json) => json({ error: { code: 'remote-branch-stale' } }, 409),
+  }, async ({ harness, body, chip, bar, submit, dialog, writes }) => {
+    harness.mouseClick(chip(tileAlpha, pointer.name))
+    await harness.settle()
+    harness.mouseClick(bar().querySelectorAll('.vcs-button').find(item => item.attributes.get('aria-label') === 'tile.actions'))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.deleteRemote')))
+    await harness.settle()
+    assert.ok(textOf(dialog()).includes('team/fork · refs/heads/topic'))
+    assert.ok(textOf(dialog()).includes(tileTopic))
+    assert.equal(writes.length, 0)
+    pointer.sha = tileLoose
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes[0], ['/api/vcs.branch', {
+      scopeId: 'tiled-git', repo: tileAlpha, action: 'delete-remote', branch: pointer.name, remote: 'team/fork', expectedTip: tileTopic,
+    }])
+    assert.match(textOf(dialog()), /error.remoteBranchStale/u)
+    submit()
+    await harness.settle()
+    assert.equal(writes.length, 1)
+  })
+})
+
 test('checkout-remote in BranchDialog offers fast-forward when the local branch already exists', async () => {
   const remoteNext = tilePointer('origin/next', tileTopic, { kind: 'remote', remote: 'origin', branch: 'next' })
   const beta = tileRepo(tileBeta, [remoteNext])
@@ -6184,7 +6212,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     // BranchDialog delete-remote uses danger styling; blocked leaves Cancel active and closes on Escape.
     let cancelled = 0
     harness.mount(harness.react.createElement(BranchDialog, {
-      request: { kind: 'delete-remote', branch: 'origin/old' },
+      request: { kind: 'delete-remote', branch: 'origin/old', remote: 'origin', expectedTip: tileTopic },
       error: null,
       busy: false,
       blocked: true,

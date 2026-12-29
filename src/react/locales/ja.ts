@@ -568,6 +568,7 @@ const dictionary: LocaleDict = Object.freeze({
   "branch.pulled": "{branch} を {current} にプルしました。",
   "branch.pulledLevel": "{current} は {branch} と同期済みです。",
   "error.remoteBranchMissing": "リモートブランチはもう利用できません。更新して再試行してください。",
+  "error.remoteBranchStale": "リモートブランチが変わったか、確認できません。削除する前にフェッチして先端を確認してください。",
   "commit.checkoutNewBranch": "新しいブランチに切り替える",
   "commit.branchCreatedCheckedOut": "{sha} にブランチ {branch} を作成して切り替えました。",
   "timeline.moreRefs": "その他の参照: {refs}",

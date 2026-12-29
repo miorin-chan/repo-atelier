@@ -661,6 +661,7 @@ const dictionary: LocaleDict = Object.freeze({
   "branch.pulled": "{branch} получена в {current}.",
   "branch.pulledLevel": "{current} уже синхронизирована с {branch}.",
   "error.remoteBranchMissing": "Эта удалённая ветка больше недоступна. Обновите и повторите.",
+  "error.remoteBranchStale": "Удалённая ветка изменилась или её не удалось проверить. Получите изменения и проверьте последний коммит перед удалением.",
   "commit.checkoutNewBranch": "Переключиться на новую ветку",
   "commit.branchCreatedCheckedOut": "Ветка {branch} создана на {sha} и выбрана.",
   "timeline.moreRefs": "Другие ссылки: {refs}",

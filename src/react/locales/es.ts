@@ -599,6 +599,7 @@ const dictionary: LocaleDict = Object.freeze({
   "branch.pulled": "Se trajo {branch} a {current}.",
   "branch.pulledLevel": "{current} ya está al día con {branch}.",
   "error.remoteBranchMissing": "Esa rama remota ya no está disponible. Actualice e inténtelo de nuevo.",
+  "error.remoteBranchStale": "La rama remota cambió o no se pudo verificar. Obtenga los cambios y compruebe el último commit antes de eliminarla.",
   "commit.checkoutNewBranch": "Cambiar a la nueva rama",
   "commit.branchCreatedCheckedOut": "Rama {branch} creada en {sha} y activa.",
   "timeline.moreRefs": "Más referencias: {refs}",

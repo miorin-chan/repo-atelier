@@ -417,6 +417,8 @@ export interface RepositoryScanAnswer {
 export interface BranchOpTarget {
   branch: string
   expected?: ExpectedCheckout
+  remote?: string
+  expectedTip?: string
   name?: string
   local?: string
   force?: boolean

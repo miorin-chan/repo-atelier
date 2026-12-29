@@ -405,7 +405,7 @@ export interface DetailPaneProps {
   onReading: (anchor: ReadingAnchor | null) => void
   control: MutableRefObject<DetailPaneControl | null>
   capabilities: RepositoryCapabilities | null
-  onRefActions?: (reference: RefView, point: RefActivation, target: HTMLElement) => void
+  onRefActions?: (reference: RefView & { sha: string }, point: RefActivation, target: HTMLElement) => void
   onStashActions?: (stash: StashEntry, point: RefActivation, target: HTMLElement) => void
   onSaveStash?: (target: HTMLElement) => void
   onStage?: ChangeStage
@@ -855,7 +855,9 @@ export function DetailPane({
                       <RefBadge
                         key={`${reference.kind}:${reference.name}`}
                         reference={reference}
-                        onRefActivate={onRefActions}
+                        onRefActivate={onRefActions === undefined ? undefined : (ref, event, element) => {
+                          onRefActions({ ...ref, sha: commit?.sha ?? summary?.sha ?? node }, event, element)
+                        }}
                         tooltipSide="bottom"
                       />
                     ))}

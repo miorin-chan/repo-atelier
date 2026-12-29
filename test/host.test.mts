@@ -4236,7 +4236,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: '-bad' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'bad..name' }), 400, 'branch-invalid'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'topic', fastForward: 'yes' }), 400, 'bad-request'],
-    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete-remote', branch: 'main' }), 409, 'remote-branch-missing'],
+    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete-remote', branch: 'main', remote: 'origin', expectedTip: action.topicSha }), 409, 'remote-branch-missing'],
     [await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'pull-remote', branch: 'origin/HEAD' }), 409, 'remote-branch-missing'],
   ]
   for (const [answer, status, code] of cases) {
@@ -4718,7 +4718,7 @@ test('remote branch pull fetches the tracking ref and merges it', async () => {
 
 test('remote branch delete removes the remote branch and its tracking ref', async () => {
   const action = buildActionFixture('remote-delete')
-  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo), remote: 'origin', expectedTip: action.topicSha }
 
   const deleted = await postBranchOp(action.handlers.branchOp, {
     ...body,

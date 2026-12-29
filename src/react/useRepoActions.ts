@@ -99,6 +99,7 @@ export interface RefActionEvent extends MenuPoint {
 export interface RefEntry {
   kind: string
   name: string
+  sha?: string
   current?: boolean
   remote?: string
   branch?: string
@@ -121,6 +122,7 @@ export interface BranchMenuTarget extends RefMenuTargetBase {
   actions: BranchMenuAction[]
   remote?: string
   shortBranch?: string
+  expectedTip?: string
 }
 
 /** One tag menu. */
@@ -200,7 +202,7 @@ interface WorktreeMenuTarget extends RefMenuTargetBase {
 /** An existing action and its explicit target, independent of menu placement. */
 export type RepoAction =
   | { domain: 'sync'; kind: 'sync'; branch: string }
-  | { domain: 'branch'; kind: BranchMenuAction; branch: string; remote?: string; local?: string; receiver?: string }
+  | { domain: 'branch'; kind: BranchMenuAction; branch: string; remote?: string; local?: string; receiver?: string; expectedTip?: string }
   | { domain: 'tag'; kind: TagAction; tag: string }
   | { domain: 'commit'; kind: CommitAction; sha: string; subject: string }
   | { domain: 'stash'; kind: StashMenuAction; stash: StashTarget }
@@ -211,6 +213,7 @@ export interface BranchDialogRequest {
   domain: 'branch'
   repo: string
   expected?: ExpectedCheckout
+  expectedTip?: string
   kind: BranchOpAction
   branch: string
   current: string | null
@@ -261,7 +264,7 @@ export type TagActionOptions = Omit<TagOpTarget, 'tag'>
 export type CommitActionOptions = Omit<CommitOpTarget, 'sha'>
 
 /** What one confirmation dialog reports on submit. */
-export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions & TagActionOptions, 'expected'>
+export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions & TagActionOptions, 'expected' | 'expectedTip'>
 
 /** Where focus returns after a menu closes. */
 interface MenuReturn {
@@ -752,6 +755,7 @@ export function useRepoActions({
       name: entry.name,
       remote: remote ? entry.remote : undefined,
       shortBranch: remote ? entry.branch : undefined,
+      expectedTip: remote ? entry.sha : undefined,
       current: isCurrent,
       actions: remote
         ? remoteBranchActions({ currentBranch })
@@ -886,7 +890,7 @@ export function useRepoActions({
     if (!run.started || sessionRef.current !== scopeId) return
     const current = stateRef.current.repo === repo
     if (!run.ok) {
-      if (run.error.code === 'checkout-stale') refresh(domain, repo)
+      if (run.error.code === 'checkout-stale' || run.error.code === 'remote-branch-stale') refresh(domain, repo)
       if (onFailure !== undefined) onFailure(repo, run.error, current)
       else if (current) setDialogError(run.error)
       return
@@ -1027,7 +1031,8 @@ export function useRepoActions({
         else {
           const integrates = kind === 'merge' || kind === 'rebase' || kind === 'merge-remote' || kind === 'pull-remote'
           if (integrates && expected === undefined) return missingCheckout('branch')
-          request = { domain: 'branch', repo, kind, branch, current, remote, local, expected: integrates ? expected : undefined }
+          request = { domain: 'branch', repo, kind, branch, current, remote, local,
+            expected: integrates ? expected : undefined, expectedTip: kind === 'delete-remote' ? action.expectedTip : undefined }
         }
         break
       }
@@ -1088,6 +1093,7 @@ export function useRepoActions({
         const kind = chosen(menu.actions)
         if (kind !== undefined) openAction({
           domain: 'branch', kind, branch: menu.name, remote: menu.remote, local: kind === 'checkout-remote' ? menu.shortBranch : undefined,
+          expectedTip: menu.expectedTip,
         })
         break
       }
@@ -1142,7 +1148,8 @@ export function useRepoActions({
     if (dialog === null) return
     if ((dialog.domain === 'branch' || dialog.domain === 'commit') && dialog.repo !== writeRootRef.current) return
     if (dialog.domain === 'branch') {
-      void runBranchAction(dialog.kind, dialog.branch, { ...values, expected: dialog.expected })
+      void runBranchAction(dialog.kind, dialog.branch, dialog.kind === 'delete-remote'
+        ? { remote: dialog.remote, expectedTip: dialog.expectedTip } : { ...values, expected: dialog.expected })
     } else if (dialog.domain === 'tag') {
       void runTagAction(dialog.kind, dialog.tag, values)
     } else if (dialog.domain === 'commit') {

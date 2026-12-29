@@ -599,6 +599,7 @@ const dictionary: LocaleDict = Object.freeze({
   "branch.pulled": "{branch} nach {current} gepullt.",
   "branch.pulledLevel": "{current} ist bereits mit {branch} synchron.",
   "error.remoteBranchMissing": "Dieser Remote-Branch ist nicht mehr verfügbar. Aktualisieren Sie und versuchen Sie es erneut.",
+  "error.remoteBranchStale": "Der Remote-Branch hat sich geändert oder konnte nicht geprüft werden. Rufen Sie vor dem Löschen den aktuellen Stand ab und prüfen Sie den letzten Commit.",
   "commit.checkoutNewBranch": "Zum neuen Branch wechseln",
   "commit.branchCreatedCheckedOut": "Branch {branch} auf {sha} erstellt und ausgecheckt.",
   "timeline.moreRefs": "Weitere Referenzen: {refs}",

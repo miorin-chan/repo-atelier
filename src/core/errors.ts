@@ -60,6 +60,7 @@ export const ERROR_STATUS = Object.freeze({
   'remote-missing': 409,
   'publish-stale': 409,
   'remote-branch-missing': 409,
+  'remote-branch-stale': 409,
   'tag-push-failed': 502,
   'tag-failed': 409,
   'stale-diff': 409,

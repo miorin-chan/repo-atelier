@@ -81,7 +81,7 @@ export interface ActionPoint {
 }
 
 /** Open the ref actions menu for one ref badge. */
-export type RefActionsHandler = (reference: RefView, event: RefActivation, anchor: ElementLike | null) => void
+export type RefActionsHandler = (reference: RefView & { sha: string }, event: RefActivation, anchor: ElementLike | null) => void
 
 /** Open the commit actions menu for one commit row. */
 export type CommitActionsHandler = (commit: TimelineCommit, point: ActionPoint, anchor: Element | null) => void
@@ -266,7 +266,7 @@ export function Timeline({
                   // event; the menu anchor still needs the element it fired on.
                   const menuEvent = event as RefMenuEvent
                   onRefActions(
-                    target,
+                    { ...target, sha: commit.sha },
                     event,
                     findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
                       ?? menuEvent.currentTarget,

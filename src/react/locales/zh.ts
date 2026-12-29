@@ -568,6 +568,7 @@ const dictionary: LocaleDict = Object.freeze({
   "branch.pulled": "已把 {branch} 拉取到 {current}。",
   "branch.pulledLevel": "{current} 已与 {branch} 同步。",
   "error.remoteBranchMissing": "远程分支已不存在。请刷新后重试。",
+  "error.remoteBranchStale": "远程分支已变化或无法核实。请重新抓取并核对最新提交后再删除。",
   "commit.checkoutNewBranch": "切换到新分支",
   "commit.branchCreatedCheckedOut": "已在 {sha} 上创建并切换到分支 {branch}。",
   "timeline.moreRefs": "更多引用：{refs}",

@@ -35,7 +35,8 @@ export type GitBranchRequest =
   | { action: 'rename'; branch: string; name: string }
   | { action: 'delete'; branch: string; force?: boolean }
   | { action: 'checkout-remote'; branch: string; local: string; fastForward?: boolean }
-  | { action: 'push' | 'delete-remote'; branch: string }
+  | { action: 'push'; branch: string }
+  | { action: 'delete-remote'; branch: string; remote: string; expectedTip: string }
   | { action: 'merge' | 'rebase' | 'merge-remote' | 'pull-remote'; branch: string; expected: ExpectedCheckout }
 
 /** The outcome of one branch action. */
@@ -57,6 +58,8 @@ interface RemoteBranch {
   full: string
   /** The short `remote/branch` name the menu showed. */
   name: string
+  /** Exact local tracking value, without peeling. */
+  tip: string
 }
 
 /** A missing or symbolic remote-tracking ref is not a branch this menu can act on. */
@@ -88,7 +91,7 @@ async function resolveRemoteBranch(
 
   const full = `refs/remotes/${ref}`
   const listed = await git.run(
-    ['for-each-ref', '--format=%(refname)%00%(symref)', full],
+    ['for-each-ref', '--format=%(refname)%00%(symref)%00%(objectname)', full],
     { cwd: root, signal },
   )
   if (listed.lossy) throw outputTooLarge()
@@ -97,9 +100,9 @@ async function resolveRemoteBranch(
   }
   const line = listed.stdout.split('\n').find(entry => entry.split(String.fromCharCode(0))[0] === full)
   if (line === undefined) throw remoteMissing()
-  const symref = line.split(String.fromCharCode(0))[1] ?? ''
-  if (symref !== '') throw remoteMissing()
-  return { remote, branch, full, name: ref }
+  const [, symref, tip] = line.split('\0')
+  if (symref !== '' || !tip) throw remoteMissing()
+  return { remote, branch, full, name: ref, tip }
 }
 
 /** Classify a failed branch command into one stable error. */
@@ -368,17 +371,21 @@ async function checkoutGitRemoteBranch(
 
 /** Delete one remote-tracking branch on its remote and prune its tracking ref. */
 async function deleteGitRemoteBranch(
-  git: GitRunner, root: string, ref: string, signal: AbortSignal,
+  git: GitRunner, root: string, request: Extract<GitBranchRequest, { action: 'delete-remote' }>, signal: AbortSignal,
 ): Promise<{ branch: string }> {
-  const target = await resolveRemoteBranch(git, root, ref, signal)
+  const target = await resolveRemoteBranch(git, root, request.branch, signal)
+  if (target.remote !== request.remote || target.tip !== request.expectedTip) {
+    throw new VcsError('remote-branch-stale', 'The tracking ref no longer matches the confirmed branch.')
+  }
+  // An implicit lease would silently accept a newer value fetched after the dialog opened.
+  const ref = `refs/heads/${target.branch}`
   await runPorcelainPush(git, root, {
     remote: target.remote,
-    args: ['--delete', `refs/heads/${target.branch}`],
+    args: [`--force-with-lease=${ref}:${request.expectedTip}`, '--delete', ref],
     errorMessage: 'The remote did not accept the deletion.',
   }, signal)
-  // The remote accepted the deletion; a stale tracking ref would keep showing
-  // a branch that no longer exists. A missing ref here is already correct.
-  await git.run(['update-ref', '-d', target.full], { cwd: root, signal })
+  // Git usually prunes the tracking ref itself. Never remove a different value here.
+  await git.run(['update-ref', '--no-deref', '-d', target.full, request.expectedTip], { cwd: root, signal })
   return { branch: target.name }
 }
 
@@ -432,7 +439,7 @@ export function runGitBranchOp(
     case 'merge': return mergeGitBranch(git, root, request.branch, request.expected, signal)
     case 'rebase': return rebaseGitBranch(git, root, request.branch, request.expected, signal)
     case 'checkout-remote': return checkoutGitRemoteBranch(git, root, request.branch, request.local, request.fastForward === true, signal)
-    case 'delete-remote': return deleteGitRemoteBranch(git, root, request.branch, signal)
+    case 'delete-remote': return deleteGitRemoteBranch(git, root, request, signal)
     case 'merge-remote': return mergeGitRemoteBranch(git, root, request.branch, request.expected, signal)
     case 'pull-remote': return pullGitRemoteBranch(git, root, request.branch, request.expected, signal)
     default: return pushGitBranch(git, root, request.branch, signal)

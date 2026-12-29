@@ -1277,6 +1277,9 @@ export function createHandlers(ctx: AtelierHost, {
       fastForward = optionalBoolean(body, 'fastForward')
     }
     const force = action === 'delete' ? optionalBoolean(body, 'force') : false
+    if (action === 'delete-remote' && (!isRefName(body.remote) || !isFullSha(body.expectedTip))) {
+      throw badRequest('Remote deletion requires the displayed remote and full expectedTip.')
+    }
     const expected = action === 'merge' || action === 'rebase' || action === 'merge-remote' || action === 'pull-remote'
       ? expectedCheckout(body.expected) : undefined
 
@@ -1290,6 +1293,7 @@ export function createHandlers(ctx: AtelierHost, {
       force,
       fastForward,
       expected,
+      ...(action === 'delete-remote' ? { remote: body.remote, expectedTip: body.expectedTip } : {}),
     }, request.signal), { considerHistory: BRANCH_HISTORY_ACTIONS.has(action), domains: action === 'delete' ? [HISTORY] : REFS })
   }
 

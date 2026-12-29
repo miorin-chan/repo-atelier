@@ -217,6 +217,9 @@ export async function runPorcelainPush(
   if (result.exitCode !== 0) {
     // `--porcelain` marks the refused ref with `!` and its reason.
     const refused = result.stdout.split('\n').find(line => line.startsWith('!')) ?? ''
+    if (refused.includes('(stale info)') && args.includes('--delete')) {
+      throw new VcsError('remote-branch-stale', 'The remote tip changed or the branch disappeared.')
+    }
     throw new VcsError(errorCode, errorMessage, redactDetail(`${result.stderr}\n${refused}`))
   }
   // Porcelain starts with a `To <remote>` header and ends with `Done`; the

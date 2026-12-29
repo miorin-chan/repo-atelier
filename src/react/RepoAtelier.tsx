@@ -2654,7 +2654,7 @@ export function RepoAtelier({
     } else if (pointer.kind === 'branch') {
       actions.openBranchActions({ kind: 'branch', name: pointer.name, current: actionStatus.data.branch?.name === pointer.name }, point, element)
     } else if (pointer.kind === 'remote' && typeof pointer.remote === 'string' && typeof pointer.branch === 'string') {
-      actions.openBranchActions({ kind: 'remote', name: pointer.name, remote: pointer.remote, branch: pointer.branch }, point, element)
+      actions.openBranchActions({ kind: 'remote', name: pointer.name, remote: pointer.remote, branch: pointer.branch, sha: pointer.sha }, point, element)
     }
   }, [actions, actionStatus, baseCapabilities, pointerRequestTick, repoInfo, scopeId, setNotice, state.repo, tiled,
     statusPath, t, tileAnchorActions, tileTraversal.focus, update, viewByPath, worktrees])

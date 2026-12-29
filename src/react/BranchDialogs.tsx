@@ -123,7 +123,11 @@ export function BranchDialog({
   const naming = request.kind === 'rename' || checkoutRemote
   const destructive = request.kind === 'delete' || request.kind === 'delete-remote'
   const current = request.expected === undefined ? request.current ?? '' : `${request.current} (${shortSha(request.expected.head)})`
-  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && (
+  const remoteRef = request.kind === 'delete-remote' && request.remote && request.branch.startsWith(`${request.remote}/`)
+    && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(request.expectedTip ?? '')
+    ? `refs/heads/${request.branch.slice(request.remote.length + 1)}` : null
+  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && error?.code !== 'remote-branch-stale'
+    && (request.kind !== 'delete-remote' || remoteRef !== null) && (
     !naming
     || (
       trimmed !== ''
@@ -234,7 +238,14 @@ export function BranchDialog({
         </>
       ) : null}
       {request.kind === 'delete-remote' ? (
-        <p className="vcs-dialog-text">{t('branch.deleteRemoteText', { branch: request.branch })}</p>
+        <>
+          <p className="vcs-dialog-text vcs-worktree-path">{t('branch.deleteRemoteText', { branch: request.branch })}</p>
+          {remoteRef === null ? <p className="vcs-dialog-error" role="alert">{t('error.remoteBranchStale')}</p> : (
+            <p className="vcs-dialog-text vcs-worktree-path">
+              <code>{request.remote} · {remoteRef}</code><br /><code>{request.expectedTip}</code>
+            </p>
+          )}
+        </>
       ) : null}
       {request.kind === 'merge' || request.kind === 'merge-remote' ? (
         <p className="vcs-dialog-text">{t('branch.mergeText', { branch: request.branch, current })}</p>
