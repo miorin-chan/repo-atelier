@@ -509,6 +509,7 @@ const dictionary: LocaleDict = Object.freeze({
   "refs.upstreamRemoved": "Se quitó el upstream de {branch}.",
   "refs.pushPartial": "Se publicó en {upstream}. Para terminar, configure el upstream por separado.",
   "refs.squashed": "Se prepararon los cambios de {branch} en {current}. Revíselos y cree un commit por separado.",
+  "refs.mergePending": "La fusión de {branch} en {current} está pendiente de un commit. Revise los cambios preparados y cree el commit de fusión.",
   "refs.tagRenamed": "Se cambió el nombre de la etiqueta local de {tag} a {name}.",
   "refs.tagMoved": "Se movió la etiqueta local {tag} a {sha}.",
   "refs.tagFetched": "Se obtuvo la etiqueta {tag} de {remote}.",

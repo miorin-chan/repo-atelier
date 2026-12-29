@@ -479,6 +479,7 @@ const dictionary: LocaleDict = Object.freeze({
   "refs.upstreamRemoved": "{branch} の上流ブランチの設定を解除しました。",
   "refs.pushPartial": "{upstream} にプッシュしました。上流ブランチは別途設定してください。",
   "refs.squashed": "{branch} の変更を {current} にステージしました。内容を確認し、別途コミットしてください。",
+  "refs.mergePending": "{branch} から {current} へのマージはコミット待ちです。ステージした内容を確認し、マージをコミットしてください。",
   "refs.tagRenamed": "ローカルタグ {tag} の名前を {name} に変更しました。",
   "refs.tagMoved": "ローカルタグ {tag} を {sha} に移動しました。",
   "refs.tagFetched": "{remote} から {tag} をフェッチしました。",

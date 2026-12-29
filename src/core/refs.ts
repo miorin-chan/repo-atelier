@@ -7,6 +7,7 @@ export interface RefIdentity {
 export type RefKind = 'branch' | 'remote' | 'tag'
 export type TagType = 'lightweight' | 'annotated' | 'signed'
 export type MergeStrategy = 'default' | 'ff-only' | 'no-ff' | 'squash'
+export type MergeOutcome = 'fast-forward' | 'merged' | 'up-to-date' | 'squashed' | 'merge-pending'
 
 export interface TagDetail {
   type: TagType

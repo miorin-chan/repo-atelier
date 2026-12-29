@@ -13,7 +13,10 @@ import type { UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
-import type { BranchManagementRequest, BranchManagementResult, MergeStrategy, RefIdentity, RefListing, RefQuery, RemoteTagListing, TagRequest, TagResult, TagType } from '../core/refs.js'
+import type {
+  BranchManagementRequest, BranchManagementResult, MergeOutcome, MergeStrategy, RefIdentity, RefListing, RefQuery,
+  RemoteTagListing, TagRequest, TagResult, TagType,
+} from '../core/refs.js'
 import type {
   BranchListing as BranchesAnswer,
   CommitFile,
@@ -446,7 +449,7 @@ export interface BranchOpAnswer {
   local?: string
   upstream?: string
   pushed?: boolean
-  result?: string
+  result?: MergeOutcome
   switched?: boolean
 }
 
@@ -475,7 +478,7 @@ export interface CommitOpAnswer {
   checkedOut?: boolean
   current?: string
   mode?: string
-  result?: string
+  result?: MergeOutcome
 }
 
 /** The route methods one Session-scoped client exposes. */

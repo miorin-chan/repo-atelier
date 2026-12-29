@@ -569,6 +569,7 @@ const dictionary: LocaleDict = Object.freeze({
   "refs.upstreamRemoved": "Для ветки {branch} отключено отслеживание upstream.",
   "refs.pushPartial": "Ветка отправлена в {upstream}. Чтобы завершить настройку, задайте upstream отдельно.",
   "refs.squashed": "Изменения из {branch} добавлены в индекс на ветке {current}. Проверьте их и создайте коммит отдельно.",
+  "refs.mergePending": "Слияние {branch} с {current} ожидает коммита. Проверьте изменения в индексе и создайте коммит слияния.",
   "refs.tagRenamed": "Локальный тег {tag} переименован в {name}.",
   "refs.tagMoved": "Локальный тег {tag} перемещён на {sha}.",
   "refs.tagFetched": "Тег {tag} получен из {remote}.",

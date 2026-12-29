@@ -21,7 +21,7 @@ import { REMOTE_TIMEOUT_MS, TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
 import { MERGE, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { MergeStrategy, RefIdentity } from '../core/refs.js'
+import type { MergeOutcome, MergeStrategy, RefIdentity } from '../core/refs.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { configValue, readBranchUpstream, redactDetail, remoteNames, runPorcelainPush, upstreamName } from './git-utils.js'
 import { isFullSha, sameRepoPath } from './paths.js'
@@ -50,7 +50,7 @@ export type GitBranchRequest = { branch: string; expectedTip?: string } & (
   | { action: 'pull-remote'; expected: ExpectedCheckout }
 )
 
-type BranchMergeResult = { branch: string; current: string; result: 'fast-forward' | 'merged' | 'up-to-date' | 'squashed' }
+type BranchMergeResult = { branch: string; current: string; result: MergeOutcome }
 
 /** The outcome of one branch action. */
 export type GitBranchOpResult =

@@ -19,7 +19,7 @@
 import type { GitRunner } from './git.js'
 import { requireSafeCheckout, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { TagType } from '../core/refs.js'
+import type { MergeOutcome, TagType } from '../core/refs.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { redactDetail } from './git-utils.js'
 import { requireNewBranchName } from './branch-ops.js'
@@ -36,9 +36,6 @@ import type { FailureHandler, StateHead } from './ref-utils.js'
 
 /** The modes a commit reset may choose. */
 export type ResetMode = 'soft' | 'mixed' | 'hard'
-
-/** The outcome of a merge operation. */
-export type MergeOutcome = 'fast-forward' | 'merged' | 'up-to-date'
 
 /** One validated commit action, aimed at one commit. */
 export type GitCommitRequest =

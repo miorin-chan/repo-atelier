@@ -452,6 +452,16 @@ test('default honors merge.ff and explicit no-ff overrides it even on a fast-for
   assert.equal(run('show', '-s', '--format=%P', 'HEAD'), `${start} ${tip}`)
 })
 
+test('default reports a merge awaiting a configured manual commit without advancing HEAD', async t => {
+  const { run, op, expected, local, start, tip, oid } = fixture(t)
+  run('config', 'branch.main.mergeOptions', '--no-ff --no-commit')
+  const result = await op({ action: 'merge', ...local, expected: expected(), strategy: 'default' })
+  assert.equal(oid('HEAD'), start)
+  assert.equal(oid('MERGE_HEAD'), tip)
+  assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
+  assert.deepEqual(result, { branch: 'topic', current: 'main', result: 'merge-pending' })
+})
+
 test('ff-only overrides configured merge commits for remote branches and refuses divergent histories', async t => {
   const { run, op, expected, remote, tip, oid, snapshot, add, start } = fixture(t)
   run('config', 'merge.ff', 'false')

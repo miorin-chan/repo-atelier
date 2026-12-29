@@ -264,8 +264,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `delete` 还要带 `base: { ref, oid }`。只有 `force: true` 才可删除未完全合入指定主线的分支。
   `push` 按上游推送，面板同时传 `expectedUpstream` 固定显示的目标，返回 `upstream` 和 `pushed`。
   `merge`、`merge-remote` 接受 `strategy`，值为 `default`（缺省）、`ff-only`、`no-ff` 或 `squash`。
-  合并与 `pull-remote` 返回 `current` 与 `result`（`fast-forward`、`merged`、
-  `up-to-date` 或 `squashed`），`rebase` 返回 `current`。
+  分支合并、提交合并和 `pull-remote` 返回 `current` 与 `result`（`fast-forward`、
+  `merged`、`up-to-date`、`squashed` 或 `merge-pending`），`rebase` 返回 `current`。
   `checkout-remote` 用 `local` 指定本地名，只在 `fastForward: true` 时要求 `localTip` 与 `localCurrent`，
   返回 `local` 及可选 `result`、`switched`。
   `delete-remote` 除 `branch`（如 `origin/topic`）外还要带 `remote`。
@@ -477,6 +477,7 @@ Git 工作树预览保留 Git 的读取能力。
   成功后仅按 `update-ref --no-deref -d <tracking> <expectedTip>` 清理残留的旧值。
 - **分支合并与变基**。按完整引用解析、固定提交，拉取时只抓取所选跟踪分支并重新读取其值。
   `mergeRevisionIntoCurrent` 默认遵循 Git 配置，显式仅快进和保留合并节点使用 `--ff-only` 或 `--no-ff`。
+  合并成功但 `HEAD` 未动时，检查 `MERGE_HEAD` 区分等待提交的合并（`merge-pending`）与已经合入（`up-to-date`）。
   压缩合并要求工作树和索引干净，先用 `merge-tree --write-tree` 计算结果，失败不改索引，
   成功后用 `read-tree -m -u` 暂存差异，不移动分支。
   `rebaseCurrentOntoRevision` 使用目标提交 ID，禁用 `rebase.updateRefs`，避免同名标签歧义与旁支移动。

@@ -479,6 +479,7 @@ const dictionary: LocaleDict = Object.freeze({
   "refs.upstreamRemoved": "已取消 {branch} 的上游。",
   "refs.pushPartial": "已推送到 {upstream}。请另行设置上游。",
   "refs.squashed": "已将 {branch} 的变更暂存到 {current}，请检查后另行提交。",
+  "refs.mergePending": "将 {branch} 合入 {current} 的操作尚未完成。请检查暂存内容并提交合并。",
   "refs.tagRenamed": "已将本地标签 {tag} 重命名为 {name}。",
   "refs.tagMoved": "已将本地标签 {tag} 移到 {sha}。",
   "refs.tagFetched": "已从 {remote} 取回 {tag}。",

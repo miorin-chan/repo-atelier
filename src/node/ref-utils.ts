@@ -10,7 +10,7 @@
 import type { CommandResult } from './command.js'
 import { badRequest, CheckoutStaleError, notFound, outputTooLarge, VcsError } from '../core/errors.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { MergeStrategy } from '../core/refs.js'
+import type { MergeOutcome, MergeStrategy } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 import { MERGE, requireSafeCheckout } from './checkout-safety.js'
@@ -260,22 +260,13 @@ async function requireCleanSquash(git: GitRunner, root: string, signal: AbortSig
   }
 }
 
-type MergeAnswer = { current: string; sha: string; result: 'fast-forward' | 'merged' | 'up-to-date' }
-type BranchMergeAnswer = MergeAnswer | { current: string; sha: string; result: 'squashed' }
-
-/** Commit actions use the ordinary merge protocol. Only branch actions offer squash. */
-export function mergeRevisionIntoCurrent(
-  git: GitRunner, root: string, target: MergeTarget & { strategy?: undefined }, signal: AbortSignal,
-): Promise<MergeAnswer>
-export function mergeRevisionIntoCurrent(
-  git: GitRunner, root: string, target: MergeTarget, signal: AbortSignal,
-): Promise<BranchMergeAnswer>
+/** Branch options also apply when merging a commit or pulling a remote branch. */
 export async function mergeRevisionIntoCurrent(
   git: GitRunner,
   root: string,
-  { targetRef, targetSha, expected, strategy }: MergeTarget,
+  { targetRef, targetSha, expected, strategy = 'default' }: MergeTarget,
   signal: AbortSignal,
-): Promise<BranchMergeAnswer> {
+): Promise<{ current: string; sha: string; result: MergeOutcome }> {
   // An unfinished merge belongs to the user; never touch it.
   if (await commitAt(git, root, 'MERGE_HEAD', signal) !== null) {
     throw new VcsError('merge-blocked', 'A merge is already in progress in this repository.')
@@ -312,10 +303,12 @@ export async function mergeRevisionIntoCurrent(
   }, signal)
 
   const after = await commitAt(git, root, 'HEAD', signal)
-  const outcome: 'up-to-date' | 'fast-forward' | 'merged' = after === before
-    ? 'up-to-date'
-    : after === targetSha ? 'fast-forward' : 'merged'
-  return { current, sha: targetSha, result: outcome }
+  if (after === before) {
+    // A successful --no-commit merge sets MERGE_HEAD without advancing the branch.
+    const pending = await commitAt(git, root, 'MERGE_HEAD', signal)
+    return { current, sha: targetSha, result: pending === null ? 'up-to-date' : 'merge-pending' }
+  }
+  return { current, sha: targetSha, result: after === targetSha ? 'fast-forward' : 'merged' }
 }
 
 /** Rebase the checked-out branch onto one branch or commit id, aborting on conflict. */

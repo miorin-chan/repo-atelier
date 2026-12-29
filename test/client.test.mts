@@ -999,6 +999,12 @@ test('branchOpMessage names the ref each branch action moved', () => {
     branchOpMessage(t, 'pull-remote', 'origin/topic', { branch: 'origin/topic', current: 'main', result: 'merged' }),
     'branch.pulled:{"current":"main","branch":"origin/topic"}',
   )
+  for (const action of ['merge-remote', 'pull-remote']) {
+    assert.equal(branchOpMessage(t, action, 'origin/topic', { current: 'main', result: 'merge-pending' }),
+      'refs.mergePending:{"current":"main","branch":"origin/topic"}')
+    assert.equal(branchOpMessage(t, action, 'origin/topic', { current: 'main', result: 'squashed' }),
+      'refs.squashed:{"current":"main","branch":"origin/topic"}')
+  }
   assert.equal(
     branchOpMessage(t, 'pull-remote', 'origin/topic', { branch: 'origin/topic', current: 'main', result: 'up-to-date' }),
     'branch.pulledLevel:{"current":"main","branch":"origin/topic"}',
@@ -1147,6 +1153,8 @@ test('commitOpMessage names the commit and ref each action changed', () => {
     commitOpMessage(t, 'merge', { sha }, { sha, current: 'main', result: 'merged' }),
     'commit.merged:{"sha":"aaaaaaa","current":"main"}',
   )
+  assert.equal(commitOpMessage(t, 'merge', { sha }, { sha, current: 'main', result: 'merge-pending' }),
+    'refs.mergePending:{"current":"main","branch":"aaaaaaa"}')
   assert.equal(
     commitOpMessage(t, 'rebase', { sha }, { sha, current: 'main' }),
     'commit.rebased:{"sha":"aaaaaaa","current":"main"}',

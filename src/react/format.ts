@@ -387,16 +387,15 @@ export function branchOpMessage(t: Translate, action: BranchOpAction, branch: st
     return t('branch.checkedOutRemote', { branch, local })
   }
   if (action === 'delete-remote') return t('branch.deletedRemote', { branch })
-  if (action === 'merge' || action === 'merge-remote') {
+  if (action === 'merge' || action === 'merge-remote' || action === 'pull-remote') {
+    if (result?.result === 'merge-pending') return t('refs.mergePending', { current, branch })
     if (result?.result === 'squashed') return t('refs.squashed', { current, branch })
+    if (action === 'pull-remote') return result?.result === 'up-to-date'
+      ? t('branch.pulledLevel', { current, branch })
+      : t('branch.pulled', { current, branch })
     if (result?.result === 'fast-forward') return t('branch.fastForwarded', { current, branch })
     if (result?.result === 'up-to-date') return t('branch.upToDate', { current, branch })
     return t('branch.merged', { current, branch })
-  }
-  if (action === 'pull-remote') {
-    return result?.result === 'up-to-date'
-      ? t('branch.pulledLevel', { current, branch })
-      : t('branch.pulled', { current, branch })
   }
   if (action === 'rebase') return t('branch.rebased', { current, branch })
   const upstream = typeof result?.upstream === 'string' && result.upstream !== '' ? result.upstream : branch
@@ -438,6 +437,8 @@ export function commitOpMessage(t: Translate, action: CommitMenuAction, target: 
   if (action === 'revert') return t('commit.reverted', { sha, current })
   if (action === 'drop') return t('commit.dropped', { sha, current })
   if (action === 'merge') {
+    if (result?.result === 'merge-pending') return t('refs.mergePending', { current, branch: sha })
+    if (result?.result === 'squashed') return t('refs.squashed', { current, branch: sha })
     if (result?.result === 'fast-forward') return t('commit.fastForwarded', { sha, current })
     if (result?.result === 'up-to-date') return t('commit.upToDate', { sha, current })
     return t('commit.merged', { sha, current })
