@@ -250,9 +250,52 @@ test('pull validates the displayed tracking tip before fetching and merges the n
   await assert.rejects(op({ action: 'pull-remote', ...remote, expected: expected() }), { code: 'ref-stale' })
   assert.equal(oid('refs/remotes/origin/topic'), start)
   assert.deepEqual(await op({ action: 'pull-remote', ...remote, expectedTip: start, expected: expected() }),
-    { branch: 'origin/topic', current: 'main', result: 'fast-forward' })
+    { branch: 'origin/topic', current: 'main', result: 'fast-forward', fetched: tip })
   assert.equal(oid('HEAD'), tip)
   assert.equal(run('for-each-ref', 'refs/heads/shadow'), '')
+})
+
+test('pull keeps a successful fetch when the receiver switches branches at the same commit', async t => {
+  const { run, op, expected, remote, start, tip, oid } = fixture(t)
+  run('push', '-q', 'origin', 'topic')
+  run('update-ref', 'refs/remotes/origin/topic', start)
+  await assert.rejects(op({ action: 'pull-remote', ...remote, expectedTip: start, expected: expected() }, argv => {
+    if (argv.includes('fetch')) run('switch', '-qc', 'other')
+  }), { code: 'checkout-stale', fields: { fetched: tip, currentRef: 'refs/heads/other', currentHead: start } })
+  assert.equal(oid('refs/remotes/origin/topic'), tip)
+  assert.equal(oid('main'), start)
+  assert.equal(oid('other'), start)
+  assert.equal(run('status', '--porcelain'), '')
+})
+
+test('pull checks the tracking tip Git actually replaced during the fetch', async t => {
+  const { run, op, expected, remote, start, tip, oid } = fixture(t)
+  run('push', '-q', 'origin', 'topic')
+  await assert.rejects(op({ action: 'pull-remote', ...remote, expected: expected() }, argv => {
+    if (argv.includes('fetch')) run('update-ref', 'refs/remotes/origin/topic', start)
+  }), { code: 'ref-stale', fields: { fetched: tip } })
+  assert.equal(oid('HEAD'), start)
+  assert.equal(oid('refs/remotes/origin/topic'), tip)
+})
+
+test('pull never merges a replacement tracking tip, even on a no-op fetch', async t => {
+  const { run, op, expected, remote, start, tip, oid } = fixture(t)
+  run('push', '-q', 'origin', 'topic')
+  let fetching = false
+  await assert.rejects(op({ action: 'pull-remote', ...remote, expected: expected() }, argv => {
+    if (fetching) run('update-ref', 'refs/remotes/origin/topic', start)
+    fetching = argv.includes('fetch')
+  }), { code: 'ref-stale', fields: { fetched: tip } })
+  assert.equal(oid('HEAD'), start)
+  assert.equal(oid('refs/remotes/origin/topic'), start)
+})
+
+test('a failed fetch has no partial merge outcome and leaves the checkout untouched', async t => {
+  const { op, expected, remote, snapshot } = fixture(t)
+  const before = snapshot()
+  await assert.rejects(op({ action: 'pull-remote', ...remote, expected: expected() }),
+    error => error.code === 'remote-failed' && error.fields?.fetched === undefined)
+  assert.deepEqual(snapshot(), before)
 })
 
 test('a push uses the confirmed commit even if a different branch is named after its object ID', async t => {
@@ -450,6 +493,24 @@ test('default honors merge.ff and explicit no-ff overrides it even on a fast-for
   assert.deepEqual(await op({ action: 'merge', ...local, expected: expected(), strategy: 'default' }),
     { branch: 'topic', current: 'other', result: 'merged' })
   assert.equal(run('show', '-s', '--format=%P', 'HEAD'), `${start} ${tip}`)
+})
+
+test('pausing keeps both parents even when fast-forward is possible and never starts a second merge', async t => {
+  const { run, op, expected, local, start, tip, oid, root, snapshot } = fixture(t)
+  run('config', 'merge.ff', 'only')
+  run('config', 'branch.main.mergeOptions', '--squash')
+  const merge = () => op({ action: 'merge', ...local, expected: expected(), strategy: 'no-ff-pause' })
+  assert.deepEqual(await merge(), { branch: 'topic', current: 'main', result: 'merge-pending' })
+  assert.equal(oid('HEAD'), start)
+  assert.equal(oid('MERGE_HEAD'), tip)
+  assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
+  const pending = snapshot()
+  await assert.rejects(merge(), { code: 'merge-blocked' })
+  assert.deepEqual(snapshot(), pending)
+  run('commit', '-qm', 'reviewed')
+  assert.equal(run('show', '-s', '--format=%P', 'HEAD'), `${start} ${tip}`)
+  assert.deepEqual(await merge(), { branch: 'topic', current: 'main', result: 'up-to-date' })
+  assert.ok(!existsSync(join(root, '.git', 'MERGE_HEAD')))
 })
 
 test('default reports a merge awaiting a configured manual commit without advancing HEAD', async t => {

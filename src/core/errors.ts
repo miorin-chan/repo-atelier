@@ -185,6 +185,18 @@ export class FileActionError extends VcsError {
   }
 }
 
+/** A fetch succeeded. Keep the merge refusal and its actionable details intact. */
+export class PullMergeError extends VcsError {
+  readonly fields: { fetched: string | null }
+
+  constructor(fetched: string | null, error: unknown) {
+    const failure = error instanceof VcsError ? error : new VcsError('internal', 'The fetched commit could not be merged.')
+    super(failure.code, failure.message, failure.detail)
+    const reason = error instanceof CheckoutStaleError || error instanceof FileActionError ? error.fields : {}
+    this.fields = { ...reason, fetched }
+  }
+}
+
 /** An abbreviation for a bad-request failure. */
 export function badRequest(message: string): VcsError {
   return new VcsError('bad-request', message)
@@ -246,7 +258,7 @@ export function errorResponse(error: unknown): Response {
     ? error.message
     : 'The version control request could not be completed.'
   const fields = error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
-    || error instanceof WorktreeTrashError
+    || error instanceof WorktreeTrashError || error instanceof PullMergeError
     ? error.fields : {}
   return json({ error: { code, message, ...fields } }, ERROR_STATUS[code])
 }

@@ -263,13 +263,17 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 - **分支动作**。`rename` 用 `name` 指定新名，返回旧名 `from` 和新名 `branch`。
   `delete` 还要带 `base: { ref, oid }`。只有 `force: true` 才可删除未完全合入指定主线的分支。
   `push` 按上游推送，面板同时传 `expectedUpstream` 固定显示的目标，返回 `upstream` 和 `pushed`。
-  `merge`、`merge-remote` 接受 `strategy`，值为 `default`（缺省）、`ff-only`、`no-ff` 或 `squash`。
-  分支合并、提交合并和 `pull-remote` 返回 `current` 与 `result`（`fast-forward`、
-  `merged`、`up-to-date`、`squashed` 或 `merge-pending`），`rebase` 返回 `current`。
-  `checkout-remote` 用 `local` 指定本地名，只在 `fastForward: true` 时要求 `localTip` 与 `localCurrent`，
-  返回 `local` 及可选 `result`、`switched`。
+  `rebase` 返回 `current`。`checkout-remote` 用 `local` 指定本地名，
+  只在 `fastForward: true` 时要求 `localTip` 与 `localCurrent`，返回 `local` 及可选 `result`、`switched`。
   `delete-remote` 除 `branch`（如 `origin/topic`）外还要带 `remote`。
   本地跟踪引用与远端分支都须匹配 `expectedTip`。
+- **合并选择**。`vcs.branch` 的 `merge`、`merge-remote`、`pull-remote` 和 `vcs.commit-op` 的 `merge` 共用 `strategy`。
+  四个选项为 `default`（缺省）、`ff-only`、`no-ff`、`squash`。
+  只在 `no-ff` 勾选提交前暂停时发送 `no-ff-pause`，其他值返回 `400 bad-request`。
+  成功返回 `current` 与 `result`（`fast-forward`、`merged`、`up-to-date`、`squashed` 或 `merge-pending`）。
+  指定拉取成功另带 `fetched`（实际抓取的完整提交 ID）。
+  若抓取成功后合入失败，保留原错误码与诊断字段，增加 `error.fetched`，无法核对抓取输出时取 `null`。
+  抓取本身失败没有此字段。
 - **分支管理**。
   `push-to` 指定 `remote`、`destination`、`setUpstream`，`set-upstream` 指定跟踪分支 `upstream` 或用 `null` 取消。
   两者均要带 `expectedUpstream`（原名称或 `null`）。单次推送不改变上游时返回原上游，
@@ -307,7 +311,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   写锁内由 `requireExpectedCheckout` 比对根路径、`symbolic-ref -q HEAD` 和当前提交，分支与提交任一变化都会拒绝。
   提交菜单还要求解析出的提交与请求的 `sha` 完全相同。
   分支菜单按已校验的命名引用操作。
-  `pull-remote` 在抓取之前及合并之前各核对一次接收方，合并目标取抓取后的跟踪引用。
+  `pull-remote` 在抓取之前及合并之前各核对一次接收方，只合入本次抓取返回的提交。
 
 失败统一返回 `{ error: { code, message } }`，不携带宿主绝对路径、原始命令或堆栈。
 `stash-blocked` 的 `error` 另带与预检相同的 `reason`、`paths`、`pathsTruncated`；
@@ -476,8 +480,11 @@ Git 工作树预览保留 Git 的读取能力。
   显式旧值使删除以远端仍指向该提交为条件。
   旧值失配或分支已经消失时保留本地跟踪引用，其他远程失败返回 `remote-failed`。
   成功后仅按 `update-ref --no-deref -d <tracking> <expectedTip>` 清理残留的旧值。
-- **分支合并与变基**。按完整引用解析、固定提交，拉取时只抓取所选跟踪分支并重新读取其值。
+- **合并与变基**。按完整引用或提交 ID 固定来源。指定拉取用 `fetch --porcelain --verbose` 只抓取所选分支，
+  核对输出里的完整跟踪引用与原始值，即使没有变化也能取得本次的目标 ID。
+  写入前再次核对跟踪引用。抓取成功后合入失败会刷新引用并要求重新确认，避免用旧表单再次抓取。
   `mergeRevisionIntoCurrent` 默认遵循 Git 配置，显式仅快进和保留合并节点使用 `--ff-only` 或 `--no-ff`。
+  提交前暂停固定用 `--no-ff --no-commit`，避免快进绕过暂停。
   合并成功但 `HEAD` 未动时，检查 `MERGE_HEAD` 区分等待提交的合并（`merge-pending`）与已经合入（`up-to-date`）。
   压缩合并要求工作树和索引干净，先用 `merge-tree --write-tree` 计算结果，失败不改索引，
   成功后用 `read-tree -m -u` 暂存差异，不移动分支。

@@ -1,7 +1,7 @@
 /** Decode only the fields used by the selected operation. Never pass raw bodies to Git. */
 import { badRequest, isRecord } from '../core/errors.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { BranchManagementRequest, RefIdentity, RefQuery, TagRequest } from '../core/refs.js'
+import type { BranchManagementRequest, MergeChoice, RefIdentity, RefQuery, TagRequest } from '../core/refs.js'
 import type { GitBranchRequest } from './branch-ops.js'
 import { isFullSha } from './paths.js'
 
@@ -70,6 +70,11 @@ function upstream(value: unknown): string | null {
   return value === null ? null : name(value)
 }
 
+export function mergeChoice(value: unknown = 'default'): MergeChoice {
+  if (value === 'default' || value === 'ff-only' || value === 'no-ff' || value === 'no-ff-pause' || value === 'squash') return value
+  throw badRequest('Unknown merge strategy.')
+}
+
 export function branchRequest(body: Record<string, unknown>): GitBranchRequest | BranchManagementRequest {
   const { action } = body
   const branch = name(body.branch)
@@ -89,14 +94,9 @@ export function branchRequest(body: Record<string, unknown>): GitBranchRequest |
       if (body.localTip !== undefined || body.localCurrent !== undefined) throw badRequest('Choose a fast-forward for an existing branch.')
       return { action, branch, ...tip, local, fastForward: false }
     }
-    case 'merge': case 'merge-remote': {
-      const strategy = body.strategy === undefined ? 'default' : body.strategy
-      if (strategy !== 'default' && strategy !== 'ff-only' && strategy !== 'no-ff' && strategy !== 'squash') {
-        throw badRequest('Unknown merge strategy.')
-      }
-      return { action, branch, ...tip, strategy, expected: expectedCheckout(body.expected) }
-    }
-    case 'rebase': case 'pull-remote': return { action, branch, ...tip, expected: expectedCheckout(body.expected) }
+    case 'merge': case 'merge-remote': case 'pull-remote':
+      return { action, branch, ...tip, strategy: mergeChoice(body.strategy), expected: expectedCheckout(body.expected) }
+    case 'rebase': return { action, branch, ...tip, expected: expectedCheckout(body.expected) }
     case 'push-to': return { action, branch, expectedTip: oid(body.expectedTip), remote: name(body.remote),
       destination: name(body.destination), setUpstream: flag(body.setUpstream), expectedUpstream: upstream(body.expectedUpstream) }
     case 'set-upstream': return { action, branch, expectedTip: oid(body.expectedTip),

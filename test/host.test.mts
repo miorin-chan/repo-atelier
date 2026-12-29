@@ -8,6 +8,7 @@ import { EventEmitter } from 'node:events'
 import {
   accessSync,
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -4630,6 +4631,32 @@ test('remote branch merge fast-forwards or stops without touching the branch', a
   assert.equal(mergeHead, '')
 })
 
+test('commit merge and targeted pull validate the same strategy before writing and forward the choice', async () => {
+  const { repo, handlers, scopeId, mainSha, trackingSha, topicSha } = buildActionFixture('merge-options')
+  const body = confirmed({ repo: realpathSync(repo), scopeId })
+  const merge = (strategy, sha = trackingSha) => postCommitOp(handlers.commitOp, { ...body, action: 'merge', sha, strategy })
+  const pull = strategy => postBranchOp(handlers.branchOp, {
+    ...body, action: 'pull-remote', branch: 'origin/remote-tracking', expectedTip: mainSha, strategy,
+  })
+  git(repo, ['update-ref', 'refs/remotes/origin/remote-tracking', mainSha])
+  for (const invoke of [merge, pull]) {
+    const refused = await invoke('no-commit')
+    assert.equal(refused.status, 400)
+    assert.equal(refused.body.error.code, 'bad-request')
+  }
+  assert.equal(git(repo, ['rev-parse', 'refs/remotes/origin/remote-tracking']), mainSha)
+  assert.equal((await merge('ff-only', topicSha)).body.error.code, 'merge-blocked')
+  assert.equal((await merge('no-ff-pause')).body.result, 'merge-pending')
+  assert.equal(git(repo, ['rev-parse', 'MERGE_HEAD']), trackingSha)
+  git(repo, ['merge', '--abort'])
+  assert.equal(git(repo, ['status', '--porcelain']), '')
+  const staged = await pull('squash')
+  assert.deepEqual(staged.body, { branch: 'origin/remote-tracking', current: 'main', result: 'squashed', fetched: trackingSha })
+  assert.equal(git(repo, ['rev-parse', 'HEAD']), mainSha)
+  assert.equal(git(repo, ['diff', '--cached', '--name-only']), 'tracking.txt')
+  assert.ok(!existsSync(join(repo, '.git', 'MERGE_HEAD')))
+})
+
 test('remote branch pull fetches the tracking ref and merges it', async () => {
   const action = buildActionFixture('remote-pull')
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
@@ -4646,18 +4673,26 @@ test('remote branch pull fetches the tracking ref and merges it', async () => {
     branch: 'origin/remote-tracking',
     current: 'main',
     result: 'fast-forward',
+    fetched: action.trackingSha,
   })
   assert.equal(git(action.repo, ['rev-parse', 'HEAD']), action.trackingSha)
   assert.equal(git(action.repo, ['rev-parse', 'refs/remotes/origin/remote-tracking']), action.trackingSha)
 
   const headBefore = git(action.repo, ['rev-parse', 'HEAD'])
+  const incoming = git(action.repo, ['rev-parse', 'conflict'])
+  git(action.repo, ['update-ref', 'refs/remotes/origin/remote-conflict', action.mainSha])
   const conflict = await postBranchOp(action.handlers.branchOp, {
     ...confirmed(body),
     action: 'pull-remote',
     branch: 'origin/remote-conflict',
+    expectedTip: action.mainSha,
+    strategy: 'no-ff-pause',
   })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.error.code, 'merge-blocked')
+  assert.equal(conflict.body.error.fetched, incoming)
+  assert.equal(git(action.repo, ['rev-parse', 'refs/remotes/origin/remote-conflict']), incoming)
+  assert.ok(!existsSync(join(action.repo, '.git', 'MERGE_HEAD')))
   assert.equal(git(action.repo, ['rev-parse', 'HEAD']), headBefore)
   assert.equal(git(action.repo, ['status', '--porcelain']), '')
 })

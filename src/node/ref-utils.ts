@@ -10,7 +10,7 @@
 import type { CommandResult } from './command.js'
 import { badRequest, CheckoutStaleError, notFound, outputTooLarge, VcsError } from '../core/errors.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { MergeOutcome, MergeStrategy } from '../core/refs.js'
+import type { MergeChoice, MergeOutcome } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 import { MERGE, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
@@ -48,7 +48,7 @@ export interface MergeTarget {
   expected: ExpectedCheckout
   targetRef?: string
   targetSha: string
-  strategy?: MergeStrategy
+  strategy?: MergeChoice
 }
 
 /** Sync uses the configured upstream. Menu actions pin a commit and the receiving checkout. */
@@ -264,12 +264,14 @@ export async function mergeRevisionIntoCurrent(
   const squash = strategy === 'squash' || (strategy === 'default' && await configuredSquash(git, root, current, signal))
   const tree = squash ? await squashTree(git, root, before, targetSha, signal) : null
   if (squash) await requireCleanSquash(git, root, signal)
-  if (before === targetSha || (squash && tree === null)) return { current, result: 'up-to-date' }
-
-  const destination = tree === null ? { target: targetSha } : { tree }
-  await requireSafeCheckout(git, root, { kind: 'merge', head: before, ...destination }, signal)
+  const unchanged = before === targetSha || (squash && tree === null)
+  if (!unchanged) {
+    const destination = tree === null ? { target: targetSha } : { tree }
+    await requireSafeCheckout(git, root, { kind: 'merge', head: before, ...destination }, signal)
+  }
   if (targetRef !== undefined) await readBranchRef(git, root, targetRef, signal, targetSha)
   await requireExpectedCheckout(git, root, expected, signal)
+  if (unchanged) return { current, result: 'up-to-date' }
   if (tree !== null) {
     // Two-tree mode checks local files again and only updates paths changed by the clean merge.
     const applied = await git.run(['read-tree', '-m', '-u', '--no-recurse-submodules', before, tree], { cwd: root, signal })
@@ -278,7 +280,8 @@ export async function mergeRevisionIntoCurrent(
     }
     return { current, result: 'squashed' }
   }
-  const flags = strategy === 'ff-only' || strategy === 'no-ff' ? ['--no-squash', '--commit', `--${strategy}`] : []
+  const flags = strategy === 'no-ff-pause' ? ['--no-squash', '--no-ff', '--no-commit', '--no-autostash']
+    : strategy === 'ff-only' || strategy === 'no-ff' ? ['--no-squash', '--commit', `--${strategy}`] : []
   await runAbortableOp(git, root, {
     stateHead: 'MERGE_HEAD',
     args: [...MERGE, '--no-edit', ...flags, targetSha],

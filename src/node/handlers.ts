@@ -25,7 +25,7 @@ import type { AtelierHost } from './host.js'
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
 import type { PublishTarget } from '../core/protocol.js'
-import { branchRequest, expectedCheckout, isRefName, refIdentity, refQuery, tagRequest } from './ref-requests.js'
+import { branchRequest, expectedCheckout, isRefName, mergeChoice, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
@@ -195,7 +195,7 @@ interface RunWriteOptions {
   domains?: readonly string[]
   /** Canonical owning store for a lifecycle request that already resolved it. */
   common?: string
-  /** Lifecycle writes can change files or registration before returning an error. */
+  /** Some operations can change files or refs before returning an error. */
   changed?: () => boolean
 }
 
@@ -1022,7 +1022,7 @@ export function createHandlers(ctx: AtelierHost, {
       return json(result)
     } finally {
       lock.release()
-      // Failed lifecycle or stash commands can leave changes. Invalidate the initiator too.
+      // A partially successful write must invalidate the initiator too.
       finish?.(succeeded || changed?.() ? domains : undefined, succeeded ? watchClientId(request.headers.get('X-VCS-Client')) : undefined)
     }
   }
@@ -1262,6 +1262,7 @@ export function createHandlers(ctx: AtelierHost, {
     return runWrite(repo, request, () => runBranchOp.call(backend, repo.root, target, request.signal), {
       considerHistory: BRANCH_HISTORY_ACTIONS.has(target.action) || (target.action === 'create-local' && target.checkout),
       domains: target.action === 'delete' ? [HISTORY] : REFS,
+      changed: () => target.action === 'pull-remote',
     })
   }
 
@@ -1329,6 +1330,7 @@ export function createHandlers(ctx: AtelierHost, {
     if (tagType === 'lightweight' && message !== '') throw badRequest('A lightweight tag has no annotation.')
     const source = body.source === undefined ? undefined : refIdentity(body.source)
     const checkout = action === 'branch' ? optionalBoolean(body, 'checkout') : false
+    const strategy = action === 'merge' ? mergeChoice(body.strategy) : undefined
     const expected = action === 'tag' || action === 'branch' || action === 'checkout' ? undefined : expectedCheckout(body.expected)
     if (expected !== undefined && !isFullSha(sha)) throw badRequest('A history change needs a full target commit id.')
     let mode: string | undefined
@@ -1349,6 +1351,7 @@ export function createHandlers(ctx: AtelierHost, {
       tagType,
       source,
       checkout,
+      strategy,
       mode,
       expected,
     }, request.signal), {

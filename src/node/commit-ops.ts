@@ -7,8 +7,8 @@
  * checked-out branch, a conflict is aborted before the error is reported, and
  * a refused operation leaves the repository as it was. Tagging and creating a
  * branch only add a ref (with optional checkout on branch creation); checkout
- * detaches HEAD; cherry-pick and revert add a commit; merge adds a merge or
- * fast-forwards; rebase and drop rewrite the checked-out branch; reset moves
+ * detaches HEAD; cherry-pick and revert add a commit; merge uses the shared
+ * branch strategy; rebase and drop rewrite the checked-out branch; reset moves
  * it and chooses how much of the index and working tree to keep. Nothing is
  * force-pushed.
  *
@@ -19,7 +19,7 @@
 import type { GitRunner } from './git.js'
 import { requireSafeCheckout, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { MergeOutcome, TagType } from '../core/refs.js'
+import type { MergeChoice, MergeOutcome, TagType } from '../core/refs.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { redactDetail } from './git-utils.js'
 import { requireNewBranchName } from './branch-ops.js'
@@ -43,11 +43,8 @@ export type GitCommitRequest =
   | { action: 'branch'; sha: string; name: string; checkout?: boolean }
   | { action: 'checkout'; sha: string }
   | { action: 'reset'; sha: string; mode: ResetMode; expected: ExpectedCheckout }
-  | {
-    action: 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase'
-    sha: string
-    expected: ExpectedCheckout
-  }
+  | { action: 'merge'; sha: string; expected: ExpectedCheckout; strategy?: MergeChoice }
+  | { action: 'cherry-pick' | 'revert' | 'drop' | 'rebase'; sha: string; expected: ExpectedCheckout }
 
 /** The outcome of one commit action. */
 export type GitCommitOpResult =
@@ -202,10 +199,11 @@ async function dropGitCommit(
 
 /** Merge one commit into the checked-out branch. */
 async function mergeGitCommit(
-  git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
+  git: GitRunner, root: string, request: Extract<GitCommitRequest, { action: 'merge' }>, signal: AbortSignal,
 ): Promise<{ sha: string; current: string; result: MergeOutcome }> {
-  const sha = await confirmedCommit(git, root, rawSha, signal)
-  return { sha, ...await mergeRevisionIntoCurrent(git, root, { targetSha: sha, expected }, signal) }
+  const { expected, strategy } = request
+  const sha = await confirmedCommit(git, root, request.sha, signal)
+  return { sha, ...await mergeRevisionIntoCurrent(git, root, { targetSha: sha, expected, strategy }, signal) }
 }
 
 /** Rebase the checked-out branch onto one commit. */
@@ -251,7 +249,7 @@ export function runGitCommitOp(
       args: sha => ['revert', '--no-edit', sha], label: 'revert', failedVerb: 'reverted',
     })
     case 'drop': return dropGitCommit(git, root, request.sha, request.expected, signal)
-    case 'merge': return mergeGitCommit(git, root, request.sha, request.expected, signal)
+    case 'merge': return mergeGitCommit(git, root, request, signal)
     case 'rebase': return rebaseGitCommit(git, root, request.sha, request.expected, signal)
     default: return resetGitCommit(git, root, request.sha, request.mode, request.expected, signal)
   }

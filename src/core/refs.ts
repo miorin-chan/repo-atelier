@@ -7,6 +7,8 @@ export interface RefIdentity {
 export type RefKind = 'branch' | 'remote' | 'tag'
 export type TagType = 'lightweight' | 'annotated' | 'signed'
 export type MergeStrategy = 'default' | 'ff-only' | 'no-ff' | 'squash'
+/** Only a non-fast-forward merge can deliberately stop before its commit. */
+export type MergeChoice = MergeStrategy | 'no-ff-pause'
 export type MergeOutcome = 'fast-forward' | 'merged' | 'up-to-date' | 'squashed' | 'merge-pending'
 
 export interface TagDetail {

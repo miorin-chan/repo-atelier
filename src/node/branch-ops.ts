@@ -8,7 +8,7 @@
  * changes exactly the ref the menu names (and, for a remote checkout, the
  * target local branch) and leaves every other ref alone. Push and remote delete never
  * force, and a conflicting merge or rebase is aborted before the error is
- * reported, so a refused operation leaves the repository as it was.
+ * reported. A pull keeps its fetched tracking ref even when the merge fails.
  *
  * argv is fixed strings plus values already validated by the route and checked
  * against the local branch list or split from a remote-tracking ref; no value
@@ -21,8 +21,8 @@ import { REMOTE_TIMEOUT_MS, TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
 import { MERGE, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { MergeOutcome, MergeStrategy, RefIdentity } from '../core/refs.js'
-import { badRequest, VcsError } from '../core/errors.js'
+import type { MergeChoice, MergeOutcome, RefIdentity } from '../core/refs.js'
+import { badRequest, isAbortError, PullMergeError, VcsError } from '../core/errors.js'
 import { configValue, readBranchUpstream, redactDetail, remoteNames, runPorcelainPush } from './git-utils.js'
 import { isFullSha, sameRepoPath } from './paths.js'
 import { gitCommonDirAt, parseGitWorktrees } from './worktrees.js'
@@ -46,9 +46,9 @@ export type GitBranchRequest = { branch: string; expectedTip?: string } & (
   | { action: 'checkout-remote'; local: string; fastForward: true; localTip: string; localCurrent: boolean }
   | { action: 'push'; expectedUpstream?: string }
   | { action: 'delete-remote'; remote: string; expectedTip: string }
-  | { action: 'merge' | 'merge-remote'; expected: ExpectedCheckout; strategy?: MergeStrategy }
+  | { action: 'merge' | 'merge-remote'; expected: ExpectedCheckout; strategy?: MergeChoice }
   | { action: 'rebase'; expected: ExpectedCheckout }
-  | { action: 'pull-remote'; expected: ExpectedCheckout }
+  | { action: 'pull-remote'; expected: ExpectedCheckout; strategy?: MergeChoice }
 )
 
 type BranchMergeResult = { branch: string; current: string; result: MergeOutcome }
@@ -58,6 +58,7 @@ export type GitBranchOpResult =
   | { from: string; branch: string }
   | { branch: string }
   | BranchMergeResult
+  | (BranchMergeResult & { fetched: string })
   | { branch: string; local: string; result?: 'fast-forward' | 'up-to-date'; switched?: boolean }
   | { branch: string; current: string }
   | { branch: string; upstream: string; pushed: boolean }
@@ -257,7 +258,7 @@ async function deleteGitBranch(
 async function mergeGitBranch(
   git: GitRunner, root: string, request: Extract<GitBranchRequest, { action: 'merge' | 'merge-remote' }>, signal: AbortSignal,
 ): Promise<BranchMergeResult> {
-  const { branch, expectedTip, expected, strategy = 'default' } = request
+  const { branch, expectedTip, expected, strategy } = request
   const target = request.action === 'merge'
     ? { full: `refs/heads/${branch}`, tip: (await requireLocalBranch(git, root, branch, signal, expectedTip)).sha }
     : await resolveRemoteBranch(git, root, branch, signal, expectedTip)
@@ -270,26 +271,34 @@ async function mergeGitBranch(
 /** Pull one remote-tracking branch into the checked-out branch: fetch then merge. */
 async function pullGitRemoteBranch(
   git: GitRunner, root: string, request: Extract<GitBranchRequest, { action: 'pull-remote' }>, signal: AbortSignal,
-): Promise<BranchMergeResult> {
-  const { branch: ref, expected, expectedTip } = request
-  const target = await resolveRemoteBranch(git, root, ref, signal, expectedTip)
+): Promise<BranchMergeResult & { fetched: string }> {
+  const { branch, expected, expectedTip, strategy } = request
+  const target = await resolveRemoteBranch(git, root, branch, signal, expectedTip)
   await requireExpectedCheckout(git, root, expected, signal)
-  const fetched = await git.run(
-    ['fetch', '--quiet', '--no-tags', '--no-prune', '--no-recurse-submodules', '--refmap=', target.remote,
-      `+refs/heads/${target.branch}:${target.full}`],
+  // Verbose porcelain reports the exact new object even for an unchanged ref.
+  const result = await git.run(
+    ['fetch', '--porcelain', '--verbose', '--no-tags', '--no-prune', '--no-prune-tags', '--no-recurse-submodules',
+      '--refmap=', target.remote, `+refs/heads/${target.branch}:${target.full}`],
     { cwd: root, signal, timeoutMs: REMOTE_TIMEOUT_MS },
   )
-  if (fetched.exitCode !== 0) {
-    throw new VcsError(
-      'remote-failed',
-      'The remote branch could not be fetched.',
-      redactDetail(fetched.stderr),
-    )
+  if (result.exitCode !== 0) {
+    throw new VcsError('remote-failed', 'The remote branch could not be fetched.', redactDetail(result.stderr))
   }
-  // A pull deliberately advances the tracking ref. Pin the newly fetched value for the merge.
-  const updated = await resolveRemoteBranch(git, root, ref, signal)
-  const outcome = await mergeRevisionIntoCurrent(git, root, { targetRef: updated.full, targetSha: updated.tip, expected }, signal)
-  return { branch: ref, ...outcome }
+  // The status column itself can be a space. Never substitute a later FETCH_HEAD or tracking tip.
+  const [old, fetched, ref, extra] = result.stdout.slice(2).trimEnd().split(' ')
+  if (result.lossy || !isFullSha(old) || !isFullSha(fetched) || ref !== target.full || extra !== undefined) {
+    throw new PullMergeError(null, refStale())
+  }
+  if (old !== target.tip) throw new PullMergeError(fetched, refStale())
+  try {
+    const outcome = await mergeRevisionIntoCurrent(git, root, {
+      targetRef: target.full, targetSha: fetched, expected, strategy,
+    }, signal)
+    return { branch, fetched, ...outcome }
+  } catch (error) {
+    if (isAbortError(error)) throw error
+    throw new PullMergeError(fetched, error)
+  }
 }
 
 /** Whether the checkout currently has an unfinished merge, rebase, cherry-pick, or revert. */
