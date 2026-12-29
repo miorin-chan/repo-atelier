@@ -40,6 +40,8 @@ export interface StatusEntry {
   worktree?: string | null
   /** `2` record: the rename or copy source. */
   origPath?: string
+  /** `1` record of a regular file deleted from the working tree: the blob the index still holds. */
+  indexBlob?: string
   /** `u` record: both sides conflict. */
   conflict?: true
 }
@@ -192,6 +194,7 @@ export function parsePorcelainV2(text: string): PorcelainStatus {
         index: sideLetter(xy[0]),
         worktree: sideLetter(xy[1]),
         ...(origPath === undefined || origPath === '' ? {} : { origPath }),
+        ...(kind === '1' && xy[1] === 'D' && parsed.fields[3].startsWith('100') ? { indexBlob: parsed.fields[6] } : {}),
       })
       continue
     }

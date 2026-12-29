@@ -56,6 +56,7 @@ import type { IndexHead, IndexTransactionRunner } from '../index-transaction.js'
 import type { StatusBranch } from '../../core/status.js'
 import { buildStatusGroups, parseNumstat, parsePorcelainV2 } from '../../core/status.js'
 import { containPath } from '../contain.js'
+import { joinMovedFiles } from '../moved-files.js'
 import { gitDirectory, listGitRemotes, redactDetail, remoteNames } from '../git-utils.js'
 import { requireCommit, requireLocalBranch } from '../ref-utils.js'
 import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
@@ -284,8 +285,9 @@ export class GitBackend {
       throw new VcsError('internal', 'The repository status could not be read.')
     }
     const parsed = parsePorcelainV2(statusResult.stdout)
-
-    const untracked = parsed.entries.filter(entry => entry.untracked).map(entry => entry.path)
+    const entries = await joinMovedFiles(this.ctx, this.git, root, parsed.entries, signal)
+    const moved = new Set(entries.filter(entry => entry.worktree === 'R').map(entry => entry.path))
+    const untracked = entries.filter(entry => entry.untracked).map(entry => entry.path)
     const [staged, unstaged, untrackedAdded] = await Promise.all([
       this.git.run(['--no-pager', 'diff', '--numstat', '-z', '--cached'], {
         cwd: root,
@@ -295,12 +297,12 @@ export class GitBackend {
         cwd: root,
         signal,
       }),
-      this.#untrackedLineTotal(root, untracked, signal),
+      this.#untrackedLineTotal(root, untracked, moved, signal),
     ])
     if (staged.lossy || unstaged.lossy) throw outputTooLarge()
 
     const grouped = buildStatusGroups(
-      parsed.entries,
+      entries,
       parseNumstat(staged.stdout),
       parseNumstat(unstaged.stdout),
     )
@@ -319,7 +321,7 @@ export class GitBackend {
   }
 
   /** Count regular UTF-8 files before the status groups are capped. */
-  async #untrackedLineTotal(root: string, paths: string[], signal: AbortSignal): Promise<number | null> {
+  async #untrackedLineTotal(root: string, paths: string[], moved: ReadonlySet<string>, signal: AbortSignal): Promise<number | null> {
     if (paths.length === 0) return 0
     const countSignal = AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)])
     try {
@@ -330,7 +332,7 @@ export class GitBackend {
         })
         if (listed.exitCode !== 0 || listed.lossy) return null
         // A trailing slash identifies a nested repository, which Git stages as a gitlink.
-        paths = listed.stdout.split('\0').filter(path => path !== '' && !path.endsWith('/'))
+        paths = listed.stdout.split('\0').filter(path => path !== '' && !path.endsWith('/') && !moved.has(path))
       }
       const repository = await this.ctx.fs.resolve(root, { signal: countSignal })
       let added = 0
@@ -660,6 +662,10 @@ export class GitBackend {
     // brand-new or deleted file instead.
     const paths = oldPath === undefined || oldPath === rel ? [rel] : [oldPath, rel]
 
+    if (scope === 'unstaged' && paths.length === 2 && !(await this.trackedInIndex(root, rel, signal, git))) {
+      return this.#movedDiff(root, rel, paths[0], signal, git)
+    }
+
     let range: { from: string, to: string } | undefined
     if (scope === 'commit') {
       const resolved = await this.resolveDiffCommit(target.rev, root, signal)
@@ -749,6 +755,18 @@ export class GitBackend {
       ...(newOid === undefined ? {} : { newOid }),
       stagingPatch,
     }
+  }
+
+  /** The comparison of a file that moved on disk alone. Its new name is untracked, so `git diff` cannot pair the two. */
+  async #movedDiff(root: string, rel: string, oldPath: string, signal: AbortSignal, git: IndexTransactionRunner): Promise<DiffAnswer> {
+    const [entry, hashed] = await Promise.all([
+      this.#indexEntry(root, oldPath, signal),
+      git.run(['hash-object', '--', rel], { cwd: root, signal }),
+    ])
+    const oid = hashed.stdout.trim()
+    // Once the content differs, status no longer joins the two names either.
+    if (hashed.exitCode !== 0 || entry === null || entry.oid !== oid) throw staleDiff()
+    return { kind: 'text', path: rel, before: true, after: true, hunks: [], indexOid: oid, newOid: oid }
   }
 
   /**

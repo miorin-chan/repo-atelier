@@ -290,7 +290,12 @@ export async function requireStagingTarget(
   const { branch, entries } = parsePorcelainV2(result.stdout)
   const side = scope === 'staged' ? 'index' : 'worktree'
   const entry = entries.find(item => item.path === path && (scope === 'untracked' ? item.untracked : item[side] !== null))
-  if (entry === undefined) throw staleDiff()
+  if (entry === undefined) {
+    // A file that moved on disk alone: its new name is untracked.
+    if (scope !== 'unstaged' || oldPath === undefined) throw staleDiff()
+    const { paths } = await requireStagingFiles(git, root, { scope, files: [{ path, oldPath }] }, signal)
+    return { branch, paths, renamed: true }
+  }
   return { branch, ...resolveStagingEntry(entry, side, oldPath) }
 }
 
@@ -322,7 +327,12 @@ export async function requireStagingFiles(
   for (const file of files) {
     const entry = file.directory ? undefined : changed.get(file.path)
     if (entry === undefined) {
-      if (scope === 'staged' || file.oldPath !== undefined) throw staleDiff()
+      if (scope === 'staged') throw staleDiff()
+      if (file.oldPath !== undefined) {
+        // A file that moved on disk alone: staging it records the deletion and the new file together.
+        if (changed.get(file.oldPath)?.worktree !== 'D') throw staleDiff()
+        paths.add(file.oldPath)
+      }
       untracked.push(file)
       continue
     }
