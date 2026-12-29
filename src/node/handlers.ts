@@ -17,7 +17,7 @@
 
 import { basename, dirname, isAbsolute } from 'node:path'
 
-import { probeUnlistedHint, requireCwdTarget, scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
+import { loadRepositoriesConfig, probeUnlistedHint, requireCwdTarget, scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
 import type { WorkspaceFsDirEntry } from '@miorin/workspace-repositories/node'
 
 import type { AtelierHost } from './host.js'
@@ -133,6 +133,8 @@ export interface VcsRouteHandlers {
   commitOp: RouteHandler
   changeImpact: RouteHandler
   changeOp: RouteHandler
+  snapshotImpact: RouteHandler
+  recordSnapshot: RouteHandler
   nameImpact: RouteHandler
   nameOp: RouteHandler
   revisionImpact: RouteHandler
@@ -955,9 +957,10 @@ export function createHandlers(ctx: AtelierHost, {
     const paths = query.getAll('worktree')
     if (paths.length === 0) return json(await repo.backend.log(repo.root, { ref, limit, skip }, request.signal))
     validateWorktreeSelection(paths)
-    const worktreeHeads = await requireWorktrees(repo, paths, request.signal)
+    const operation = await repo.backend.currentOperation?.(repo.root, request.signal)
+    const worktreeHeads = await requireWorktrees(repo, paths, request.signal, operation)
     const heads = worktreeHeads.flatMap(tree => tree.head === null ? [] : [tree.head])
-    const page = await repo.backend.log(repo.root, { ref, limit, skip, heads }, request.signal)
+    const page = await repo.backend.log(repo.root, { ref, limit, skip, heads, operation }, request.signal)
     return json({ ...page, worktreeHeads })
   }
 
@@ -969,12 +972,12 @@ export function createHandlers(ctx: AtelierHost, {
     }
   }
 
-  async function requireWorktrees(repo: RepositoryTarget, paths: string[], signal: AbortSignal): Promise<WorktreeHead[]> {
+  async function requireWorktrees(repo: RepositoryTarget, paths: string[], signal: AbortSignal, operation?: string): Promise<WorktreeHead[]> {
     if (paths.length === 0) return []
     if (typeof repo.backend.worktrees !== 'function') throw badRequest('This repository has no worktree selection.')
     const remaining = [...paths]
     const worktreeHeads: WorktreeHead[] = []
-    for await (const tree of repo.backend.worktrees(repo.root, signal, { paths })) {
+    for await (const tree of repo.backend.worktrees(repo.root, signal, { paths, operation })) {
       const index = remaining.findIndex(path => sameRepoPath(path, tree.path))
       if (index < 0) continue
       remaining.splice(index, 1)
@@ -1470,6 +1473,49 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await repo.backend.changeImpact!(repo.root, head, request.signal, targets[0]))
   }
 
+  async function snapshotContext(session: Awaited<ReturnType<typeof sessionTarget>>, signal: AbortSignal) {
+    const { cwd, scopeId } = session
+    const config = await loadRepositoriesConfig(ctx.fs, await requireCwdTarget(ctx.fs, cwd, signal), signal)
+    if (config.error) throw new VcsError('worktree-protected', 'Could not verify the repository preferences.')
+    return JSON.stringify([scopeId, cwd, config.revision])
+  }
+
+  async function snapshotImpact(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const { signal } = request
+    if (query.getAll('head').length !== 1 || [...query.keys()].some(key => !['scopeId', 'repo', 'selected', 'head'].includes(key))) {
+      throw badRequest('Review one working copy.')
+    }
+    const session = await changeTarget(query, query.getAll('selected'), query.get('head'), signal)
+    const { repo: { root, backend }, head } = session
+    if (!backend.snapshotImpact) throw badRequest('Snapshotting is unavailable.')
+    return json(await backend.snapshotImpact({ root, head, context: await snapshotContext(session, signal) }, signal))
+  }
+
+  async function recordSnapshot(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Recording the working copy')
+    const { workspace, fingerprint } = body
+    const fields = ['scopeId', 'repo', 'selected', 'head', 'workspace', 'fingerprint']
+    if (new URL(request.url).search || Object.keys(body).some(key => !fields.includes(key))
+      || typeof workspace !== 'string' || !workspace || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) {
+      throw badRequest('Review the working copy before recording it.')
+    }
+    const { signal } = request
+    const session = await changeTarget(query, body.selected, body.head, signal)
+    const { repo: { root, backend }, head } = session
+    if (!backend.recordSnapshot) throw badRequest('Snapshotting is unavailable.')
+    return sessionWrite(request, query, session, async changed => {
+      const context = await snapshotContext(session, signal)
+      const recheck = async () => {
+        const current = await sessionTarget(query, signal)
+        if (current.repo.backend !== backend || await snapshotContext(current, signal) !== context) {
+          throw new VcsError('worktree-stale', 'The repository or selected backend changed.')
+        }
+      }
+      return backend.recordSnapshot!({ root, head, context, workspace, fingerprint }, signal, changed, recheck)
+    })
+  }
+
   function changeRequest(body: Record<string, unknown>): ChangeWrite {
     const { action, target, fingerprint, description, reference } = body
     const fields = ['scopeId', 'repo', 'selected', 'head', 'workspace', 'action']
@@ -1865,7 +1911,7 @@ export function createHandlers(ctx: AtelierHost, {
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
     turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, nameImpact, nameOp,
-    operations, operationDetail, recovery, revisionImpact, revisionOp, worktreeOp,
+    operations, operationDetail, recovery, revisionImpact, revisionOp, snapshotImpact, recordSnapshot, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(

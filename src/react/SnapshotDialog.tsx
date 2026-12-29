@@ -1,0 +1,53 @@
+/** Only confirmation of this inspection may record the selected workspace. */
+import { useCallback } from 'react'
+import type { SnapshotImpact } from '../core/protocol.js'
+import type { Api, ApiFailure } from './api.js'
+import { Dialog } from './Dialog.jsx'
+import { errorMessage, shortChangeId, shortSha } from './format.js'
+import type { Translate } from './translate.js'
+import { useRead } from './useRefReads.js'
+import type { SnapshotRequest } from './useRepoActions.js'
+
+interface Props {
+  request: SnapshotRequest
+  api: Api
+  error: ApiFailure | null
+  busy: boolean
+  blocked: boolean
+  onCancel: () => void
+  onConfirm: (impact: SnapshotImpact) => void
+  t: Translate
+  locale?: string
+}
+
+function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
+  switch (error.code) {
+    case 'worktree-dirty': return t('snapshot.dirty')
+    case 'worktree-stale': return t('snapshot.stale')
+    case 'worktree-protected': return error.affectedWorkspaces?.length
+      ? t('change.snapshotRisk', { names: new Intl.ListFormat(locale).format(error.affectedWorkspaces) }) : t('snapshot.protected')
+    case 'diverged': return t('snapshot.diverged')
+    case 'busy': return t('error.busy')
+    case 'worktree-failed': return t('change.error')
+    default: return submitted ? t('change.unknown') : errorMessage(t, error)
+  }
+}
+
+export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, onConfirm, t, locale }: Props) {
+  const read = useCallback((signal: AbortSignal) => api.snapshotImpact(request.repo, request.head, signal), [api, request])
+  const result = useRead(read)
+  const impact = result.status === 'ready' ? result.data : null
+  const failure = error ?? (result.status === 'error' ? result.error : null)
+  const canSubmit = !!impact && !failure && !busy && !blocked
+  return (
+    <Dialog className="vcs-snapshot-dialog" titleId="vcs-snapshot-title" title={t('snapshot.title')} t={t} busy={busy} blocked={blocked}
+      cancelAutofocus confirmLabel={t('snapshot.confirm')} busyLabel={t('snapshot.working')} canSubmit={canSubmit}
+      onCancel={onCancel} onSubmit={() => { if (canSubmit) onConfirm(impact) }}>
+      {impact && <p className="vcs-dialog-text">{t('change.current', { workspace: impact.workspace })}{' '}
+        <code>{shortChangeId(impact.changeId)} · {shortSha(impact.head)}</code></p>}
+      <p className="vcs-dialog-text">{t('snapshot.effect')}</p>
+      {failure ? <p className="vcs-dialog-error" role="alert">{failureText(failure, !!error, t, locale)}</p>
+        : result.status === 'loading' ? <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p> : null}
+    </Dialog>
+  )
+}

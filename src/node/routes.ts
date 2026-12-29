@@ -58,6 +58,7 @@ export const ATELIER_ROUTES: readonly (readonly [string, RouteHandlers])[] = [
   ['/api/vcs.tag', { POST: 'tagOp' }],
   ['/api/vcs.commit-op', { POST: 'commitOp' }],
   ['/api/vcs.change', { GET: 'changeImpact', POST: 'changeOp' }],
+  ['/api/vcs.snapshot', { GET: 'snapshotImpact', POST: 'recordSnapshot' }],
   ['/api/vcs.name', { GET: 'nameImpact', POST: 'nameOp' }],
   ['/api/vcs.revision', { GET: 'revisionImpact', POST: 'revisionOp' }],
   ['/api/vcs.worktree', { POST: 'worktreeOp' }],
@@ -94,11 +95,14 @@ export function createAtelierRoutes(host: AtelierHost, { backends, signal, watch
       // Watch owns the original request for its stream lifetime; fetch cancels
       // preflight on tab leave while keeping an admitted flight shared.
       if (key === 'watch' || key === 'fetch') return handlers[key](request)
-      return handlers[key](new Request(request, {
-        signal: request.method === 'GET' || key === 'remoteTags'
-          ? AbortSignal.any([request.signal, signal])
-          : signal,
+      const read = request.method === 'GET' || key === 'remoteTags'
+      const response = await handlers[key](new Request(request, {
+        signal: read ? AbortSignal.any([request.signal, signal]) : signal,
       }))
+      // Node's Request forwards aborts through a weak reference. Retain the
+      // original through the last read and discard a response racing cancellation.
+      if (read) request.signal.throwIfAborted()
+      return response
     },
   }))
 }

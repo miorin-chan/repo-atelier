@@ -48,6 +48,8 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 本地书签和标签也可指定第二父提交。冲突在外部解决后刷新面板。
 同样单选时，注册 `/api/vcs.revision` 的 `GET` 和 `POST` 后，可复制、前后插入、
 变基、压入、按文件拆分、反向应用或放弃变更。
+注册 `/api/vcs.snapshot` 的 `GET` 和 `POST`，让用户单选会话所在共置工作区时能检查并确认「记录磁盘改动到 @」。
+共置工作区刷新和回合结束仅读取已记录的 `@`，磁盘改动可能尚未记录。
 注册 `/api/vcs.name` 的两种方法后，通过影响检查的命名操作可在多选时执行。
 全局工作台省略该属性，作用域返回 `kind: 'workspace'`。
 
@@ -59,7 +61,7 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 需要跨挂载复用数据时，宿主实现 `WorkspaceCacheOptions['createStore']`，
 将 `createWorkspaceCache({ createStore })` 传给 `cache`，将已知工作目录传给 `workspaceKey`。
 宿主接管可见性时，隐藏就卸载面板，初始传 `refresh={null}`，随后每次刷新递增 `{ reason, revision }` 的修订号。
-只有用户明确要求刷新时才传 `reason: 'manual'`，因为它会为 Jujutsu 工作副本做快照。
+只有用户明确要求刷新时才传 `reason: 'manual'`，因为它会为纯 Jujutsu 工作副本做快照。
 
 DeepSeek Harness 适配层 `dsh-repo-atelier` 是参考宿主。 宿主契约、
 不变量与路由表见 [IMPLEMENTATION.md](IMPLEMENTATION.md)，产品设计见 [DESIGN.md](DESIGN.md)。

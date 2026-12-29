@@ -167,6 +167,7 @@ export interface HistoryHeaderProps {
   refMode: string
   onRefMode: (ref: string) => void
   onRefresh: () => void
+  refreshSnapshots?: 'none' | 'pure' | 'all'
   refreshing: boolean
   /** The host shortcut that runs the same refresh, named on the overflow menu's refresh item. */
   refreshShortcut?: ShortcutHint | undefined
@@ -786,7 +787,7 @@ function HistoryMoreMenu({
 export function HistoryHeader({
   folded = [],
   layout = null,
-  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshing, refreshShortcut, onManageRepositories,
+  repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshSnapshots, refreshing, refreshShortcut, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onNewChange, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
@@ -828,7 +829,8 @@ export function HistoryHeader({
       <span className="vcs-column-title vcs-repo-title">{repositoryName}</span>
     </Tooltip>
   )
-  const refreshLabel = t(!all && capabilities?.snapshots === true ? 'top.refreshSnapshots' : 'top.refresh')
+  const refreshLabel = t(all || !capabilities?.snapshots || refreshSnapshots === 'none'
+    ? 'top.refresh' : refreshSnapshots === 'pure' ? 'snapshot.refreshMixed' : 'top.refreshSnapshots')
   const end = (
     <HistoryMoreMenu
       refreshLabel={refreshLabel}

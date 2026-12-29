@@ -58,6 +58,8 @@ or its description, and creating a two-parent merge.
 Register `GET` and `POST` on `/api/vcs.revision` for duplicate, insert before or after,
 rebase, squash, file-level split, revert and abandon.
 Both routes require selecting only the session workspace.
+Register `GET` and `POST` on `/api/vcs.snapshot` to review and record disk changes in a colocated session checkout.
+Refreshing that checkout or ending a turn reads the recorded `@` even when the working files have changed.
 Register both methods of `/api/vcs.name` so users can name a revision while viewing several workspaces
 when the impact check allows it.
 The History header starts a child of `@`. Row and detail menus act on the selected revision.
@@ -75,7 +77,7 @@ To share data between mounts, supply `createWorkspaceCache({ createStore })` as 
 The host implements `WorkspaceCacheOptions['createStore']` and passes the known working directory as `workspaceKey`.
 When the host manages visibility, unmount hidden panels, pass `refresh={null}` initially,
 and send `{ reason, revision }` with a new revision on each refresh.
-Reserve `reason: 'manual'` for explicit user actions because it can snapshot Jujutsu working copies.
+Reserve `reason: 'manual'` for explicit user actions because it can snapshot non-colocated Jujutsu working copies.
 
 The DeepSeek Harness adapter, `dsh-repo-atelier`, is the reference host.
 The host contract, invariants, and route table are in [IMPLEMENTATION.md](IMPLEMENTATION.md);

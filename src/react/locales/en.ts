@@ -2,6 +2,20 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "snapshot.note": "Refresh only reads recorded changes in colocated workspaces. Disk changes may be newer.",
+  "snapshot.mixed": "Refresh still snapshots pure Jujutsu workspaces.",
+  "snapshot.refreshMixed": "Refresh and snapshot only pure Jujutsu workspaces",
+  "snapshot.action": "Record disk changes in @",
+  "snapshot.title": "Record disk changes in @?",
+  "snapshot.effect": "Jujutsu will record the files on disk at the time of the snapshot according to its tracking rules. It may also update Git metadata in this workspace.",
+  "snapshot.confirm": "Record changes",
+  "snapshot.working": "Recording disk changes…",
+  "snapshot.dirty": "Recording paused. Save any staged Git changes, finish ongoing Git operations and check that the index is unlocked. Verify that Git HEAD matches the first parent of @.",
+  "snapshot.stale": "The checkout is stale or the workspace changed. Check the checkout and refresh before recording.",
+  "snapshot.protected": "Could not verify that recording is safe. Check the workspace and Git index.",
+  "snapshot.diverged": "Jujutsu has multiple operation heads. Resolve the divergence and refresh.",
+  "snapshot.done": "Recorded disk changes in @.",
+  "snapshot.unchanged": "@ was already up to date.",
   "fetch.working": "Fetching…",
   "fetch.fetched": "Fetched from {remote}.",
   "fetch.skipped": "No fetch was performed.",

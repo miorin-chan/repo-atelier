@@ -130,9 +130,9 @@ export function uncertain(): VcsError {
 // Conflicts belong to the tree. A new merge can have an empty diff against
 // its automatically merged parents while still containing conflicted files.
 // Path discovery is optional: never turn a verified write into a failed one.
-export async function readConflictFiles(runner: JujutsuRunner, root: string, signal: AbortSignal, head: string) {
+export async function readConflictFiles(runner: JujutsuRunner, root: string, signal: AbortSignal, head: string, op = '@') {
   try {
-    const json = await readAt(runner, root, signal, '@', ['log', '-G', '-r', `commit_id("${head}")`,
+    const json = await readAt(runner, root, signal, op, ['log', '-G', '-r', `commit_id("${head}")`,
       '-T', 'json(self.conflicted_files().map(|entry| entry.path()))'])
     const files: unknown = JSON.parse(json)
     if (Array.isArray(files) && files.length > 0 && files.length <= COMMIT_FILE_MAX

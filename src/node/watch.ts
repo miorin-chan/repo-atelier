@@ -4,6 +4,7 @@ import type { AtelierActivityEvent, AtelierHost, AtelierTurnSummary } from './ho
 
 import { canonicalDirectory } from './contain.js'
 import { errorMessage, VcsError } from '../core/errors.js'
+import { hasGitMarker } from './jujutsu-worktrees.js'
 import { isPathWithin, sameRepoPath } from './paths.js'
 import { resolveSessionRepository } from './repositories.js'
 import type { ReadFlight } from '../core/read-flight.js'
@@ -58,7 +59,7 @@ interface WriteInFlight {
 interface TurnObservation {
   calls: Map<string, string | null>
   paths: Set<string>
-  snapshots: Set<string>
+  refreshed: Set<string>
   ended: boolean
   workspaceChanged: boolean
   workspaceSent?: boolean
@@ -251,7 +252,7 @@ export function createWatchHub(
     turn.summary = ctx.turns?.summary?.(state.scope, turn.seq)
   }
 
-  async function canSnapshot(stream: WatchStream, root: string, signal: AbortSignal): Promise<boolean> {
+  async function isCurrentWorkspace(stream: WatchStream, root: string, signal: AbortSignal): Promise<boolean> {
     const { repo, cwd, common } = stream
     if (repo === null) return false
     const match = await resolveSessionRepository(ctx, cwd, repo.root, signal)
@@ -281,19 +282,25 @@ export function createWatchHub(
         }
         if (!turn.ended || streamRepo?.vcs !== 'jujutsu') continue
         for (const root of stream.roots) {
-          if (turn.snapshots.has(root) || !relevant(turn, stream, root)) continue
+          if (turn.refreshed.has(root) || !relevant(turn, stream, root)) continue
+          let notifyOnly = true
           try {
-            if (!await canSnapshot(stream, root, state.signal) || stream.signal.aborted) continue
-            turn.snapshots.add(root)
-            await streamRepo.backend.snapshot?.(root, state.signal)
+            if (!await isCurrentWorkspace(stream, root, state.signal) || stream.signal.aborted) continue
+            // Workspaces in the same store can have different Git checkouts.
+            // Consume the turn even when a marker check fails: reconnecting must not replay a write.
+            turn.refreshed.add(root)
+            notifyOnly = await hasGitMarker(ctx, root, state.signal)
+            if (!notifyOnly && !stream.signal.aborted) await streamRepo.backend.snapshot?.(root, state.signal)
           } catch (error) {
-            if (!state.signal.aborted) ctx.logger?.warn?.(`changed-turn snapshot: ${errorMessage(error)}`)
+            if (!state.signal.aborted) ctx.logger?.warn?.(`changed-turn refresh: ${errorMessage(error)}`)
           }
           if (state.signal.aborted) return
           for (const target of streams) {
-            const targetRepo = target.repo
-            if (targetRepo?.vcs === 'jujutsu' && (target.roots.some(path => sameRepoPath(path, root))
-              || stream.common !== null && target.common !== null && sameRepoPath(target.common, stream.common))) {
+            if (target.repo?.vcs !== 'jujutsu') continue
+            const selected = target.roots.some(path => sameRepoPath(path, root))
+            if (notifyOnly) {
+              if (selected) target.invalidate([WORKING])
+            } else if (selected || (stream.common !== null && target.common !== null && sameRepoPath(target.common, stream.common))) {
               if (target.checkOperation === undefined) target.invalidate(REFS)
               else await target.checkOperation()
             }
@@ -341,7 +348,7 @@ export function createWatchHub(
     let turn = state.turns.get(turnNumber)
     if (turn === undefined) {
       if (event.kind === 'mutation-result') return
-      turn = { calls: new Map(), paths: new Set(), snapshots: new Set(), ended: false, workspaceChanged: false, unknown: false }
+      turn = { calls: new Map(), paths: new Set(), refreshed: new Set(), ended: false, workspaceChanged: false, unknown: false }
       state.turns.set(turnNumber, turn)
       const oldest = state.turns.keys().next().value
       if (state.turns.size > TURN_MAX && oldest !== undefined) state.turns.delete(oldest)

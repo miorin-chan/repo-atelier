@@ -43,6 +43,8 @@ import type {
   RemoteListing as RemotesAnswer,
   RepositoryConfigDescription as RepositoryConfigAnswer,
   RepositorySource,
+  SnapshotImpact,
+  SnapshotResult,
   StageSummary,
   SyncAnswer,
   UntrackedListing as UntrackedAnswer,
@@ -605,6 +607,8 @@ export interface Api {
   commitOp(repo: string, action: CommitMenuAction, target: CommitOpTarget): Promise<CommitOpAnswer>
   /** Inspect the session's current working copy without taking a snapshot. */
   changeImpact(repo: string, head: string, signal: AbortSignal): Promise<ChangeImpact>
+  snapshotImpact(repo: string, head: string, signal: AbortSignal): Promise<SnapshotImpact>
+  writeSnapshot(repo: string, impact: SnapshotImpact): Promise<SnapshotResult>
   /** Start editing a child of the exact working copy that was inspected. */
   newChange(repo: string, target: Pick<ChangeImpact, 'head' | 'workspace'>): Promise<NewChangeResult>
   changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal): Promise<ChangeTargetImpact>
@@ -1162,6 +1166,26 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
     async writeRevision(repo, write, impact) {
       const result = await post<RevisionResult>('/api/vcs.revision', { ...write, repo, selected: [repo] })
       if (!matchesRevision(write, impact, result)) throw new ApiError('worktree-partial', 'Could not verify the revision result.', 409)
+      return result
+    },
+
+    async snapshotImpact(repo, head, signal) {
+      const impact = await get<SnapshotImpact>('/api/vcs.snapshot', { repo, selected: repo, head }, signal)
+      if (!isRecord(impact) || !recoveryCommit(impact.head) || !fullChange(impact.changeId)
+        || typeof impact.workspace !== 'string' || !impact.workspace
+        || typeof impact.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(impact.fingerprint)) {
+        throw new ApiError('worktree-protected', 'Could not verify the working copy.', 409)
+      }
+      if (impact.head !== head) throw new ApiError('worktree-stale', 'The working copy changed.', 409)
+      return impact
+    },
+
+    async writeSnapshot(repo, { head, workspace, fingerprint, changeId }) {
+      const result = await post<SnapshotResult>('/api/vcs.snapshot', { repo, selected: [repo], head, workspace, fingerprint })
+      if (!isRecord(result) || result.workspace !== workspace || result.changeId !== changeId
+        || !recoveryCommit(result.head) || result.changed !== (result.head !== head)) {
+        throw new ApiError('worktree-partial', 'Could not verify the snapshot result.', 409)
+      }
       return result
     },
 

@@ -2,6 +2,20 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "snapshot.note": "Bei gemeinsamer Nutzung mit Git liest die Aktualisierung nur den erfassten Stand. Dateien auf dem Datenträger können neuer sein.",
+  "snapshot.mixed": "Für reine Jujutsu-Arbeitsbereiche werden weiterhin Snapshots erstellt.",
+  "snapshot.refreshMixed": "Aktualisieren und nur reine Jujutsu-Arbeitsbereiche erfassen",
+  "snapshot.action": "Lokale Dateiänderungen in @ erfassen",
+  "snapshot.title": "Lokale Dateiänderungen in @ erfassen?",
+  "snapshot.effect": "Jujutsu erfasst die Dateien zum Zeitpunkt der Ausführung gemäß seinen Regeln zur Dateiverfolgung. Dabei können auch die Git-Metadaten im selben Arbeitsbereich aktualisiert werden.",
+  "snapshot.confirm": "Änderungen erfassen",
+  "snapshot.working": "Dateiänderungen werden erfasst…",
+  "snapshot.dirty": "Erfassung angehalten. Sichern Sie vorgemerkte Änderungen, schließen Sie laufende Git-Vorgänge ab und prüfen Sie, ob der Index entsperrt ist. Prüfen Sie, ob Git HEAD mit dem ersten Eltern-Commit von @ übereinstimmt.",
+  "snapshot.stale": "Der Checkout ist veraltet oder der Arbeitsbereich hat sich geändert. Prüfen Sie den Checkout und aktualisieren Sie die Ansicht vor der Erfassung.",
+  "snapshot.protected": "Die sichere Erfassung konnte nicht bestätigt werden. Prüfen Sie den Arbeitsbereich und den Git-Index.",
+  "snapshot.diverged": "Der Jujutsu-Vorgangsverlauf hat mehrere Spitzen. Lösen Sie die Verzweigung auf und aktualisieren Sie die Ansicht.",
+  "snapshot.done": "Lokale Dateiänderungen in @ erfasst.",
+  "snapshot.unchanged": "@ war bereits aktuell.",
   "fetch.working": "Änderungen werden abgerufen…",
   "fetch.fetched": "Änderungen von {remote} abgerufen.",
   "fetch.skipped": "Es wurde nichts abgerufen.",

@@ -2,6 +2,20 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "snapshot.note": "En espacios compartidos con Git, actualizar solo lee lo registrado. Puede haber cambios más recientes en disco.",
+  "snapshot.mixed": "Al actualizar se siguen creando instantáneas de los espacios que solo usan Jujutsu.",
+  "snapshot.refreshMixed": "Actualizar y capturar solo los espacios que usan Jujutsu sin Git",
+  "snapshot.action": "Registrar cambios del disco en @",
+  "snapshot.title": "¿Registrar los cambios del disco en @?",
+  "snapshot.effect": "Jujutsu registrará los archivos en disco en el momento de la operación según sus reglas de seguimiento. También podría actualizar los metadatos de Git en este espacio.",
+  "snapshot.confirm": "Registrar cambios",
+  "snapshot.working": "Registrando cambios del disco…",
+  "snapshot.dirty": "Registro en pausa. Guarde los cambios preparados, termine las operaciones de Git en curso y compruebe que el índice esté desbloqueado. Verifique que HEAD de Git coincida con el primer padre de @.",
+  "snapshot.stale": "La copia extraída está desactualizada o el espacio de trabajo ha cambiado. Revise la copia y actualice la vista antes de registrar.",
+  "snapshot.protected": "No se pudo verificar si es seguro registrar los cambios. Revise el espacio de trabajo y el índice de Git.",
+  "snapshot.diverged": "Hay varias operaciones actuales en Jujutsu. Resuelva la divergencia y actualice la vista.",
+  "snapshot.done": "Se registraron los cambios del disco en @.",
+  "snapshot.unchanged": "@ ya estaba al día.",
   "fetch.working": "Obteniendo cambios…",
   "fetch.fetched": "Se obtuvieron los cambios de {remote}.",
   "fetch.skipped": "No se obtuvieron cambios.",

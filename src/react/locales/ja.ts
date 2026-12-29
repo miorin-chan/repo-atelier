@@ -2,6 +2,20 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "snapshot.note": "Git 併用時の更新は記録済みの内容の読み取り専用です。ディスクに新しい変更がある可能性があります。",
+  "snapshot.mixed": "Jujutsu 単独のワークスペースでは引き続き更新時にスナップショットを作成します。",
+  "snapshot.refreshMixed": "更新して Jujutsu 単独のワークスペースのみスナップショットを作成",
+  "snapshot.action": "ディスクの変更を @ に記録",
+  "snapshot.title": "ディスクの変更を @ に記録しますか？",
+  "snapshot.effect": "Jujutsu の追跡ルールに従って、実行時のディスク上のファイルを記録します。併用している Git のメタデータも更新される場合があります。",
+  "snapshot.confirm": "変更を記録",
+  "snapshot.working": "ディスクの変更を記録中…",
+  "snapshot.dirty": "記録を中断しました。Git でステージした変更を保存し、進行中の Git 操作を完了して、インデックスがロックされていないことを確認してください。Git の HEAD が @ の第 1 親と一致するか確認してください。",
+  "snapshot.stale": "チェックアウトが古くなったか、ワークスペースが変更されました。チェックアウトの状態を確認し、更新してから記録してください。",
+  "snapshot.protected": "安全に記録できるか確認できません。ワークスペースと Git インデックスを確認してください。",
+  "snapshot.diverged": "Jujutsu の操作履歴に複数の先端があります。分岐を解消してから更新してください。",
+  "snapshot.done": "ディスクの変更を @ に記録しました。",
+  "snapshot.unchanged": "@ はすでに最新です。",
   "fetch.working": "フェッチ中…",
   "fetch.fetched": "{remote} からフェッチしました。",
   "fetch.skipped": "フェッチは実行されませんでした。",

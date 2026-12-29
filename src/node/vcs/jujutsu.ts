@@ -6,9 +6,9 @@
  * commit's files are compared against the automatic merge of its parents,
  * which is Jujutsu's own `jj diff -r <rev>` meaning.
  *
- * Status snapshots the requested workspace. History with a checked set and
- * reads by immutable id use the recorded state without snapshotting another
- * workspace. Reads of the implicit `@` can share its in-flight snapshot.
+ * Only standalone workspaces snapshot on refresh or the first read of `@`.
+ * Colocated workspaces always browse recorded revisions. They have a separate
+ * explicit write for recording the working copy.
  */
 
 import { join } from 'node:path'
@@ -62,13 +62,15 @@ import {
 } from '../jujutsu.js'
 import type { FileFacts } from '../file-ops.js'
 import { unrecordedOnDisk, withEmptyDirs } from '../worktree-files.js'
-import { discoverJjWorkspaces, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
+import { discoverJjWorkspaces, hasGitMarker, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
-import { jjOperations, jjOperationDetail } from '../jj-operations.js'
+import { currentJjOperation, jjOperations, jjOperationDetail, rejectDiverged } from '../jj-operations.js'
+import { verifyFiles } from '../jj-recovery-checkout.js'
 import { previewJjRecovery, runJjRecovery } from '../jj-recovery.js'
+import { previewSnapshot, recordSnapshot } from '../jj-snapshot.js'
 import type { OperationQuery, OperationView, RecoveryQuery, RecoveryWrite } from '../../core/operations.js'
-import type { ChangeWrite, NameQuery, NameWrite } from '../../core/protocol.js'
+import type { ChangeWrite, NameQuery, NameWrite, SnapshotQuery, SnapshotWrite } from '../../core/protocol.js'
 import { runChange, readChangeImpact, readConflictFiles } from '../jujutsu-change.js'
 import { readNameImpact, runName } from '../jujutsu-name.js'
 import type { RevisionQuery, RevisionWrite } from '../../core/revision.js'
@@ -77,7 +79,7 @@ import type { Limiter, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import { COMMIT_FILE_MAX } from '../commit.js'
 import { LOG_SKIP_MAX } from '../log.js'
-import { isFullSha, validateSha } from '../paths.js'
+import { isFullSha, isRepositoryMetadataPath, validateRelPath, validateSha } from '../paths.js'
 import type { Worktree, WorktreeOptions } from '../worktrees.js'
 import type { VcsCapabilities } from '../../core/capabilities.js'
 import { JUJUTSU_CAPABILITIES } from '../../core/capabilities.js'
@@ -143,6 +145,10 @@ export class JujutsuBackend {
     return jjCommonDirAt(this.ctx, root, signal)
   }
 
+  currentOperation(root: string, signal: AbortSignal): Promise<string> {
+    return currentJjOperation(this.runner, root, signal)
+  }
+
   operations(root: string, query: OperationQuery, signal: AbortSignal) {
     return jjOperations(this.runner, root, query, signal)
   }
@@ -187,12 +193,13 @@ export class JujutsuBackend {
     return readJjOverview({ ctx: this.ctx, runner: this.runner, root, ...options })
   }
 
-  worktrees(
+  async *worktrees(
     root: string,
     signal: AbortSignal,
     options?: WorktreeOptions,
   ): AsyncGenerator<Worktree> {
-    return discoverJjWorkspaces(this.ctx, this.runner, root, signal, options)
+    const operation = options?.operation ?? await this.currentOperation(root, signal)
+    yield* discoverJjWorkspaces(this.ctx, this.runner, root, signal, { ...options, operation })
   }
 
   async lifecycleInfo(root: string, signal: AbortSignal): Promise<{ capabilities: VcsCapabilities, forgotten: boolean }> {
@@ -235,22 +242,21 @@ export class JujutsuBackend {
   }
 
   /**
-   * Snapshot the working copy for a group of reads.
-   *
-   * Jujutsu snapshots as part of every command unless `--ignore-working-copy`
-   * is given. Status is the refresh path, so it asks for a fresh snapshot;
-   * every other read reuses the last one, and concurrent callers share the
-   * in-flight snapshot. That keeps writes to one per refresh, not one per
-   * route request.
+   * Check the actual workspace before consulting the shared snapshot. A Git
+   * marker can appear while an old standalone request is still in flight.
+   * Return whether this read is colocated so status and file checks agree.
    */
   async #observe(
     root: string,
     signal: AbortSignal,
-    { fresh = false }: { fresh?: boolean } = {},
-  ): Promise<void> {
+    mode: 'refresh' | 'reuse' | 'pending' | 'readOnly' = 'reuse',
+  ): Promise<boolean> {
+    const colocated = await hasGitMarker(this.ctx, root, signal)
     if (signal.aborted) throw abortError()
+    if (colocated || mode === 'readOnly') return colocated
     let entry = this.#observed.get(root)
-    if (entry !== undefined && !entry.pending && !fresh) return
+    if (mode === 'pending' && !entry?.pending) return false
+    if (mode === 'reuse' && entry && !entry.pending) return false
 
     if (entry === undefined || !entry.pending) {
       const controller = new AbortController()
@@ -295,30 +301,34 @@ export class JujutsuBackend {
       signal.addEventListener('abort', onAbort, { once: true })
       entry.promise.then(() => settle(resolve), error => settle(() => reject(error)))
     })
+    return false
   }
 
   /** Run the one command that snapshots the working copy. */
   async #snapshot(root: string, signal: AbortSignal): Promise<void> {
     const result = await this.runner.run(
-      ['log', '--no-graph', '-r', WORKING_COPY_NODE, '-T', JJ_SNAPSHOT_TEMPLATE],
+      ['--at-op=@', 'log', '--no-graph', '-r', WORKING_COPY_NODE, '-T', JJ_SNAPSHOT_TEMPLATE],
       { cwd: root, signal },
     )
+    rejectDiverged(result)
     if (result.lossy) throw outputTooLarge()
     if (result.exitCode !== 0) {
       throw new VcsError('internal', 'The working copy could not be read.')
     }
   }
 
-  /** Run one read command without snapshotting again. */
-  async #read(args: string[], options: RunOptions): Promise<CommandResult> {
-    return this.runner.run(['--ignore-working-copy', ...args], options)
+  /** --ignore-working-copy alone still reconciles concurrent operation heads. */
+  async #read(args: string[], options: RunOptions, op = '@'): Promise<CommandResult> {
+    const result = await this.runner.run(['--ignore-working-copy', `--at-op=${op}`, ...args], options)
+    rejectDiverged(result)
+    return result
   }
 
   /** Read one commit's detail record. */
-  async #readDetail(root: string, rev: string, signal: AbortSignal): Promise<{ commit: JjCommit, record: JjRecord }> {
+  async #readDetail(root: string, rev: string, signal: AbortSignal, op = '@'): Promise<{ commit: JjCommit, record: JjRecord }> {
     const result = await this.#read(
       ['log', '--no-graph', '-r', rev, '-T', JJ_DETAIL_TEMPLATE],
-      { cwd: root, signal },
+      { cwd: root, signal }, op,
     )
     if (result.lossy) throw outputTooLarge()
     if (result.exitCode !== 0) throw notFound('That commit is not available.')
@@ -333,10 +343,10 @@ export class JujutsuBackend {
   }
 
   /** Read the changed-file entries of one commit. */
-  async #readEntries(root: string, rev: string, signal: AbortSignal): Promise<JjEntry[]> {
+  async #readEntries(root: string, rev: string, signal: AbortSignal, op: string): Promise<JjEntry[]> {
     const result = await this.#read(
       ['diff', '-r', rev, '-T', JJ_DIFF_ENTRY_TEMPLATE],
-      { cwd: root, signal },
+      { cwd: root, signal }, op,
     )
     if (result.lossy) throw outputTooLarge()
     if (result.exitCode !== 0) {
@@ -348,8 +358,16 @@ export class JujutsuBackend {
   }
 
   /** Snapshot changes collected at the end of an Agent turn. */
-  snapshot(root: string, signal: AbortSignal): Promise<void> {
-    return this.#observe(root, signal, { fresh: true })
+  async snapshot(root: string, signal: AbortSignal): Promise<void> {
+    await this.#observe(root, signal, 'refresh')
+  }
+
+  snapshotImpact(input: SnapshotQuery, signal: AbortSignal) {
+    return previewSnapshot(this.runner, input, signal)
+  }
+
+  recordSnapshot(input: SnapshotWrite, signal: AbortSignal, changed: WorktreeChange, recheck: () => Promise<void>) {
+    return recordSnapshot(this.runner, input, signal, changed, recheck)
   }
 
   /** Working-copy facts for the header, timeline, and default selection. */
@@ -358,7 +376,7 @@ export class JujutsuBackend {
     signal: AbortSignal,
     { snapshot = true }: { snapshot?: boolean } = {},
   ): Promise<VcsStatus> {
-    if (snapshot) await this.#observe(root, signal, { fresh: true })
+    const colocated = await this.#observe(root, signal, snapshot ? 'refresh' : 'readOnly')
     const { commit, record } = await this.#readDetail(root, WORKING_COPY_NODE, signal)
     const changed = typeof record.changed === 'number' && Number.isInteger(record.changed) ? record.changed : 0
     const added = typeof record.added === 'number' && Number.isInteger(record.added) ? record.added : 0
@@ -367,6 +385,7 @@ export class JujutsuBackend {
       branch: null,
       workingCopy: {
         node: WORKING_COPY_NODE,
+        ...colocated && { colocated: true as const },
         commitId: commit.sha,
         changeId: commit.changeId,
         parents: commit.parents,
@@ -393,7 +412,7 @@ export class JujutsuBackend {
 
     // Status owns refreshes. The implicit history request can wait for a
     // snapshot already running, but must not start one if status failed.
-    if (page.heads === undefined && this.#observed.get(root)?.pending) await this.#observe(root, signal)
+    if (page.heads === undefined && this.#observed.get(root)?.pending) await this.#observe(root, signal, 'pending')
     let revset = '::@ ~ root()'
     if (ref === 'all') {
       revset = 'all() ~ root()'
@@ -403,7 +422,7 @@ export class JujutsuBackend {
       if (!heads.every(isFullSha)) throw badRequest('Workspace heads must be full commit ids.')
       revset = `::(${heads.map(head => `commit_id(${head})`).join(' | ')}) ~ root()`
     }
-    const commits = (await this.#readLog(root, revset, cap, signal)).slice(skip, skip + limit)
+    const commits = (await this.#readLog(root, revset, cap, signal, page.operation)).slice(skip, skip + limit)
     const truncated = skip + commits.length >= LOG_SKIP_MAX
     return {
       commits,
@@ -421,7 +440,7 @@ export class JujutsuBackend {
       const before = new Date((until + 1) * 1000).toISOString()
       revset += ` & committer_date(before:"${before}")`
     }
-    const commits = await this.#readLog(root, revset, limit, signal, true)
+    const commits = await this.#readLog(root, revset, limit, signal, '@', true)
     const entries = commits.flatMap((commit): ActivityRepositoryAnswer['entries'] => {
       const time = (commit.committerTime ?? NaN) / 1000
       return Number.isSafeInteger(time) && (until === null || time <= until) ? [{ kind: 'commit', time, commit }] : []
@@ -429,10 +448,10 @@ export class JujutsuBackend {
     return { entries, exhausted: commits.length < limit }
   }
 
-  async #readLog(root: string, revset: string, limit: number, signal: AbortSignal, activity = false): Promise<JjCommit[]> {
+  async #readLog(root: string, revset: string, limit: number, signal: AbortSignal, op = '@', activity = false): Promise<JjCommit[]> {
     const result = await this.#read(
       ['log', '--no-graph', '-r', revset, '-n', String(limit), '-T', activity ? JJ_ACTIVITY_TEMPLATE : JJ_LOG_TEMPLATE],
-      { cwd: root, signal, ...(activity && { env: { TZ: 'UTC' } }) },
+      { cwd: root, signal, ...(activity && { env: { TZ: 'UTC' } }) }, op,
     )
     if (result.lossy) throw outputTooLarge()
     if (result.exitCode !== 0) throw new VcsError('internal', 'The history could not be read.')
@@ -445,15 +464,16 @@ export class JujutsuBackend {
     if (rev === undefined) throw badRequest('sha must be @ or a hexadecimal commit id.')
 
     if (rev === WORKING_COPY_NODE) await this.#observe(root, signal)
-    const { commit, record } = await this.#readDetail(root, rev, signal)
-    const entries = await this.#readEntries(root, commit.sha, signal)
+    const op = await this.currentOperation(root, signal)
+    const { commit, record } = await this.#readDetail(root, rev, signal, op)
+    const entries = await this.#readEntries(root, commit.sha, signal, op)
     const files = mergeJjFiles(entries, parseJjStats(record.stats))
     const truncated = files.length > COMMIT_FILE_MAX
     return {
       commit: {
         ...commit,
         message: commit.message ?? '',
-        ...commit.conflict && await readConflictFiles(this.runner, root, signal, commit.sha),
+        ...commit.conflict && await readConflictFiles(this.runner, root, signal, commit.sha, op),
         files: truncated ? files.slice(0, COMMIT_FILE_MAX) : files,
       },
       truncated,
@@ -470,9 +490,10 @@ export class JujutsuBackend {
     const rel = target.path
 
     if (rev === WORKING_COPY_NODE) await this.#observe(root, signal)
+    const op = await this.currentOperation(root, signal)
     const output = await this.#read(
       ['diff', '--git', '-r', rev, '--', jjFilePattern(rel)],
-      { cwd: root, signal, maxBytes: DIFF_MAX_BYTES + 1 },
+      { cwd: root, signal, maxBytes: DIFF_MAX_BYTES + 1 }, op,
     )
     if (output.lossy || Buffer.byteLength(output.stdout, 'utf8') > DIFF_MAX_BYTES) {
       return { kind: 'oversized', path: rel }
@@ -489,7 +510,7 @@ export class JujutsuBackend {
       // the commit's files to tell them apart without touching the working tree.
       const listed = await this.#read(
         ['file', 'list', '-r', rev, '--', jjFilePattern(rel)],
-        { cwd: root, signal },
+        { cwd: root, signal }, op,
       )
       if (listed.lossy) throw outputTooLarge()
       if (listed.exitCode !== 0) {
@@ -520,11 +541,7 @@ export class JujutsuBackend {
     }
   }
 
-  /**
-   * One file's full text in one commit. Like the diff route it reads `@`
-   * after the shared working-copy snapshot and every id from the recorded
-   * state, without snapshotting again.
-   */
+  /** Read the file's identity and exact contents from one operation. */
   async file(root: string, target: ContentTarget, signal: AbortSignal): Promise<FileContent> {
     if (target.scope !== 'commit') throw badRequest('scope is commit for Jujutsu.')
     const rev = validateRevision(target.rev)
@@ -532,10 +549,11 @@ export class JujutsuBackend {
     const { path } = target
 
     if (rev === WORKING_COPY_NODE) await this.#observe(root, signal)
+    const op = await this.currentOperation(root, signal)
     // A directory lists every file below it; one file's record is far smaller.
     const listed = await this.#read(
       ['file', 'list', '-r', rev, '-T', JJ_FILE_ENTRY_TEMPLATE, '--', jjFilePattern(path)],
-      { cwd: root, signal, maxBytes: FILE_LIST_MAX_BYTES },
+      { cwd: root, signal, maxBytes: FILE_LIST_MAX_BYTES }, op,
     )
     if (listed.lossy) throw badRequest('The path names a directory, not a file.')
     if (listed.exitCode !== 0) throw notFound('That commit is not available.')
@@ -551,7 +569,7 @@ export class JujutsuBackend {
 
     const shown = await this.#read(
       ['file', 'show', '-r', rev, '--', jjFilePattern(path)],
-      { cwd: root, signal, maxBytes: CONTENT_MAX_BYTES + 1 },
+      { cwd: root, signal, maxBytes: CONTENT_MAX_BYTES + 1 }, op,
     )
     if (shown.lossy) return { kind: 'oversized', path }
     if (shown.exitCode !== 0) throw new VcsError('internal', 'The file could not be read.')
@@ -566,7 +584,7 @@ export class JujutsuBackend {
   }
 
   async requireEditable(root: string, path: string, signal: AbortSignal): Promise<void> {
-    const entry = await this.#read(['--at-op=@', 'file', 'list', '-r', '@', '-T', 'self.conflict()', '--', jjFilePattern(path)],
+    const entry = await this.#read(['file', 'list', '-r', '@', '-T', 'self.conflict()', '--', jjFilePattern(path)],
       { cwd: root, signal, maxBytes: FILE_LIST_MAX_BYTES })
     // Untracked files have no recorded entry. A failed check must not enable the editor.
     if (entry.exitCode !== 0 || entry.lossy || (entry.stdout !== '' && entry.stdout !== 'false')) {
@@ -574,7 +592,7 @@ export class JujutsuBackend {
     }
   }
 
-  /** The commit a tree request reads, after the shared snapshot when it is `@`. */
+  /** Resolve a tree request, sharing a standalone workspace's snapshot for `@`. */
   async #treeRevision(root: string, target: TreeVersion, signal: AbortSignal): Promise<string> {
     if (target.scope !== 'commit') throw badRequest('scope is commit for Jujutsu.')
     const rev = validateRevision(target.rev)
@@ -624,13 +642,14 @@ export class JujutsuBackend {
   async compare(root: string, path: string, base: TreeVersion, version: TreeVersion, signal: AbortSignal): Promise<VersionComparison> {
     const from = await this.#treeRevision(root, base, signal)
     const to = await this.#treeRevision(root, version, signal)
+    const op = await this.currentOperation(root, signal)
     const output = await this.#read(
       ['diff', '--git', '--context', '0', '--from', from, '--to', to, '--', jjFilePattern(path)],
-      { cwd: root, signal, maxBytes: DIFF_MAX_BYTES + 1 },
+      { cwd: root, signal, maxBytes: DIFF_MAX_BYTES + 1 }, op,
     )
     if (!output.lossy && output.exitCode !== 0) throw notFound('That comparison is not available.')
     if (!output.lossy && output.stdout.trim() === '') {
-      const listed = await this.#read(['file', 'list', '-r', to, '--', jjFilePattern(path)], { cwd: root, signal })
+      const listed = await this.#read(['file', 'list', '-r', to, '--', jjFilePattern(path)], { cwd: root, signal }, op)
       if (listed.lossy || listed.exitCode !== 0) throw new VcsError('internal', 'The comparison could not be read.')
       return listed.stdout.trim() === '' ? { kind: 'missing', path } : { kind: 'text', path, hunks: [] }
     }
@@ -659,10 +678,11 @@ export class JujutsuBackend {
   /** Search the text of every file of a commit. */
   async contentSearch(root: string, version: TreeVersion, query: string, signal: AbortSignal): Promise<ContentSearchAnswer> {
     const rev = await this.#treeRevision(root, version, signal)
+    const op = await this.currentOperation(root, signal)
     // Everything after the kind is the literal text, quotes and backslashes included.
     const search = (...options: string[]) => this.#read(
       ['file', 'search', '-r', rev, '--skip-binary', ...options, '--pattern', `substring-i:${query}`],
-      { cwd: root, signal, maxBytes: CONTENT_MAX_BYTES * 2 },
+      { cwd: root, signal, maxBytes: CONTENT_MAX_BYTES * 2 }, op,
     )
     const found = await search('-n')
     if (found.exitCode !== 0 && !found.lossy) throw new VcsError('internal', 'The files could not be searched.')
@@ -672,12 +692,11 @@ export class JujutsuBackend {
   }
 
   /**
-   * Inspect working-copy entries that are about to move or go. The snapshot
-   * records everything Jujutsu tracks first, so what is left on disk without a
-   * record is ignored or was too large to be tracked on its own.
+   * A colocated workspace cannot snapshot before a move or deletion. Verify
+   * recorded file bytes first so later edits cannot pass as already saved.
    */
   async fileFacts(root: string, paths: readonly string[], signal: AbortSignal): Promise<FileFacts> {
-    await this.#observe(root, signal, { fresh: true })
+    const colocated = await this.#observe(root, signal, 'refresh')
     const listed = await this.#read(
       ['file', 'list', '-r', WORKING_COPY_NODE, '-T', JJ_TREE_TEMPLATE, '--', ...paths.map(jjPrefixPattern)],
       { cwd: root, signal, maxBytes: TREE_LIST_MAX_BYTES },
@@ -685,6 +704,16 @@ export class JujutsuBackend {
     if (listed.lossy) throw outputTooLarge()
     if (listed.exitCode !== 0) throw new VcsError('internal', 'The working copy could not be read.')
     const recorded = parseJjRecords(listed.stdout).map(parseJjTreeEntry).filter(entry => entry !== undefined)
+    if (colocated && !recorded.some(entry => entry.conflict || entry.fileType === 'git-submodule')) {
+      // Browsing may skip malformed records. Here every emitted line must count.
+      const unverified = () => new VcsError('worktree-protected', 'Could not verify the selected files against the recorded working copy.')
+      if (recorded.length !== listed.stdout.split('\n').length - 1) throw unverified()
+      const files = recorded.map(({ path, fileType, id }) => {
+        if (fileType !== 'file' || !isFullSha(id) || validateRelPath(path) !== path || isRepositoryMetadataPath(path)) throw unverified()
+        return { path, before: id }
+      })
+      await verifyFiles(this.runner, root, signal, files, 'before')
+    }
     const onDisk = await unrecordedOnDisk(root, paths, recorded.map(entry => entry.path), signal)
     return {
       nested: recorded.find(entry => entry.fileType === 'git-submodule')?.path ?? onDisk.nested,

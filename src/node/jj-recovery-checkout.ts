@@ -45,11 +45,11 @@ export async function checkoutFiles(runner: JujutsuRunner, root: string, signal:
 }
 
 function dirty() {
-  return new VcsError('worktree-dirty', 'Preserve pending changes in the checkout before recovery.')
+  return new VcsError('worktree-dirty', 'Preserve pending changes in the checkout before continuing.')
 }
 
-export async function verifyFiles(runner: JujutsuRunner, root: string, signal: AbortSignal,
-  files: Awaited<ReturnType<typeof checkoutFiles>>, side: 'before' | 'after') {
+export async function verifyFiles<Side extends 'before' | 'after'>(runner: JujutsuRunner, root: string, signal: AbortSignal,
+  files: readonly ({ path: string } & Record<Side, string>)[], side: Side) {
   const { fs } = runner.ctx
   let remaining = OUTPUT_MAX_BYTES
   for (const file of files) {

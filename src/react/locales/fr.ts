@@ -2,6 +2,20 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "snapshot.note": "Dans les espaces partagés avec Git, l’actualisation lit uniquement les changements enregistrés. Le disque peut contenir des modifications plus récentes.",
+  "snapshot.mixed": "L’actualisation crée toujours un instantané des espaces utilisant uniquement Jujutsu.",
+  "snapshot.refreshMixed": "Actualiser et créer un instantané des seuls espaces Jujutsu sans Git",
+  "snapshot.action": "Enregistrer les modifications du disque dans @",
+  "snapshot.title": "Enregistrer les modifications du disque dans @ ?",
+  "snapshot.effect": "Jujutsu enregistrera les fichiers présents sur le disque au moment de l’opération selon ses règles de suivi. Les métadonnées Git de cet espace pourront aussi être mises à jour.",
+  "snapshot.confirm": "Enregistrer",
+  "snapshot.working": "Enregistrement des modifications du disque…",
+  "snapshot.dirty": "Enregistrement suspendu. Sauvegardez les modifications indexées, terminez les opérations Git en cours et vérifiez que l’index est déverrouillé. Vérifiez que HEAD de Git correspond au premier parent de @.",
+  "snapshot.stale": "La copie extraite est obsolète ou l’espace de travail a changé. Vérifiez la copie et actualisez la vue avant d’enregistrer.",
+  "snapshot.protected": "Impossible de garantir un enregistrement sûr. Vérifiez l’espace de travail et l’index Git.",
+  "snapshot.diverged": "Jujutsu indique plusieurs opérations actuelles. Résolvez la divergence et actualisez la vue.",
+  "snapshot.done": "Modifications du disque enregistrées dans @.",
+  "snapshot.unchanged": "@ était déjà à jour.",
   "fetch.working": "Récupération…",
   "fetch.fetched": "Changements récupérés depuis {remote}.",
   "fetch.skipped": "Aucune récupération effectuée.",

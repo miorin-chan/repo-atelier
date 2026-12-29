@@ -31,7 +31,7 @@
   argv 白名单、环境清洗、截止时间与输出上限留在 `CommandRunner`。
 - **`scopes`**：`get(id)` 把作用域身份解析成工作目录，`directories()` 列出仍在使用的目录，工作树移除据此拒绝删除。
 - **`activity`（可选）**：代理活动事件流，包括写文件调用与结果（带目标路径）、改动记录与回合结束，以及作用域释放。
-  刷新中心据此只刷新受影响的工作树，并在回合结束后为 Jujutsu 工作区安排快照。
+  刷新中心据此只刷新受影响的工作树，回合结束后只为纯 Jujutsu 工作区安排快照。
 - **`turns`（可选）**：`head(scope, turn)` 读回合头指针，`summary(scope, seq)` 读回合改动汇总，供 `vcs.turn` 路由回答。
   汇总可带 `files`（按记录顺序的路径与增删行数），路由据此归属提交图并分出作用域之外的改动。
 - **`logger`（可选）**：引擎日志不带宿主前缀，前缀由宿主加。
@@ -86,8 +86,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 `createAtelierRoutes(host, { signal })` 返回下表的全部路由，每条带路径、方法与处理函数；
 宿主把它们注册在自己的认证栅栏内（DSH 插件经 `ctx.connection.fetch`，见 `plugins/dsh-repo-atelier/IMPLEMENTATION.md`）。
 读取的请求 `signal` 与引擎生命周期 `signal` 组合，取消的请求保留 `AbortError`，不转为错误 JSON。
+路由在读取返回前保留原始 `Request`，避免 Node 回收取消信号所依赖的弱引用，并在交付应答前再次检查取消状态。
 写路由只接引擎生命周期的 `signal`，客户端离开时已开始的写操作继续执行。
-`watch` 与 `fetch` 两条路由持有原始请求：前者用它维持订阅，后者在预检阶段随客户端离开取消。
+`watch` 直接用原始请求维持订阅，`fetch` 在预检阶段随客户端离开取消。
 请求里的 `scopeId` 是作用域身份，引擎经 `host.scopes.get` 解析成工作目录。
 
 | 路由 | 查询参数 | 应答字段 |
@@ -100,7 +101,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], directories: [{path, count, roots}], truncated }`，纯文件系统发现，路径相对会话目录；仅由设置中的扫描按钮触发 |
 | `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
 | `GET /api/vcs.activity` | `scopeId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
-| `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过 Jujutsu 快照） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
+| `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过纯 Jujutsu 快照，共置始终跳过） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`（共置带 `colocated: true`）、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
 | `GET /api/vcs.watch` | `scopeId`、`repo?`、`worktree?`（可重复）、`client?` | SSE `ready` 与 `invalidate`（`domains[]`、`origin?`） |
 | `GET /api/vcs.branches` | `scopeId`、`repo` | 快速切换用的 `branches[]`（`name`、`current`、`occupied`、`checkout`、`sha`、`upstream`）、`truncated`（`capabilities.branchSwitch`） |
 | `GET /api/vcs.refs` | `scopeId`、`repo`、`kind=branch\|remote\|tag`，可选 `search`、`offset`，或 `name`、`base` | 本地 `entries[]`、`more`、`remotes[]`、`head`、`current`，按需返回 `comparison` |
@@ -129,6 +130,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |
 | `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head`、可选完整提交 `target` | `ChangeImpact`，指定目标时为 `ChangeTargetImpact` |
 | `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' \| 'describe' \| 'edit' \| 'merge', ... }` | `NewChangeResult`，指定目标时为 `ChangeTargetResult` |
+| `GET /api/vcs.snapshot` | `scopeId`、`repo`、单个 `selected`、完整提交 `head` | `SnapshotImpact { workspace, head, changeId, fingerprint }` |
+| `POST /api/vcs.snapshot` | JSON `{ scopeId, repo, selected: [repo], head, workspace, fingerprint }` | `SnapshotResult { workspace, head, changeId, changed }` |
 | `GET /api/vcs.name` | `scopeId`、`repo`、可重复的 `selected`、完整提交 `target`、`action`、可选 `name` | `NameImpact`，含严格祖先候选、原落点、影响、拒绝原因和指纹 |
 | `POST /api/vcs.name` | JSON `{ scopeId, repo, selected, target, action: 'bookmark' \| 'advance' \| 'tag', name, head, workspace, fingerprint }` | `NameResult`，返回名称、目标与实际工作副本 |
 | `GET /api/vcs.revision` | `scopeId`、`repo`、单个 `selected` 和 `RevisionQuery` | `RevisionImpact`，含工作区、版本、影响范围、拒绝原因与确认指纹 |
@@ -164,7 +167,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   写入或工作树变更会使在途读取失效，后续请求等待一次新的共享读取。
 - Jujutsu 监听 `op_heads/heads`，以操作头标识避免重复通知。
   自动状态请求带 `readOnly=1`，比较按不可变提交 ID 读取。
-  Host 在有变更的会话回合结束后为匹配的已选工作区安排快照，隐藏时留待重新订阅。
+  有变更的回合结束或迟订阅时，Host 复查后端与目标树归属，按回合和树去重。
+  实际根目录有 Git 标记时直接向选中该树的面板发送 `working`，无需操作头变化。
+  纯工作区走原快照路径。
 
 ### 远端抓取的调度
 
@@ -260,7 +265,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `vcs.remote-tags` 复用写请求的同源 JSON 校验，按所选配置名执行 `ls-remote --tags --refs --symref`，不占写锁。
   快照只有原始对象 ID，读取失败、截断或发现符号别名都不能据此断言远端缺少某个标签。
 - **写请求栅栏**。`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、
-  `vcs.commit-op`、`vcs.change`、`vcs.name`、`vcs.revision`、`vcs.recovery`、`vcs.worktree`、
+  `vcs.commit-op`、`vcs.change`、`vcs.snapshot`、`vcs.name`、`vcs.revision`、`vcs.recovery`、`vcs.worktree`、
   `vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
@@ -401,7 +406,29 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 - **Git**：固定 `-c core.quotepath=false`，环境设 `GIT_CONFIG_COUNT=0`、`GIT_TERMINAL_PROMPT=0`、
   `GIT_OPTIONAL_LOCKS=0`；比较命令加 `--no-pager`、`--no-ext-diff`、`--no-color`、`-U3`。
 - **Jujutsu**：固定 `--color=never`、`--no-pager`，环境设 `JJ_EDITOR=true`；
-  除工作副本快照外的读取均带 `--ignore-working-copy`。
+  读取带 `--ignore-working-copy` 并指定 `--at-op`，防止 Jujutsu 自动合并分叉。
+  单次命令可用 `@`，工作区选择与历史、提交元数据与原始字节等关联查询共用一个完整操作 ID。
+  当前操作有多个头时，状态、历史、详情及明确快照返回 `409 diverged`。
+
+`vcs.snapshot` 只允许单选会话所在的共置工作区。`GET` 固定操作读取，禁止预演快照。
+`POST` 沿用下述 `vcs.change` 的会话检查与共享存储写锁，锁内重算预检结果。
+`jj-snapshot` 检查工作区依赖、保护规则和受影响书签，复用 `checkColocatedGit` 核对存储、
+首父、登记、完整索引、锁与 Git 操作。
+另外核对 Git 与 Jujutsu 记录的引用，避免记录前自动导入。
+`jj debug working-copy` 给出本地检出的操作 ID。
+与当前操作不同时，只接受该检出当时的 `@` 与当前完全一致的情况。
+不认识检出格式时停止，禁止自动更新过期工作区。
+
+确认指纹绑定作用域、目录、配置修订、存储、工作区、操作、提交与父序、检出、Git 引用与索引条目。
+`git ls-files` 枚举修改和未忽略的新增路径，核对删除、普通文件版本及原始字节，最多 500 条、合计 8 MiB。
+无法核实的路径、符号链接和跳过检查的索引条目会阻止记录。
+这些路径用于检查变化，实际记录遵循 Jujutsu 跟踪规则。
+执行前再次检查会话、操作、检出与索引。
+已暂存或忙碌返回 `worktree-dirty`，过期返回 `worktree-stale`，无法核实返回 `worktree-protected`。
+只发一次禁用 `snapshot.auto-update-stale` 的 `jj --at-op=@ log -G -r @ -T commit_id`。
+回读要求操作不变或仅新增一个直接快照，Change ID、原父序及其他工作区头不变，并复核检出与 Git 索引。
+最后检查和命令之间仍有外部写入窗口。
+派发后无法核实结果返回 `worktree-partial`，客户端仅重读，不重发。
 
 `vcs.change` 要求宿主明确返回 `kind: 'session'`，按会话目录重新查找最近的仓库并采用配置的后端。
 仓库和唯一选择均须与该根目录一致。影响检查用 `jj --ignore-working-copy --at-op=@ workspace list`，
@@ -698,9 +725,10 @@ Git 工作树预览保留 Git 的读取能力。
   若有远程引用则通过 `remoteNames` 复用最长远程名匹配，给每个引用补上 `remote` 与 `branch`；
   `origin/HEAD` 这类符号引用不标注。
   前端据此只对带这两个字段的远程徽标开放菜单，服务端仍会再次校验。
-- **Jujutsu 多工作区与快照**：手动刷新串行请求勾选工作区的 `status`，
-  各通过一次 `jj log --no-graph -r @ -T commit_id` 快照，完成后再读历史。
-  同路径的并发请求复用快照 Promise。自动状态与历史读取均从已有快照取数据。
+- **Jujutsu 多工作区与快照**。手动刷新串行请求勾选工作区的 `status`，完成后再读历史。
+  每次按实际工作树检查 Git 标记，共置工作区直接读已有记录，既不启动快照也不加入在途快照。
+  纯工作区通过一次 `jj --at-op=@ log --no-graph -r @ -T commit_id` 快照，同路径并发请求共用。
+  自动状态与历史读取均从已有记录取数据。
   单选入口时读取 `::@ ~ root()`，其他选择用已验证的提交 ID 构造祖先并集；`all` 始终读取 `all() ~ root()`。
   历史不会启动快照；客户端按共享存储中的确切提交 ID 读取详情与 `jj diff --git -r <rev>`，也不触发快照。
   轮末 `head` 仅读取记录的 `change_id`。 `diff` 输出含 NUL 或 `U+FFFD` 时按二进制处理。
@@ -900,8 +928,8 @@ Client 提交方向与当前记录 `id`，Host 在共享写锁内核对记录，
   最后一段用 `lstat` 读取且不跟随链接，所以链接指向仓库外的文件也只报 `symlink`。 内容经 `readBytes` 限量读取，
   对象 ID 由 `hash-object --path=<path> --stdin` 计算，与 diff 文件头的工作区一侧一致。
   clean 过滤器改写内容时，返回的文本仍是磁盘上的文本，对象 ID 是过滤后的 ID，两者不能用来互相校验。
-- **Jujutsu**：只接受 `commit` 与 `@` 或十六进制修订；读 `@` 沿用 Host 最近一次快照，
-  还没有快照时先做一次，并发读取共用。
+- **Jujutsu**。只接受 `commit` 与 `@` 或十六进制修订。
+  共置树直接读取已记录的 `@`。纯工作区沿用 Host 最近一次快照，还没有快照时先做一次，并发读取共用。
   `file list -T` 取出精确条目的类型、对象 ID 与冲突标记，`file show` 读出内容；
   有冲突的文件返回 `conflict: true` 且不带对象 ID。 Jujutsu 不报文件大小，也不读链接目标。
 
@@ -1199,7 +1227,7 @@ type TurnSummary = {
 | 全部仓库的页边界 | Jujutsu 先取拓扑上的前 N 条，Host 再按时间排序；时间与拓扑不一致时是近似页。 Git 的 `--date-order` 同样将子提交排在父提交前，回拨时钟可能影响取样。 单个仓库同一秒超过 N 个提交时，游标会跳过未读到的同秒提交。 | Host Git / Jujutsu 后端与 `mergeActivity` |
 | 单会话保留的轮末头指针 / 客户端空闲轮次摘要缓存 | 2,000 轮 / 500 条 | Host `TurnTracker`、Client `turn-summary` |
 | 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/sync.js`、`node/branch-ops.js`、`node/tag-ops.js`、`node/commit-ops.js` |
-| Jujutsu 快照频率 | 手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | Jujutsu 后端与 Host 订阅 |
+| Jujutsu 快照频率 | 纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区。共置树两者均只读 | Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
 | 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |
@@ -1254,7 +1282,7 @@ CSS 类名统一使用 `vcs-` 前缀。
   以别名索引支持新作用域第 0 帧命中；UI 几何与滚动位置仍按 `vcs:<scopeId>` 独立存在 `sessionStorage`。
   宿主可在窗口失焦、文档隐藏、断线时调用 `markAllDirty`，在恢复时更新 `refresh`。
   传入 `refresh`（初始为 `null`）时，面板只监听仓库事件流。
-  宿主将焦点、可见性、活动与重连事件转为递增的修订号，`reason` 仅为 `manual` 时允许 Jujutsu 快照。
+  宿主将焦点、可见性、活动与重连事件转为递增的修订号，`reason` 仅为 `manual` 时允许纯 Jujutsu 工作区快照。
   省略此属性时，面板自行观察焦点与文档可见性。
   `activityAt > sweptAt` 或 `markDirty`/`markAllDirty` 标记的变化均会触发重验。
   重显挂载时按分级 SWR 决定只重验当前焦点仓（`>= 1.5 s`）或全仓后台重验（脏或 `>= 20 s`），后台追赶复用 `ProgressLine`，
@@ -1318,7 +1346,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 历史栏头部（`HistoryHeader.tsx`）的标题行写当前仓库名或「全部仓库」；[仓库栏](#仓库栏与平铺)折叠时，
 它开头是 `ColumnHeader` 的 `folded` 上下文，只写名称。
 工具行右端用 `HistoryMoreMenu`（`.vcs-history-more` / `.vcs-history-more-menu`，
-图标 `MoreIcon`）收纳手动刷新（Jujutsu 下为快照并刷新），仓库栏折叠时在同一菜单提供「管理仓库」，
+图标 `MoreIcon`）收纳手动刷新（纯 Jujutsu 工作区会快照），仓库栏折叠时在同一菜单提供「管理仓库」，
 消除与同步图标的视觉撞车；宿主也可经 `sendPanelCommand(scopeId, 'refresh')` 直接触发刷新。
 宿主传入 `refreshShortcut` 时，刷新项带 `aria-keyshortcuts`，
 并在名称后以 `.vcs-menu-item-keys` 逐个 `<kbd>` 写出 `keys`；键帽文字由宿主按平台排好（含 Windows 的 `+`），
@@ -1595,7 +1623,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 `done` 时丢弃本轮未报告的仓库；当前仓库的后台刷新信号在 400ms 防抖后只重读这一个仓库，
 整轮读取期间到达的信号在读完后补读。
 `useTileHistories` 在平铺时每次按发现顺序读 4 个仓库的历史首页，列序由 `reposOrder` 另行决定。
-单仓库手动刷新时，两者等待 Jujutsu 的勾选工作区快照完成再读。
+单仓库手动刷新时，两者等待 Jujutsu 的勾选工作区状态请求完成再读。
 
 `OverviewPane` 以发现列表为切换入口：读取中的仓库按发现顺序显示指针行的轮廓，
 读取失败的仓库带错误说明并排在「需要处理」末尾。

@@ -47,6 +47,8 @@ export interface WorktreeOptions {
   paths?: string[] | null
   /** The repository's common directory, when the caller already resolved it. */
   commonDir?: string | null
+  /** Internal operation to use when discovery is part of a larger read. */
+  operation?: string
 }
 
 /** Read complete NUL-delimited records without unquoting paths or reasons. */

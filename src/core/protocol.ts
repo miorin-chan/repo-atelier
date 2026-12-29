@@ -33,6 +33,32 @@ export interface ChangeImpact extends NewChangeResult {
   affectedWorkspaces: string[]
 }
 
+/** The server binds the requested head to the verified checkout and session context. */
+export interface SnapshotQuery {
+  root: string
+  context: string
+  head: string
+}
+
+export interface SnapshotWrite extends SnapshotQuery {
+  workspace: string
+  fingerprint: string
+}
+
+export interface SnapshotImpact {
+  workspace: string
+  head: string
+  changeId: string
+  fingerprint: string
+}
+
+export interface SnapshotResult {
+  workspace: string
+  head: string
+  changeId: string
+  changed: boolean
+}
+
 /** The selected revision (after rewriting for describe) and the actual working copy. */
 export interface ChangeTargetResult extends NewChangeResult {
   target: string
@@ -328,6 +354,8 @@ export interface TurnOutsideChanges {
 
 /** The working-copy facts a backend where the working copy is a commit reports. */
 export interface WorkingCopySummary {
+  /** This checkout shares its working files with Git. Refresh reads recorded data only. */
+  colocated?: true
   /** Stable node token for the working-copy commit. */
   node: string
   /** Full commit id. */

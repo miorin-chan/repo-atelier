@@ -7,6 +7,7 @@ import type {
   OperationCommit, OperationDetail, OperationEntry, OperationPage, OperationQuery, OperationSelection, OperationView,
 } from '../core/operations.js'
 import { JJ_LOG_TEMPLATE, parseJjCommit, parseJjRecords, type JujutsuRunner } from './jujutsu.js'
+import type { CommandResult } from './command.js'
 import { LOG_SKIP_MAX } from './log.js'
 
 type Entry = Extract<OperationEntry, { kind: 'jj' }>
@@ -43,6 +44,26 @@ function operation(line: string): Entry {
   }
 }
 
+export function rejectDiverged(result: CommandResult) {
+  if (result.exitCode !== 0 && result.stderr.includes('resolved to more than one operation')) {
+    throw new VcsError('diverged', 'The operation log has multiple heads.')
+  }
+}
+
+function requireLog(result: CommandResult) {
+  rejectDiverged(result)
+  if (result.exitCode !== 0) throw invalidLog()
+  if (result.lossy) throw outputTooLarge()
+}
+
+/** Resolve @ once when multiple commands must see exactly the same repository view. */
+export async function currentJjOperation(runner: JujutsuRunner, root: string, signal: AbortSignal): Promise<string> {
+  const result = await runner.run([...READ, 'op', 'log', '-G', '-n', '1', '-T', 'self.id()'], { cwd: root, signal })
+  requireLog(result)
+  if (!OPERATION.test(result.stdout)) throw invalidLog()
+  return result.stdout
+}
+
 async function readLog(runner: JujutsuRunner, root: string, signal: AbortSignal, search = '') {
   // Only a commit lookup needs op diffs. One native walk includes removed versions and
   // reference-only changes, even when the operation's description omits the commit id.
@@ -52,13 +73,7 @@ async function readLog(runner: JujutsuRunner, root: string, signal: AbortSignal,
     ...READ, 'op', 'log', '-G', '-n', String(cap + 1), '-T', LOG_TEMPLATE,
     ...bySha ? ['-d', '--show-changes-in', 'all()', '--config', `templates.commit_summary='"\\x00" ++ self.commit_id()'`] : [],
   ], { cwd: root, signal })
-  if (result.exitCode !== 0) {
-    if (result.stderr.includes('resolved to more than one operation')) {
-      throw new VcsError('diverged', 'The operation log has multiple heads.')
-    }
-    throw invalidLog()
-  }
-  if (result.lossy) throw outputTooLarge()
+  requireLog(result)
   const entries: Entry[] = []
   const related = new Set<string>()
   for (const line of result.stdout.split('\n')) {

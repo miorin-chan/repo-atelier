@@ -2,6 +2,20 @@
 import type { LocaleDict } from '../locales.js'
 
 const dictionary: LocaleDict = Object.freeze({
+  "snapshot.note": "共置仓刷新只读，磁盘可能有新改动。",
+  "snapshot.mixed": "纯 Jujutsu 工作区仍会在刷新时创建快照。",
+  "snapshot.refreshMixed": "刷新并仅为纯 Jujutsu 工作区创建快照",
+  "snapshot.action": "记录磁盘改动到 @",
+  "snapshot.title": "记录磁盘改动到 @？",
+  "snapshot.effect": "Jujutsu 将按跟踪规则记录执行时磁盘上的文件内容，也可能同步共置仓的 Git 元数据。",
+  "snapshot.confirm": "确认记录",
+  "snapshot.working": "正在记录磁盘改动…",
+  "snapshot.dirty": "记录已暂停。请先保存 Git 暂存的改动，完成正在进行的 Git 操作，并确认索引未锁定。请核对 Git HEAD 是否与 @ 的第一父提交一致。",
+  "snapshot.stale": "检出已过期或工作区已变化。请先核对检出状态，刷新后再记录。",
+  "snapshot.protected": "无法确认能否安全记录。请检查工作区和 Git 索引。",
+  "snapshot.diverged": "Jujutsu 当前有多个操作头。请先解决操作历史分叉，再刷新。",
+  "snapshot.done": "已将磁盘改动记录到 @。",
+  "snapshot.unchanged": "@ 已是最新记录。",
   "fetch.working": "正在抓取…",
   "fetch.fetched": "已从 {remote} 抓取。",
   "fetch.skipped": "未执行抓取。",

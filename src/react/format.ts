@@ -263,7 +263,8 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'no-upstream': 'error.noUpstream',
   'no-remote': 'error.noRemote',
   'multiple-remotes': 'error.multipleRemotes',
-  diverged: 'error.diverged',
+  // Git's branch divergence is handled by the sync action. A read cannot reconcile Jujutsu operation heads.
+  diverged: 'snapshot.diverged',
   'pull-blocked': 'error.pullBlocked',
   'remote-failed': 'error.remoteFailed',
   'fetch-refspec-unsupported': 'error.fetchRefspecUnsupported',

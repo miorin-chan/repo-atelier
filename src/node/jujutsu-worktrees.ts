@@ -17,6 +17,11 @@ export const WORKSPACE_LIST = `json({${WORKSPACE_FIELDS}, "path" => root, "curre
 const CURRENT_WORKSPACE = `if(current_workspace, json({${WORKSPACE_FIELDS}}) ++ "\\n")`
 const WORKSPACE_NAMES = `json({${WORKSPACE_FIELDS}}) ++ "\\n"`
 
+/** A linked checkout uses a file. Any marker rules out automatic snapshots. */
+export async function hasGitMarker(ctx: AtelierHost, root: string, signal: AbortSignal): Promise<boolean> {
+  return await ctx.fs.lstat(join(root, '.git'), undefined, signal) !== undefined
+}
+
 /** One workspace record, as the list template describes it. */
 export interface JjWorkspaceRecord {
   /** Registered workspace name. */
@@ -97,7 +102,7 @@ export async function* discoverJjWorkspaces(
   runner: JujutsuRunner,
   root: string,
   signal: AbortSignal | undefined,
-  { paths = null, commonDir = null, operation = '@' }: WorktreeOptions & { operation?: string } = {},
+  { paths = null, commonDir = null, operation = '@' }: WorktreeOptions = {},
 ): AsyncGenerator<Worktree> {
   const matches = (path: string): boolean => paths === null || paths.some(requested => sameRepoPath(path, requested))
   const entries = await readWorkspaces(runner, root, WORKSPACE_LIST, signal, operation)

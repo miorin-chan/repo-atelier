@@ -1192,6 +1192,11 @@ select.vcs-dialog-input {
   line-height: 18px;
 }
 
+.vcs-snapshot-dialog .vcs-dialog-error {
+  color: var(--atelier-alias-label-primary);
+  border-inline-start: 2px solid var(--atelier-alias-state-error-primary);
+}
+
 .vcs-dialog-busy {
   display: flex;
   align-items: center;
@@ -3824,6 +3829,23 @@ select.vcs-dialog-input {
   margin: 6px 8px;
   color: var(--atelier-alias-label-secondary);
   font-size: 11px;
+}
+
+.vcs-snapshot-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+  line-height: 16px;
+}
+
+.vcs-snapshot-note .vcs-button[data-snapshot] {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
 }
 
 /* The History header's message: one line that yields width first; the title carries the full text. */

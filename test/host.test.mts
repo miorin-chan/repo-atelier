@@ -174,7 +174,7 @@ function buildFixture() {
   const mergeFirstParent = git(merge, ['rev-parse', 'HEAD^1'])
   const mergeSecondParent = git(merge, ['rev-parse', 'HEAD^2'])
 
-  // A colocated Jujutsu repository: @ is a working-copy commit with changes,
+  // A standalone Jujutsu repository: @ is a working-copy commit with changes,
   // its parent is an ordinary commit with `main`, and @ carries `feature`.
   let jjRepo = null
   let jjParentSha = null
@@ -182,7 +182,7 @@ function buildFixture() {
   if (HAS_JJ) {
     jjRepo = join(scratch, 'jj')
     mkdirSync(jjRepo)
-    jj(jjRepo, ['git', 'init'])
+    jj(jjRepo, ['git', 'init', '--no-colocate'])
     writeFileSync(join(jjRepo, 'tracked.txt'), 'one\ntwo\n')
     writeFileSync(join(jjRepo, 'to-rename.txt'), 'r\n')
     writeFileSync(join(jjRepo, 'to-delete.txt'), 'd\n')

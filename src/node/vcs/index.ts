@@ -34,6 +34,10 @@ import type {
   OverviewRepository,
   PublishTarget,
   RemoteListing,
+  SnapshotImpact,
+  SnapshotQuery,
+  SnapshotResult,
+  SnapshotWrite,
   SyncAnswer,
   UntrackedListing,
   WorkingCopySummary,
@@ -100,6 +104,8 @@ export interface LogPage {
   skip: number
   /** Full commit ids of selected worktree heads, when the client selected some. */
   heads?: string[]
+  /** Internal operation at which those heads were read. */
+  operation?: string
 }
 
 /** One history page answer. */
@@ -203,6 +209,8 @@ export interface VcsBackend {
   changeImpact?(root: string, head: string, signal: AbortSignal, target?: string): Promise<ChangeImpact>
   /** Recheck the working copy and any selected revision before writing. */
   changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
+  snapshotImpact?(input: SnapshotQuery, signal: AbortSignal): Promise<SnapshotImpact>
+  recordSnapshot?(input: SnapshotWrite, signal: AbortSignal, changed: WorktreeChange, recheck: () => Promise<void>): Promise<SnapshotResult>
   nameImpact?(root: string, query: NameQuery, signal: AbortSignal): Promise<NameImpact>
   nameOp?(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NameResult>
   revisionImpact?(root: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
@@ -213,6 +221,8 @@ export interface VcsBackend {
   commonDir(root: string, signal: AbortSignal): Promise<string | null>
   /** Live sibling trees, anchor first. */
   worktrees(root: string, signal: AbortSignal, options?: WorktreeOptions): AsyncIterable<Worktree>
+  /** Pin workspace selection and history to one view. */
+  currentOperation?(root: string, signal: AbortSignal): Promise<string>
   /** Resolve available lifecycle commands for the installed backend. */
   lifecycleInfo?(root: string, signal: AbortSignal): Promise<{ capabilities: VcsCapabilities, forgotten?: boolean }>
   createWorktree?(root: string, common: string, request: WorktreeCreate, signal: AbortSignal, recheck: RecheckTarget, changed: WorktreeChange): Promise<void>

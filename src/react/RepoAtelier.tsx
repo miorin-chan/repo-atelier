@@ -81,6 +81,7 @@ import { RefOperationDialog } from './RefOperationDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { ChangeTargetDialog } from './ChangeTargetDialog.jsx'
 import { RevisionDialog } from './RevisionDialog.jsx'
+import { SnapshotDialog } from './SnapshotDialog.jsx'
 import { NameDialog } from './NameDialog.jsx'
 import { NameBrowser } from './NameBrowser.jsx'
 import { StashDialog } from './StashDialog.jsx'
@@ -520,6 +521,8 @@ export function RepoAtelier({
   const consumedGraph = useRef<TurnGraphNavigation | null>(null)
   const manageCurrentRepositories = repositoryManagement?.scopeId === scopeId
   const [statuses, setStatuses] = useState<StatusMap>(initial.statuses)
+  const statusesRef = useRef(statuses)
+  statusesRef.current = statuses
   const [settledStatusKey, setSettledStatusKey] = useState<string | null>(initial.settledStatusKey)
   const [log, setLog] = useState<HistoryLog>(initial.log)
   const [manual, setManual] = useState<Revisions>(initial.manual)
@@ -719,6 +722,7 @@ export function RepoAtelier({
   const baseCapabilities = repoInfo?.capabilities ?? status.data?.capabilities ?? null
   const commitBased = baseCapabilities?.workingCopy === 'commit'
   const snapshots = baseCapabilities?.snapshots === true
+  const divergedOperations = commitBased && checkedPaths.some(path => statuses[path]?.error?.code === 'diverged')
   const fetchRevision = state.repo === null ? 0 : fetchUpdates.get(state.repo) ?? 0
   const graphRevision = turnGraph?.scopeId === scopeId ? turnGraph.revision : 0
   const {
@@ -930,11 +934,11 @@ export function RepoAtelier({
       // The existing foreground refresh already rereads both tile models. A
       // write in another repository needs those reads without resetting this timeline.
       setOverviewWriteRevision(previous => previous + 1)
-      if (requester === 'worktree' || requester === 'change' || requester === 'name') advanceBackground(['repositories'])
+      if (requester === 'worktree' || requester === 'change' || requester === 'name' || requester === 'snapshot') advanceBackground(['repositories'])
       return
     }
     // Keep the loaded pages, immutable diffs and reading anchors. Background reads never snapshot a workspace.
-    if (requester === 'name') {
+    if (requester === 'name' || requester === 'snapshot') {
       advanceBackground(['repositories', 'history', 'working'])
       return
     }
@@ -1013,6 +1017,7 @@ export function RepoAtelier({
     ? workingCopyId : null
   const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
   const revisionHead = repoInfo?.capabilities?.revisionOps === true ? sessionHead : null
+  const snapshotHead = workingCopy?.colocated === true ? sessionHead : null
   // A failed or pending read cannot establish that the conflicts were resolved.
   useEffect(() => {
     if (!conflicts || !sessionHead || !workingCopy || notice?.domain !== 'change') return
@@ -1041,6 +1046,7 @@ export function RepoAtelier({
     scopeId,
     newChangeHead,
     revisionHead,
+    snapshotHead,
     naming,
     locateName,
     pinReading: sha => {
@@ -1873,15 +1879,19 @@ export function RepoAtelier({
   }, [api, graphRevision, repositoriesKey, repositoriesScope, scopeId, selectDiscoveredWorktrees, settledRepositoriesKey, sharedRead, switchRepo, update])
 
   const lastStatusScope = useRef<string | null>(initial.statusScope)
-  // Jujutsu status snapshots only for the manual refresh button. Snapshot reads
-  // serialize within the shared store; other status reads can run in parallel.
+  // Only a manual refresh can snapshot a pure Jujutsu workspace. Classify each
+  // path separately in mixed selections. The host rechecks the live checkout.
   useEffect(() => {
     if (!repositoryReady || waitingForRepositories) return undefined
     if (lastStatusScope.current === statusScope && settledStatusKey === statusKey) return undefined
     const controller = new AbortController()
     const paths = parseJson<string[]>(statusReadPathsKey)
     const foreground = lastStatusScope.current !== statusScope
+    // When a previous read could not identify a unique operation, first read
+    // back the resolved state. Subsequent pure-workspace refreshes snapshot again.
+    const known = statusesRef.current
     const snapshot = snapshots && foreground && refreshingRef.current === 'refresh'
+      && !paths.some(path => known[path]?.error?.code === 'diverged')
     if (foreground) setStatuses(previous => Object.fromEntries(paths.map((path): [string, StatusEntry] => {
       const data = previous[path]?.data ?? null
       return [path, { status: data === null ? 'loading' : 'refreshing', data, error: null, backgroundRevision: previous[path]?.backgroundRevision }]
@@ -1895,7 +1905,7 @@ export function RepoAtelier({
         const reader: Api = path === state.repo ? api : siblingApi
         try {
           const data = snapshot
-            ? await reader.status(path, controller.signal, { readOnly: false })
+            ? await reader.status(path, controller.signal, { readOnly: known[path]?.data?.workingCopy?.colocated === true })
             : await sharedRead(JSON.stringify(['status', state.repo, path, snapshots]), controller.signal,
               signal => reader.status(path, signal, { readOnly: snapshots }))
           if (controller.signal.aborted) return
@@ -3122,6 +3132,9 @@ export function RepoAtelier({
   const layoutAt = (id: ColumnId) => (columns[columns.length - 1]?.id === id ? layoutMenu : null)
   const bareStepHeader = <ColumnHeader column="step" folded={stepFolded} subject={null} layout={layoutAt('step')} />
 
+  const colocatedCount = !allScope && commitBased
+    ? checkedPaths.filter(path => statuses[path]?.data?.workingCopy?.colocated === true).length : 0
+  const mixed = colocatedCount > 0 && colocatedCount < checkedPaths.length
   const notes = (
     <>
       {repositories.status === 'ready' && repositories.error ? (
@@ -3135,6 +3148,18 @@ export function RepoAtelier({
           {errorMessage(t, status.error)}{' '}
           <button type="button" className="vcs-button" onClick={() => advanceBackground(['working'])}>{t('error.retry')}</button>
         </p>
+      ) : null}
+      {colocatedCount > 0 ? (
+        <div className="vcs-note vcs-snapshot-note">
+          <span>{t('snapshot.note')}{mixed ? ` ${t('snapshot.mixed')}` : null}</span>
+          {snapshotHead ? (
+            <Button size="sm" variant="outline" data-snapshot="" aria-disabled={actions.repoBusy || undefined}
+              onClick={event => {
+                pendingReadyFocusRef.current = false
+                actions.openSnapshot(event.currentTarget)
+              }}>{t('snapshot.action')}</Button>
+          ) : null}
+        </div>
       ) : null}
       {!tiled && notice?.domain === 'worktree' ? (
         <p className="vcs-note vcs-worktree-path" role="status">{notice.text}</p>
@@ -3314,6 +3339,7 @@ export function RepoAtelier({
         refMode={state.ref}
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
+        refreshSnapshots={divergedOperations ? 'none' : mixed ? 'pure' : colocatedCount ? 'none' : 'all'}
         refreshing={panelRefreshing}
         refreshShortcut={refreshShortcut}
         onManageRepositories={reposShown ? undefined : restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
@@ -3626,6 +3652,9 @@ export function RepoAtelier({
       ) : actions.dialog.domain === 'revision' ? (
         <RevisionDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
           commits={commits} onConfirm={actions.confirmRevision} />
+      ) : actions.dialog.domain === 'change' && actions.dialog.kind === 'snapshot' ? (
+        <SnapshotDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+          onConfirm={actions.confirmSnapshot} />
       ) : actions.dialog.domain === 'change' && actions.dialog.kind !== 'new' ? (
         <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
           onConfirm={actions.confirmChangeTarget} />
