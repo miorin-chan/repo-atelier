@@ -586,8 +586,10 @@
   color: var(--atelier-alias-label-secondary);
 }
 
-.vcs-menu-item.vcs-picker-action:hover:not(:focus) {
-  color: var(--atelier-alias-label-primary);
+@media (hover: hover) {
+  .vcs-menu-item.vcs-picker-action:hover:not(:focus) {
+    color: var(--atelier-alias-label-primary);
+  }
 }
 
 .vcs-picker-action[aria-disabled='true'] {
@@ -759,8 +761,10 @@
   color: var(--atelier-alias-label-secondary);
 }
 
-.vcs-menu-item.vcs-worktree-icon-action:hover:not(:focus) {
-  color: var(--atelier-alias-label-primary);
+@media (hover: hover) {
+  .vcs-menu-item.vcs-worktree-icon-action:hover:not(:focus) {
+    color: var(--atelier-alias-label-primary);
+  }
 }
 
 .vcs-ref[data-ref-actions] {
@@ -850,16 +854,20 @@
   font-size: 11px;
 }
 
-.vcs-ref-ops-item[aria-disabled='true']:hover {
-  background: transparent;
+@media (hover: hover) {
+  .vcs-ref-ops-item[aria-disabled='true']:hover {
+    background: transparent;
+  }
 }
 
 .vcs-ref-ops-danger {
   color: var(--atelier-alias-state-error-primary);
 }
 
-.vcs-ref-ops-danger:hover:not(:focus) {
-  background: color-mix(in srgb, var(--atelier-alias-state-error-primary) 10%, transparent);
+@media (hover: hover) {
+  .vcs-ref-ops-danger:hover:not(:focus) {
+    background: color-mix(in srgb, var(--atelier-alias-state-error-primary) 10%, transparent);
+  }
 }
 
 /* Ref action dialogs ------------------------------------------------------ */
@@ -1231,9 +1239,11 @@ select.vcs-dialog-input {
   opacity: 0.55;
 }
 
-.vcs-sync[aria-disabled='true']:not([aria-busy='true']):hover {
-  color: var(--atelier-alias-label-secondary);
-  background: transparent;
+@media (hover: hover) {
+  .vcs-sync[aria-disabled='true']:not([aria-busy='true']):hover {
+    color: var(--atelier-alias-label-secondary);
+    background: transparent;
+  }
 }
 
 /* Running is not unavailable: keep full contrast and the hover look while the icon turns. */
@@ -1667,8 +1677,10 @@ select.vcs-dialog-input {
   cursor: pointer;
 }
 
-.vcs-ref-button:hover {
-  background: var(--atelier-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .vcs-ref-button:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
 }
 
 .vcs-ref[data-kind='stash'] {
@@ -1677,16 +1689,20 @@ select.vcs-dialog-input {
   background: color-mix(in srgb, var(--vcs-state-stash) 9%, transparent);
 }
 
-.vcs-ref-button[data-kind='stash']:hover {
-  background: color-mix(in srgb, var(--vcs-state-stash) 18%, transparent);
+@media (hover: hover) {
+  .vcs-ref-button[data-kind='stash']:hover {
+    background: color-mix(in srgb, var(--vcs-state-stash) 18%, transparent);
+  }
 }
 
 .vcs-ref-head.vcs-ref-button {
   background: var(--atelier-alias-brand-primary);
 }
 
-.vcs-ref-head.vcs-ref-button:hover {
-  opacity: 0.9;
+@media (hover: hover) {
+  .vcs-ref-head.vcs-ref-button:hover {
+    opacity: 0.9;
+  }
 }
 
 .vcs-ref-more {
@@ -1903,9 +1919,11 @@ select.vcs-dialog-input {
   cursor: pointer;
 }
 
-.vcs-parent-link:hover {
-  background: var(--atelier-alias-interactive-bg-hover);
-  text-decoration: underline;
+@media (hover: hover) {
+  .vcs-parent-link:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+    text-decoration: underline;
+  }
 }
 
 .vcs-commit-message {
@@ -2125,22 +2143,30 @@ select.vcs-dialog-input {
   background: linear-gradient(90deg, currentColor 50%, transparent 50%);
 }
 
-.vcs-tree-head:hover .vcs-stage-icon,
 .vcs-tree-head:focus-within .vcs-stage-icon {
   opacity: 1;
 }
 
-.vcs-tree-head:hover .vcs-stage-partial,
 .vcs-tree-head:focus-within .vcs-stage-partial {
   opacity: 0;
 }
 
-.vcs-stage-action:hover:not([aria-disabled='true']) {
-  color: var(--atelier-alias-label-primary);
-}
+@media (hover: hover) {
+  .vcs-tree-head:hover .vcs-stage-icon {
+    opacity: 1;
+  }
 
-.vcs-stage-action:hover:not([aria-disabled='true'])::before {
-  background: var(--atelier-alias-interactive-bg-hover);
+  .vcs-tree-head:hover .vcs-stage-partial {
+    opacity: 0;
+  }
+
+  .vcs-stage-action:hover:not([aria-disabled='true']) {
+    color: var(--atelier-alias-label-primary);
+  }
+
+  .vcs-stage-action:hover:not([aria-disabled='true'])::before {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
 }
 
 .vcs-stage-action[aria-disabled='true'] {
@@ -2763,9 +2789,11 @@ select.vcs-dialog-input {
   bottom: -4px;
 }
 
-.vcs-file-mark:hover::before,
-.vcs-file-mark:hover::after {
-  filter: brightness(1.2);
+@media (hover: hover) {
+  .vcs-file-mark:hover::before,
+  .vcs-file-mark:hover::after {
+    filter: brightness(1.2);
+  }
 }
 
 /* Two texts compared in place: the disk's lines above, the reader's below. */
@@ -3782,10 +3810,12 @@ select.vcs-dialog-input {
   color: var(--atelier-alias-label-tertiary);
 }
 
-.vcs-overview-repo:hover,
-.vcs-overview-pointer:hover,
-.vcs-overview-quiet-row:hover {
-  background: var(--atelier-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .vcs-overview-repo:hover,
+  .vcs-overview-pointer:hover,
+  .vcs-overview-quiet-row:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
 }
 
 :is(.vcs-overview-repo, .vcs-overview-quiet-row)[aria-current='true'] .vcs-overview-repo-name {
@@ -4153,8 +4183,10 @@ select.vcs-dialog-input {
   cursor: pointer;
 }
 
-.vcs-tile-spine:hover {
-  background: var(--atelier-alias-interactive-bg-hover);
+@media (hover: hover) {
+  .vcs-tile-spine:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
 }
 
 .vcs-tile-spine-mark {
