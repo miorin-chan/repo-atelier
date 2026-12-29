@@ -117,6 +117,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.content-search` | `scopeId`、`repo`、`worktree?`、`scope`、`rev?`、`query` | `ContentSearchAnswer`：按文件分组的行，至多 500 行 |
 | `GET /api/vcs.compare` | `scopeId`、`repo`、`worktree?`、`path`、`baseScope`、`baseRev?`、`scope`、`rev?`（两侧不能都是 `worktree`） | `VersionComparison`，见[两个版本之间的比较](#两个版本之间的比较)（同上） |
 | `GET /api/vcs.log` | `scopeId`、`repo`、`worktree?`（可重复）、`ref`、`limit`、`skip` | `commits[]`、`truncated`、`nextSkip`；传入工作树时另有 `worktreeHeads[]`（`path`、`head`）；Git 首页另有 `stashes[]` 与 `stashesTruncated` |
+| `GET /api/vcs.operations` | `scopeId`、`repo`、`worktree?` 与 `OperationQuery` | `OperationPage`，含日志记录、筛选范围、分页锚点与截断标记 |
+| `GET /api/vcs.operation` | `scopeId`、`repo`、`worktree?` 与 `OperationView` | `OperationDetail`，含比较两端、原生差异或历史图节点 |
+| `POST /api/vcs.recovery` | JSON `{ scopeId, repo, selected: [repo], ...RecoveryQuery, fingerprint? }` | 省略指纹时预演并返回 `RecoveryImpact`，带指纹时执行并返回 `RecoveryResult` |
 | `GET /api/vcs.commit` | `scopeId`、`repo`、`worktree?`、`sha` | `commit`（`CommitDetail`，不含 patch；`refs` 含 `current`、分离 `head` 及 `remote`/`branch` 标注）、`truncated` |
 | `GET /api/vcs.stash` | `scopeId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
 | `GET /api/vcs.stash-check` | `scopeId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
@@ -256,8 +259,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   精查标签另含 `detail`，列出类型、直接目标及其类型、打标签的人、毫秒时间和完整说明。
   `vcs.remote-tags` 复用写请求的同源 JSON 校验，按所选配置名执行 `ls-remote --tags --refs --symref`，不占写锁。
   快照只有原始对象 ID，读取失败、截断或发现符号别名都不能据此断言远端缺少某个标签。
-- **写请求栅栏**。`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、`vcs.commit-op`、`vcs.change`、
-  `vcs.name`、`vcs.worktree`、`vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
+- **写请求栅栏**。`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、
+  `vcs.commit-op`、`vcs.change`、`vcs.name`、`vcs.revision`、`vcs.recovery`、`vcs.worktree`、
+  `vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
   请求体中的 `scopeId` 与 `repo` 再走与读取相同的会话与仓库白名单。
@@ -487,6 +491,53 @@ Jujutsu 先做快照再解析修订集。
 预演可能留下未集成的内部对象。各命令须使用一致的保护配置，外部写入不受面板锁约束。
 实际结果无法确认时返回 `worktree-partial`，客户端只读刷新。
 
+### 操作历史与恢复
+
+[协议](src/core/operations.ts)区分引用日志的序号与 Jujutsu 的操作 ID。
+列表和详情默认每页 50 条，`limit` 为 1–200，`skip` 为 0–100,000。
+列表的 `filter` 选择引用或工作区，`search` 为最多 200 字符的文本。
+续页须回传 `anchor`，日志变化时拒绝拼页。
+详情的 `view` 可以是 `diff`、`before`、`after`、`compareBefore` 或 `compareAfter`。
+比较目标为当前检出记录的 Git HEAD 或当前 Jujutsu 操作。
+历史图分页只带回当时的提交与父关系，不套用当前引用。
+
+- Git 默认读 HEAD，`*` 合看 HEAD、本地分支与远程跟踪分支。
+  工作树各自的 HEAD 日志与公共引用日志分开解析。
+  `files` 后端核对日志路径、文件身份和原始记录，以记录、序号及文件版本生成 `id`。
+  单日志最多取末尾 4 MiB、10,000 条，合看最多 128 个日志，每个取末尾 128 KiB。
+  `reftable` 通过 Git 读取，每个最多 1,000 条，合看至多 16 个日志。
+  Git 命令没有提供本条旧值时保留 `before: null`，不把相邻记录当作证据。
+  详情及恢复必须同时提交 `id` 和 `selector`。
+  服务端重读原日志，按完整提交 ID 读取内容。
+- Jujutsu 的列表及比较带 `--ignore-working-copy --at-op=@`。
+  多头拒绝，不自动合并。操作必须来自可达日志，`id` 为完整的 128 位十六进制串。
+  合并记录查看操作前或差异须用 `parent` 指明直接父操作。
+  `jj op diff` 给出仓库级差异，历史图则在所选操作上执行 `jj log`，包括当时的书签与工作位置。
+  模板只选取所需字段，不发送命令行参数。普通查询和历史图最多读 10,000 项。
+  搜索 7–40 位十六进制前缀时还匹配相关提交，限最近 500 项。
+  超过 2 MiB 的补丁退回文件摘要并标记 `truncated`。
+
+恢复预演和确认共用会话及共享存储写锁。
+预演允许 Jujutsu 生成未集成的候选对象，不能改变当前日志、工作文件或引用。
+确认时重算影响和指纹。客户端按操作、名称和目标核对结果，只读刷新。
+所有恢复均不向远端写入。
+
+- `branch` 取 `side` 对应的提交创建 `name` 分支，`moveBranch` 只移动原日志对应的本地分支。
+  两者都核对工作树占用，使用 `git update-ref --no-deref` 加预期旧值，创建时预期引用不存在。
+- `bookmark` 需要 `side`、历史视图中的完整 `sha` 与新 `name`。
+  `undo` 和 `redo` 使用当前操作，`revert` 抵消所选的单父操作，`restore` 回到所选操作完成时的仓库状态。
+  后两者限定 `--what repo`。非共置仓库新建书签可直接集成候选，保留尚未记录的工作。
+  其他操作在确认时先用分离快照检查工作副本，再执行原生命令，让 Jujutsu 一并同步磁盘、索引与本地分支。
+  若需要检出，核验变动路径的文件类型和内容。
+  仅处理完整检出、路径不变的常规文件，最多 500 个，每侧共 8 MiB。
+  无法确认其他工作区、受保护版本或共置 Git 状态时，停止恢复。
+
+外部进程不受写锁约束。Git 原子核对待写引用的旧值，但无法同时锁定其他工作树的占用情况。
+Jujutsu 最终检查和原生命令之间也可能出现其他写入。
+写后再核对目标、工作位置与文件，无法确认时提示用户复查。
+
+### 后端能力
+
 每个后端实现 `require`、`head`、`status`、`log`、`commit`、`diff`（可选 `file`、`untracked`、`worktrees`、`sync`、
 `branches` / `switchBranch`、`branchOp`、`remotes` / `tagOp`、`commitOp`、`stash` / `stashCheck` / `stashOp`、
 `stage`）并声明 `capabilities`；Client 仅按能力对象驱动布局，不按后端名称分支：
@@ -499,6 +550,7 @@ Jujutsu 先做快照再解析修订集。
 | `newChange` / `changeTargets` | 无 | 分别用于当前工作副本新建与指定版本操作，工作区身份可核对时由仓库列表声明，客户端还须核对会话和单选范围 |
 | `naming` | 无 | 会话所在仓库的本地书签与标签，按实际影响核对工作区选择 |
 | `revisionOps` | 无 | 会话工作区身份可核实时声明，单选该区时开放具体版本菜单 |
+| `operationHistory` | `git`，按引用读日志 | `jj`，按操作读仓库状态 |
 | `contentRead` | `true` | `true` |
 | `browse` | `true` | `true` |
 | `fileEdit` | `true` | `true` |

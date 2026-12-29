@@ -15,6 +15,9 @@
 import type { AtelierHost } from '../host.js'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
+import type {
+  OperationDetail, OperationPage, OperationQuery, OperationView, RecoveryImpact, RecoveryQuery, RecoveryResult, RecoveryWrite,
+} from '../../core/operations.js'
 import type { RevisionImpact, RevisionQuery, RevisionResult, RevisionWrite } from '../../core/revision.js'
 import type {
   BranchListing,
@@ -192,6 +195,10 @@ export interface VcsBackend {
   require(signal: AbortSignal): Promise<void>
   /** Read-only head identity without scanning the working tree. */
   head(root: string, signal: AbortSignal): Promise<VcsHead | null>
+  operations?(root: string, query: OperationQuery, signal: AbortSignal): Promise<OperationPage>
+  operationDetail?(root: string, view: OperationView, signal: AbortSignal): Promise<OperationDetail>
+  previewRecovery?(root: string, input: RecoveryQuery, signal: AbortSignal): Promise<RecoveryImpact>
+  recover?(root: string, input: RecoveryWrite, signal: AbortSignal, changed: WorktreeChange): Promise<RecoveryResult>
   /** Read the recorded working copy without taking a snapshot. */
   changeImpact?(root: string, head: string, signal: AbortSignal, target?: string): Promise<ChangeImpact>
   /** Recheck the working copy and any selected revision before writing. */

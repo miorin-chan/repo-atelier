@@ -9,7 +9,7 @@ import { isFullSha, sameRepoPath } from './paths.js'
 
 // Names double as exact patterns on move. Keep all option, revset and pattern
 // syntax out of the input, including control characters and ambiguous paths.
-function validName(name: string): boolean {
+export function validName(name: string): boolean {
   return Buffer.byteLength(name) <= 255 && /^[\p{L}\p{N}_][\p{L}\p{N}\p{M}._+/-]*$/u.test(name)
     && !name.includes('..') && name.split('/').every(part => part && !part.startsWith('.') && !part.endsWith('.') && !part.endsWith('.lock'))
     && name !== 'HEAD'

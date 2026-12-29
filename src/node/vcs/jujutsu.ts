@@ -65,6 +65,9 @@ import { unrecordedOnDisk, withEmptyDirs } from '../worktree-files.js'
 import { discoverJjWorkspaces, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
+import { jjOperations, jjOperationDetail } from '../jj-operations.js'
+import { previewJjRecovery, runJjRecovery } from '../jj-recovery.js'
+import type { OperationQuery, OperationView, RecoveryQuery, RecoveryWrite } from '../../core/operations.js'
 import type { ChangeWrite, NameQuery, NameWrite } from '../../core/protocol.js'
 import { runChange, readChangeImpact, readConflictFiles } from '../jujutsu-change.js'
 import { readNameImpact, runName } from '../jujutsu-name.js'
@@ -138,6 +141,22 @@ export class JujutsuBackend {
 
   commonDir(root: string, signal: AbortSignal): Promise<string | null> {
     return jjCommonDirAt(this.ctx, root, signal)
+  }
+
+  operations(root: string, query: OperationQuery, signal: AbortSignal) {
+    return jjOperations(this.runner, root, query, signal)
+  }
+
+  operationDetail(root: string, view: OperationView, signal: AbortSignal) {
+    return jjOperationDetail(this.runner, root, view, signal)
+  }
+
+  previewRecovery(root: string, input: RecoveryQuery, signal: AbortSignal) {
+    return previewJjRecovery(this.runner, root, input, signal)
+  }
+
+  recover(root: string, input: RecoveryWrite, signal: AbortSignal, changed: WorktreeChange) {
+    return runJjRecovery(this.runner, root, input, signal, changed)
   }
 
   changeImpact(root: string, head: string, signal: AbortSignal, target?: string) {

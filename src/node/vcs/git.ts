@@ -49,6 +49,8 @@ import { gitFileFacts } from '../git-files.js'
 import { gitCompare, gitContentSearch, gitTree, gitTreeSearch } from '../git-tree.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import { GitRunner } from '../git.js'
+import { gitOperations, gitOperationDetail, previewGitRecovery, runGitRecovery } from '../git-operations.js'
+import type { OperationQuery, OperationView, RecoveryQuery, RecoveryWrite } from '../../core/operations.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
 import { WORKING_TREE_NODE } from '../../core/nodes.js'
 import { EMPTY_TREE, isFullSha, isGitMetadataPath, literalPathspec, validateRelPath } from '../paths.js'
@@ -218,6 +220,22 @@ export class GitBackend {
 
   commonDir(root: string, signal: AbortSignal): Promise<string | null> {
     return gitCommonDirAt(this.git, root, signal)
+  }
+
+  operations(root: string, query: OperationQuery, signal: AbortSignal) {
+    return gitOperations(this.git, root, query, signal)
+  }
+
+  operationDetail(root: string, view: OperationView, signal: AbortSignal) {
+    return gitOperationDetail(this.git, root, view, signal)
+  }
+
+  previewRecovery(root: string, input: RecoveryQuery, signal: AbortSignal) {
+    return previewGitRecovery(this.git, root, input, signal)
+  }
+
+  recover(root: string, input: RecoveryWrite, signal: AbortSignal, changed: WorktreeChange) {
+    return runGitRecovery(this.git, root, input, signal, changed)
   }
 
   gitDir(root: string, signal: AbortSignal): Promise<string | null> {

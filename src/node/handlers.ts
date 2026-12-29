@@ -27,6 +27,7 @@ import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity
 import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
 import type { ChangeWrite, NameQuery, PublishTarget } from '../core/protocol.js'
 import { parseRevisionQuery, parseRevisionWrite } from './revision-request.js'
+import { operationQuery, operationView, recoveryRequest } from './operation-request.js'
 import { branchRequest, expectedCheckout, isRefName, mergeChoice, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
@@ -112,6 +113,9 @@ export interface VcsRouteHandlers {
   contentSearch: RouteHandler
   compare: RouteHandler
   log: RouteHandler
+  operations: RouteHandler
+  operationDetail: RouteHandler
+  recovery: RouteHandler
   commit: RouteHandler
   stash: RouteHandler
   stashCheck: RouteHandler
@@ -911,6 +915,24 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await repo.backend.contentSearch(repo.root, treeVersion(query, repo), text, request.signal))
   }
 
+  async function operations(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const input = operationQuery(query)
+    const { backend, root } = await requireBrowseTarget(query, request.signal)
+    if (!backend.operations) throw badRequest('Operation history is unavailable.')
+    await backend.require(request.signal)
+    return json(await backend.operations(root, input, request.signal))
+  }
+
+  async function operationDetail(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const { backend, root, capabilities } = await requireBrowseTarget(query, request.signal)
+    if (!backend.operationDetail) throw badRequest('Operation history is unavailable.')
+    const input = operationView(query, capabilities.operationHistory)
+    await backend.require(request.signal)
+    return json(await backend.operationDetail(root, input, request.signal))
+  }
+
   /** Handle `GET /api/vcs.log`. */
   async function log(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
@@ -1029,7 +1051,8 @@ export function createHandlers(ctx: AtelierHost, {
     try {
       await lock.ready
       request.signal.throwIfAborted()
-      finish = await watchHub.beginWrite(repo, request.signal, domains.includes(HISTORY))
+      // Detached recovery previews share the lock but must not consume external watch events.
+      if (domains.length) finish = await watchHub.beginWrite(repo, request.signal, domains.includes(HISTORY))
       const result = considerHistory && typeof repo.backend.aroundHistoryWrite === 'function'
         ? await repo.backend.aroundHistoryWrite(repo.root, request.signal, () => run(store))
         : await run(store)
@@ -1487,6 +1510,24 @@ export function createHandlers(ctx: AtelierHost, {
     return sessionWrite(request, query, session, changed => repo.backend.changeOp!(repo.root, head, workspace, op, signal, changed))
   }
 
+  async function recovery(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Recovery')
+    if (new URL(request.url).search || !Array.isArray(body.selected) || body.selected.length !== 1) {
+      throw badRequest('Select exactly one workspace to recover.')
+    }
+    const session = await sessionTarget(query, request.signal)
+    const { root, backend } = session.repo
+    if (body.selected[0] !== root) throw new VcsError('forbidden', 'Select only the current session workspace.')
+    if (!backend.previewRecovery || !backend.recover) throw badRequest('Recovery is unavailable.')
+    const input = recoveryRequest(body, backend.capabilities.operationHistory)
+    if ('fingerprint' in input) {
+      return sessionWrite(request, query, session, changed => backend.recover!(root, input, request.signal, changed))
+    }
+    // A jj preview may create a detached candidate. Serialize it with writes but
+    // do not report a successful dry run as a change to the visible repository.
+    return sessionWrite(request, query, session, () => backend.previewRecovery!(root, input, request.signal), true)
+  }
+
   async function revisionImpact(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     const { repo } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
@@ -1538,7 +1579,7 @@ export function createHandlers(ctx: AtelierHost, {
   }
 
   async function sessionWrite(request: Request, query: URLSearchParams, session: Awaited<ReturnType<typeof sessionTarget>>,
-    execute: (changed: () => void) => Promise<unknown>) {
+    execute: (changed: () => void) => Promise<unknown>, preview = false) {
     const { signal } = request
     const { repo, cwd, scopeId } = session
     let changed = false
@@ -1557,7 +1598,7 @@ export function createHandlers(ctx: AtelierHost, {
       } finally {
         if (changed) await invalidateDiscovery(cwd, signal)
       }
-    }, { domains: [REPOSITORIES, ...REFS], changed: () => changed })
+    }, { domains: preview ? [] : [REPOSITORIES, ...REFS], changed: () => changed })
   }
 
   /** Handle `POST /api/vcs.worktree` with a session-authorized repository as anchor. */
@@ -1824,7 +1865,7 @@ export function createHandlers(ctx: AtelierHost, {
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
     turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, nameImpact, nameOp,
-    revisionImpact, revisionOp, worktreeOp,
+    operations, operationDetail, recovery, revisionImpact, revisionOp, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(

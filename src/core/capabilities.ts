@@ -55,6 +55,8 @@ export interface VcsCapabilities {
   tagOps: boolean
   /** Whether commit rows can act on commits. */
   commitOps: boolean
+  /** The history source determines the available comparison and recovery actions. */
+  operationHistory?: 'git' | 'jj'
   /** Whether this checkout supports creating a child of the working copy. */
   newChange?: boolean
   /** Whether a concrete revision can be edited, described or used as a parent of a child or merge. */
@@ -112,6 +114,7 @@ export const GIT_CAPABILITIES: VcsCapabilities = Object.freeze({
   tagOps: true,
   /** Commit rows can tag, branch, check out, pick, revert, drop, merge, rebase, and reset. */
   commitOps: true,
+  operationHistory: 'git',
   stashOps: true,
   /** The working tree, the index, commits, and stashes can be read in full. */
   contentRead: true,
@@ -170,6 +173,7 @@ export const JUJUTSU_CAPABILITIES: VcsCapabilities = Object.freeze({
   tagOps: false,
   /** Commit actions rewrite Git history or the index; Jujutsu stays read-only. */
   commitOps: false,
+  operationHistory: 'jj',
   stashOps: false,
   /** Commits, the working-copy commit included, can be read in full. */
   contentRead: true,
