@@ -70,7 +70,7 @@ export interface RepoWrite {
 export type Notice = {
   tone: 'error' | 'info'
   text: string
-  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending'
+  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending' | 'git-view'
 } | {
   domain: 'change'
   tone: 'error' | 'info'

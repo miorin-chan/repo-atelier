@@ -705,6 +705,7 @@ export function RepoAtelier({
   const reposShown = isShown(columns, 'repos')
   const showTimeline = isShown(columns, 'history')
   const panelResult = !tiled && notice && (notice.domain === 'merge-pending' || notice.domain === 'change' || notice.domain === 'name'
+    || notice.domain === 'git-view'
     || (!showTimeline && (notice.domain === undefined || !reposShown || notice.domain === 'worktree')))
   const showDetail = isShown(columns, 'step')
   // The changes on show without the timeline beside them.
@@ -1125,7 +1126,7 @@ export function RepoAtelier({
   }, [gitPage, gitCurrent, confirmingGit, snapshotOpen])
   const closeGitView = (gone: boolean) => {
     setGitPage(null)
-    if (gone) setNotice({ tone: 'error', text: t('gitView.gone') })
+    if (gone) setNotice({ domain: 'git-view', tone: 'error', text: t('gitView.gone') })
     advanceBackground(['repositories', 'working', 'history'])
     setFocusTick(value => value + 1)
   }

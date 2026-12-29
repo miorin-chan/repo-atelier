@@ -392,6 +392,7 @@ export function FilePane({
             <FileView
               key={`${index ? 'index' : onSave === undefined ? 'read' : 'write'}:${api.gitView ? freshness : ''}:${path}`}
               api={api}
+              focusHolder={api.gitView ? rootRef : undefined}
               repo={repo}
               version={version}
               path={path}

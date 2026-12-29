@@ -253,9 +253,11 @@ export function GitViewPanel(props: Props) {
       <div className="vcs-git-bar">
         <Button size="sm" variant="outline" ref={back} data-git-view-back="" onClick={onBack}>{t('gitView.back')}</Button>
         <strong><LockIcon />{t('gitView.title')}</strong>
-        <Tooltip label={root} side="bottom" delayMs={350} maxWidth={400}><span>{name}</span></Tooltip>
-        <button type="button" className="vcs-icon-button" data-git-view-refresh="" aria-label={t('top.refresh')}
-          aria-disabled={loading || undefined} onClick={inspect}><Turning turning={loading}><RefreshIcon /></Turning></button>
+        <div className="vcs-git-checkout">
+          <Tooltip label={root} side="bottom" delayMs={350} maxWidth={400}><span>{name}</span></Tooltip>
+          <button type="button" className="vcs-icon-button" data-git-view-refresh="" aria-label={t('top.refresh')}
+            aria-disabled={loading || undefined} onClick={inspect}><Turning turning={loading}><RefreshIcon /></Turning></button>
+        </div>
       </div>
       <div className="vcs-note vcs-snapshot-note" role="status">
         {narrow && detailOpen && <Button size="sm" data-git-view-history="" ref={backToHistory} onClick={leaveDetail}
@@ -277,6 +279,8 @@ export function GitViewPanel(props: Props) {
           {t('gitView.pending')}
           <Button size="sm" variant="outline" data-git-view-inspect="" onClick={() => {
             select(WORKING_TREE_NODE)
+            // The prompt disappears as soon as checking starts. Narrow panels focus the newly revealed detail.
+            if (!narrow) history.current?.querySelector<HTMLElement>('.vcs-worktree-row')?.focus({ preventScroll: true })
             inspect()
           }}>{t('gitView.inspect')}</Button>
         </>}

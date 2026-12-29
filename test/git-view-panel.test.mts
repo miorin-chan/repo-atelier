@@ -170,6 +170,42 @@ test('manual host refresh reads two Git comparisons and returning restores the J
   assert.deepEqual([...inspections, ...posts], [])
 })
 
+test('inspecting from the keyboard keeps a navigation stop after the wide panel removes its prompt', async context => {
+  const { query, press } = await panel(context)
+  await press('open')
+  await act(async () => query('[data-git-view-inspect]').focus())
+  await press('inspect')
+  assert.ok(document.activeElement.matches('[data-git-view] .vcs-worktree-row[aria-current="true"]'))
+})
+
+for (const group of ['staged', 'unstaged']) test(`refreshing ${group} text keeps focus only while the reader owns it`, async context => {
+  const pending = Promise.withResolvers()
+  let pause = false
+  const { query, press, mount, expand, click } = await panel(context, { status: async (_signal, answer) => {
+    if (pause) await pending.promise
+    return answer
+  } })
+  const create = globalThis.__TEST_EDITOR__
+  globalThis.__TEST_EDITOR__ = options => {
+    options.parent.tabIndex = -1
+    return create(options)
+  }
+  const text = () => query('[data-git-view] .vcs-editor')
+  const refresh = revision => mount({ refresh: { reason: 'manual', revision } })
+  await press('open')
+  await press('inspect')
+  await click((await expand(group)).querySelector('.vcs-card-open'))
+  const before = text()
+  assert.ok(before && document.activeElement === before)
+  await refresh(1)
+  assert.ok(!before.isConnected && text() && document.activeElement === text(), 'return the keyboard to the replacement text')
+  pause = true
+  await refresh(2)
+  const other = query('[data-git-view-back]')
+  await act(async () => { other.focus(); pending.resolve() })
+  assert.ok(text() && document.activeElement === other, 'a delayed response must not reclaim focus')
+})
+
 test('the same path opens read-only from the index or disk according to its Git comparison', async context => {
   const { query, press, expand, click, editors, reads, inspections, posts } = await panel(context)
   assert.ok(query('[data-snapshot]'))
@@ -281,6 +317,7 @@ test('revoking the current checkout clears the displayed Git state and reruns di
   await press('refresh')
   assert.ok(!query('[data-git-view]'))
   assert.ok(!query('[data-git-view-open]'))
+  assert.equal(query('.vcs-panel-result[role="alert"]')?.textContent, 'gitView.gone')
   assert.ok(reads.some(read => read.name === 'repositories'))
   assert.deepEqual([...inspections, ...posts], [])
 })

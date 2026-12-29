@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Ref } from 'react'
+import type { Ref, RefObject } from 'react'
 import { toLineFeeds, withLineEnding } from '../../core/edit.js'
 import type { EditableFile } from '../../core/edit.js'
 import type { Api, ApiFailure, DiffTarget } from '../api.js'
@@ -72,6 +72,8 @@ export interface FileViewControl {
 
 export interface FileViewProps {
   api: Api
+  /** A stable keyboard stop while a read-only version is being replaced. */
+  focusHolder?: RefObject<HTMLElement | null> | undefined
   repo: string
   version: TextVersion
   path: string
@@ -133,7 +135,7 @@ function editorPhrases(t: Translate): Record<string, string> {
 /** Render the opened file's text, or what stands in its place. */
 export function FileView({
   api, repo, version, path, freshness, refusal, allChanged, diffTargets, changeSource, wrap, lines,
-  onSave, onShowChange, onLeave, onFacts, control, t,
+  onSave, onShowChange, onLeave, onFacts, control, focusHolder, t,
 }: FileViewProps) {
   const writable = onSave !== undefined && version.scope !== 'index'
   const [opened, setOpened] = useState<OpenedFile | null>(null)
@@ -322,9 +324,12 @@ export function FileView({
     }
     showPlace()
     if (current.kind === 'edit') settings.meetDisk(current.file)
-    if (wantsFocus.current) editor.focus()
+    const host = hostRef.current
+    if (focusHolder ? focusHolder.current === host.ownerDocument.activeElement : wantsFocus.current) editor.focus()
     wantsFocus.current = false
     return () => {
+      // Hold focus through the loading state. A later click or Tab moves it away and cancels restoration.
+      if (host.contains(host.ownerDocument.activeElement)) focusHolder?.current?.focus({ preventScroll: true })
       if (placed.current) {
         place.current = editor.position()
         lines.set(lineKey, { ...place.current, version: latest.current.version })
@@ -334,7 +339,7 @@ export function FileView({
       baseRef.current = null
       editor.destroy()
     }
-  }, [lineKey, lines, mode, path, place, repo, showPlace, t])
+  }, [focusHolder, lineKey, lines, mode, path, place, repo, showPlace, t])
 
   useLayoutEffect(() => { editorRef.current?.configure({ marks }) }, [marks])
   useLayoutEffect(() => { editorRef.current?.configure({ highlight }) }, [highlight])

@@ -1446,7 +1446,8 @@ select.vcs-dialog-input {
 }
 
 .vcs-git-bar,
-.vcs-git-bar > strong {
+.vcs-git-bar > strong,
+.vcs-git-checkout {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1458,8 +1459,13 @@ select.vcs-dialog-input {
   flex-wrap: wrap;
 }
 
-.vcs-git-bar > span {
-  flex: 1 1 48px;
+.vcs-git-checkout {
+  flex: 1 1 112px;
+  min-width: 0;
+}
+
+.vcs-git-checkout > span {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -2926,6 +2932,26 @@ select.vcs-dialog-input {
   overflow: hidden;
   font-size: 12px;
   text-overflow: ellipsis;
+}
+
+/* The same file can have two different texts. Keep the version visible even with a long name. */
+.vcs-git-view .vcs-file-pane .vcs-column-title-row {
+  min-height: var(--vcs-header-height, 44px);
+  height: auto;
+  padding-block: 2px;
+}
+
+.vcs-git-view .vcs-file-pane .vcs-column-subject {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  row-gap: 0;
+  line-height: 16px;
+}
+
+.vcs-git-view .vcs-file-access {
+  grid-column: 1 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .vcs-button kbd.vcs-key {
