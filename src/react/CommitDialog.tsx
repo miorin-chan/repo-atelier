@@ -60,12 +60,13 @@ export interface CommitDialogProps {
   busy: boolean
   blocked?: boolean
   onCancel: () => void
+  onClearError: () => void
   onConfirm: (values: DialogConfirmValues) => void
   t: Translate
 }
 
 /** Render the open commit dialog. */
-export function CommitDialog({ request, error, busy, blocked = false, onCancel, onConfirm, t }: CommitDialogProps) {
+export function CommitDialog({ request, error, busy, blocked = false, onCancel, onClearError, onConfirm, t }: CommitDialogProps) {
   const [name, setName] = useState('')
   const [message, setMessage] = useState('')
   const [checkout, setCheckout] = useState(false)
@@ -92,6 +93,7 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
     <Dialog
       titleId="vcs-commit-dialog-title"
       title={t(copy.title)}
+      repo={request.expected?.worktree}
       busy={busy}
       blocked={blocked}
       error={error}
@@ -165,7 +167,10 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
             value={mode}
             disabled={busy}
             data-autofocus=""
-            onChange={event => { setMode(event.currentTarget.value) }}
+            onChange={event => {
+              setMode(event.currentTarget.value)
+              if (error?.code === 'checkout-obstructed') onClearError()
+            }}
           >
             {RESET_MODES.map(entry => <option key={entry.value} value={entry.value}>{t(entry.label)}</option>)}
           </DialogSelect>

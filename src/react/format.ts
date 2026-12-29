@@ -319,7 +319,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 /** Localized text for one API failure, falling back to the Host message. */
 export function errorMessage(t: Translate, error: ApiFailure | null | undefined): string {
   if (error?.code === 'worktree-trash') {
-    return error.paths?.length ? `${t('error.worktreeTrash')} ${error.paths.join(' · ')}` : t('error.worktreeTrashUnknown')
+    return error.paths?.length ? t('error.worktreeTrash', { paths: error.paths.join(' · ') }) : t('error.worktreeTrashUnknown')
   }
   if (error?.code === 'checkout-stale' && error.currentRef !== undefined) {
     return `${t('error.checkoutStale')} ${error.currentRef ?? 'HEAD'} · ${error.currentHead ? shortSha(error.currentHead) : '—'}`

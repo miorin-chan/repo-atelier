@@ -909,6 +909,7 @@
 
 .vcs-dialog-text {
   margin: 0 0 12px;
+  overflow-wrap: anywhere;
   color: var(--atelier-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;

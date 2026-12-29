@@ -3413,6 +3413,7 @@ export function RepoAtelier({
           key={`${actions.dialog.kind}:${actions.dialog.sha}`}
           {...dialogCommon}
           request={actions.dialog}
+          onClearError={actions.clearDialogError}
           onConfirm={actions.confirmDialog}
         />
       )}

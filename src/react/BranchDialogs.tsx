@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Translate } from './translate.js'
 
 import type { ApiFailure, BranchesAnswer } from './api.js'
-import type { BranchOpAction } from './branch.js'
+import { remoteDeletionExpired, type BranchOpAction } from './branch.js'
 import type { BranchDialogRequest, DialogConfirmValues } from './useRepoActions.js'
 import { Dialog, DialogTextInput } from './Dialog.jsx'
 import { errorMessage, shortSha } from './format.js'
@@ -126,7 +126,7 @@ export function BranchDialog({
   const remoteRef = request.kind === 'delete-remote' && request.remote && request.branch.startsWith(`${request.remote}/`)
     && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(request.expectedTip ?? '')
     ? `refs/heads/${request.branch.slice(request.remote.length + 1)}` : null
-  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && error?.code !== 'remote-branch-stale'
+  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && !remoteDeletionExpired(request.kind, error?.code)
     && (request.kind !== 'delete-remote' || remoteRef !== null) && (
     !naming
     || (
@@ -154,6 +154,7 @@ export function BranchDialog({
     <Dialog
       titleId="vcs-branch-dialog-title"
       title={t(copy.title)}
+      repo={request.kind === 'delete-remote' ? request.repo : request.expected?.worktree}
       busy={busy}
       blocked={blocked}
       error={unmerged ? null : error}
@@ -239,9 +240,9 @@ export function BranchDialog({
       ) : null}
       {request.kind === 'delete-remote' ? (
         <>
-          <p className="vcs-dialog-text vcs-worktree-path">{t('branch.deleteRemoteText', { branch: request.branch })}</p>
+          <p className="vcs-dialog-text">{t('branch.deleteRemoteText', { branch: request.branch })}</p>
           {remoteRef === null ? <p className="vcs-dialog-error" role="alert">{t('error.remoteBranchStale')}</p> : (
-            <p className="vcs-dialog-text vcs-worktree-path">
+            <p className="vcs-dialog-text">
               <code>{request.remote} · {remoteRef}</code><br /><code>{request.expectedTip}</code>
             </p>
           )}

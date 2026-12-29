@@ -29,6 +29,8 @@ interface FocusTarget extends HTMLElement {
 export interface DialogProps {
   titleId: string
   title?: string
+  /** The checkout being confirmed, including actions from another repository's row. */
+  repo?: string | undefined
   busy: boolean
   blocked?: boolean
   error?: ApiFailure | null
@@ -49,7 +51,7 @@ export interface DialogProps {
 
 /** Render one modal dialog. */
 export function Dialog({
-  titleId, title, busy, blocked = false, error, busyLabel, t, extraAction,
+  titleId, title, repo, busy, blocked = false, error, busyLabel, t, extraAction,
   cancelRef, cancelAutofocus = false, cancelAriaDisabled = false, canSubmit = false, danger = false, confirmLabel,
   onCancel, onSubmit, children, className = '',
 }: DialogProps) {
@@ -103,6 +105,7 @@ export function Dialog({
         }}
       >
         {title !== undefined ? <h2 className="vcs-dialog-title" id={titleId}>{title}</h2> : null}
+        {repo !== undefined ? <p className="vcs-dialog-text"><code>{repo}</code></p> : null}
         {children}
         {confirmLabel !== undefined && t !== undefined ? (
           <>

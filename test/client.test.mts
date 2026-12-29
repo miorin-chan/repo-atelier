@@ -332,7 +332,8 @@ test('errorMessage localizes known codes and falls back to the Host message', ()
 })
 
 test('worktree trash messages distinguish retained paths from unverified recovery data', () => {
-  const notice = paths => errorMessage(key => key, new ApiError('worktree-trash', 'raw', 409, { paths }))
+  const t = (key, params) => params ? `${key} ${params.paths}` : key
+  const notice = paths => errorMessage(t, new ApiError('worktree-trash', 'raw', 409, { paths }))
   assert.equal(notice(['a', 'dir/b']), 'error.worktreeTrash a · dir/b')
   assert.equal(notice([]), 'error.worktreeTrashUnknown')
   assert.equal(notice([null, {}]), 'error.worktreeTrashUnknown')

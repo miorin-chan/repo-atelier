@@ -20,7 +20,7 @@ import {
   type WorktreeCreateRequest, type WorktreeInfo, type WorktreeRemovalAction, type WorktreeRequest,
 } from './api.js'
 import { worktreeActionReason } from './worktrees.js'
-import { branchActions, remoteBranchActions, type BranchMenuAction, type BranchOpAction } from './branch.js'
+import { branchActions, remoteBranchActions, remoteDeletionExpired, type BranchMenuAction, type BranchOpAction } from './branch.js'
 import { COMMIT_ACTION_META, commitActions, type CommitAction, type CommitDialogKind } from './commit.js'
 import {
   BATCH_RULE_KEYS, BATCH_SYNC_MODES, isBatchSyncMode, SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS,
@@ -890,7 +890,7 @@ export function useRepoActions({
     if (!run.started || sessionRef.current !== scopeId) return
     const current = stateRef.current.repo === repo
     if (!run.ok) {
-      if (run.error.code === 'checkout-stale' || run.error.code === 'remote-branch-stale') refresh(domain, repo)
+      if (run.error.code === 'checkout-stale' || remoteDeletionExpired(action, run.error.code)) refresh(domain, repo)
       if (onFailure !== undefined) onFailure(repo, run.error, current)
       else if (current) setDialogError(run.error)
       return

@@ -25,6 +25,11 @@ export type BranchMenuAction = BranchAction | RemoteBranchAction
 /** One action the branch route runs; checking out has its own route. */
 export type BranchOpAction = Exclude<BranchMenuAction, 'checkout'>
 
+/** Both a changed tip and a missing tracking ref invalidate the deletion the reader confirmed. */
+export function remoteDeletionExpired(action: string, code: string | undefined): boolean {
+  return action === 'delete-remote' && (code === 'remote-branch-stale' || code === 'remote-branch-missing')
+}
+
 /** Visual group, destructiveness, and menu label key for one action. */
 export interface BranchActionMeta {
   /** Menu group; actions of one group sit together. */

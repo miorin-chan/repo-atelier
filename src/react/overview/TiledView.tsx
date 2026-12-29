@@ -439,7 +439,7 @@ function SelectedPointer({ pointer, view, cwd, directActions, stashOps, onOpen, 
                 className={`vcs-tile-direct-action${action.domain === 'stash' && action.kind === 'drop' ? ' vcs-button-danger' : ''}`}
                 data-tile-action={action.kind}
                 aria-disabled={reason === undefined ? undefined : true}
-                aria-description={reason}
+                aria-description={reason === undefined ? undefined : title}
                 onClick={event => { if (reason === undefined) onDirectAction(action, event.currentTarget) }}
                 onContextMenu={!isSync ? undefined : event => {
                   event.preventDefault()

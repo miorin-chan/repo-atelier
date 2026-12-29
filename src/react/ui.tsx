@@ -694,7 +694,7 @@ export function SyncButton(props: SyncButtonProps) {
         aria-label={label}
         aria-disabled={inert ? 'true' : undefined}
         aria-busy={syncing ? 'true' : undefined}
-        aria-description={syncing ? undefined : blocked}
+        aria-description={syncing ? undefined : blocked ?? (!available && onMenu !== undefined ? t('top.syncMenuHint') : undefined)}
         onClick={() => { if (!inert) onSync() }}
         onContextMenu={onMenu === undefined ? undefined : event => {
           event.preventDefault()

@@ -2408,6 +2408,7 @@ test('tiled direct actions wait for another repository’s status and share the 
 
     betaStatus.resolve()
     await harness.settle()
+    assert.ok(textOf(dialog()).includes(tileBeta), 'the receiving checkout is visible across repositories')
     assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main \(1111111\)"\}/u)
     await escape()
     assert.ok(harness.document.activeElement === merge)
@@ -2433,11 +2434,11 @@ test('tiled direct actions wait for another repository’s status and share the 
   })
 })
 
-test('remote deletion displays and sends the original full tip and refuses a stale retry', async () => {
+async function checkRemoteDeletion(code: string, message: string) {
   const pointer = tilePointer('team/fork/topic', tileTopic, { kind: 'remote', remote: 'team/fork', branch: 'topic' })
   await withGitPanel([tileRepo(tileAlpha, [pointer])], {
     expanded: [tileAlpha],
-    write: (_route, _request, json) => json({ error: { code: 'remote-branch-stale' } }, 409),
+    write: (_route, _request, json) => json({ error: { code } }, 409),
   }, async ({ harness, body, chip, bar, submit, dialog, writes }) => {
     harness.mouseClick(chip(tileAlpha, pointer.name))
     await harness.settle()
@@ -2445,6 +2446,7 @@ test('remote deletion displays and sends the original full tip and refuses a sta
     await harness.settle()
     harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.deleteRemote')))
     await harness.settle()
+    assert.ok(textOf(dialog()).includes(tileAlpha))
     assert.ok(textOf(dialog()).includes('team/fork · refs/heads/topic'))
     assert.ok(textOf(dialog()).includes(tileTopic))
     assert.equal(writes.length, 0)
@@ -2454,11 +2456,19 @@ test('remote deletion displays and sends the original full tip and refuses a sta
     assert.deepEqual(writes[0], ['/api/vcs.branch', {
       scopeId: 'tiled-git', repo: tileAlpha, action: 'delete-remote', branch: pointer.name, remote: 'team/fork', expectedTip: tileTopic,
     }])
-    assert.match(textOf(dialog()), /error.remoteBranchStale/u)
+    assert.ok(textOf(dialog()).includes(message))
     submit()
     await harness.settle()
     assert.equal(writes.length, 1)
   })
+}
+
+test('remote deletion displays and sends the original full tip and refuses a stale retry', async () => {
+  await checkRemoteDeletion('remote-branch-stale', 'error.remoteBranchStale')
+})
+
+test('remote deletion cannot retry a missing tracking ref from the old dialog', async () => {
+  await checkRemoteDeletion('remote-branch-missing', 'error.remoteBranchMissing')
 })
 
 test('checkout-remote in BranchDialog offers fast-forward when the local branch already exists', async () => {
@@ -3970,6 +3980,7 @@ test('reset confirms the displayed checkout and requires a fresh decision on a s
       await harness.settle()
     }
     await open()
+    assert.ok(textOf(dialog()).includes(tileAlpha))
     assert.match(textOf(dialog()), /main \(1111111\)/u)
     Object.assign(repo.checkouts[0], { branch: 'other', head: tileLoose })
     submit()
@@ -3977,12 +3988,38 @@ test('reset confirms the displayed checkout and requires a fresh decision on a s
     assert.deepEqual(writes[0][1].expected, { worktree: tileAlpha, ref: 'refs/heads/main', head: tileMain })
     assert.equal(writes[0][1].sha, tileTopic)
     assert.match(textOf(dialog()), /error.checkoutStale.*refs\/heads\/other.*3333333/u)
+    dialog().querySelector('[id="vcs-reset-mode"]').props.onChange({ currentTarget: { value: 'mixed' } })
+    await harness.settle()
+    assert.match(textOf(dialog()), /error.checkoutStale/u)
     submit()
     await harness.settle()
     assert.equal(writes.length, 1)
     await escape()
     await open()
     assert.match(textOf(dialog()), /other \(3333333\)/u)
+  })
+})
+
+test('choosing another reset mode clears only the hard reset obstruction', async () => {
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    width: 1200, panelState: { historyFolded: false },
+    write: (_route, _request, json) => json({ error: { code: 'checkout-obstructed', path: 'local.data' } }, 409),
+  }, async ({ harness, body, dialog, submit, writes }) => {
+    const mode = value => dialog().querySelector('[id="vcs-reset-mode"]').props.onChange({ currentTarget: { value } })
+    openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(item => textOf(item).includes(tileTopic.slice(0, 7))))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.reset'))
+    await harness.settle()
+    mode('hard')
+    await harness.settle()
+    submit()
+    await harness.settle()
+    assert.match(textOf(dialog()), /error.checkoutObstructed.*local\.data/u)
+    mode('soft')
+    await harness.settle()
+    assert.doesNotMatch(textOf(dialog()), /error.checkoutObstructed/u)
+    assert.match(textOf(dialog()), /commit.resetSoftHint/u)
+    assert.equal(writes.length, 1)
   })
 })
 
@@ -4088,6 +4125,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       assert.ok(body.querySelector('.vcs-fetch-button') == null)
       assert.equal(headerSync().attributes.get('aria-haspopup'), undefined)
       assert.equal(headerSync().attributes.get('aria-disabled'), 'true', 'left-click disabled without upstream')
+      assert.equal(headerSync().attributes.get('aria-description'), 'top.syncMenuHint')
 
       // Without an upstream, right-click opens the menu with Fetch and Push enabled, and Pull / Pull (rebase) disabled.
       openContextMenu(headerSync(), 20, 30)
@@ -4106,7 +4144,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       assert.match(textOf(dialog()), /origin.*refs\/heads\/main.*origin\/main/u)
       await escape()
       assert.equal(writes.length, 0)
-      assert.equal(harness.document.activeElement, headerSync())
+      assert.ok(harness.document.activeElement === headerSync())
       openContextMenu(headerSync())
       await harness.settle()
       harness.mouseClick(menuItems()[3])
@@ -4425,6 +4463,7 @@ test('tiled column headers and action bar sync button expose sync and context me
     await harness.settle()
     const syncBarBtn = action('sync')
     assert.equal(syncBarBtn.attributes.get('aria-disabled'), 'true')
+    assert.match(syncBarBtn.attributes.get('aria-description'), /top.syncNoUpstream.*\ntop.syncMenuHint/u)
     assert.equal(syncBarBtn.attributes.get('aria-haspopup'), undefined)
     syncBarBtn.focus()
     harness.keyDown(syncBarBtn, 'F10', { shiftKey: true })

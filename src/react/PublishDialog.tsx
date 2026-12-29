@@ -39,6 +39,7 @@ export function PublishDialog({ api, repo, busy, blocked, error, t, onCancel, on
     <Dialog
       titleId="vcs-publish-title"
       title={t('sync.publishTitle')}
+      repo={repo}
       busy={busy}
       blocked={blocked}
       error={preview && 'error' in preview ? preview.error : error}
@@ -50,10 +51,9 @@ export function PublishDialog({ api, repo, busy, blocked, error, t, onCancel, on
       onCancel={onCancel}
       onSubmit={() => { if (canSubmit) onConfirm(target) }}
     >
-      <p className="vcs-dialog-text vcs-worktree-path"><code>{repo}</code></p>
       {preview === null ? <p className="vcs-dialog-busy" role="status">{t('tag.remotesLoading')}</p> : null}
       {target !== null ? (
-        <p className="vcs-dialog-text vcs-worktree-path" role="status">{t('sync.publishText', {
+        <p className="vcs-dialog-text" role="status">{t('sync.publishText', {
           remote: target.remote, ref: `refs/heads/${target.branch}`, upstream: `${target.remote}/${target.branch}`,
         })}</p>
       ) : null}
