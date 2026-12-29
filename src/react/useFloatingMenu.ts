@@ -47,7 +47,7 @@ export interface FloatingMenuOptions {
   itemSelector: string
   /** Close the menu, restoring focus only when the user cancelled with Escape. */
   onClose: (restoreFocus: boolean) => void
-  /** Whether an external scroll dismisses the menu. */
+  /** Whether scrolling the panel contents or an ancestor dismisses the menu. */
   dismissOnScroll?: boolean
 }
 
@@ -72,8 +72,7 @@ export function useFloatingMenu({
     const hasDocument = typeof document !== 'undefined'
     const hasWindow = typeof window !== 'undefined'
     const dismiss = (event: Event) => {
-      // A real pointer or scroll event targets a Node; the DOM typings only
-      // promise an EventTarget.
+      // Pointer events target a Node, though the DOM typings only promise an EventTarget.
       const target = event.target as Node | null
       if (menuRef.current?.contains?.(target)) return
       if (triggerRef?.current?.contains?.(target)) return
@@ -81,9 +80,12 @@ export function useFloatingMenu({
     }
     const onResize = () => { onClose(false) }
     const onScroll = (event: Event) => {
-      // Scrolling inside an overflowing menu must not dismiss itself.
-      const target = event.target as Node | null
-      if (menuRef.current?.contains?.(target)) return
+      const menu = menuRef.current
+      const target = event.target === window ? document : event.target as Node | null
+      if (!menu || menu.contains(target)) return
+      // Window capture also sees unrelated scrollports, such as a conversation following new messages.
+      const panel = menu.closest('.vcs-root')
+      if (panel && !panel.contains(target) && !target?.contains(panel)) return
       onClose(false)
     }
     if (hasDocument) document.addEventListener('pointerdown', dismiss, true)
