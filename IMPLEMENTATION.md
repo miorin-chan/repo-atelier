@@ -128,6 +128,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' \| 'describe' \| 'edit' \| 'merge', ... }` | `NewChangeResult`，指定目标时为 `ChangeTargetResult` |
 | `GET /api/vcs.name` | `scopeId`、`repo`、可重复的 `selected`、完整提交 `target`、`action`、可选 `name` | `NameImpact`，含严格祖先候选、原落点、影响、拒绝原因和指纹 |
 | `POST /api/vcs.name` | JSON `{ scopeId, repo, selected, target, action: 'bookmark' \| 'advance' \| 'tag', name, head, workspace, fingerprint }` | `NameResult`，返回名称、目标与实际工作副本 |
+| `GET /api/vcs.revision` | `scopeId`、`repo`、单个 `selected` 和 `RevisionQuery` | `RevisionImpact`，含工作区、版本、影响范围、拒绝原因与确认指纹 |
+| `POST /api/vcs.revision` | JSON `{ scopeId, repo, selected: [repo], ...RevisionWrite }` | `RevisionResult`，含实际工作位置、定位目标、拆分子提交和冲突提交列表 |
 | `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision?, source? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
 | `POST /api/vcs.branch` | JSON `{ scopeId, repo, action, branch, ... }`，按下文分支动作补字段 | `{ branch, ... }`，按动作返回旧名、接收分支、上游或执行结果（`capabilities.branchOps`） |
 | `POST /api/vcs.tag` | JSON `{ scopeId, repo, action, tag, expectedTip, remote?, name?, sha?, resign? }` | `{ tag, oid?, remote?, pushed? }`（`capabilities.tagOps`） |
@@ -460,6 +462,31 @@ Jujutsu 先做快照再解析修订集。
 外部命令不受面板锁约束。最终核对与集成间仍可能出现并发操作，Jujutsu 可能合并操作并改变同名引用。
 实际操作 ID 若与候选不符，面板报告结果不明，只读刷新，不自动撤销或重放。
 
+`vcs.revision` 沿用 `vcs.change` 的会话、单选和共享存储锁。
+协议见 [revision.ts](src/core/revision.ts)。
+`GET` 在同一操作上读取 `head`、非根 `target` 和按动作指定的 `destination`，只接受完整提交 ID。
+变基默认 `-r`，`descendants` 选 `-s`。放弃可传 `retainBookmarks`。
+变基和压入提交时必须指定目标。压入和拆分提交 `description`，上限 65,536 个 UTF-8 字节，允许空字符串。
+拆分的 `files` 必须是差异路径的非空真子集，最多列出 500 个完整文件。
+重命名两端路径不一致时停止，路径按字面量传递。
+
+`POST` 在锁内重算工作区和指纹，核对版本、选项、改写范围、书签归属与保护状态。
+复制和反向应用保留来源与 `@`，另绑定最近 64 次操作中本工作区最后一次操作，查不到时绑定仓库操作 ID，防止重复提交。
+`jujutsu-revision-impact.ts` 计算可见后代，压入取来源与目标两侧并集，后插排除来源。
+除复制与反向应用外，还要检查快照可能改写的 `@` 后代。
+非法字段返回 `400 bad-request`，过期返回 `409 worktree-stale`，无法确认安全时返回 `409 worktree-protected`。
+
+`jujutsu-revision.ts` 先用 `--ignore-working-copy --no-integrate-operation` 预演。
+直接集成会让磁盘检出过期，也可能漏掉共置 Git 引用的更新，因此通过核验后再用相同受约束参数执行原命令。
+复制与反向应用保留 `--ignore-working-copy`，其他操作先快照并核对操作 ID。
+快照改变已确认版本时保留快照并停止。
+源参数内的 `exactly` 断言同时复查可见性、工作位置、后代、标签和书签集合，避免删除确认后新增的书签。
+
+预演和执行可能生成不同 ID。两次均核实唯一父操作、各区工作位置与保护差集、可见提交增减和书签去向。
+在差集中按变更 ID 追踪改写，按父序和工作位置辨认新变更，拆分另核对所选文件。
+预演可能留下未集成的内部对象。各命令须使用一致的保护配置，外部写入不受面板锁约束。
+实际结果无法确认时返回 `worktree-partial`，客户端只读刷新。
+
 每个后端实现 `require`、`head`、`status`、`log`、`commit`、`diff`（可选 `file`、`untracked`、`worktrees`、`sync`、
 `branches` / `switchBranch`、`branchOp`、`remotes` / `tagOp`、`commitOp`、`stash` / `stashCheck` / `stashOp`、
 `stage`）并声明 `capabilities`；Client 仅按能力对象驱动布局，不按后端名称分支：
@@ -471,6 +498,7 @@ Jujutsu 先做快照再解析修订集。
 | `changeId` / `snapshots` | `false` | `true` |
 | `newChange` / `changeTargets` | 无 | 分别用于当前工作副本新建与指定版本操作，工作区身份可核对时由仓库列表声明，客户端还须核对会话和单选范围 |
 | `naming` | 无 | 会话所在仓库的本地书签与标签，按实际影响核对工作区选择 |
+| `revisionOps` | 无 | 会话工作区身份可核实时声明，单选该区时开放具体版本菜单 |
 | `contentRead` | `true` | `true` |
 | `browse` | `true` | `true` |
 | `fileEdit` | `true` | `true` |

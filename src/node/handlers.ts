@@ -26,6 +26,7 @@ import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/ac
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
 import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
 import type { ChangeWrite, NameQuery, PublishTarget } from '../core/protocol.js'
+import { parseRevisionQuery, parseRevisionWrite } from './revision-request.js'
 import { branchRequest, expectedCheckout, isRefName, mergeChoice, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
@@ -130,6 +131,8 @@ export interface VcsRouteHandlers {
   changeOp: RouteHandler
   nameImpact: RouteHandler
   nameOp: RouteHandler
+  revisionImpact: RouteHandler
+  revisionOp: RouteHandler
   worktreeOp: RouteHandler
   stage: RouteHandler
   stageHistory: RouteHandler
@@ -1484,6 +1487,23 @@ export function createHandlers(ctx: AtelierHost, {
     return sessionWrite(request, query, session, changed => repo.backend.changeOp!(repo.root, head, workspace, op, signal, changed))
   }
 
+  async function revisionImpact(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const { repo } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
+    if (!repo.backend.revisionImpact) throw badRequest('Revision actions are not available here.')
+    return json(await repo.backend.revisionImpact(repo.root, parseRevisionQuery(query), request.signal))
+  }
+
+  async function revisionOp(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Revision operation')
+    if (new URL(request.url).search) throw badRequest('Send revision options in the request body.')
+    const input = parseRevisionWrite(body)
+    const session = await changeTarget(query, body.selected, input.head, request.signal)
+    const { repo } = session
+    if (!repo.backend.revisionOp) throw badRequest('Revision actions are not available here.')
+    return sessionWrite(request, query, session, changed => repo.backend.revisionOp!(repo.root, input, request.signal, changed))
+  }
+
   function nameQuery(action: unknown, target: unknown, selected: unknown, name: unknown): NameQuery {
     if ((action !== 'bookmark' && action !== 'advance' && action !== 'tag') || !isFullSha(target)
       || !Array.isArray(selected) || !selected.length || !selected.every(path => typeof path === 'string')
@@ -1803,7 +1823,8 @@ export function createHandlers(ctx: AtelierHost, {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
-    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, nameImpact, nameOp, worktreeOp,
+    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, nameImpact, nameOp,
+    revisionImpact, revisionOp, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(

@@ -68,6 +68,8 @@ import { readJjOverview } from '../jujutsu-overview.js'
 import type { ChangeWrite, NameQuery, NameWrite } from '../../core/protocol.js'
 import { runChange, readChangeImpact, readConflictFiles } from '../jujutsu-change.js'
 import { readNameImpact, runName } from '../jujutsu-name.js'
+import type { RevisionQuery, RevisionWrite } from '../../core/revision.js'
+import { readRevisionImpact, runRevision } from '../jujutsu-revision.js'
 import type { Limiter, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import { COMMIT_FILE_MAX } from '../commit.js'
@@ -154,6 +156,14 @@ export class JujutsuBackend {
     return runName(this.runner, root, request, signal, changed)
   }
 
+  revisionImpact(root: string, query: RevisionQuery, signal: AbortSignal) {
+    return readRevisionImpact(this.runner, root, query, signal)
+  }
+
+  revisionOp(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange) {
+    return runRevision(this.runner, root, request, signal, changed)
+  }
+
   overview(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository> {
     return readJjOverview({ ctx: this.ctx, runner: this.runner, root, ...options })
   }
@@ -171,7 +181,8 @@ export class JujutsuBackend {
     const verified = entries?.some(entry => entry.current && entry.path !== null) === true
     if (verified) this.#workspaceRemove ??= await supportsJjWorkspaceRemove(this.runner, root, signal)
     return {
-      capabilities: { ...this.capabilities, newChange: verified, changeTargets: verified, naming: verified, worktreeCreate: verified, worktreeForget: verified,
+      capabilities: { ...this.capabilities, newChange: verified, changeTargets: verified, naming: verified, revisionOps: verified,
+        worktreeCreate: verified, worktreeForget: verified,
         worktreeRemove: verified && this.#workspaceRemove === true },
       forgotten: entries !== null && !entries.some(entry => entry.current),
     }

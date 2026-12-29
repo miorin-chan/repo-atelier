@@ -15,6 +15,7 @@
 import type { AtelierHost } from '../host.js'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
+import type { RevisionImpact, RevisionQuery, RevisionResult, RevisionWrite } from '../../core/revision.js'
 import type {
   BranchListing,
   ChangeImpact,
@@ -197,6 +198,8 @@ export interface VcsBackend {
   changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
   nameImpact?(root: string, query: NameQuery, signal: AbortSignal): Promise<NameImpact>
   nameOp?(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NameResult>
+  revisionImpact?(root: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
+  revisionOp?(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange): Promise<RevisionResult>
   /** Working state and the file groups. */
   status(root: string, signal: AbortSignal, options?: { snapshot?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */

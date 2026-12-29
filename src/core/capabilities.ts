@@ -59,6 +59,8 @@ export interface VcsCapabilities {
   newChange?: boolean
   /** Whether a concrete revision can be edited, described or used as a parent of a child or merge. */
   changeTargets?: boolean
+  /** Single-revision operations with a checked workspace and impact preview. */
+  revisionOps?: boolean
   /** Local names on exact Jujutsu revisions, including shared read views. */
   naming?: boolean
   /** Whether the repository has stash rows, detail and actions. */
