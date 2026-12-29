@@ -65,14 +65,6 @@ const SAFE_REMOTE = /^[^\u0000-\u0020\u007f]+$/u
 /** The newest stderr lines kept for the Host log. */
 const DETAIL_LINES = 3
 
-/** How a failed remote read is reported. */
-export interface RemoteReadOptions {
-  /** Stable error code; `internal` by default. */
-  errorCode?: VcsErrorCode
-  /** Browser-safe message. */
-  errorMessage?: string
-}
-
 /** How a branch's upstream is validated. */
 export interface BranchUpstreamOptions {
   /** Accept `.` (the branch's own repository) as its remote. */
@@ -118,17 +110,14 @@ async function readSafeRemotes(
   git: GitRunner,
   root: string,
   signal: AbortSignal | undefined,
-  { errorCode = 'internal', errorMessage = 'The remotes could not be read.' }: RemoteReadOptions = {},
+  errorCode: VcsErrorCode = 'internal',
 ): Promise<string[]> {
   const result = await git.run(['remote'], { cwd: root, signal })
   if (result.lossy) throw outputTooLarge()
   if (result.exitCode !== 0) {
-    throw new VcsError(errorCode, errorMessage, redactDetail(result.stderr))
+    throw new VcsError(errorCode, 'The remotes could not be read.', redactDetail(result.stderr))
   }
-  return result.stdout
-    .split('\n')
-    .map(line => line.trim())
-    .filter(name => name !== '' && SAFE_REMOTE.test(name) && !UNSAFE_NAME.test(name))
+  return result.stdout.split('\n').filter(name => SAFE_REMOTE.test(name) && !UNSAFE_NAME.test(name))
 }
 
 /** List the remotes this repository has configured, capped at {@link REMOTE_MAX}. */
@@ -137,7 +126,7 @@ export async function listGitRemotes(
   root: string,
   signal?: AbortSignal,
 ): Promise<{ remotes: string[], truncated: boolean }> {
-  const remotes = await readSafeRemotes(git, root, signal, { errorCode: 'tag-failed' })
+  const remotes = await readSafeRemotes(git, root, signal, 'tag-failed')
   const truncated = remotes.length > REMOTE_MAX
   return { remotes: truncated ? remotes.slice(0, REMOTE_MAX) : remotes, truncated }
 }
@@ -152,16 +141,26 @@ export async function remoteNames(git: GitRunner, root: string, signal?: AbortSi
 }
 
 /** List unique configured remotes that pass ref-format and name safety checks. */
-export async function listUsableRemotes(git: GitRunner, root: string, signal?: AbortSignal): Promise<string[]> {
-  const listed = await git.ok(['remote'], { cwd: root, signal })
+export async function listUsableRemotes(git: GitRunner, root: string, signal?: AbortSignal, only?: string): Promise<string[]> {
   const usable: string[] = []
-  for (const remote of new Set(listed.stdout.split('\n').filter(Boolean))) {
-    if (remote === '.' || remote.length > 255 || /\s/u.test(remote) || UNSAFE_NAME.test(remote)) continue
+  for (const remote of new Set(await readSafeRemotes(git, root, signal))) {
+    if (only !== undefined && remote !== only) continue
+    if (remote === '.' || remote.length > 255 || /\s/u.test(remote)) continue
     if ((await git.run(['check-ref-format', `refs/remotes/${remote}/dsh-fetch`], { cwd: root, signal })).exitCode === 0) {
       usable.push(remote)
     }
   }
   return usable
+}
+
+/** A section without a URL can open a same-named directory. Only a push may rely on pushurl alone. */
+export async function requireTagRemote(
+  git: GitRunner, root: string, remote: string, signal: AbortSignal, mode: 'read' | 'push' = 'read',
+): Promise<void> {
+  if (!(await listUsableRemotes(git, root, signal, remote)).includes(remote)
+    || (mode === 'read' && !(await configValue(git, root, `remote.${remote}.url`, signal))?.trim())) {
+    throw new VcsError('remote-missing', 'That remote is not available.')
+  }
 }
 
 /** Return null only for a missing key. An empty or padded destination must not select a fallback. */
@@ -241,13 +240,6 @@ async function pushDestination(
     url: urls.stdout.slice(0, -1),
     sameAsFetch: !!url && fetch.exitCode === 0 && !fetch.lossy && fetch.stdout === urls.stdout,
   }
-}
-
-/** Validate a configured destination without contacting the remote or exposing its URL. */
-export async function assertSinglePushTarget(
-  git: GitRunner, root: string, remote: string, signal: AbortSignal,
-): Promise<void> {
-  await pushDestination(git, root, remote, signal)
 }
 
 /** Only positive fetch refspecs with a destination can map a remote ref to a local ref. */

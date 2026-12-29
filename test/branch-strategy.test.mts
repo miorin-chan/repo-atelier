@@ -480,8 +480,12 @@ test('a clean remote squash stages only the merged tree and keeps the receiving 
   const head = add('local')
   write('ignored', 'local secrets')
   run('config', 'merge.ff', 'only')
-  assert.deepEqual(await op({ action: 'merge-remote', ...remote, expected: expected(), strategy: 'squash' }),
-    { branch: 'origin/topic', current: 'main', result: 'squashed' })
+  let previews = 0
+  const result = await op({ action: 'merge-remote', ...remote, expected: expected(), strategy: 'squash' }, argv => {
+    if (argv.includes('merge-tree')) previews++
+  })
+  assert.equal(previews, 1, 'the ignored-file check must use the same tree as the squash')
+  assert.deepEqual(result, { branch: 'origin/topic', current: 'main', result: 'squashed' })
   assert.equal(oid('HEAD'), head)
   assert.equal(run('status', '--porcelain'), 'A  incoming')
   assert.equal(run('show', ':incoming'), 'topic work')

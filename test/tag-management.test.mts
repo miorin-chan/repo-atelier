@@ -8,7 +8,7 @@ import { test, type TestContext } from 'node:test'
 import { runGitCommitOp } from '../dist/node/commit-ops.js'
 import { GitRunner } from '../dist/node/git.js'
 import { runGitTagOp } from '../dist/node/tag-ops.js'
-import type { GitTagRequest } from '../dist/node/tag-ops.js'
+import type { TagRequest } from '../dist/core/refs.js'
 import { createFakeSubprocess, git, gitRaw, GIT_TEST_ENV, initRepo } from './.helpers/host-harness.mts'
 
 /** Even a broken signing path must never see the user's keyring, agent, config or network. */
@@ -44,7 +44,7 @@ function fixture(t: TestContext, objectFormat?: 'sha256') {
   const gitRunner = runner()
   const create = (name: string, tagType: 'lightweight' | 'annotated' | 'signed', message = '') =>
     runGitCommitOp(gitRunner, root, { action: 'tag', name, sha: base, tagType, message }, signal)
-  const act = (request: GitTagRequest, beforeSpawn?: (args: string[]) => void) =>
+  const act = (request: TagRequest, beforeSpawn?: (args: string[]) => void) =>
     runGitTagOp(beforeSpawn ? runner(beforeSpawn) : gitRunner, root, request, signal)
   return { root, env, run, raw, oid, references, base, tip, remote, create, act }
 }

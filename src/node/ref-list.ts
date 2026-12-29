@@ -3,7 +3,7 @@ import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
 import type { RefEntry, RefIdentity, RefListing, RefQuery, RemoteTagListing, TagDetail } from '../core/refs.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
-import { configValue, listUsableRemotes, remoteNames, upstreamName } from './git-utils.js'
+import { remoteNames, requireTagRemote, upstreamName } from './git-utils.js'
 import { isFullSha } from './paths.js'
 import { currentBranch, refStale, validateRefFormat } from './ref-utils.js'
 
@@ -147,10 +147,7 @@ export async function listGitRefs(
 export async function listRemoteTags(
   git: GitRunner, root: string, remote: string, signal: AbortSignal,
 ): Promise<RemoteTagListing> {
-  const remotes = await listUsableRemotes(git, root, signal)
-  if (!remotes.includes(remote) || !(await configValue(git, root, `remote.${remote}.url`, signal))?.trim()) {
-    throw new VcsError('remote-missing', 'That remote is not available.')
-  }
+  await requireTagRemote(git, root, remote, signal)
   // --symref exposes aliases as extra `ref: ...` rows. Reject the snapshot instead of presenting those as direct tags.
   const result = await git.run(['ls-remote', '--tags', '--refs', '--symref', '--sort=refname', '--', remote], {
     cwd: root, signal, timeoutMs: REMOTE_TIMEOUT_MS,

@@ -13,7 +13,7 @@ import type { ExpectedCheckout } from '../core/protocol.js'
 import type { MergeOutcome, MergeStrategy } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
-import { MERGE, requireSafeCheckout } from './checkout-safety.js'
+import { MERGE, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
 import { configValue, gitDirectory, hasGitOperation, redactDetail } from './git-utils.js'
 import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
@@ -46,18 +46,14 @@ export interface AbortableOpSpec {
 /** One branch or commit id to merge. */
 export interface MergeTarget {
   expected: ExpectedCheckout
-  targetRef: string
+  targetRef?: string
   targetSha: string
   strategy?: MergeStrategy
 }
 
-/** One branch or commit id to rebase onto. */
-export interface RebaseTarget {
-  expected?: ExpectedCheckout
-  targetArg: string
-  targetSha?: string | null
-  allowSelfBranch?: string | null
-}
+/** Sync uses the configured upstream. Menu actions pin a commit and the receiving checkout. */
+type RebaseTarget = { targetArg: '@{upstream}'; expected?: never; branch?: never }
+  | { targetArg: string; expected: ExpectedCheckout; branch?: string }
 
 /** The symbolic name of the checked-out branch, or an empty string when HEAD is detached. */
 export async function currentBranch(git: GitRunner, root: string, signal?: AbortSignal): Promise<string> {
@@ -238,14 +234,10 @@ async function squashTree(
   if (dir === null || await hasGitOperation(git.ctx, dir, signal)) {
     throw new VcsError('merge-blocked', 'Finish the current Git operation before squashing.')
   }
-  const [preview, current] = await Promise.all([
-    git.run(['merge-tree', '--write-tree', '--no-messages', head, target], { cwd: root, signal }),
+  const [tree, current] = await Promise.all([
+    previewMergeTree(git, root, head, target, signal),
     git.ok(['rev-parse', '--verify', `${head}^{tree}`], { cwd: root, signal }),
   ])
-  const tree = preview.stdout.trim()
-  if (preview.exitCode !== 0 || preview.lossy || !isFullSha(tree)) {
-    throw new VcsError('merge-blocked', 'The squash merge conflicts or its result could not be checked.', redactDetail(preview.stderr))
-  }
   return tree === current.stdout.trim() ? null : tree
 }
 
@@ -266,7 +258,7 @@ export async function mergeRevisionIntoCurrent(
   root: string,
   { targetRef, targetSha, expected, strategy = 'default' }: MergeTarget,
   signal: AbortSignal,
-): Promise<{ current: string; sha: string; result: MergeOutcome }> {
+): Promise<{ current: string; result: MergeOutcome }> {
   // An unfinished merge belongs to the user; never touch it.
   if (await commitAt(git, root, 'MERGE_HEAD', signal) !== null) {
     throw new VcsError('merge-blocked', 'A merge is already in progress in this repository.')
@@ -276,10 +268,11 @@ export async function mergeRevisionIntoCurrent(
   const squash = strategy === 'squash' || (strategy === 'default' && await configuredSquash(git, root, current, signal))
   const tree = squash ? await squashTree(git, root, before, targetSha, signal) : null
   if (squash) await requireCleanSquash(git, root, signal)
-  if (before === targetSha || (squash && tree === null)) return { current, sha: targetSha, result: 'up-to-date' }
+  if (before === targetSha || (squash && tree === null)) return { current, result: 'up-to-date' }
 
-  await requireSafeCheckout(git, root, { kind: 'merge', head: before, target: targetSha }, signal)
-  if (targetRef !== targetSha) await readBranchRef(git, root, targetRef, signal, targetSha)
+  const destination = tree === null ? { target: targetSha } : { tree }
+  await requireSafeCheckout(git, root, { kind: 'merge', head: before, ...destination }, signal)
+  if (targetRef !== undefined) await readBranchRef(git, root, targetRef, signal, targetSha)
   await requireExpectedCheckout(git, root, expected, signal)
   if (tree !== null) {
     // Two-tree mode checks local files again and only updates paths changed by the clean merge.
@@ -287,7 +280,7 @@ export async function mergeRevisionIntoCurrent(
     if (applied.exitCode !== 0) {
       throw new VcsError('merge-blocked', 'The squash result could not be staged.', redactDetail(applied.stderr))
     }
-    return { current, sha: targetSha, result: 'squashed' }
+    return { current, result: 'squashed' }
   }
   const flags = strategy === 'ff-only' || strategy === 'no-ff' ? ['--no-squash', '--commit', `--${strategy}`] : []
   await runAbortableOp(git, root, {
@@ -306,21 +299,16 @@ export async function mergeRevisionIntoCurrent(
   if (after === before) {
     // A successful --no-commit merge sets MERGE_HEAD without advancing the branch.
     const pending = await commitAt(git, root, 'MERGE_HEAD', signal)
-    return { current, sha: targetSha, result: pending === null ? 'up-to-date' : 'merge-pending' }
+    return { current, result: pending === null ? 'up-to-date' : 'merge-pending' }
   }
-  return { current, sha: targetSha, result: after === targetSha ? 'fast-forward' : 'merged' }
+  return { current, result: after === targetSha ? 'fast-forward' : 'merged' }
 }
 
 /** Rebase the checked-out branch onto one branch or commit id, aborting on conflict. */
 export async function rebaseCurrentOntoRevision(
   git: GitRunner,
   root: string,
-  {
-    targetArg,
-    targetSha = null,
-    expected,
-    allowSelfBranch = null,
-  }: RebaseTarget,
+  { targetArg, expected, branch }: RebaseTarget,
   signal?: AbortSignal,
 ): Promise<{ current: string }> {
   // Check REBASE_HEAD before currentBranch: a stopped rebase leaves HEAD detached.
@@ -329,10 +317,7 @@ export async function rebaseCurrentOntoRevision(
   }
   const current = expected === undefined ? await currentBranch(git, root, signal) : await requireExpectedCheckout(git, root, expected, signal)
   if (current === '') throw badRequest('Rebasing needs a checked-out branch.')
-  if (allowSelfBranch !== null && current === allowSelfBranch) return { current }
-  if (targetSha !== null && (expected?.head ?? await commitAt(git, root, 'HEAD', signal)) === targetSha) {
-    return { current }
-  }
+  if (current === branch || expected?.head === targetArg) return { current }
 
   await runAbortableOp(git, root, {
     stateHead: 'REBASE_HEAD',

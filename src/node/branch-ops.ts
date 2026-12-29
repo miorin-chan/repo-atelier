@@ -260,10 +260,10 @@ async function mergeGitBranch(
   const target = request.action === 'merge'
     ? { full: `refs/heads/${branch}`, tip: (await requireLocalTarget(git, root, request, signal)).sha }
     : await resolveRemoteBranch(git, root, branch, signal, expectedTip)
-  const { current, result } = await mergeRevisionIntoCurrent(git, root, {
+  const outcome = await mergeRevisionIntoCurrent(git, root, {
     targetRef: target.full, targetSha: target.tip, expected, strategy,
   }, signal)
-  return { branch, current, result }
+  return { branch, ...outcome }
 }
 
 /** Pull one remote-tracking branch into the checked-out branch: fetch then merge. */
@@ -287,13 +287,8 @@ async function pullGitRemoteBranch(
   }
   // A pull deliberately advances the tracking ref. Pin the newly fetched value for the merge.
   const updated = await resolveRemoteBranch(git, root, ref, signal)
-  const { current, result } = await mergeRevisionIntoCurrent(
-    git,
-    root,
-    { targetRef: target.full, targetSha: updated.tip, expected, strategy: 'default' },
-    signal,
-  )
-  return { branch: target.name, current, result }
+  const outcome = await mergeRevisionIntoCurrent(git, root, { targetRef: updated.full, targetSha: updated.tip, expected }, signal)
+  return { branch: ref, ...outcome }
 }
 
 /** Existing local branch metadata used when fast-forwarding on remote checkout. */
@@ -501,13 +496,7 @@ async function rebaseGitBranch(
 ): Promise<{ branch: string; current: string }> {
   const { branch, expected } = request
   const { sha } = await requireLocalTarget(git, root, request, signal)
-  const { current } = await rebaseCurrentOntoRevision(
-    git,
-    root,
-    { targetArg: sha, targetSha: sha, allowSelfBranch: branch, expected },
-    signal,
-  )
-  return { branch, current }
+  return { branch, ...await rebaseCurrentOntoRevision(git, root, { targetArg: sha, branch, expected }, signal) }
 }
 
 /** Push one local branch to its configured upstream without fetching or fast-forwarding. */

@@ -205,13 +205,7 @@ async function mergeGitCommit(
   git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string; result: MergeOutcome }> {
   const sha = await confirmedCommit(git, root, rawSha, signal)
-  const { current, result } = await mergeRevisionIntoCurrent(
-    git,
-    root,
-    { targetRef: sha, targetSha: sha, expected },
-    signal,
-  )
-  return { sha, current, result }
+  return { sha, ...await mergeRevisionIntoCurrent(git, root, { targetSha: sha, expected }, signal) }
 }
 
 /** Rebase the checked-out branch onto one commit. */
@@ -219,13 +213,7 @@ async function rebaseGitCommit(
   git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string }> {
   const sha = await confirmedCommit(git, root, rawSha, signal)
-  const { current } = await rebaseCurrentOntoRevision(
-    git,
-    root,
-    { targetArg: sha, targetSha: sha, expected },
-    signal,
-  )
-  return { sha, current }
+  return { sha, ...await rebaseCurrentOntoRevision(git, root, { targetArg: sha, expected }, signal) }
 }
 
 /** Move the checked-out branch to one commit with the chosen reset mode. */

@@ -183,6 +183,20 @@ test('remote tags require a named configured destination and compare unpeeled ob
   assert.equal(run('show-ref'), before)
 })
 
+test('a single tag query validates only the chosen configured remote', async t => {
+  const { root, addRemote } = fixture(t)
+  addRemote('origin')
+  addRemote('other')
+  const checked: string[] = []
+  const subprocess = createFakeSubprocess({ beforeSpawn: ({ argv }) => {
+    if (argv.includes('check-ref-format')) checked.push(argv.at(-1)!)
+  } })
+  const runner = new GitRunner({ subprocess } as never)
+  await listRemoteTags(runner, root, 'other', new AbortController().signal)
+  assert.equal(checked.length, 1)
+  assert.match(checked[0], /^refs\/remotes\/other\//u)
+})
+
 test('a truncated HEAD or remote listing cannot masquerade as an unborn branch or missing tags', async t => {
   const { root, run, addRemote } = fixture(t)
   addRemote('origin')

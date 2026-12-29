@@ -64,8 +64,7 @@ import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
 import { classifySwitchFailure, runGitBranchOp } from '../branch-ops.js'
 import { runGitBranchManagement } from '../branch-management.js'
 import { listGitRefs, listRemoteTags } from '../ref-list.js'
-import type { BranchManagementRequest, BranchManagementResult, RefIdentity, RefQuery } from '../../core/refs.js'
-import type { GitTagOpResult, GitTagRequest } from '../tag-ops.js'
+import type { BranchManagementRequest, BranchManagementResult, RefIdentity, RefQuery, TagRequest, TagResult } from '../../core/refs.js'
 import { runGitTagOp } from '../tag-ops.js'
 import type { GitCommitOpResult, GitCommitRequest } from '../commit-ops.js'
 import { runGitCommitOp } from '../commit-ops.js'
@@ -1115,7 +1114,7 @@ export class GitBackend {
   }
 
   /** Dispatch one tag action; see `../tag-ops.js`. */
-  tagOp(root: string, request: GitTagRequest, signal: AbortSignal): Promise<GitTagOpResult> {
+  tagOp(root: string, request: TagRequest, signal: AbortSignal): Promise<TagResult> {
     return runGitTagOp(this.git, root, request, signal)
   }
 

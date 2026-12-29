@@ -7,12 +7,9 @@ import { badRequest, VcsError } from '../core/errors.js'
 import type { TagRequest, TagResult, TagType } from '../core/refs.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
-import { configValue, listUsableRemotes, readRemoteRef, redactDetail, runPorcelainPush, UNSAFE_NAME } from './git-utils.js'
+import { readRemoteRef, redactDetail, requireTagRemote, runPorcelainPush, UNSAFE_NAME } from './git-utils.js'
 import { isFullSha } from './paths.js'
 import { refStale, requireCommit, validateRefFormat } from './ref-utils.js'
-
-export type GitTagRequest = TagRequest
-export type GitTagOpResult = TagResult
 
 type TagEdit = Extract<TagRequest, { action: 'rename' | 'move' }>
 type RemoteTag = Extract<TagRequest, { remote: string }>
@@ -194,15 +191,6 @@ async function editTag(
   return { tag, oid }
 }
 
-async function requireRemote(git: GitRunner, root: string, request: RemoteTag, signal: AbortSignal): Promise<void> {
-  const { remote, action } = request
-  // A remote section without a URL can make Git open a directory named after the remote instead.
-  if (!(await listUsableRemotes(git, root, signal)).includes(remote)
-    || (action !== 'push' && !(await configValue(git, root, `remote.${remote}.url`, signal))?.trim())) {
-    throw new VcsError('remote-missing', 'That remote is not available.')
-  }
-}
-
 /** Check before and after the object-only fetch. Only a confirmed, still-missing tag can be installed. */
 async function fetchTag(
   git: GitRunner, root: string, request: RemoteTag, ref: string, signal: AbortSignal,
@@ -248,13 +236,13 @@ async function deleteRemoteTag(
 
 /** Fetch and remote deletion confirm the remote object. All other actions confirm the local object. */
 export async function runGitTagOp(
-  git: GitRunner, root: string, request: GitTagRequest, signal: AbortSignal,
-): Promise<GitTagOpResult> {
+  git: GitRunner, root: string, request: TagRequest, signal: AbortSignal,
+): Promise<TagResult> {
   const { tag, expectedTip } = request
   if (!isFullSha(expectedTip) || /^0+$/u.test(expectedTip)) throw badRequest('A tag action requires a full object id.')
   const ref = await tagRef(git, root, tag, signal)
   if (request.action === 'fetch' || request.action === 'delete-remote') {
-    await requireRemote(git, root, request, signal)
+    await requireTagRemote(git, root, request.remote, signal)
     return request.action === 'fetch'
       ? fetchTag(git, root, request, ref, signal)
       : deleteRemoteTag(git, root, request, ref, signal)
@@ -271,7 +259,7 @@ export async function runGitTagOp(
       return editTag(git, root, request, ref, local, signal)
     case 'push': {
       const { remote } = request
-      await requireRemote(git, root, request, signal)
+      await requireTagRemote(git, root, remote, signal, 'push')
       // Pin the checked object even if the tag changes before Git starts. ^{object} prevents a hex-named branch matching.
       const { pushed } = await runPorcelainPush(git, root, {
         remote, args: [`${local.oid}^{object}:${ref}`],

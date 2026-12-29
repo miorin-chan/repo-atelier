@@ -3,13 +3,15 @@
 import { isAbsolute, join } from 'node:path'
 import { FileActionError, VcsError } from '../core/errors.js'
 import type { GitRunner } from './git.js'
+import { redactDetail } from './git-utils.js'
 import { isFullSha, isGitMetadataPath } from './paths.js'
 
 /** Let Git check ignored paths at checkout time. A parent operation never checks out submodule worktrees. */
 export const SWITCH = ['switch', '--no-overwrite-ignore', '--no-recurse-submodules', '--quiet'] as const
 export const MERGE = ['merge', '--no-overwrite-ignore', '--quiet'] as const
 
-type Checkout = { kind: 'hard-reset'; target: string } | { kind: 'merge'; head: string; target: string }
+type MergeCheckout = { kind: 'merge'; head: string } & ({ target: string } | { tree: string })
+type Checkout = { kind: 'hard-reset'; target: string } | MergeCheckout
 
 /** Reject incomplete listings, including Git warnings about directories it could not read. */
 async function paths(
@@ -22,24 +24,32 @@ async function paths(
   return stdout.split('\0').filter(Boolean)
 }
 
-/** A three-way merge can overwrite ignored files and redirect additions after a directory rename. */
-async function mergeDestinations(
+/** Compute a clean result without touching the index or starting a merge. */
+export async function previewMergeTree(
   git: GitRunner, root: string, head: string, target: string, signal: AbortSignal,
-): Promise<string[]> {
-  // Fast-forward and already-merged histories need no merge-tree support.
-  const base = await git.run(['merge-base', head, target], { cwd: root, signal })
-  const common = base.stdout.trim()
-  if (base.exitCode !== 0 || base.lossy || !isFullSha(common)) {
-    throw new VcsError('merge-blocked', 'The merge base could not be determined.')
+): Promise<string> {
+  const result = await git.run(['merge-tree', '--write-tree', '--no-messages', head, target], { cwd: root, signal })
+  const tree = result.stdout.trim()
+  if (result.exitCode !== 0 || result.lossy || !isFullSha(tree)) {
+    throw new VcsError('merge-blocked', 'The merge conflicts or its result could not be checked.', redactDetail(result.stderr))
   }
-  if (common === target) return []
-  let tree = target
-  if (common !== head) {
-    const preview = await git.run(['merge-tree', '--write-tree', '--no-messages', head, target], { cwd: root, signal })
-    tree = preview.stdout.trim()
-    if (preview.exitCode !== 0 || preview.lossy || !isFullSha(tree)) {
-      throw new VcsError('merge-blocked', 'The merge conflicts or its result could not be checked.')
+  return tree
+}
+
+/** Check the tree that will be staged. Only a regular three-way merge still needs a preview. */
+async function mergeDestinations(git: GitRunner, root: string, checkout: MergeCheckout, signal: AbortSignal): Promise<string[]> {
+  const { head } = checkout
+  let tree: string
+  if ('tree' in checkout) tree = checkout.tree
+  else {
+    const { target } = checkout
+    const base = await git.run(['merge-base', head, target], { cwd: root, signal })
+    const common = base.stdout.trim()
+    if (base.exitCode !== 0 || base.lossy || !isFullSha(common)) {
+      throw new VcsError('merge-blocked', 'The merge base could not be determined.')
     }
+    if (common === target) return []
+    tree = common === head ? target : await previewMergeTree(git, root, head, target, signal)
   }
   // A rename contributes its destination. Paths deleted on our side and left deleted are harmless.
   return paths(git, root, [
@@ -90,7 +100,7 @@ export async function requireSafeCheckout(git: GitRunner, root: string, checkout
   if (local.length === 0) return
 
   const target = checkout.kind === 'merge'
-    ? await mergeDestinations(git, root, checkout.head, checkout.target, signal)
+    ? await mergeDestinations(git, root, checkout, signal)
     : await paths(git, root, ['ls-tree', '-r', '-z', '--name-only', checkout.target], 'commit-blocked', signal)
   const occupied = new Set<string>()
   const containingDirectories = new Set<string>()
