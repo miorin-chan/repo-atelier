@@ -17,6 +17,7 @@ import type { AtelierHost } from '../host.js'
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
 import type {
   BranchListing,
+  ChangeImpact,
   ContentTarget,
   FetchMode,
   FileContent,
@@ -184,6 +185,8 @@ export interface VcsBackend {
   require(signal: AbortSignal): Promise<void>
   /** Read-only head identity without scanning the working tree. */
   head(root: string, signal: AbortSignal): Promise<VcsHead | null>
+  /** Read the recorded working copy without taking a snapshot. */
+  changeImpact?(root: string, head: string, signal: AbortSignal): Promise<ChangeImpact>
   /** Working state and the file groups. */
   status(root: string, signal: AbortSignal, options?: { snapshot?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */

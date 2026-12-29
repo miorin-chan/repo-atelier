@@ -65,6 +65,7 @@ import { unrecordedOnDisk, withEmptyDirs } from '../worktree-files.js'
 import { discoverJjWorkspaces, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
+import { readChangeImpact } from '../jujutsu-change.js'
 import type { Limiter, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import { COMMIT_FILE_MAX } from '../commit.js'
@@ -133,6 +134,10 @@ export class JujutsuBackend {
 
   commonDir(root: string, signal: AbortSignal): Promise<string | null> {
     return jjCommonDirAt(this.ctx, root, signal)
+  }
+
+  changeImpact(root: string, head: string, signal: AbortSignal) {
+    return readChangeImpact(this.runner, root, head, signal)
   }
 
   overview(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository> {

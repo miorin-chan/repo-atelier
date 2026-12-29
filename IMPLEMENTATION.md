@@ -124,6 +124,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.fetch` | JSON `{ scopeId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
 | `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push', publish?: { branch, remote } }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |
+| `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head` | `{ workspace, head, changeId, conflict, immutable, affectedWorkspaces }` |
 | `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision?, source? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
 | `POST /api/vcs.branch` | JSON `{ scopeId, repo, action, branch, ... }`，按下文分支动作补字段 | `{ branch, ... }`，按动作返回旧名、接收分支、上游或执行结果（`capabilities.branchOps`） |
 | `POST /api/vcs.tag` | JSON `{ scopeId, repo, action, tag, expectedTip, remote?, name?, sha?, resign? }` | `{ tag, oid?, remote?, pushed? }`（`capabilities.tagOps`） |
@@ -392,6 +393,12 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `GIT_OPTIONAL_LOCKS=0`；比较命令加 `--no-pager`、`--no-ext-diff`、`--no-color`、`-U3`。
 - **Jujutsu**：固定 `--color=never`、`--no-pager`，环境设 `JJ_EDITOR=true`；
   除工作副本快照外的读取均带 `--ignore-working-copy`。
+
+`vcs.change` 要求宿主明确返回 `kind: 'session'`，按会话目录重新查找最近的仓库并采用配置的后端。
+仓库和唯一选择均须与该根目录一致。影响检查用 `jj --ignore-working-copy --at-op=@ workspace list`，
+从同一次查询取得当前版本、保护与冲突，并用 `@::` 判断其他登记的工作区是否使用当前版本或其后代。
+这份清单不受浏览器的路径筛选、勾选和展示上限影响。
+缺失、重复或无法解析的记录不能作为安全依据。
 
 每个后端实现 `require`、`head`、`status`、`log`、`commit`、`diff`（可选 `file`、`untracked`、`worktrees`、`sync`、
 `branches` / `switchBranch`、`branchOp`、`remotes` / `tagOp`、`commitOp`、`stash` / `stashCheck` / `stashOp`、

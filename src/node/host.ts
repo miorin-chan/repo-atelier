@@ -132,6 +132,8 @@ export interface AtelierSubprocess {
 
 /** What a scope lookup reports: the scope exists, with or without a working directory. */
 export interface AtelierScope {
+  /** Only an explicitly identified session can create a working-copy change. */
+  readonly kind?: 'session' | 'workspace'
   /** Working directory the scope authorizes, when it has one. */
   readonly cwd: string | undefined
 }

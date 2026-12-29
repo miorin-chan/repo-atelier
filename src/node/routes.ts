@@ -54,6 +54,7 @@ export const ATELIER_ROUTES: readonly (readonly [string, RouteHandlers])[] = [
   ['/api/vcs.branch', { POST: 'branchOp' }],
   ['/api/vcs.tag', { POST: 'tagOp' }],
   ['/api/vcs.commit-op', { POST: 'commitOp' }],
+  ['/api/vcs.change', { GET: 'changeImpact' }],
   ['/api/vcs.worktree', { POST: 'worktreeOp' }],
   ['/api/vcs.stage', { POST: 'stage' }],
   ['/api/vcs.stage-history', { POST: 'stageHistory' }],

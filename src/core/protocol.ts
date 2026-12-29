@@ -18,6 +18,16 @@ export type { ConfigBackendEntry, ConfigPathEntry, RepositorySource }
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
 
+/** Recorded working copy and the other workspaces a snapshot could rewrite. */
+export interface ChangeImpact {
+  workspace: string
+  head: string
+  changeId: string
+  conflict: boolean
+  immutable: boolean
+  affectedWorkspaces: string[]
+}
+
 /** One ref a commit row or ref list shows, shared by the backends and client. */
 export interface VcsRef {
   name: string

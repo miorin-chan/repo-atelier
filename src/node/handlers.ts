@@ -44,7 +44,8 @@ import { requireStashSha } from './stash.js'
 import { STASH_MESSAGE_MAX } from '../core/stash-types.js'
 import type { StashRequest } from '../core/stash-types.js'
 import {
-  discoverRepositories, previewRepositoryConfig, repositoryConfig as readRepositoryConfig, resolveSessionRepository,
+  discoverRepositories, findEnclosingRepository, previewRepositoryConfig,
+  repositoryConfig as readRepositoryConfig, resolveSessionRepository,
   saveBatchScope as persistBatchScope, saveRepositoryConfig as persistRepositoryConfig,
 } from './repositories.js'
 import type { DiscoveredRepository } from './repositories.js'
@@ -124,6 +125,7 @@ export interface VcsRouteHandlers {
   branchOp: RouteHandler
   tagOp: RouteHandler
   commitOp: RouteHandler
+  changeImpact: RouteHandler
   worktreeOp: RouteHandler
   stage: RouteHandler
   stageHistory: RouteHandler
@@ -143,6 +145,7 @@ export interface CreateHandlersOptions {
 interface RequestScope {
   scopeId: string
   cwd: string
+  kind?: 'session' | 'workspace'
 }
 
 /** One selected repository, with the backend that reads it. */
@@ -291,7 +294,7 @@ export function createHandlers(ctx: AtelierHost, {
     if (typeof cwd !== 'string' || cwd === '') {
       throw new VcsError('no-cwd', 'This session has no working directory.')
     }
-    return { scopeId, cwd }
+    return { scopeId, cwd, kind: scope.kind }
   }
 
   /**
@@ -302,7 +305,10 @@ export function createHandlers(ctx: AtelierHost, {
     const { cwd } = await requireScope(query)
     const repoQuery = query.get('repo')
     if (repoQuery === null || repoQuery === '') throw badRequest('repo is required.')
-    const match = await requireRepositoryMatch(cwd, repoQuery, signal)
+    return repositoryTarget(await requireRepositoryMatch(cwd, repoQuery, signal))
+  }
+
+  function repositoryTarget(match: { path: string, vcs: string | undefined }): RepositoryTarget {
     const vcs = match.vcs
     if (vcs === undefined) {
       throw new VcsError('internal', 'This repository uses an unsupported version control backend.')
@@ -1400,6 +1406,31 @@ export function createHandlers(ctx: AtelierHost, {
     }, { domains: action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: () => changed })
   }
 
+  async function changeTarget(query: URLSearchParams, selected: unknown, head: unknown, signal: AbortSignal) {
+    if (query.has('worktree')) throw new VcsError('forbidden', 'Worktree previews are read-only.')
+    if (!isFullSha(head) || !Array.isArray(selected) || selected.length !== 1 || typeof selected[0] !== 'string'
+      || !isAbsolute(selected[0]) || query.getAll('repo').length !== 1 || query.getAll('scopeId').length !== 1) {
+      throw badRequest('Select one working copy and its full commit id.')
+    }
+    const { cwd, kind } = await requireScope(query)
+    if (kind !== 'session' || selected[0] !== query.get('repo')) {
+      throw new VcsError('forbidden', 'Select only the current session workspace.')
+    }
+    const match = await findEnclosingRepository(ctx, cwd, signal)
+    if (!match || match.path !== selected[0]) throw new VcsError('forbidden', 'Select the repository enclosing this session.')
+    const repo = repositoryTarget(match)
+    if (!repo.backend.changeImpact) throw badRequest('This repository does not have working-copy changes.')
+    await repo.backend.require(signal)
+    return { repo, head, impact: () => repo.backend.changeImpact!(repo.root, head, signal) }
+  }
+
+  async function changeImpact(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    if (query.getAll('head').length !== 1) throw badRequest('Specify one working-copy commit.')
+    const target = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
+    return json(await target.impact())
+  }
+
   /** Handle `POST /api/vcs.worktree` with a session-authorized repository as anchor. */
   async function worktreeOp(request: Request): Promise<Response> {
     const { body, query } = await readWrite(request, 'Worktree lifecycle', true)
@@ -1663,7 +1694,7 @@ export function createHandlers(ctx: AtelierHost, {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
-    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
+    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(
