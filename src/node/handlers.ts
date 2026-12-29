@@ -24,6 +24,7 @@ import type { AtelierHost } from './host.js'
 
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
+import type { ExpectedCheckout } from '../core/protocol.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
@@ -283,6 +284,17 @@ function readStagingFiles(body: Record<string, unknown>): { scope: StagingFilesS
 function isRefName(value: unknown): value is string {
   return typeof value === 'string' && value !== '' && value.length <= 255
     && !/[\u0000-\u0020\u007f]/u.test(value) && !value.startsWith('-')
+}
+
+/** This identifies the displayed receiver. It never selects a directory or a Git argument. */
+function expectedCheckout(value: unknown): ExpectedCheckout {
+  if (!isRecord(value) || typeof value.worktree !== 'string' || value.worktree === ''
+    || typeof value.ref !== 'string' || !value.ref.startsWith('refs/heads/') || !isFullSha(value.head)) {
+    throw badRequest('expected must identify the worktree, full branch ref and HEAD commit.')
+  }
+  const branch = value.ref.slice('refs/heads/'.length)
+  if (!isRefName(branch)) throw badRequest('expected.ref must name a local branch.')
+  return { worktree: value.worktree, ref: `refs/heads/${branch}`, head: value.head }
 }
 
 /** Build the route handlers bound to one host context. */
@@ -1250,6 +1262,8 @@ export function createHandlers(ctx: AtelierHost, {
       fastForward = optionalBoolean(body, 'fastForward')
     }
     const force = action === 'delete' ? optionalBoolean(body, 'force') : false
+    const expected = action === 'merge' || action === 'rebase' || action === 'merge-remote' || action === 'pull-remote'
+      ? expectedCheckout(body.expected) : undefined
 
     await backend.require(request.signal)
     const runBranchOp = backend.branchOp
@@ -1260,6 +1274,7 @@ export function createHandlers(ctx: AtelierHost, {
       local,
       force,
       fastForward,
+      expected,
     }, request.signal), { considerHistory: BRANCH_HISTORY_ACTIONS.has(action), domains: action === 'delete' ? [HISTORY] : REFS })
   }
 
@@ -1330,6 +1345,8 @@ export function createHandlers(ctx: AtelierHost, {
       message = body.message
     }
     const checkout = action === 'branch' ? optionalBoolean(body, 'checkout') : false
+    const expected = action === 'tag' || action === 'branch' || action === 'checkout' ? undefined : expectedCheckout(body.expected)
+    if (expected !== undefined && !isFullSha(sha)) throw badRequest('A history change needs a full target commit id.')
     let mode: string | undefined
     if (action === 'reset') {
       if (typeof body.mode !== 'string' || !RESET_MODES.has(body.mode)) {
@@ -1347,6 +1364,7 @@ export function createHandlers(ctx: AtelierHost, {
       message,
       checkout,
       mode,
+      expected,
     }, request.signal), {
       considerHistory: action !== 'tag' && (action !== 'branch' || checkout),
       domains: action === 'tag' || (action === 'branch' && !checkout) ? [HISTORY] : REFS,

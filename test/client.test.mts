@@ -875,9 +875,10 @@ test('createApi sends commit actions as same-origin JSON POSTs', async () => {
   })
   assert.equal(calls[0].init.signal, undefined, 'leaving the panel does not cut a commit action short')
 
-  await api.commitOp('/repo', 'reset', { sha: 'b'.repeat(40), mode: 'soft' })
+  const expected = { worktree: '/repo', ref: 'refs/heads/topic', head: 'c'.repeat(40) }
+  await api.commitOp('/repo', 'reset', { sha: 'b'.repeat(40), mode: 'soft', expected })
   assert.deepEqual(JSON.parse(calls[1].init.body), {
-    scopeId: 'session 1', repo: '/repo', action: 'reset', sha: 'b'.repeat(40), mode: 'soft',
+    scopeId: 'session 1', repo: '/repo', action: 'reset', sha: 'b'.repeat(40), mode: 'soft', expected,
   })
 })
 

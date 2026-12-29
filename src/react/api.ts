@@ -19,6 +19,7 @@ import type {
   ConfigBackendEntry as RepositoryConfigBackend,
   ConfigPathEntry as RepositoryConfigPath,
   ContentTarget,
+  ExpectedCheckout,
   FileContent,
   CommitNode as HistoryCommit,
   RemoteListing as RemotesAnswer,
@@ -69,6 +70,8 @@ export interface ApiFailure {
   readonly code?: string
   readonly message?: string
   readonly status?: number
+  readonly currentRef?: string | null
+  readonly currentHead?: string | null
   /** The file or directory the Host names as the reason. */
   readonly path?: string
   readonly stashBlock?: StashBlockInfo
@@ -91,6 +94,8 @@ export class ApiError extends Error {
   readonly code: string
   /** HTTP status. */
   readonly status: number
+  readonly currentRef?: string | null
+  readonly currentHead?: string | null
   readonly path?: string
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
@@ -101,6 +106,8 @@ export class ApiError extends Error {
     this.code = code
     this.status = status
     if (typeof error?.path === 'string') this.path = error.path
+    if (typeof error?.currentRef === 'string' || error?.currentRef === null) this.currentRef = error.currentRef
+    if (typeof error?.currentHead === 'string' || error?.currentHead === null) this.currentHead = error.currentHead
     Object.assign(this, stashFailureFields(error))
   }
 }
@@ -408,6 +415,7 @@ export interface RepositoryScanAnswer {
 /** The target one branch action acts on. */
 export interface BranchOpTarget {
   branch: string
+  expected?: ExpectedCheckout
   name?: string
   local?: string
   force?: boolean
@@ -445,6 +453,7 @@ export type CommitMenuAction =
 /** The target one commit action acts on. */
 export interface CommitOpTarget {
   sha: string
+  expected?: ExpectedCheckout
   name?: string
   message?: string
   checkout?: boolean

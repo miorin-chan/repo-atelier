@@ -289,6 +289,13 @@ export interface SyncAnswer {
   published?: boolean
 }
 
+/** The receiving checkout as it appeared when a history change was confirmed. */
+export interface ExpectedCheckout {
+  worktree: string
+  ref: `refs/heads/${string}`
+  head: string
+}
+
 /** One local-branch listing. */
 export interface BranchListing {
   /** Local branches, newest commit first. */

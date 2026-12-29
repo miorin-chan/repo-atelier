@@ -17,6 +17,7 @@ import type { DialogConfirmValues, CommitDialogRequest } from './useRepoActions.
 import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { Tooltip } from './primitives.js'
 import { COMMIT_BUSY_KEYS } from './commit.js'
+import { shortSha } from './format.js'
 import { validNewBranchName } from './branch.js'
 
 /** Copy for each commit dialog kind. */
@@ -76,7 +77,7 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
   const needsName = request.kind === 'tag' || request.kind === 'branch'
   const destructive = request.kind === 'drop' || (request.kind === 'reset' && mode === 'hard')
   const trimmed = name.trim()
-  const canSubmit = !busy && !blocked && (!needsName || trimmed !== '')
+  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && error?.code !== 'commit-drop-nonlinear' && (!needsName || trimmed !== '')
     && (request.kind !== 'branch' || validNewBranchName(trimmed)) && (request.kind !== 'reset' || mode !== '')
 
   const submit = () => {
@@ -112,7 +113,8 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
         </Tooltip>
       ) : null}
       <p className="vcs-dialog-text">
-        {t(copy.text, { sha: request.shortSha, current: request.current ?? '' })}
+        {t(copy.text, { sha: request.shortSha, current: request.expected === undefined ? request.current ?? ''
+          : `${request.current} (${shortSha(request.expected.head)})` })}
       </p>
       {request.kind === 'tag' ? (
         <>

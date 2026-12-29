@@ -525,6 +525,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.tagInvalid": "名称不是有效的标签名。",
   "error.tagExists": "同名标签已存在。",
   "error.checkoutBlocked": "本地改动会被覆盖，Git 拒绝了提交检出。",
+  "error.checkoutStale": "工作树、当前分支或 HEAD 已变化。请刷新后重新确认。",
   "error.commitNotOnBranch": "该提交不在当前分支上。",
   "error.commitConflict": "操作发生冲突并已中止，分支保持不变。",
   "error.commitBlocked": "Git 拒绝了操作：本地改动会被覆盖，或已有操作正在进行。",

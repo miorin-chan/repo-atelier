@@ -26,6 +26,7 @@ function mergedHistory(t: TestContext) {
   const merge = run('rev-parse', 'HEAD')
   const drop = (sha: string) => postJson(routes.commitOp, '/api/vcs.commit-op', {
     scopeId: 's', repo: root, action: 'drop', sha,
+    expected: { worktree: root, ref: 'refs/heads/main', head: run('rev-parse', 'HEAD') },
   })
   return { run, add, drop, beforeMerge, merge, main, side }
 }

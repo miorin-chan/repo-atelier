@@ -17,6 +17,7 @@
 
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
+import type { ExpectedCheckout } from '../core/protocol.js'
 import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
 import { readBranchUpstream, redactDetail, remoteNames, runPorcelainPush } from './git-utils.js'
 import {
@@ -24,6 +25,7 @@ import {
   mergeRevisionIntoCurrent,
   rebaseCurrentOntoRevision,
   requireAbsentBranch,
+  requireExpectedCheckout,
   requireLocalBranch,
   validateBranchName,
 } from './ref-utils.js'
@@ -33,10 +35,8 @@ export type GitBranchRequest =
   | { action: 'rename'; branch: string; name: string }
   | { action: 'delete'; branch: string; force?: boolean }
   | { action: 'checkout-remote'; branch: string; local: string; fastForward?: boolean }
-  | {
-    action: 'merge' | 'rebase' | 'delete-remote' | 'merge-remote' | 'pull-remote' | 'push'
-    branch: string
-  }
+  | { action: 'push' | 'delete-remote'; branch: string }
+  | { action: 'merge' | 'rebase' | 'merge-remote' | 'pull-remote'; branch: string; expected: ExpectedCheckout }
 
 /** The outcome of one branch action. */
 export type GitBranchOpResult =
@@ -158,13 +158,13 @@ async function deleteGitBranch(
 
 /** Merge one local branch into the checked-out branch. */
 async function mergeGitBranch(
-  git: GitRunner, root: string, branch: string, signal: AbortSignal,
+  git: GitRunner, root: string, branch: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ branch: string; current: string; result: string }> {
   await requireLocalBranch(git, root, branch, signal)
   const { current, result } = await mergeRevisionIntoCurrent(
     git,
     root,
-    { targetRef: `refs/heads/${branch}`, allowSelfBranch: branch },
+    { targetRef: `refs/heads/${branch}`, allowSelfBranch: branch, expected },
     signal,
   )
   return { branch, current, result }
@@ -172,13 +172,13 @@ async function mergeGitBranch(
 
 /** Merge one remote-tracking branch into the checked-out branch. */
 async function mergeGitRemoteBranch(
-  git: GitRunner, root: string, ref: string, signal: AbortSignal,
+  git: GitRunner, root: string, ref: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ branch: string; current: string; result: string }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
   const { current, result } = await mergeRevisionIntoCurrent(
     git,
     root,
-    { targetRef: target.full },
+    { targetRef: target.full, expected },
     signal,
   )
   return { branch: target.name, current, result }
@@ -186,9 +186,10 @@ async function mergeGitRemoteBranch(
 
 /** Pull one remote-tracking branch into the checked-out branch: fetch then merge. */
 async function pullGitRemoteBranch(
-  git: GitRunner, root: string, ref: string, signal: AbortSignal,
+  git: GitRunner, root: string, ref: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ branch: string; current: string; result: string }> {
   const target = await resolveRemoteBranch(git, root, ref, signal)
+  await requireExpectedCheckout(git, root, expected, signal)
   const fetched = await git.run(
     ['fetch', '--quiet', target.remote, `+refs/heads/${target.branch}:refs/remotes/${target.remote}/${target.branch}`],
     { cwd: root, signal, timeoutMs: REMOTE_TIMEOUT_MS },
@@ -203,7 +204,7 @@ async function pullGitRemoteBranch(
   const { current, result } = await mergeRevisionIntoCurrent(
     git,
     root,
-    { targetRef: target.full },
+    { targetRef: target.full, expected },
     signal,
   )
   return { branch: target.name, current, result }
@@ -383,13 +384,13 @@ async function deleteGitRemoteBranch(
 
 /** Rebase the checked-out branch onto another local branch. */
 async function rebaseGitBranch(
-  git: GitRunner, root: string, branch: string, signal: AbortSignal,
+  git: GitRunner, root: string, branch: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ branch: string; current: string }> {
   await requireLocalBranch(git, root, branch, signal)
   const { current } = await rebaseCurrentOntoRevision(
     git,
     root,
-    { targetArg: branch, allowSelfBranch: branch },
+    { targetArg: branch, allowSelfBranch: branch, expected },
     signal,
   )
   return { branch, current }
@@ -428,12 +429,12 @@ export function runGitBranchOp(
   switch (request.action) {
     case 'rename': return renameGitBranch(git, root, request.branch, request.name, signal)
     case 'delete': return deleteGitBranch(git, root, request.branch, request.force === true, signal)
-    case 'merge': return mergeGitBranch(git, root, request.branch, signal)
-    case 'rebase': return rebaseGitBranch(git, root, request.branch, signal)
+    case 'merge': return mergeGitBranch(git, root, request.branch, request.expected, signal)
+    case 'rebase': return rebaseGitBranch(git, root, request.branch, request.expected, signal)
     case 'checkout-remote': return checkoutGitRemoteBranch(git, root, request.branch, request.local, request.fastForward === true, signal)
     case 'delete-remote': return deleteGitRemoteBranch(git, root, request.branch, signal)
-    case 'merge-remote': return mergeGitRemoteBranch(git, root, request.branch, signal)
-    case 'pull-remote': return pullGitRemoteBranch(git, root, request.branch, signal)
+    case 'merge-remote': return mergeGitRemoteBranch(git, root, request.branch, request.expected, signal)
+    case 'pull-remote': return pullGitRemoteBranch(git, root, request.branch, request.expected, signal)
     default: return pushGitBranch(git, root, request.branch, signal)
   }
 }

@@ -3926,6 +3926,38 @@ const openContextMenu = (element, clientX = 20, clientY = 20) => {
   element.props.onContextMenu({ clientX, clientY, preventDefault() {}, stopPropagation() {}, currentTarget: element })
 }
 
+test('reset confirms the displayed checkout and requires a fresh decision on a stale receiver', async () => {
+  const repo = tileRepo(tileAlpha, [])
+  await withGitPanel([repo], {
+    width: 1200, panelState: { historyFolded: false },
+    write: (_route, _request, json) => json({
+      error: { code: 'checkout-stale', currentRef: 'refs/heads/other', currentHead: tileLoose },
+    }, 409),
+  }, async ({ harness, body, dialog, submit, writes, escape }) => {
+    const open = async () => {
+      const row = body.querySelectorAll('.vcs-timeline-row').find(item => textOf(item).includes(tileTopic.slice(0, 7)))
+      openContextMenu(row)
+      await harness.settle()
+      harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.reset'))
+      await harness.settle()
+    }
+    await open()
+    assert.match(textOf(dialog()), /main \(1111111\)/u)
+    Object.assign(repo.checkouts[0], { branch: 'other', head: tileLoose })
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes[0][1].expected, { worktree: tileAlpha, ref: 'refs/heads/main', head: tileMain })
+    assert.equal(writes[0][1].sha, tileTopic)
+    assert.match(textOf(dialog()), /error.checkoutStale.*refs\/heads\/other.*3333333/u)
+    submit()
+    await harness.settle()
+    assert.equal(writes.length, 1)
+    await escape()
+    await open()
+    assert.match(textOf(dialog()), /other \(3333333\)/u)
+  })
+})
+
 test('overview rows open a context menu on Sync without changing panel selection and recover cleanly on failed fetch', async () => {
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 0 })
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])

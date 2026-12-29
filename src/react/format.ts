@@ -284,6 +284,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'tag-push-failed': 'error.tagPushFailed',
   'tag-failed': 'error.tagFailed',
   'checkout-blocked': 'error.checkoutBlocked',
+  'checkout-stale': 'error.checkoutStale',
   'commit-not-on-branch': 'error.commitNotOnBranch',
   'commit-conflict': 'error.commitConflict',
   'commit-blocked': 'error.commitBlocked',
@@ -313,7 +314,12 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 }
 
 /** Localized text for one API failure, falling back to the Host message. */
-export function errorMessage(t: Translate, error: { code?: string; message?: string; path?: string } | null | undefined): string {
+export function errorMessage(t: Translate, error: {
+  code?: string; message?: string; path?: string; currentRef?: string | null; currentHead?: string | null
+} | null | undefined): string {
+  if (error?.code === 'checkout-stale' && error.currentRef !== undefined) {
+    return `${t('error.checkoutStale')} ${error.currentRef ?? 'HEAD'} · ${error.currentHead ? shortSha(error.currentHead) : '—'}`
+  }
   const key = error?.code === undefined ? undefined : ERROR_KEYS[error.code]
   if (key !== undefined) return error?.path === undefined ? t(key) : t(key, { path: error.path })
   return error?.message ?? t('error.internal')

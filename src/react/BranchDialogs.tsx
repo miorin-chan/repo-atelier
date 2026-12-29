@@ -19,7 +19,7 @@ import type { ApiFailure, BranchesAnswer } from './api.js'
 import type { BranchOpAction } from './branch.js'
 import type { BranchDialogRequest, DialogConfirmValues } from './useRepoActions.js'
 import { Dialog, DialogTextInput } from './Dialog.jsx'
-import { errorMessage } from './format.js'
+import { errorMessage, shortSha } from './format.js'
 
 /** The copy and confirmation label for one dialog kind. */
 interface DialogCopy {
@@ -122,7 +122,8 @@ export function BranchDialog({
   const copy = DIALOG_COPY[request.kind as BranchDialogKind]
   const naming = request.kind === 'rename' || checkoutRemote
   const destructive = request.kind === 'delete' || request.kind === 'delete-remote'
-  const canSubmit = !busy && !blocked && (
+  const current = request.expected === undefined ? request.current ?? '' : `${request.current} (${shortSha(request.expected.head)})`
+  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && (
     !naming
     || (
       trimmed !== ''
@@ -236,13 +237,13 @@ export function BranchDialog({
         <p className="vcs-dialog-text">{t('branch.deleteRemoteText', { branch: request.branch })}</p>
       ) : null}
       {request.kind === 'merge' || request.kind === 'merge-remote' ? (
-        <p className="vcs-dialog-text">{t('branch.mergeText', { branch: request.branch, current: request.current ?? '' })}</p>
+        <p className="vcs-dialog-text">{t('branch.mergeText', { branch: request.branch, current })}</p>
       ) : null}
       {request.kind === 'rebase' ? (
-        <p className="vcs-dialog-text">{t('branch.rebaseText', { branch: request.branch, current: request.current ?? '' })}</p>
+        <p className="vcs-dialog-text">{t('branch.rebaseText', { branch: request.branch, current })}</p>
       ) : null}
       {request.kind === 'pull-remote' ? (
-        <p className="vcs-dialog-text">{t('branch.pullText', { branch: request.branch, current: request.current ?? '' })}</p>
+        <p className="vcs-dialog-text">{t('branch.pullText', { branch: request.branch, current })}</p>
       ) : null}
     </Dialog>
   )

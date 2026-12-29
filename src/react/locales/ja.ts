@@ -525,6 +525,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.tagInvalid": "有効なタグ名ではありません。",
   "error.tagExists": "同じ名前のタグがすでに存在します。",
   "error.checkoutBlocked": "ローカルの変更が上書きされるため、Git がコミットのチェックアウトを拒否しました。",
+  "error.checkoutStale": "ワークツリー、現在のブランチ、または HEAD が変わりました。更新して再確認してください。",
   "error.commitNotOnBranch": "そのコミットは現在のブランチ上にありません。",
   "error.commitConflict": "操作は競合して中止され、ブランチは変更されていません。",
   "error.commitBlocked": "ローカルの変更が上書きされるか、別の操作が進行中のため、Git が操作を拒否しました。",

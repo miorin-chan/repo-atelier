@@ -556,6 +556,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.tagInvalid": "Ce nom n’est pas un nom d’étiquette valide.",
   "error.tagExists": "Une étiquette portant ce nom existe déjà.",
   "error.checkoutBlocked": "Git a refusé d’extraire le commit car des modifications locales seraient écrasées.",
+  "error.checkoutStale": "L’arbre de travail, la branche actuelle ou HEAD a changé. Actualisez la vue et confirmez à nouveau.",
   "error.commitNotOnBranch": "Ce commit n’est pas sur la branche actuelle.",
   "error.commitConflict": "L’opération a rencontré un conflit et a été annulée ; la branche est restée inchangée.",
   "error.commitBlocked": "Git a refusé l’opération car des modifications locales seraient écrasées ou une autre opération est en cours.",

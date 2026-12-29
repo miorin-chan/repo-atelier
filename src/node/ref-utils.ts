@@ -8,11 +8,12 @@
  */
 
 import type { CommandResult } from './command.js'
-import { badRequest, notFound, outputTooLarge, VcsError } from '../core/errors.js'
+import { badRequest, CheckoutStaleError, notFound, outputTooLarge, VcsError } from '../core/errors.js'
+import type { ExpectedCheckout } from '../core/protocol.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 import { redactDetail } from './git-utils.js'
-import { isFullSha, validateSha } from './paths.js'
+import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
 /** Reset modes a commit reset may choose. */
 export const RESET_MODES = new Set(['soft', 'mixed', 'hard'])
@@ -44,23 +45,37 @@ export interface AbortableOpSpec {
 interface RevisionTargetBase {
   targetSha?: string | null
   allowSelfBranch?: string | null
-  noBranchMessage?: string
 }
 
 /** One branch or commit id to merge. */
 export interface MergeTarget extends RevisionTargetBase {
+  expected: ExpectedCheckout
   targetRef: string
 }
 
 /** One branch or commit id to rebase onto. */
 export interface RebaseTarget extends RevisionTargetBase {
+  expected?: ExpectedCheckout
   targetArg: string
 }
 
 /** The symbolic name of the checked-out branch, or an empty string when HEAD is detached. */
 export async function currentBranch(git: GitRunner, root: string, signal?: AbortSignal): Promise<string> {
-  const result = await git.run(['symbolic-ref', '-q', '--short', 'HEAD'], { cwd: root, signal })
-  return result.exitCode === 0 ? result.stdout.trim() : ''
+  const result = await git.run(['symbolic-ref', '-q', 'HEAD'], { cwd: root, signal })
+  if (result.lossy) throw outputTooLarge()
+  const ref = result.stdout.trim()
+  return result.exitCode === 0 && ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ''
+}
+
+/** Check the receiver inside the write lock, after any fetch or other preflight. */
+export async function requireExpectedCheckout(
+  git: GitRunner, root: string, expected: ExpectedCheckout, signal?: AbortSignal,
+): Promise<string> {
+  if (!sameRepoPath(root, expected.worktree)) throw new VcsError('checkout-stale', 'The worktree changed.')
+  const [branch, head] = await Promise.all([currentBranch(git, root, signal), commitAt(git, root, 'HEAD', signal)])
+  const ref = branch === '' ? null : `refs/heads/${branch}`
+  if (ref !== expected.ref || head !== expected.head) throw new CheckoutStaleError(ref, head)
+  return branch
 }
 
 /** Resolve one revision to a commit id. */
@@ -200,8 +215,8 @@ export async function mergeRevisionIntoCurrent(
   {
     targetRef,
     targetSha = null,
+    expected,
     allowSelfBranch = null,
-    noBranchMessage = 'Merging needs a checked-out branch.',
   }: MergeTarget,
   signal?: AbortSignal,
 ): Promise<{ current: string, sha: string, result: 'fast-forward' | 'merged' | 'up-to-date' }> {
@@ -209,16 +224,13 @@ export async function mergeRevisionIntoCurrent(
   if (await commitAt(git, root, 'MERGE_HEAD', signal) !== null) {
     throw new VcsError('merge-blocked', 'A merge is already in progress in this repository.')
   }
-  const current = await currentBranch(git, root, signal)
-  if (current === '') throw badRequest(noBranchMessage)
-  if (allowSelfBranch !== null && current === allowSelfBranch) {
-    return { current, sha: targetSha ?? '', result: 'up-to-date' }
-  }
-  const [resolvedTarget, before] = await Promise.all([
-    targetSha !== null ? Promise.resolve(targetSha) : commitAt(git, root, targetRef, signal),
-    commitAt(git, root, 'HEAD', signal),
-  ])
+  const resolvedTarget = targetSha ?? await commitAt(git, root, targetRef, signal)
   if (resolvedTarget === null) throw badRequest('That branch has no commit to merge.')
+  const current = await requireExpectedCheckout(git, root, expected, signal)
+  const before = expected.head
+  if (allowSelfBranch !== null && current === allowSelfBranch) {
+    return { current, sha: resolvedTarget, result: 'up-to-date' }
+  }
   if (before === resolvedTarget) return { current, sha: resolvedTarget, result: 'up-to-date' }
 
   await runAbortableOp(git, root, {
@@ -247,8 +259,8 @@ export async function rebaseCurrentOntoRevision(
   {
     targetArg,
     targetSha = null,
+    expected,
     allowSelfBranch = null,
-    noBranchMessage = 'Rebasing needs a checked-out branch.',
   }: RebaseTarget,
   signal?: AbortSignal,
 ): Promise<{ current: string }> {
@@ -256,10 +268,10 @@ export async function rebaseCurrentOntoRevision(
   if (await commitAt(git, root, 'REBASE_HEAD', signal) !== null) {
     throw new VcsError('rebase-blocked', 'A rebase is already in progress in this repository.')
   }
-  const current = await currentBranch(git, root, signal)
-  if (current === '') throw badRequest(noBranchMessage)
+  const current = expected === undefined ? await currentBranch(git, root, signal) : await requireExpectedCheckout(git, root, expected, signal)
+  if (current === '') throw badRequest('Rebasing needs a checked-out branch.')
   if (allowSelfBranch !== null && current === allowSelfBranch) return { current }
-  if (targetSha !== null && await commitAt(git, root, 'HEAD', signal) === targetSha) {
+  if (targetSha !== null && (expected?.head ?? await commitAt(git, root, 'HEAD', signal)) === targetSha) {
     return { current }
   }
 

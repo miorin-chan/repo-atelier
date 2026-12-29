@@ -46,6 +46,7 @@ export const ERROR_STATUS = Object.freeze({
   'tag-exists': 409,
   'tag-missing': 404,
   'checkout-blocked': 409,
+  'checkout-stale': 409,
   'commit-not-on-branch': 409,
   'commit-conflict': 409,
   'commit-blocked': 409,
@@ -116,6 +117,16 @@ export class VcsError extends Error {
     this.name = 'VcsError'
     this.code = isCode(code) ? code : 'internal'
     if (typeof detail === 'string' && detail !== '') this.detail = detail
+  }
+}
+
+/** The names and ids a dialog can compare without exposing either checkout path. */
+export class CheckoutStaleError extends VcsError {
+  readonly fields: { currentRef: string | null; currentHead: string | null }
+
+  constructor(currentRef: string | null, currentHead: string | null) {
+    super('checkout-stale', 'The receiving checkout changed. Refresh and confirm the action again.')
+    this.fields = { currentRef, currentHead }
   }
 }
 
@@ -208,5 +219,7 @@ export function errorResponse(error: unknown): Response {
   const message = error instanceof VcsError
     ? error.message
     : 'The version control request could not be completed.'
-  return json({ error: { code, message, ...(error instanceof StashWriteError || error instanceof FileActionError ? error.fields : {}) } }, ERROR_STATUS[code])
+  const fields = error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
+    ? error.fields : {}
+  return json({ error: { code, message, ...fields } }, ERROR_STATUS[code])
 }

@@ -556,6 +556,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.tagInvalid": "Esse nome não é um nome de tag válido.",
   "error.tagExists": "Já existe uma tag com esse nome.",
   "error.checkoutBlocked": "O Git recusou o checkout do commit porque alterações locais seriam sobrescritas.",
+  "error.checkoutStale": "A árvore de trabalho, o branch atual ou HEAD mudou. Atualize a visualização e confirme novamente.",
   "error.commitNotOnBranch": "Esse commit não está no branch atual.",
   "error.commitConflict": "A operação encontrou um conflito e foi cancelada; o branch ficou inalterado.",
   "error.commitBlocked": "O Git recusou a operação porque alterações locais seriam sobrescritas ou outra operação está em andamento.",

@@ -17,11 +17,12 @@
  */
 
 import type { GitRunner } from './git.js'
+import type { ExpectedCheckout } from '../core/protocol.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { redactDetail } from './git-utils.js'
 import {
   commitAt,
-  currentBranch,
+  requireExpectedCheckout,
   mergeRevisionIntoCurrent,
   rebaseCurrentOntoRevision,
   refExists,
@@ -42,10 +43,12 @@ export type MergeOutcome = 'fast-forward' | 'merged' | 'up-to-date'
 export type GitCommitRequest =
   | { action: 'tag'; sha: string; name: string; message?: string }
   | { action: 'branch'; sha: string; name: string; checkout?: boolean }
-  | { action: 'reset'; sha: string; mode: ResetMode }
+  | { action: 'checkout'; sha: string }
+  | { action: 'reset'; sha: string; mode: ResetMode; expected: ExpectedCheckout }
   | {
-    action: 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase'
+    action: 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase'
     sha: string
+    expected: ExpectedCheckout
   }
 
 /** The outcome of one commit action. */
@@ -62,11 +65,10 @@ function workingTreeBlocked(stderr: string): boolean {
   return /local changes|would be overwritten|untracked working tree files|uncommitted changes|index contains|unstaged changes/iu.test(stderr)
 }
 
-/** The checked-out branch, or a refusal when HEAD is detached. */
-async function requireCurrentBranch(git: GitRunner, root: string, signal: AbortSignal): Promise<string> {
-  const branch = await currentBranch(git, root, signal)
-  if (branch === '') throw badRequest('This action needs a checked-out branch.')
-  return branch
+/** A confirmed commit id must resolve to that exact commit, without tag peeling. */
+async function confirmedCommit(git: GitRunner, root: string, sha: string, signal: AbortSignal): Promise<string> {
+  if (await requireCommit(git, root, sha, signal) !== sha) throw badRequest('The target must be the full id of a commit.')
+  return sha
 }
 
 /** Split one `<commit> <parent>...` line into the commit and its parents. */
@@ -117,14 +119,14 @@ function commitSequencerFailure(label: string, failedVerb: string): FailureHandl
 
 /** Run cherry-pick or revert on one commit against the checked-out branch. */
 async function runSingleCommitSequencerOp(
-  git: GitRunner, root: string, rawSha: string, signal: AbortSignal,
+  git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
   spec: { stateHead: StateHead; inProgress: string; args: (sha: string) => string[]; label: string; failedVerb: string },
 ): Promise<{ sha: string; current: string }> {
-  const current = await requireCurrentBranch(git, root, signal)
   if (await commitAt(git, root, spec.stateHead, signal) !== null) {
     throw new VcsError('commit-blocked', spec.inProgress)
   }
-  const sha = await requireCommit(git, root, rawSha, signal)
+  const sha = await confirmedCommit(git, root, rawSha, signal)
+  const current = await requireExpectedCheckout(git, root, expected, signal)
   await runAbortableOp(git, root, {
     stateHead: spec.stateHead,
     args: spec.args(sha),
@@ -186,16 +188,16 @@ async function checkoutGitCommit(git: GitRunner, root: string, rawSha: string, s
 
 /** Drop one commit from the checked-out branch by rebasing its descendants onto its parent. */
 async function dropGitCommit(
-  git: GitRunner, root: string, rawSha: string, signal: AbortSignal,
+  git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string }> {
-  const current = await requireCurrentBranch(git, root, signal)
+  const current = await requireExpectedCheckout(git, root, expected, signal)
   if (await commitAt(git, root, 'REBASE_HEAD', signal) !== null) {
     throw new VcsError('commit-blocked', 'A rebase is already in progress in this repository.')
   }
-  const sha = await requireCommit(git, root, rawSha, signal)
+  const sha = await confirmedCommit(git, root, rawSha, signal)
 
   const [ancestor, parentsResult] = await Promise.all([
-    git.run(['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: root, signal }),
+    git.run(['merge-base', '--is-ancestor', sha, expected.head], { cwd: root, signal }),
     git.ok(['rev-list', '--parents', '-n', '1', sha], { cwd: root, signal }),
   ])
   if (ancestor.exitCode !== 0) {
@@ -211,14 +213,15 @@ async function dropGitCommit(
   }
 
   // Plain rebase skips merge commits, including edits made only during resolution.
-  const merges = await git.ok(['rev-list', '--merges', '--max-count=1', `${sha}..HEAD`], { cwd: root, signal })
+  const merges = await git.ok(['rev-list', '--merges', '--max-count=1', `${sha}..${expected.head}`], { cwd: root, signal })
   if (merges.stdout !== '') {
     throw new VcsError('commit-drop-nonlinear', 'Dropping this commit could discard changes made in a later merge.')
   }
 
+  await requireExpectedCheckout(git, root, expected, signal)
   await runAbortableOp(git, root, {
     stateHead: 'REBASE_HEAD',
-    args: ['rebase', '--onto', parsed.parents[0], sha, current],
+    args: ['rebase', '--onto', parsed.parents[0], sha],
     onFailure: commitSequencerFailure('drop', 'dropped'),
   }, signal)
   return { sha, current }
@@ -226,13 +229,13 @@ async function dropGitCommit(
 
 /** Merge one commit into the checked-out branch. */
 async function mergeGitCommit(
-  git: GitRunner, root: string, rawSha: string, signal: AbortSignal,
+  git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string; result: MergeOutcome }> {
-  const sha = await requireCommit(git, root, rawSha, signal)
+  const sha = await confirmedCommit(git, root, rawSha, signal)
   const { current, result } = await mergeRevisionIntoCurrent(
     git,
     root,
-    { targetRef: sha, targetSha: sha, noBranchMessage: 'This action needs a checked-out branch.' },
+    { targetRef: sha, targetSha: sha, expected },
     signal,
   )
   return { sha, current, result }
@@ -240,13 +243,13 @@ async function mergeGitCommit(
 
 /** Rebase the checked-out branch onto one commit. */
 async function rebaseGitCommit(
-  git: GitRunner, root: string, rawSha: string, signal: AbortSignal,
+  git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string }> {
-  const sha = await requireCommit(git, root, rawSha, signal)
+  const sha = await confirmedCommit(git, root, rawSha, signal)
   const { current } = await rebaseCurrentOntoRevision(
     git,
     root,
-    { targetArg: sha, targetSha: sha, noBranchMessage: 'This action needs a checked-out branch.' },
+    { targetArg: sha, targetSha: sha, expected },
     signal,
   )
   return { sha, current }
@@ -254,10 +257,10 @@ async function rebaseGitCommit(
 
 /** Move the checked-out branch to one commit with the chosen reset mode. */
 async function resetGitCommit(
-  git: GitRunner, root: string, rawSha: string, mode: ResetMode, signal: AbortSignal,
+  git: GitRunner, root: string, rawSha: string, mode: ResetMode, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string; mode: ResetMode }> {
-  const current = await requireCurrentBranch(git, root, signal)
-  const sha = await requireCommit(git, root, rawSha, signal)
+  const sha = await confirmedCommit(git, root, rawSha, signal)
+  const current = await requireExpectedCheckout(git, root, expected, signal)
   const result = await git.run(['reset', `--${mode}`, sha], { cwd: root, signal })
   if (result.exitCode !== 0) {
     throw new VcsError('commit-failed', 'The branch could not be reset.', redactDetail(result.stderr))
@@ -276,17 +279,17 @@ export function runGitCommitOp(
     case 'tag': return addGitTag(git, root, request.name, request.sha, request.message ?? '', signal)
     case 'branch': return createGitBranch(git, root, request.name, request.sha, request.checkout === true, signal)
     case 'checkout': return checkoutGitCommit(git, root, request.sha, signal)
-    case 'cherry-pick': return runSingleCommitSequencerOp(git, root, request.sha, signal, {
+    case 'cherry-pick': return runSingleCommitSequencerOp(git, root, request.sha, request.expected, signal, {
       stateHead: 'CHERRY_PICK_HEAD', inProgress: 'Another cherry-pick is already in progress.',
       args: sha => ['cherry-pick', sha], label: 'cherry-pick', failedVerb: 'cherry-picked',
     })
-    case 'revert': return runSingleCommitSequencerOp(git, root, request.sha, signal, {
+    case 'revert': return runSingleCommitSequencerOp(git, root, request.sha, request.expected, signal, {
       stateHead: 'REVERT_HEAD', inProgress: 'Another revert is already in progress.',
       args: sha => ['revert', '--no-edit', sha], label: 'revert', failedVerb: 'reverted',
     })
-    case 'drop': return dropGitCommit(git, root, request.sha, signal)
-    case 'merge': return mergeGitCommit(git, root, request.sha, signal)
-    case 'rebase': return rebaseGitCommit(git, root, request.sha, signal)
-    default: return resetGitCommit(git, root, request.sha, request.mode, signal)
+    case 'drop': return dropGitCommit(git, root, request.sha, request.expected, signal)
+    case 'merge': return mergeGitCommit(git, root, request.sha, request.expected, signal)
+    case 'rebase': return rebaseGitCommit(git, root, request.sha, request.expected, signal)
+    default: return resetGitCommit(git, root, request.sha, request.mode, request.expected, signal)
   }
 }

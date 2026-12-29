@@ -42,6 +42,7 @@ import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
 import type { EditableFile } from '../core/edit.js'
+import type { ExpectedCheckout } from '../core/protocol.js'
 import type { FileAction } from '../core/files.js'
 import type { SaveOutcome } from './detail/FileView.jsx'
 import type { OrganizeOutcome } from './detail/organize.js'
@@ -207,6 +208,8 @@ export type RepoAction =
 /** One branch confirmation dialog. */
 export interface BranchDialogRequest {
   domain: 'branch'
+  repo: string
+  expected?: ExpectedCheckout
   kind: BranchOpAction
   branch: string
   current: string | null
@@ -224,6 +227,8 @@ export interface TagDialogRequest {
 /** One commit confirmation dialog. */
 export interface CommitDialogRequest {
   domain: 'commit'
+  repo: string
+  expected?: ExpectedCheckout
   kind: CommitDialogKind
   sha: string
   shortSha: string
@@ -254,7 +259,7 @@ export type TagActionOptions = Omit<TagOpTarget, 'tag'>
 export type CommitActionOptions = Omit<CommitOpTarget, 'sha'>
 
 /** What one confirmation dialog reports on submit. */
-export type DialogConfirmValues = BranchActionOptions & CommitActionOptions & TagActionOptions
+export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions & TagActionOptions, 'expected'>
 
 /** Where focus returns after a menu closes. */
 interface MenuReturn {
@@ -861,12 +866,13 @@ export function useRepoActions({
     if (!run.started || sessionRef.current !== scopeId) return
     const current = stateRef.current.repo === repo
     if (!run.ok) {
+      if (run.error.code === 'checkout-stale') refresh(domain, repo)
       if (onFailure !== undefined) onFailure(repo, run.error, current)
       else if (current) setDialogError(run.error)
       return
     }
     onSuccess(repo, run.value, current)
-  }, [runRepoWrite, scopeId, sessionRef, setNotice, stateRef])
+  }, [refresh, runRepoWrite, scopeId, sessionRef, setNotice, stateRef])
 
   /** Execute one branch action (`rename`, `delete`, `merge`, `rebase`, `push`, or remote actions). */
   const runBranchAction = useCallback(async (action: BranchOpAction, branch: string, options: BranchActionOptions = {}): Promise<void> => (
@@ -975,6 +981,15 @@ export function useRepoActions({
     if (repo === null || capabilities === null
       || (action.domain !== 'worktree' && writeRootRef.current !== repo)) return false
     const current = checkedOutBranch(statusData)
+    const expected: ExpectedCheckout | undefined = current !== null && statusData?.repo?.path === repo && statusData.branch?.oid
+      ? { worktree: repo, ref: `refs/heads/${current}`, head: statusData.branch.oid } : undefined
+    const missingCheckout = (domain: 'commit' | 'branch') => {
+      setMenu(null)
+      restoreFocus(true)
+      refresh(domain, repo)
+      setNotice({ tone: 'error', text: t('error.checkoutStale') }, repo)
+      return false
+    }
     let request: RepoDialogRequest | undefined
     let run: (() => Promise<void>) | undefined
     switch (action.domain) {
@@ -989,7 +1004,11 @@ export function useRepoActions({
           if (capabilities.branchSwitch !== true) return false
           run = () => switchBranch(branch)
         } else if (kind === 'push') run = () => runBranchAction(kind, branch)
-        else request = { domain: 'branch', kind, branch, current, remote, local }
+        else {
+          const integrates = kind === 'merge' || kind === 'rebase' || kind === 'merge-remote' || kind === 'pull-remote'
+          if (integrates && expected === undefined) return missingCheckout('branch')
+          request = { domain: 'branch', repo, kind, branch, current, remote, local, expected: integrates ? expected : undefined }
+        }
         break
       }
       case 'tag':
@@ -1005,8 +1024,10 @@ export function useRepoActions({
           request = { domain: 'worktree', kind: 'create', repo, commitBased: false, detach: action.sha }
           break
         }
+        const changesHistory = kind !== 'checkout' && kind !== 'tag' && kind !== 'branch'
+        if (changesHistory && expected === undefined) return missingCheckout('commit')
         request = {
-          domain: 'commit', kind,
+          domain: 'commit', repo, kind, expected: changesHistory ? expected : undefined,
           sha: action.sha, shortSha: shortSha(action.sha), current, subject: action.subject,
         }
         break
@@ -1036,7 +1057,7 @@ export function useRepoActions({
       }
     }
     return true
-  }, [capabilities, getStashDetail, loadTagRemotes, restoreFocus, runBranchAction, stateRef, statusData, switchBranch, sync])
+  }, [capabilities, getStashDetail, loadTagRemotes, refresh, restoreFocus, runBranchAction, setNotice, stateRef, statusData, switchBranch, sync, t])
 
   /** Translate one enabled menu item into the same explicit target used by direct buttons. */
   const chooseMenuAction = useCallback((action: string): void => {
@@ -1096,12 +1117,13 @@ export function useRepoActions({
   /** Submit the open confirmation dialog. */
   const confirmDialog = useCallback((values: DialogConfirmValues): void => {
     if (dialog === null) return
+    if ((dialog.domain === 'branch' || dialog.domain === 'commit') && dialog.repo !== writeRootRef.current) return
     if (dialog.domain === 'branch') {
-      void runBranchAction(dialog.kind, dialog.branch, values)
+      void runBranchAction(dialog.kind, dialog.branch, { ...values, expected: dialog.expected })
     } else if (dialog.domain === 'tag') {
       void runTagAction(dialog.kind, dialog.tag, values)
     } else if (dialog.domain === 'commit') {
-      void runCommitAction(dialog.kind, dialog, values)
+      void runCommitAction(dialog.kind, dialog, { ...values, expected: dialog.expected })
     }
   }, [dialog, runBranchAction, runCommitAction, runTagAction])
 

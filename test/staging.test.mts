@@ -593,9 +593,10 @@ test('same-commit symbolic HEAD changes are stale and actual panel writes clear 
   const unrelated = 'new'
   f.write(unrelated, 'new\n')
   await f.stage('untracked', { path: unrelated })
-  await f.commitOp({ action: 'reset', sha: head, mode: 'soft' })
+  const expected = { worktree: f.root, ref: 'refs/heads/other', head }
+  await f.commitOp({ action: 'reset', sha: head, mode: 'soft', expected })
   assert((await f.status()).stageHistory.undo)
-  await f.commitOp({ action: 'reset', sha: head, mode: 'mixed' })
+  await f.commitOp({ action: 'reset', sha: head, mode: 'mixed', expected })
   assert.deepEqual((await f.status()).stageHistory, EMPTY_HISTORY)
   assert.equal(f.read(unrelated), 'new\n')
 })

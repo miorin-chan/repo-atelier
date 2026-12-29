@@ -4025,6 +4025,13 @@ function buildActionFixture(name) {
   }
 }
 
+/** Capture the checkout when an action fixture opens a fresh confirmation. */
+function confirmed(body) {
+  const { repo } = body
+  const ref = git(repo, ['symbolic-ref', 'HEAD'])
+  return { ...body, expected: { worktree: repo, ref, head: git(repo, ['rev-parse', 'HEAD']) } }
+}
+
 const postBranchOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.branch', body, headers, method)
 const postTagOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.tag', body, headers, method)
 const postCommitOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.commit-op', body, headers, method)
@@ -4106,7 +4113,7 @@ test('branch actions merge into the current branch and abort a conflict', async 
   const ffSha = git(action.repo, ['rev-parse', 'HEAD'])
   git(action.repo, ['checkout', '-q', 'main'])
 
-  const fastForward = await postBranchOp(action.handlers.branchOp, { ...body, action: 'merge', branch: 'ff' })
+  const fastForward = await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'merge', branch: 'ff' })
   assert.equal(fastForward.status, 200)
   assert.deepEqual(fastForward.body, { branch: 'ff', current: 'main', result: 'fast-forward' })
   assert.equal(git(action.repo, ['rev-parse', 'HEAD']), ffSha)
@@ -4121,7 +4128,7 @@ test('branch actions merge into the current branch and abort a conflict', async 
   git(action.repo, ['add', '-A'])
   git(action.repo, ['commit', '-qm', 'main moves on'])
 
-  const merged = await postBranchOp(action.handlers.branchOp, { ...body, action: 'merge', branch: 'side' })
+  const merged = await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'merge', branch: 'side' })
   assert.equal(merged.status, 200)
   assert.deepEqual(merged.body, { branch: 'side', current: 'main', result: 'merged' })
   assert.equal(
@@ -4130,12 +4137,12 @@ test('branch actions merge into the current branch and abort a conflict', async 
     'the merge has two parents',
   )
 
-  const level = await postBranchOp(action.handlers.branchOp, { ...body, action: 'merge', branch: 'side' })
+  const level = await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'merge', branch: 'side' })
   assert.equal(level.status, 200)
   assert.equal(level.body.result, 'up-to-date')
 
   const headBefore = git(action.repo, ['rev-parse', 'HEAD'])
-  const reached = await postBranchOp(action.handlers.branchOp, { ...body, action: 'merge', branch: 'conflict' })
+  const reached = await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'merge', branch: 'conflict' })
   assert.equal(reached.status, 409)
   assert.equal(reached.body.error.code, 'merge-blocked')
   assert.equal(git(action.repo, ['rev-parse', 'HEAD']), headBefore)
@@ -4155,7 +4162,7 @@ test('branch actions rebase onto another branch and abort a conflict', async () 
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const topicBefore = git(action.repo, ['rev-parse', 'refs/heads/topic'])
 
-  const rebased = await postBranchOp(action.handlers.branchOp, { ...body, action: 'rebase', branch: 'topic' })
+  const rebased = await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'rebase', branch: 'topic' })
   assert.equal(rebased.status, 200)
   assert.deepEqual(rebased.body, { branch: 'topic', current: 'main' })
   assert.equal(git(action.repo, ['rev-parse', 'HEAD^']), topicBefore)
@@ -4165,7 +4172,7 @@ test('branch actions rebase onto another branch and abort a conflict', async () 
   const conflicted = buildActionFixture('branch-rebase-conflict')
   const conflictBody = { scopeId: conflicted.scopeId, repo: realpathSync(conflicted.repo) }
   const mainBefore = git(conflicted.repo, ['rev-parse', 'HEAD'])
-  const conflict = await postBranchOp(conflicted.handlers.branchOp, { ...conflictBody, action: 'rebase', branch: 'conflict' })
+  const conflict = await postBranchOp(conflicted.handlers.branchOp, { ...confirmed(conflictBody), action: 'rebase', branch: 'conflict' })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.error.code, 'rebase-blocked')
   assert.equal(git(conflicted.repo, ['symbolic-ref', '--short', 'HEAD']), 'main')
@@ -4230,7 +4237,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'bad..name' }), 400, 'branch-invalid'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'topic', fastForward: 'yes' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete-remote', branch: 'main' }), 409, 'remote-branch-missing'],
-    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'pull-remote', branch: 'origin/HEAD' }), 409, 'remote-branch-missing'],
+    [await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'pull-remote', branch: 'origin/HEAD' }), 409, 'remote-branch-missing'],
   ]
   for (const [answer, status, code] of cases) {
     assert.equal(answer.status, status, code)
@@ -4242,7 +4249,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
 
 test('branch actions leave an in-progress merge or rebase untouched', async () => {
   const action = buildActionFixture('branch-in-progress')
-  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
+  const body = confirmed({ scopeId: action.scopeId, repo: realpathSync(action.repo) })
 
   // A user's conflicted merge is already in progress. Our merge must refuse
   // without aborting it.
@@ -4646,7 +4653,7 @@ test('remote branch merge fast-forwards or stops without touching the branch', a
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const fastForward = await postBranchOp(action.handlers.branchOp, {
-    ...body,
+    ...confirmed(body),
     action: 'merge-remote',
     branch: 'origin/remote-tracking',
   })
@@ -4660,7 +4667,7 @@ test('remote branch merge fast-forwards or stops without touching the branch', a
 
   const headBefore = git(action.repo, ['rev-parse', 'HEAD'])
   const conflict = await postBranchOp(action.handlers.branchOp, {
-    ...body,
+    ...confirmed(body),
     action: 'merge-remote',
     branch: 'origin/remote-conflict',
   })
@@ -4684,7 +4691,7 @@ test('remote branch pull fetches the tracking ref and merges it', async () => {
   // Make the tracking ref stale relative to the remote, then pull.
   git(action.repo, ['update-ref', 'refs/remotes/origin/remote-tracking', action.mainSha])
   const pulled = await postBranchOp(action.handlers.branchOp, {
-    ...body,
+    ...confirmed(body),
     action: 'pull-remote',
     branch: 'origin/remote-tracking',
   })
@@ -4699,7 +4706,7 @@ test('remote branch pull fetches the tracking ref and merges it', async () => {
 
   const headBefore = git(action.repo, ['rev-parse', 'HEAD'])
   const conflict = await postBranchOp(action.handlers.branchOp, {
-    ...body,
+    ...confirmed(body),
     action: 'pull-remote',
     branch: 'origin/remote-conflict',
   })
@@ -5024,7 +5031,7 @@ test('commit actions cherry-pick a commit and abort a conflicting pick', async (
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const picked = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'cherry-pick', sha: action.sideSha,
+    ...confirmed(body), action: 'cherry-pick', sha: action.sideSha,
   })
   assert.equal(picked.status, 200)
   assert.deepEqual(picked.body, { sha: action.sideSha, current: 'main' })
@@ -5032,7 +5039,7 @@ test('commit actions cherry-pick a commit and abort a conflicting pick', async (
   const head = git(action.repo, ['rev-parse', 'HEAD'])
 
   const conflict = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'cherry-pick', sha: action.conflictSha,
+    ...confirmed(body), action: 'cherry-pick', sha: action.conflictSha,
   })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.error.code, 'commit-conflict')
@@ -5052,7 +5059,7 @@ test('commit actions revert one commit and drop one from a chain', async () => {
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const reverted = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'revert', sha: action.mainSha,
+    ...confirmed(body), action: 'revert', sha: action.mainSha,
   })
   assert.equal(reverted.status, 200)
   assert.deepEqual(reverted.body, { sha: action.mainSha, current: 'main' })
@@ -5060,7 +5067,7 @@ test('commit actions revert one commit and drop one from a chain', async () => {
   assert.equal(git(action.repo, ['status', '--porcelain']), '')
 
   const dropped = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'drop', sha: action.chainASha,
+    ...confirmed(body), action: 'drop', sha: action.chainASha,
   })
   assert.equal(dropped.status, 409, 'the branch is not checked out yet')
   assert.equal(dropped.body.error.code, 'commit-not-on-branch')
@@ -5072,7 +5079,7 @@ test('commit drop rewrites descendants onto the parent and aborts a conflict', a
   git(action.repo, ['checkout', '-q', 'chain'])
 
   const dropped = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'drop', sha: action.chainASha,
+    ...confirmed(body), action: 'drop', sha: action.chainASha,
   })
   assert.equal(dropped.status, 200)
   assert.deepEqual(dropped.body, { sha: action.chainASha, current: 'chain' })
@@ -5084,7 +5091,7 @@ test('commit drop rewrites descendants onto the parent and aborts a conflict', a
 
   const chainHead = git(action.repo, ['rev-parse', 'HEAD'])
   const chainParent = git(action.repo, ['rev-parse', 'HEAD^'])
-  const headDrop = await postCommitOp(action.handlers.commitOp, { ...body, action: 'drop', sha: chainHead })
+  const headDrop = await postCommitOp(action.handlers.commitOp, { ...confirmed(body), action: 'drop', sha: chainHead })
   assert.equal(headDrop.status, 200)
   assert.equal(git(action.repo, ['rev-parse', 'HEAD']), chainParent)
   assert.equal(git(action.repo, ['status', '--porcelain']), '')
@@ -5098,7 +5105,7 @@ test('commit drop rewrites descendants onto the parent and aborts a conflict', a
   git(action.repo, ['add', '-A'])
   git(action.repo, ['commit', '-qm', 'd2'])
   const d2 = git(action.repo, ['rev-parse', 'HEAD'])
-  const conflict = await postCommitOp(action.handlers.commitOp, { ...body, action: 'drop', sha: d1 })
+  const conflict = await postCommitOp(action.handlers.commitOp, { ...confirmed(body), action: 'drop', sha: d1 })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.error.code, 'commit-conflict')
   assert.equal(git(action.repo, ['rev-parse', 'HEAD']), d2)
@@ -5116,7 +5123,7 @@ test('commit actions merge and rebase onto one commit', async () => {
   const merged = buildCommitFixture('commit-merge')
   const mergedBody = { scopeId: merged.scopeId, repo: realpathSync(merged.repo) }
   const merge = await postCommitOp(merged.handlers.commitOp, {
-    ...mergedBody, action: 'merge', sha: merged.sideSha,
+    ...confirmed(mergedBody), action: 'merge', sha: merged.sideSha,
   })
   assert.equal(merge.status, 200)
   assert.deepEqual(merge.body, { sha: merged.sideSha, current: 'main', result: 'merged' })
@@ -5125,7 +5132,7 @@ test('commit actions merge and rebase onto one commit', async () => {
   const rebased = buildCommitFixture('commit-rebase')
   const rebasedBody = { scopeId: rebased.scopeId, repo: realpathSync(rebased.repo) }
   const rebase = await postCommitOp(rebased.handlers.commitOp, {
-    ...rebasedBody, action: 'rebase', sha: rebased.sideSha,
+    ...confirmed(rebasedBody), action: 'rebase', sha: rebased.sideSha,
   })
   assert.equal(rebase.status, 200)
   assert.deepEqual(rebase.body, { sha: rebased.sideSha, current: 'main' })
@@ -5139,7 +5146,7 @@ test('commit actions merge and rebase abort a conflict', async () => {
   const before = git(action.repo, ['rev-parse', 'HEAD'])
 
   const merge = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'merge', sha: action.conflictSha,
+    ...confirmed(body), action: 'merge', sha: action.conflictSha,
   })
   assert.equal(merge.status, 409)
   assert.equal(merge.body.error.code, 'merge-blocked')
@@ -5147,7 +5154,7 @@ test('commit actions merge and rebase abort a conflict', async () => {
   assert.equal(git(action.repo, ['status', '--porcelain']), '')
 
   const rebase = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'rebase', sha: action.conflictSha,
+    ...confirmed(body), action: 'rebase', sha: action.conflictSha,
   })
   assert.equal(rebase.status, 409)
   assert.equal(rebase.body.error.code, 'rebase-blocked')
@@ -5160,7 +5167,7 @@ test('commit reset moves the branch and resets the index and tree by mode', asyn
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
   const soft = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'reset', sha: action.baseSha, mode: 'soft',
+    ...confirmed(body), action: 'reset', sha: action.baseSha, mode: 'soft',
   })
   assert.equal(soft.status, 200)
   assert.deepEqual(soft.body, { sha: action.baseSha, current: 'main', mode: 'soft' })
@@ -5168,7 +5175,7 @@ test('commit reset moves the branch and resets the index and tree by mode', asyn
   assert.match(git(action.repo, ['status', '--porcelain']), /^A  main\.txt$/mu)
 
   const mixed = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'reset', sha: action.baseSha, mode: 'mixed',
+    ...confirmed(body), action: 'reset', sha: action.baseSha, mode: 'mixed',
   })
   assert.equal(mixed.status, 200)
   assert.equal(git(action.repo, ['diff', '--cached', '--name-only']), '')
@@ -5176,7 +5183,7 @@ test('commit reset moves the branch and resets the index and tree by mode', asyn
   assert.match(git(action.repo, ['status', '--porcelain']), /^\?\? main\.txt$/mu)
 
   const hard = await postCommitOp(action.handlers.commitOp, {
-    ...body, action: 'reset', sha: action.baseSha, mode: 'hard',
+    ...confirmed(body), action: 'reset', sha: action.baseSha, mode: 'hard',
   })
   assert.equal(hard.status, 200)
   assert.equal(git(action.repo, ['status', '--porcelain']), '?? main.txt')
@@ -5204,8 +5211,8 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: '-x' }), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x', message: 3 }), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'branch', sha: action.mainSha }), 400, 'bad-request'],
-    [await postCommitOp(action.handlers.commitOp, { ...body, action: 'reset', sha: action.mainSha }), 400, 'bad-request'],
-    [await postCommitOp(action.handlers.commitOp, { ...body, action: 'reset', sha: action.mainSha, mode: 'keep' }), 400, 'bad-request'],
+    [await postCommitOp(action.handlers.commitOp, { ...confirmed(body), action: 'reset', sha: action.mainSha }), 400, 'bad-request'],
+    [await postCommitOp(action.handlers.commitOp, { ...confirmed(body), action: 'reset', sha: action.mainSha, mode: 'keep' }), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x', scopeId: 's-missing' }), 409, 'no-session'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x', repo: plainPath }), 400, 'not-a-repo'],
   ]
