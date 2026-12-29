@@ -479,6 +479,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeExists": "O destino ou o nome do espaço de trabalho já está em uso.",
   "error.worktreeStale": "A cópia de trabalho mudou. Reabra o menu de ações e confira o destino antes de tentar novamente.",
   "error.mergeBlocked": "A mesclagem foi interrompida e o branch ficou inalterado. Resolva o conflito ou as alterações locais em um terminal.",
+  "error.mergeObstructed": "A mesclagem sobrescreveria conteúdo ignorado ou não rastreado em {path}. Mova-o primeiro para um lugar seguro.",
   "error.rebaseBlocked": "O rebase foi interrompido e o branch ficou inalterado. Resolva o conflito ou as alterações locais em um terminal.",
   "error.branchFailed": "Não foi possível concluir a ação do branch.",
   "tag.menuLabel": "Ações da tag: {tag}",

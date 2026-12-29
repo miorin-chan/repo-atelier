@@ -479,6 +479,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeExists": "The destination or workspace name is already in use.",
   "error.worktreeStale": "The checkout changed. Reopen its actions and verify the target before trying again.",
   "error.mergeBlocked": "The merge was stopped and the branch was left unchanged. Resolve the conflict or local changes in a terminal.",
+  "error.mergeObstructed": "Merging would overwrite untracked or ignored content at {path}. Move it to safety first.",
   "error.rebaseBlocked": "The rebase was stopped and the branch was left unchanged. Resolve the conflict or local changes in a terminal.",
   "error.branchFailed": "The branch operation could not be completed.",
   "tag.menuLabel": "Tag actions: {tag}",

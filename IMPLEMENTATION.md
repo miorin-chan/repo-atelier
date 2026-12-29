@@ -310,7 +310,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `branch-not-fast-forward` | 409 | 远程分支检出开启快进时，现有本地分支无法快进到该远程分支（领先、分叉或无共同祖先） |
 | `branch-unmerged` | 409 | 删除的分支未完全合并；客户端据此升级为二次确认 |
 | `branch-in-use` | 409 | 目标分支已在另一个工作树检出，或试图删除当前分支 |
-| `merge-blocked` | 409 | 合并被冲突、本地改动或未完成的合并阻止；自己发起的合并会中止，已存在的合并不被触碰 |
+| `merge-blocked` | 409 | 合并有冲突、本地改动、未完成的合并，或预检无法确认合并安全。发现会覆盖未跟踪或忽略的内容时，`error.path` 为首个阻挡路径，相对于工作树根目录 |
 | `rebase-blocked` | 409 | 变基被冲突、本地改动或未完成的变基阻止；自己发起的变基会中止，已存在的变基不被触碰 |
 | `branch-failed` | 409 | 分支命令因其他原因失败 |
 | `tag-missing` | 404 | 标签不存在或已删除 |
@@ -462,9 +462,18 @@ Git 工作树预览保留 Git 的读取能力。
   `resetGitCommit` 的 Soft 和 Mixed 模式直接使用对应的 `git reset` 选项。
   Hard 模式会丢弃索引与已跟踪文件的改动，须明确选择，
   并在预检和接收方核验通过后执行 `git reset --hard --no-recurse-submodules <sha>`。
-- **硬重置的路径预检**。`requireSafeHardReset` 关闭文件监视与未跟踪缓存，
+- **硬重置与合并的路径预检**。`requireSafeCheckout` 关闭文件监视与未跟踪缓存，
   用 `ls-files --others --killed --directory --no-empty-directory -z` 列出索引外的内容，包括忽略项。
-  与目标 `ls-tree -r -z --name-only <sha>` 双向比较路径前缀，对可能碰撞的目标逐级 `lstat`，遇到符号链接即停。
+  清单为空时无需比较。硬重置检查 `ls-tree -r -z --name-only <sha>` 中的全部路径。
+  合并时，`mergeRevisionIntoCurrent` 只检查相对原 `HEAD` 会写入的路径。
+  快进用目标树，已合入的分支没有写入路径。
+  分叉时，即使传入 `--no-overwrite-ignore`，Git 仍可能覆盖忽略文件。
+  因此先用 `merge-tree --write-tree --no-messages` 计算合并结果树，包括目录改名后的落点。
+  这一步可写入 Git 对象，不移动引用、不改索引或工作区。
+  预演冲突或无法得出结果时停止。
+  用 `diff --no-renames --diff-filter=d --name-only -z` 排除删除项，保留改名后的新路径。
+  实际合并前再次核对目标引用与接收方。
+  两种操作都双向比较路径前缀，对可能碰撞的目标逐级 `lstat`，遇到符号链接即停。
   这样可区分目录里的无关文件与会被覆盖的内容。
   清单有警告、截断或无法可靠解码时中止。写锁只串行化面板内的操作。
   预检与 Git 写入之间，外部进程仍可能修改工作树。

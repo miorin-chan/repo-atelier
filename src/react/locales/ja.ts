@@ -449,6 +449,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeExists": "作成先またはワークスペース名はすでに使用されています。",
   "error.worktreeStale": "チェックアウトが変更されました。操作メニューを開き直し、対象を確認してから再試行してください。",
   "error.mergeBlocked": "マージを中止し、ブランチは変更していません。競合またはローカルの変更をターミナルで解決してから再試行してください。",
+  "error.mergeObstructed": "マージすると {path} の未追跡または無視された内容が上書きされます。先に安全な場所へ移動してください。",
   "error.rebaseBlocked": "リベースを中止し、ブランチは変更していません。競合またはローカルの変更をターミナルで解決してから再試行してください。",
   "error.branchFailed": "ブランチ操作を完了できませんでした。",
   "tag.menuLabel": "タグ操作: {tag}",

@@ -479,6 +479,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeExists": "El destino o el nombre del espacio de trabajo ya está en uso.",
   "error.worktreeStale": "La copia de trabajo cambió. Vuelva a abrir sus acciones y compruebe el destino antes de intentarlo de nuevo.",
   "error.mergeBlocked": "La fusión se detuvo y la rama quedó sin cambios. Resuelve el conflicto o los cambios locales en una terminal.",
+  "error.mergeObstructed": "La fusión sobrescribiría contenido ignorado o sin seguimiento en {path}. Muévalo antes a un lugar seguro.",
   "error.rebaseBlocked": "El rebase se detuvo y la rama quedó sin cambios. Resuelve el conflicto o los cambios locales en una terminal.",
   "error.branchFailed": "No se pudo completar la operación de rama.",
   "tag.menuLabel": "Acciones de etiqueta: {tag}",

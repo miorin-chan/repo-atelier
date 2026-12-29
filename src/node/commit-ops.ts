@@ -17,7 +17,7 @@
  */
 
 import type { GitRunner } from './git.js'
-import { requireSafeHardReset, SWITCH } from './checkout-safety.js'
+import { requireSafeCheckout, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { redactDetail } from './git-utils.js'
@@ -261,7 +261,7 @@ async function resetGitCommit(
   git: GitRunner, root: string, rawSha: string, mode: ResetMode, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string; mode: ResetMode }> {
   const sha = await confirmedCommit(git, root, rawSha, signal)
-  if (mode === 'hard') await requireSafeHardReset(git, root, sha, signal)
+  if (mode === 'hard') await requireSafeCheckout(git, root, { kind: 'hard-reset', target: sha }, signal)
   const current = await requireExpectedCheckout(git, root, expected, signal)
   const args = mode === 'hard' ? ['reset', '--hard', '--no-recurse-submodules', sha] : ['reset', `--${mode}`, sha]
   const result = await git.run(args, { cwd: root, signal })

@@ -449,6 +449,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeExists": "目标路径或工作区名称已被占用。",
   "error.worktreeStale": "此检出已变更。请重新打开操作菜单，核对目标后再试。",
   "error.mergeBlocked": "合并已中止，分支保持不变。请在终端解决冲突或本地改动后再试。",
+  "error.mergeObstructed": "合并会覆盖 {path} 处未跟踪或已忽略的内容。请先将其移到安全位置。",
   "error.rebaseBlocked": "变基已中止，分支保持不变。请在终端解决冲突或本地改动后再试。",
   "error.branchFailed": "无法完成分支操作。",
   "tag.menuLabel": "标签操作：{tag}",

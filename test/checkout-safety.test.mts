@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, readlinkSync, symlinkSync } from 'node:fs'
+import { readFileSync, readlinkSync, renameSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -172,4 +172,53 @@ test('switch, checkout and fast-forward protect an ignored file tracked at the d
     assert.deepEqual(state(), original)
     assert.equal(read('local.data'), 'ignored work')
   }
+})
+
+test('a two-parent merge protects ignored files and allows unrelated files in the same directory', async t => {
+  const { root, run, read, state, expected, post } = fixture(t, { '.gitignore': 'cache/\n', old: 'base' })
+  run('switch', '-qc', 'topic')
+  writeFiles(root, { 'cache/config': 'tracked' })
+  run('add', '-f', 'cache/config')
+  run('commit', '-qm', 'track config')
+  run('switch', '-q', 'main')
+  run('rm', '-q', 'old')
+  run('commit', '-qm', 'delete old on main')
+  // The source still tracks old, but the merge result must leave it deleted.
+  writeFiles(root, { old: 'local', 'cache/config': 'ignored work' })
+  const original = state()
+  const request = { action: 'merge', branch: 'topic', expected: expected() }
+  const refused = await post('branchOp', 'branch', request)
+  assert.equal(refused.status, 409)
+  assert.equal(refused.body.error.code, 'merge-blocked')
+  assert.equal(refused.body.error.path, 'cache/config')
+  assert.deepEqual(state(), original)
+  assert.equal(read('cache/config'), 'ignored work')
+  renameSync(join(root, 'cache/config'), join(root, 'cache/backup'))
+  const merged = await post('branchOp', 'branch', request)
+  assert.equal(merged.status, 200)
+  assert.equal(merged.body.result, 'merged')
+  assert.equal(read('cache/config'), 'tracked')
+  assert.equal(read('cache/backup'), 'ignored work')
+  assert.equal(read('old'), 'local')
+})
+
+test('a commit merge checks the destination after Git redirects additions into a renamed directory', async t => {
+  const { root, run, read, state, expected, post } = fixture(t, { '.gitignore': 'current/local.data\n', 'old/a': 'base' })
+  run('config', 'merge.directoryRenames', 'true')
+  run('switch', '-qc', 'topic')
+  writeFiles(root, { 'old/local.data': 'tracked' })
+  run('add', 'old/local.data')
+  run('commit', '-qm', 'add under old name')
+  const sha = run('rev-parse', 'HEAD')
+  run('switch', '-q', 'main')
+  run('mv', 'old', 'current')
+  run('commit', '-qm', 'rename directory')
+  writeFiles(root, { 'current/local.data': 'local' })
+  const original = state()
+  const refused = await post('commitOp', 'commit-op', { action: 'merge', sha, expected: expected() })
+  assert.equal(refused.status, 409)
+  assert.equal(refused.body.error.code, 'merge-blocked')
+  assert.equal(refused.body.error.path, 'current/local.data')
+  assert.deepEqual(state(), original)
+  assert.equal(read('current/local.data'), 'local')
 })

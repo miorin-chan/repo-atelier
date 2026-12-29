@@ -479,6 +479,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeExists": "Das Ziel oder der Name des Arbeitsbereichs wird bereits verwendet.",
   "error.worktreeStale": "Der Checkout hat sich geändert. Öffnen Sie das Aktionsmenü erneut und prüfen Sie das Ziel.",
   "error.mergeBlocked": "Der Merge wurde abgebrochen und der Branch blieb unverändert. Lösen Sie den Konflikt oder lokale Änderungen im Terminal.",
+  "error.mergeObstructed": "Der Merge würde unverfolgte oder ignorierte Inhalte unter {path} überschreiben. Verschieben Sie sie zuerst an einen sicheren Ort.",
   "error.rebaseBlocked": "Der Rebase wurde abgebrochen und der Branch blieb unverändert. Lösen Sie den Konflikt oder lokale Änderungen im Terminal.",
   "error.branchFailed": "Die Branch-Aktion konnte nicht abgeschlossen werden.",
   "tag.menuLabel": "Tag-Aktionen: {tag}",

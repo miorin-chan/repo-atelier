@@ -161,9 +161,13 @@ export class StashWriteError extends VcsError {
 export class FileActionError extends VcsError {
   readonly fields: { path: string }
 
-  constructor(code: 'file-exists' | 'file-nested-repository' | 'file-conflicted' | 'file-in-use' | 'file-undo-stale' | 'checkout-obstructed', path: string) {
+  constructor(
+    code: 'file-exists' | 'file-nested-repository' | 'file-conflicted' | 'file-in-use' | 'file-undo-stale' | 'checkout-obstructed' | 'merge-blocked',
+    path: string,
+  ) {
     super(code, {
       'checkout-obstructed': 'A hard reset would overwrite untracked or ignored files.',
+      'merge-blocked': 'The merge would overwrite untracked or ignored files.',
       'file-exists': 'Something already has this name. Nothing was changed.',
       'file-nested-repository': 'Submodules and nested repositories cannot be moved or deleted here.',
       'file-conflicted': 'Resolve the conflict in this file before moving or deleting it.',

@@ -12,7 +12,7 @@ import { badRequest, CheckoutStaleError, notFound, outputTooLarge, VcsError } fr
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
-import { MERGE } from './checkout-safety.js'
+import { MERGE, requireSafeCheckout } from './checkout-safety.js'
 import { redactDetail } from './git-utils.js'
 import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
@@ -219,7 +219,7 @@ export async function mergeRevisionIntoCurrent(
     expected,
     allowSelfBranch = null,
   }: MergeTarget,
-  signal?: AbortSignal,
+  signal: AbortSignal,
 ): Promise<{ current: string, sha: string, result: 'fast-forward' | 'merged' | 'up-to-date' }> {
   // An unfinished merge belongs to the user; never touch it.
   if (await commitAt(git, root, 'MERGE_HEAD', signal) !== null) {
@@ -234,6 +234,11 @@ export async function mergeRevisionIntoCurrent(
   }
   if (before === resolvedTarget) return { current, sha: resolvedTarget, result: 'up-to-date' }
 
+  await requireSafeCheckout(git, root, { kind: 'merge', head: before, target: resolvedTarget }, signal)
+  if (targetSha === null && await commitAt(git, root, targetRef, signal) !== resolvedTarget) {
+    throw new VcsError('merge-blocked', 'The branch to merge changed during the check.')
+  }
+  await requireExpectedCheckout(git, root, expected, signal)
   await runAbortableOp(git, root, {
     stateHead: 'MERGE_HEAD',
     args: [...MERGE, '--no-edit', targetRef],

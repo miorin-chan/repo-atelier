@@ -339,6 +339,13 @@ test('worktree trash messages distinguish retained paths from unverified recover
   assert.equal(notice([null, {}]), 'error.worktreeTrashUnknown')
 })
 
+test('merge errors distinguish a local obstruction from a merge conflict', () => {
+  const t = (key, params) => params ? `${key} ${params.path}` : key
+  const notice = fields => errorMessage(t, new ApiError('merge-blocked', 'raw', 409, fields))
+  assert.equal(notice({ path: 'cache/config' }), 'error.mergeObstructed cache/config')
+  assert.equal(notice({}), 'error.mergeBlocked')
+})
+
 test('shortChangeId keeps change ids readable in a row', () => {
   assert.equal(shortChangeId('abcdefghijkl'), 'abcdefgh')
   assert.equal(shortChangeId('abc'), 'abc')

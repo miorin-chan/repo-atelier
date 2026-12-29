@@ -318,6 +318,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 
 /** Localized text for one API failure, falling back to the Host message. */
 export function errorMessage(t: Translate, error: ApiFailure | null | undefined): string {
+  if (error?.code === 'merge-blocked' && error.path) return t('error.mergeObstructed', { path: error.path })
   if (error?.code === 'worktree-trash') {
     return error.paths?.length ? t('error.worktreeTrash', { paths: error.paths.join(' · ') }) : t('error.worktreeTrashUnknown')
   }
