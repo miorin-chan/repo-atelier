@@ -374,7 +374,8 @@ export function FileTree({
 
   const cancelNaming = (restoreFocus: boolean) => {
     setNaming(null)
-    organizer?.onNotice(null)
+    // The rename field blurs before the user can activate View Draft.
+    if (restoreFocus || organizer?.notice?.kind !== 'move-draft') organizer?.onNotice(null)
     if (restoreFocus) focus()
   }
   const drawRow = (row: FileTreeRow) => {
@@ -484,7 +485,15 @@ export function FileTree({
         {rows.slice(parentAt + 1).map(drawRow)}
       </div>
       {organizer === null || hidden ? null : (
-        <StepLine notice={organizer.notice} canUndo={organizer.canUndo} onUndo={() => { void undo() }} t={t} locale={locale} />
+        <StepLine
+          notice={organizer.notice} canUndo={organizer.canUndo} onUndo={() => { void undo() }}
+          drafts={drafts} onViewDraft={target => {
+            setNaming(null)
+            if (organizer.notice?.kind === 'move-draft') organizer.onNotice(null)
+            onOpen(target, true)
+          }}
+          t={t} locale={locale}
+        />
       )}
       {menu === null ? null : (
         <TreeActionsMenu
@@ -602,14 +611,21 @@ function noticeText(notice: OrganizeNotice, t: Translate, locale?: string): stri
 }
 
 /** The line under the tree: what was done, with a way back, or why nothing was. */
-function StepLine({ notice, canUndo, onUndo, t, locale }: {
+function StepLine({ notice, canUndo, onUndo, drafts, onViewDraft, t, locale }: {
   notice: OrganizeNotice | null, canUndo: boolean, onUndo: () => void, t: Translate, locale?: string | undefined,
+  drafts: ReadonlySet<string>, onViewDraft: (path: string) => void,
 }) {
   if (notice === null) return null
+  if (notice.kind === 'move-draft' && !drafts.has(notice.path)) return null
   const refused = notice.kind !== 'done' && notice.kind !== 'undone' && notice.kind !== 'drafts-kept'
   return (
     <div className="vcs-finder-step" role={refused ? 'alert' : 'status'} data-refused={refused ? '' : undefined}>
-      <span>{noticeText(notice, t, locale)}</span>
+      <span>
+        {noticeText(notice, t, locale)}
+        {notice.kind === 'move-draft' || (notice.kind === 'drafts-kept' && drafts.has(notice.path)) ? (
+          <Button variant="ghost" size="sm" onClick={() => { onViewDraft(notice.path) }}>{t('file.viewDraft')}</Button>
+        ) : null}
+      </span>
       {refused || !canUndo ? null : (
         <Button variant="ghost" size="sm" className="vcs-finder-undo" onClick={onUndo}>
           {t('file.undo')}<kbd className="vcs-key" aria-hidden="true">{commandKeys('Z').join('')}</kbd>

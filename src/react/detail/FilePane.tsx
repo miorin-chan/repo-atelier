@@ -326,7 +326,7 @@ export function FilePane({
                     : [{ id: 'ignored' as const, label: t('file.showIgnored'), checked: ignored.shown, onToggle: () => { ignored.onToggle(!ignored.shown) } }],
                 ]}
               />
-              {dirty && editable === true ? (
+              {shown?.canRevert === true ? (
                 <Tooltip label={t('file.revertHint')} side="bottom" align="end" delayMs={250} maxWidth={320}>
                   <Button variant="ghost" size="sm" className="vcs-file-revert" onClick={() => { view.current?.revert() }}>{t('file.revert')}</Button>
                 </Tooltip>

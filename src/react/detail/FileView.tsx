@@ -47,6 +47,8 @@ export interface FileFacts {
   refusal: EditRefusal | null
   /** Whether there is a text to copy. */
   hasText: boolean
+  /** Reverting requires a disk version. A missing file only offers explicit discard. */
+  canRevert: boolean
   /** Whether a save can run now: there is a draft, and the disk still holds what it started from. */
   canSave: boolean
   saving: boolean
@@ -247,6 +249,8 @@ export function FileView({
 
   /** Meet a new reading of the disk. */
   const meetDisk = (disk: EditableFile) => {
+    // A restored draft may be the only copy. Its base is not a fresh disk reading.
+    if (conflict?.kind === 'gone') return
     const editor = editorRef.current
     const base = baseRef.current
     if (editor === null || base === null) return
@@ -338,7 +342,7 @@ export function FileView({
     const editor = editorRef.current
     if (editor === null || opened === null) return
     if (opened.kind === 'edit') {
-      if (conflict?.kind !== 'gone') latest.current.meetDisk(opened.file)
+      latest.current.meetDisk(opened.file)
     } else if (diskText !== null) {
       editor.setDisk(diskText)
       if (editor.text() !== diskText) editor.replace(diskText, { undoable: false })
@@ -401,13 +405,14 @@ export function FileView({
     editorRef.current?.focus()
   }
 
+  const canRevert = dirty && mode === 'edit' && conflict?.kind !== 'gone'
   const canSave = dirty && conflict === null && !saving && mode === 'edit'
   const hasText = mode !== null
   const readRefusal = opened?.kind === 'read' && opened.content.kind === 'text' ? opened.refusal : null
   const editable = opened === null ? null : mode === 'edit'
   useLayoutEffect(() => {
-    onFacts({ path, editable, refusal: refusal ?? readRefusal, hasText, canSave, saving })
-  }, [canSave, editable, hasText, onFacts, path, readRefusal, refusal, saving])
+    onFacts({ path, editable, refusal: refusal ?? readRefusal, hasText, canRevert, canSave, saving })
+  }, [canRevert, canSave, editable, hasText, onFacts, path, readRefusal, refusal, saving])
 
   useImperativeHandle(control, () => ({
     text() {
