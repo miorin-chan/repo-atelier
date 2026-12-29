@@ -109,8 +109,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.file` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`index`、`commit`、`stash`、`stash-untracked`）、`path`、`rev?` | `FileContent`，见[全文读取](#全文读取)（仅 `capabilities.contentRead` 为真时可用） |
 | `GET /api/vcs.edit` | `scopeId`、`repo`、`path` | `EditableFile`：`path`、`text`（LF）、`lineEnding`（`lf` 或 `crlf`）、`version`，见[编辑工作区文件](#编辑工作区文件)（仅 `capabilities.fileEdit` 为真时可用） |
 | `POST /api/vcs.edit` | JSON `{ scopeId, repo, path, text, lineEnding, version }` | `{ path, version }`（仅 `capabilities.fileEdit` 为真时可用） |
+| `POST /api/vcs.files` | JSON `{ scopeId, repo, action, … }`，`action` 为 `create`、`move`、`delete` 或 `undo` | `FileAnswer`，见[整理工作区文件](#整理工作区文件)（仅 `capabilities.fileEdit` 为真时可用） |
 | `GET /api/vcs.tree` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`commit`、`stash`）、`path`（空串为根，其余以 `/` 结尾）、`rev?` | `TreeListing`，见[目录读取与搜索](#目录读取与搜索)（仅 `capabilities.browse` 为真时可用） |
 | `GET /api/vcs.tree-search` | `scopeId`、`repo`、`worktree?`、`scope`、`rev?`、`query`（1–200 个字符，不能只有空白） | `TreeSearchAnswer`（同上） |
+| `GET /api/vcs.content-search` | `scopeId`、`repo`、`worktree?`、`scope`、`rev?`、`query` | `ContentSearchAnswer`：按文件分组的行，至多 500 行 |
 | `GET /api/vcs.compare` | `scopeId`、`repo`、`worktree?`、`path`、`baseScope`、`baseRev?`、`scope`、`rev?`（两侧不能都是 `worktree`） | `VersionComparison`，见[两个版本之间的比较](#两个版本之间的比较)（同上） |
 | `GET /api/vcs.log` | `scopeId`、`repo`、`worktree?`（可重复）、`ref`、`limit`、`skip` | `commits[]`、`truncated`、`nextSkip`；传入工作树时另有 `worktreeHeads[]`（`path`、`head`）；Git 首页另有 `stashes[]` 与 `stashesTruncated` |
 | `GET /api/vcs.commit` | `scopeId`、`repo`、`worktree?`、`sha` | `commit`（`CommitDetail`，不含 patch；`refs` 含 `current`、分离 `head` 及 `remote`/`branch` 标注）、`truncated` |
@@ -656,6 +658,22 @@ Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工
 - **刷新。** 写回在仓库写入锁内执行，不碰 index。 Git 只失效 `working`；Jujutsu 的工作副本提交会随下一次快照改变，
   因此同时失效 `history`。
 
+### 整理工作区文件
+
+`POST /api/vcs.files` 由 [file-ops.ts](src/node/file-ops.ts) 执行，
+每个完成的动作在应答里带回撤销它的步骤，Host 不保存步骤列表。
+删除把文件移进 `<元数据目录>/repo-atelier/trash/<id>/`，保留 7 天。
+未暂存的移动由 [moved-files.ts](src/node/moved-files.ts) 按 blob 配对。
+
+已知限制与取巧之处：
+
+- DSH 的文件端口只能写文本，所以目录、移动与删除在端口解析并限定路径之后直接使用 `node:fs/promises`。
+- 元数据目录与工作区不在同一个卷时，删除会失败（`EXDEV`），文件留在原处。
+- 被忽略的目录里的嵌套仓库不会被发现。
+- 移动配对只看至多 500 个候选、每个 4 MiB、合计 32 MiB；超出的仍显示为删除与新增。
+- 以 `-` 开头的路径被拒绝。
+- Jujutsu 的内容搜索解析 `jj file search` 的输出，只在 0.48 上验证过。
+
 ### 目录读取与搜索
 
 打开的文件层一次只读一个目录：`vcs.tree` 返回某个版本里一个目录的直接子项，
@@ -1197,7 +1215,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 | `RepoAtelier` | 哪个文件开着（`opened`）、各文件的阅读行（`readingLines`）、能否写入（`FileAccess`） |
 | `detail/DetailPane.tsx` | 从变更树打开，返回时落到行、卡片或某一处改动 |
 | `detail/FilePane.tsx` | 头部、按键、两列与窄面板的轮换 |
-| `detail/FileFinder.tsx`、`detail/file-tree.ts`、`detail/listings.ts` | 文件名搜索、文件树的行、目录读取 |
+| `detail/FileFinder.tsx`、`detail/FileTree.tsx`、`detail/file-tree.ts`、`detail/listings.ts` | 文件名与内容搜索、文件树、树的行、目录读取 |
+| `detail/useFileOrganizer.ts`、`detail/organize.ts`、`detail/DeleteFilesDialog.tsx` | 整理文件的命令与撤销、纯逻辑、删除前的确认 |
 | `detail/FileView.tsx`、`detail/version-file.ts` | 读取全文与改动标记，处理草稿、保存与磁盘变化 |
 | `drafts.ts` | 整个窗口共用的草稿 |
 | `editor/editor.ts`、`editor/codemirror.ts` | 编辑器的接口与 CodeMirror 实现 |
