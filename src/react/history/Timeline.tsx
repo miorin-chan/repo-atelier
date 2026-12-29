@@ -261,6 +261,7 @@ export function Timeline({
             <RefBadgeList
               refs={commit.refs}
               limit={ROW_REFS}
+              remoteBookmarks={changeActions !== undefined}
               t={t}
               onRefContextMenu={onRefActions === undefined
                 ? undefined

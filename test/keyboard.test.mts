@@ -6348,13 +6348,18 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   await withHarness({ width: 1000 }, async harness => {
   const repo = '/jj-repo'
   const sibling = '/another checkout'
-  const base = {
+  const revision = {
     sha: 'a'.repeat(40), parents: [], refs: [], author: 'Ada',
     authorTime: 1_700_000_000_000, subject: 'Common parent',
   }
-  const primary = { ...base, sha: 'b'.repeat(40), changeId: 'main', parents: [base.sha], subject: 'Source work', workingCopy: true }
-  let preview = { ...base, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work' }
-  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true }
+  const base = { ...revision, changeId: 'parent', refs: [
+    { kind: 'bookmark', name: 'split', conflict: true },
+    { kind: 'remote', name: 'topic@origin' },
+    { kind: 'tag', name: 'v1@upstream', remote: 'upstream' },
+  ] }
+  const primary = { ...revision, sha: 'b'.repeat(40), changeId: 'main', parents: [base.sha], subject: 'Source work', workingCopy: true }
+  let preview = { ...revision, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work' }
+  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true, naming: true }
   const historyReads = []
   const statusReads = []
   let requestedDiff = null
@@ -6422,13 +6427,28 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     const body = harness.document.body
     const newChange = () => body.querySelector('.vcs-new-change')
     const changeActions = () => body.querySelector('.vcs-change-actions')
+    const checkChangeMenu = async (row, actions) => {
+      row.focus()
+      assert.equal(harness.keyDown(row, 'F10', { shiftKey: true }).prevented, true)
+      await harness.settle()
+      const items = body.querySelectorAll('[data-change-action]')
+      assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), actions)
+      assert.ok(harness.document.activeElement === items[0])
+      harness.keyDown(items[0], 'End')
+      assert.ok(harness.document.activeElement === items.at(-1))
+      harness.keyDown(items.at(-1), 'Escape')
+      await harness.settle()
+      assert.ok(harness.document.activeElement === row)
+    }
     assert.ok(body.querySelector('.vcs-checkout-button'))
     assert.ok(!newChange(), 'a host must explicitly identify a conversation session')
     assert.ok(!changeActions())
+    assert.ok(!body.querySelector('.vcs-open-refs'))
     mount(false)
     await harness.settle()
     assert.ok(!newChange(), 'the global workbench cannot use a capability cached by a session')
     assert.ok(!changeActions())
+    assert.ok(!body.querySelector('.vcs-open-refs'))
     mount(true)
     await harness.settle()
     assert.ok(newChange(), 'the session can create a child from the current working copy')
@@ -6439,10 +6459,30 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     const ranges = () => menu().querySelectorAll('.vcs-range-option')
     const timeline = () => textOf(body.querySelector('.vcs-timeline'))
     const copies = () => body.querySelectorAll('.vcs-working-copy-row')
+    const naming = ['bookmark', 'advance', 'tag']
+    await checkChangeMenu(copies()[0], ['new', 'describe', ...naming])
     assert.equal(textOf(trigger), 'default@main', 'single Jujutsu workspace folds @ and change id into the trigger')
     assert.ok(body.querySelector('.vcs-working-copy') == null, 'no extra working-copy span when there are no bookmarks or conflict')
     assert.deepEqual(statusReads, [null])
     assert.deepEqual(historyReads, [{ ref: 'all', paths: [] }])
+    const openRefs = body.querySelector('.vcs-open-refs')
+    harness.keyClick(openRefs)
+    await harness.settle()
+    const names = () => body.querySelectorAll('.vcs-ref-name')
+    assert.deepEqual(names().map(item => item.attributes.get('aria-label')), base.refs.map(ref => ref.name))
+    for (const row of names()) {
+      row.focus()
+      harness.keyDown(row, 'F10', { shiftKey: true })
+      await harness.settle()
+      const items = body.querySelectorAll('[data-change-action]')
+      assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), ['locate', 'copy-name', 'copy-id'])
+      assert.equal(harness.keyDown(items[0], 'Tab').prevented, true)
+      await harness.settle()
+      assert.ok(harness.document.activeElement === row)
+    }
+    harness.keyDown(harness.document.activeElement, 'Escape')
+    await harness.settle()
+    assert.ok(harness.document.activeElement === openRefs)
     assert.ok(body.querySelector('.vcs-worktree-row') == null, 'commits, not synthetic working-tree rows')
     assert.ok((body.querySelector('[aria-label="history.refLabel"]')) == null)
 
@@ -6487,10 +6527,10 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [repo, sibling] })
     assert.equal(copies().length, 2)
     assert.ok(!newChange(), 'a multi-workspace selection has no single editing target')
-    assert.ok(!changeActions())
     assert.match(timeline(), /review preview@/u)
     harness.keyDown(other, 'Escape')
     assert.ok(harness.document.activeElement === trigger)
+    await checkChangeMenu(copies().find(row => textOf(row).includes('Preview work')), naming)
 
     harness.mouseClick(copies().find(row => textOf(row).includes('Preview work')))
     await harness.settle()
@@ -6508,7 +6548,6 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [sibling] })
     assert.ok(!newChange(), 'the sibling preview cannot create a child change')
-    assert.ok(!changeActions())
     assert.doesNotMatch(timeline(), /Source work/u)
     assert.equal(textOf(body.querySelector('.vcs-node-title')), 'Preview work')
     harness.keyDown(harness.document.activeElement, 'Home')
@@ -6519,6 +6558,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.match(timeline(), /Source work/u)
     assert.equal(copies().length, 1, 'unchecked @ is an ordinary commit in all history')
     harness.keyDown(ranges()[0], 'Escape')
+    await checkChangeMenu(copies()[0], naming)
 
     preview = { ...preview, sha: 'd'.repeat(40), subject: 'Preview after snapshot' }
     clickHistoryRefresh(harness, body, 'top.refreshSnapshots')

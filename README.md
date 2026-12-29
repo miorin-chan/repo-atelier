@@ -51,9 +51,11 @@ In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after
 and, optionally, its own primitives and theme token prefix.
 The host resolves each scope identity to the directory the panel may read.
 
-To let users create Jujutsu children and edit descriptions, return `kind: 'session'`
+To enable Jujutsu change, bookmark and tag actions, return `kind: 'session'`
 from the server's scope lookup and pass `sessionScope` to the conversation panel.
-Both actions require selecting only the workspace enclosing the session.
+Starting a child or editing a description requires selecting only the session workspace.
+Register both methods of `/api/vcs.name` so users can name a revision while viewing several workspaces
+when the impact check allows it.
 The History header starts a child of `@`. Row and detail menus act on the selected revision.
 Omit the prop on shared workbenches and return `kind: 'workspace'` for their scopes.
 

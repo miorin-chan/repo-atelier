@@ -25,6 +25,7 @@ import type {
   WorktreeInfo, WorktreeRemovalAction,
 } from './api.js'
 import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
+import type { RefActionsHandler } from './history/Timeline.jsx'
 import {
   AheadBehind, AllRepositoriesIcon, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
   IconButton, RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
@@ -189,6 +190,7 @@ export interface HistoryHeaderProps {
   onLoadBranches?: () => void
   onSwitchBranch?: (branch: string, expectedTip?: string) => void
   onBrowseRefs?: (element: HTMLElement) => void
+  onWorkingCopyRef?: RefActionsHandler
   onBranchActions?: BranchActionHandler
   onRestoreFocus?: () => void
   notice?: Notice | null
@@ -770,7 +772,7 @@ export function HistoryHeader({
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onNewChange, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
-  onRestoreFocus = () => {}, onBrowseRefs, notice, allRepositoryCount = null, t, locale,
+  onRestoreFocus = () => {}, onBrowseRefs, onWorkingCopyRef, notice, allRepositoryCount = null, t, locale,
 }: HistoryHeaderProps) {
   const syncing = activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch'
   const switching = activeWrite?.domain === 'switch'
@@ -840,7 +842,7 @@ export function HistoryHeader({
     <>
       {repositoryTitle}
       {!all && onBrowseRefs ? (
-        <IconButton className="vcs-open-refs" label={t('refs.title')} onClick={event => onBrowseRefs(event.currentTarget)}>
+        <IconButton className="vcs-open-refs" label={t(showsWorkingCopy ? 'name.refs' : 'refs.title')} onClick={event => onBrowseRefs(event.currentTarget)}>
           <BranchIcon />
         </IconButton>
       ) : null}
@@ -916,7 +918,10 @@ export function HistoryHeader({
       {workingCopyExtras ? (
         <span className="vcs-working-copy">
           {workingCopy.refs.slice(0, HEADER_REFS).map(reference => (
-            <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} tooltipSide="bottom" />
+            <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} tooltipSide="bottom" remoteBookmarks
+              onRefActivate={onWorkingCopyRef && ((ref, event, element) => {
+                onWorkingCopyRef({ ...ref, sha: workingCopy.commitId }, event, element)
+              })} />
           ))}
           {workingCopy.conflict === true ? <span className="vcs-conflict-badge">{t('status.conflict')}</span> : null}
         </span>

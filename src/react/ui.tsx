@@ -121,6 +121,7 @@ export type RefKind = VcsRef['kind'] | 'stash'
 export interface RefView {
   kind: RefKind
   name: string
+  conflict?: boolean
   /** Whether the branch is the checked-out one. */
   current?: boolean
   /** The remote part of a split remote-branch reference. */
@@ -140,6 +141,8 @@ export interface RefActivation {
 /** A badge that opens the shared ref menu instead of the browser's context menu. */
 export interface RefBadgeProps {
   reference: RefView
+  /** Remote Jujutsu bookmarks offer read-only actions without a split branch name. */
+  remoteBookmarks?: boolean
   /** Open the menu from a context menu or keyboard event. */
   onRefContextMenu?: (reference: RefView, event: RefActivation) => void
   /** Open the menu from a click, handing the caller the pointer origin. */
@@ -383,15 +386,14 @@ export function ModeGlyph({ mode, working }: { mode: BatchSyncMode, working: boo
  * HEAD color and reads as git's `HEAD -> name`, so one badge carries both.
  * A branch, remote-branch, or tag badge that receives `onRefContextMenu` is
  * an actions target: it opens the shared menu instead of the browser's context
- * menu. A remote badge is only actionable when the log attached its split
- * remote and branch names.
+ * menu. Git remote actions require the split remote and branch names.
  * The prop is `reference`, not `ref`: this client runs on React 18, where
  * `ref` is reserved and never reaches a function component's props.
  */
-export function RefBadge({ reference, onRefContextMenu, onRefActivate, tooltipSide = 'top' }: RefBadgeProps) {
+export function RefBadge({ reference, remoteBookmarks, onRefContextMenu, onRefActivate, tooltipSide = 'top' }: RefBadgeProps) {
   const current = reference.current === true
-  const remote = reference.kind === 'remote'
-    && typeof reference.remote === 'string' && typeof reference.branch === 'string'
+  const remote = reference.kind === 'remote' && (remoteBookmarks
+    || (typeof reference.remote === 'string' && typeof reference.branch === 'string'))
   const actionableKind = reference.kind === 'branch' || reference.kind === 'bookmark' || reference.kind === 'tag' || reference.kind === 'stash' || remote
   const interactive = actionableKind && typeof onRefActivate === 'function'
   const contextOnly = actionableKind && !interactive && typeof onRefContextMenu === 'function'
@@ -469,18 +471,20 @@ export function ChangeActionsButton({ label, open, tabIndex }: {
 
 /** Bounded ref badge row with a `+N` overflow indicator. */
 export function RefBadgeList({
-  refs, limit, separator = ', ', onRefContextMenu, t,
+  refs, limit, separator = ', ', remoteBookmarks, onRefContextMenu, t,
 }: {
   refs: readonly RefView[]
   limit: number
   separator?: string
+  remoteBookmarks?: boolean
   onRefContextMenu?: RefBadgeProps['onRefContextMenu']
   t: Translate
 }) {
   return (
     <>
       {refs.slice(0, limit).map(reference => (
-        <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} onRefContextMenu={onRefContextMenu} />
+        <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} remoteBookmarks={remoteBookmarks}
+          onRefContextMenu={onRefContextMenu} />
       ))}
       {refs.length > limit ? (
         <Tooltip

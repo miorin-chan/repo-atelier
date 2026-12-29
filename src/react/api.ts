@@ -31,6 +31,9 @@ import type {
   ExpectedCheckout,
   FileContent,
   CommitNode as HistoryCommit,
+  NameAction,
+  NameImpact,
+  NameResult,
   NewChangeResult,
   PublishTarget,
   RemoteListing as RemotesAnswer,
@@ -600,6 +603,9 @@ export interface Api {
   newChange(repo: string, target: Pick<ChangeImpact, 'head' | 'workspace'>): Promise<NewChangeResult>
   changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal): Promise<ChangeTargetImpact>
   changeTarget(repo: string, impact: ChangeTargetImpact, command: ChangeCommand): Promise<ChangeTargetResult>
+  /** Inspect the exact revision and local name without taking a snapshot. */
+  nameImpact(repo: string, selected: string[], target: string, action: NameAction, name: string, signal: AbortSignal): Promise<NameImpact>
+  writeName(repo: string, selected: string[], action: NameAction, name: string, impact: NameImpact): Promise<NameResult>
   /** Create, remove, or forget a checkout of the selected repository. */
   worktree(repo: string, request: WorktreeRequest): Promise<{ path: string }>
 }
@@ -637,6 +643,45 @@ function verifyWorkingCopy(impact: ChangeImpact, head: string) {
   if (typeof impact.workspace !== 'string' || !impact.workspace || typeof impact.changeId !== 'string' || !impact.changeId
     || typeof impact.conflict !== 'boolean' || typeof impact.immutable !== 'boolean' || !workspaceNames(impact.affectedWorkspaces)) {
     throw new ApiError('worktree-protected', 'Could not verify the working copy.', 409)
+  }
+}
+
+function fullCommit(id: unknown): boolean {
+  return typeof id === 'string' && /^[a-f0-9]{40}$/u.test(id)
+}
+
+function fullChange(id: unknown): boolean {
+  return typeof id === 'string' && /^[k-z]{32}$/u.test(id)
+}
+
+const nameBlocks: readonly NameImpact['blocked'][] = [
+  null, 'missing', 'invalid', 'duplicate', 'ineligible', 'shared', 'single', 'unknown',
+]
+
+function verifyNameImpact(impact: NameImpact, target: string, action: NameAction, name: string) {
+  if (impact.target !== target) throw new ApiError('worktree-stale', 'The target changed.', 409)
+  if (!fullCommit(impact.head) || !fullCommit(impact.target) || !fullChange(impact.changeId) || !fullChange(impact.targetChangeId)
+    || typeof impact.workspace !== 'string' || !impact.workspace || typeof impact.subject !== 'string'
+    || typeof impact.conflict !== 'boolean' || typeof impact.targetConflict !== 'boolean'
+    || typeof impact.targetEmpty !== 'boolean' || typeof impact.movesHead !== 'boolean'
+    || (impact.target === impact.head && (impact.targetChangeId !== impact.changeId || impact.conflict !== impact.targetConflict))
+    || !workspaceNames(impact.affectedWorkspaces) || !nameBlocks.includes(impact.blocked)
+    || !Array.isArray(impact.existing) || !impact.existing.every(fullCommit)
+    || !Array.isArray(impact.protectedCommits) || !impact.protectedCommits.every(fullCommit)
+    || impact.movesHead !== impact.protectedCommits.includes(impact.head)
+    || !Array.isArray(impact.candidates) || !impact.candidates.every(candidate => isRecord(candidate)
+      && typeof candidate.name === 'string' && candidate.name !== '' && typeof candidate.subject === 'string'
+      && fullCommit(candidate.commit) && candidate.commit !== target && fullChange(candidate.changeId))
+    || new Set(impact.candidates.map(candidate => candidate.name)).size !== impact.candidates.length
+    || typeof impact.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(impact.fingerprint)) {
+    throw new ApiError('worktree-protected', 'Could not verify the local name and its impact.', 409)
+  }
+  if (impact.blocked !== null) return
+  const matches = action === 'advance'
+    ? impact.existing.length === 1 && impact.candidates.find(candidate => candidate.name === name)?.commit === impact.existing[0]
+    : impact.existing.length === 0
+  if (!name || !matches || impact.affectedWorkspaces.length) {
+    throw new ApiError('worktree-protected', 'Could not verify the local name.', 409, { affectedWorkspaces: impact.affectedWorkspaces })
   }
 }
 
@@ -1012,6 +1057,29 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
           ? result.target !== target || result.head === head || result.head === target
           : result.target === target || result.changeId !== changeId || (target === head && result.target !== result.head))) {
         throw new ApiError('worktree-partial', 'Could not verify the change.', 409)
+      }
+      return result
+    },
+
+    async nameImpact(repo, selected, target, action, name, signal) {
+      const impact = await get<NameImpact>('/api/vcs.name', { repo, selected, target, action, name: name || undefined }, signal)
+      verifyNameImpact(impact, target, action, name)
+      return impact
+    },
+
+    async writeName(repo, selected, action, name, impact) {
+      const { target, head, workspace, fingerprint } = impact
+      if (impact.blocked !== null || !name || impact.affectedWorkspaces.length) {
+        throw new ApiError('worktree-protected', 'The local name could not be confirmed.', 409)
+      }
+      const result = await post<NameResult>('/api/vcs.name', { repo, selected, target, action, name, head, workspace, fingerprint })
+      if (result.name !== name || result.workspace !== workspace || result.target !== target
+        || result.targetChangeId !== impact.targetChangeId || typeof result.conflict !== 'boolean'
+        || !fullCommit(result.head) || !fullChange(result.changeId)
+        || (impact.movesHead
+          ? result.head === head || result.head === target || result.changeId === impact.changeId
+          : result.head !== head || result.changeId !== impact.changeId || result.conflict !== impact.conflict)) {
+        throw new ApiError('worktree-partial', 'Could not verify the local name and working copy.', 409)
       }
       return result
     },

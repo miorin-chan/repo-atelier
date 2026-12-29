@@ -1044,6 +1044,40 @@
   color: var(--atelier-alias-label-primary);
 }
 
+.vcs-name-dialog > * {
+  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-name-dialog .vcs-dialog-input-wrap {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.vcs-name-dialog .vcs-dialog-error {
+  border-inline-start: 3px solid var(--atelier-alias-state-error-primary);
+  color: var(--atelier-alias-label-primary);
+  text-wrap: pretty;
+}
+
+.vcs-name-dialog .vcs-dialog-actions .vcs-button {
+  max-width: 100%;
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+}
+
+.vcs-name-commits {
+  max-height: 120px;
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-1);
+}
+
 .vcs-dialog-select {
   position: relative;
   display: block;
@@ -1733,7 +1767,7 @@ select.vcs-dialog-input {
 }
 
 .vcs-ref-tag {
-  color: var(--atelier-alias-state-warn-primary);
+  color: color-mix(in srgb, var(--atelier-alias-label-primary) 70%, var(--atelier-alias-state-warn-primary));
   border-color: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 55%, transparent);
 }
 

@@ -22,6 +22,7 @@ export interface TimelineKeyEvent {
 
 export interface TimelineControl {
   restoreFocus: () => boolean
+  revealSelection: () => void
   handleKeyDown: (event: TimelineKeyEvent) => boolean
 }
 
@@ -107,7 +108,7 @@ export function useTimelineNavigation({
   }, [anchors, recordScroll, setScroll])
 
   const follow = scrollRequest ?? selectedRow
-  useLayoutEffect(() => {
+  const revealSelection = useCallback(() => {
     const element = scrollRef.current
     const selected = selectedRef.current
     if (element === null || selected < 0 || element.clientHeight <= 0) return
@@ -117,7 +118,8 @@ export function useTimelineNavigation({
     if (top < element.scrollTop + topInset) nextTop = Math.max(0, top - topInset)
     else if (bottom > element.scrollTop + element.clientHeight) nextTop = Math.max(0, bottom - element.clientHeight)
     if (nextTop !== element.scrollTop) setScroll(element, nextTop)
-  }, [follow, setScroll, topInset])
+  }, [setScroll, topInset])
+  useLayoutEffect(revealSelection, [follow, revealSelection])
 
   // Include a partially visible bottom row without rerendering for each pixel.
   const first = Math.max(0, visibleFirst - RENDER_BUFFER_ROWS)
@@ -163,6 +165,7 @@ export function useTimelineNavigation({
     if (control === undefined || control === null) return undefined
     control.current = {
       restoreFocus,
+      revealSelection,
       handleKeyDown(event) {
         if (!runKeyDown(event)) return false
         const active = typeof document === 'undefined' ? null : document.activeElement as HTMLElement | null
@@ -171,7 +174,7 @@ export function useTimelineNavigation({
       },
     }
     return () => { control.current = null }
-  }, [control, restoreFocus, runKeyDown])
+  }, [control, restoreFocus, revealSelection, runKeyDown])
 
   return { scrollRef, viewport, visibleFirst, first, last, indices, onScroll, onKeyDown: runKeyDown }
 }

@@ -62,6 +62,8 @@ export function PointMenu({ point, estimate, label, kind, onClose, children }: P
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       const menu = menuRef.current
+      // A late eligibility check may append an action while the reader is already in the menu.
+      if (menu?.contains(document.activeElement)) return
       ;(menu?.querySelector<HTMLElement>('[data-ops-item][aria-checked="true"]') ?? menu?.querySelector<HTMLElement>('[data-ops-item]'))?.focus()
     })
     return () => { cancelAnimationFrame(frame) }

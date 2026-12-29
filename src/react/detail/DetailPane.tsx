@@ -855,6 +855,7 @@ export function DetailPane({
                       <RefBadge
                         key={`${reference.kind}:${reference.name}`}
                         reference={reference}
+                        remoteBookmarks={capabilities?.workingCopy === 'commit' && capabilities.naming === true}
                         onRefActivate={onRefActions === undefined ? undefined : (ref, event, element) => {
                           onRefActions({ ...ref, sha: commit?.sha ?? summary?.sha ?? node }, event, element)
                         }}

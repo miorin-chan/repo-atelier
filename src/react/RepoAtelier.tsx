@@ -79,6 +79,8 @@ import { RefBrowser } from './RefBrowser.jsx'
 import { RefOperationDialog } from './RefOperationDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { ChangeTargetDialog } from './ChangeTargetDialog.jsx'
+import { NameDialog } from './NameDialog.jsx'
+import { NameBrowser } from './NameBrowser.jsx'
 import { StashDialog } from './StashDialog.jsx'
 import { WorktreeDialog } from './WorktreeDialog.jsx'
 import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
@@ -694,7 +696,7 @@ export function RepoAtelier({
   })
   const reposShown = isShown(columns, 'repos')
   const showTimeline = isShown(columns, 'history')
-  const panelResult = !tiled && notice && (notice.domain === 'merge-pending' || notice.domain === 'change'
+  const panelResult = !tiled && notice && (notice.domain === 'merge-pending' || notice.domain === 'change' || notice.domain === 'name'
     || (!showTimeline && (notice.domain === undefined || !reposShown || notice.domain === 'worktree')))
   const showDetail = isShown(columns, 'step')
   // The changes on show without the timeline beside them.
@@ -707,7 +709,7 @@ export function RepoAtelier({
   const repositoryReady = repositories.status === 'ready' && repoInfo !== null && sessionRef.current === scopeId
   const worktrees = useMemo(() => repositoryWorktrees(repoInfo), [repoInfo])
   const checkedTrees = useMemo(() => checkedWorktrees(worktrees, state.worktrees), [worktrees, state.worktrees])
-  const checkedPaths = checkedTrees.map(tree => tree.path)
+  const checkedPaths = useMemo(() => checkedTrees.map(tree => tree.path), [checkedTrees])
   const statusPath = checkedPaths[0] ?? state.repo
   const status = statuses[statusPath] ?? IDLE_STATUS
   const baseCapabilities = repoInfo?.capabilities ?? status.data?.capabilities ?? null
@@ -924,7 +926,12 @@ export function RepoAtelier({
       // The existing foreground refresh already rereads both tile models. A
       // write in another repository needs those reads without resetting this timeline.
       setOverviewWriteRevision(previous => previous + 1)
-      if (requester === 'worktree' || requester === 'change') advanceBackground(['repositories'])
+      if (requester === 'worktree' || requester === 'change' || requester === 'name') advanceBackground(['repositories'])
+      return
+    }
+    // Keep the loaded pages, immutable diffs and reading anchors. Background reads never snapshot a workspace.
+    if (requester === 'name') {
+      advanceBackground(['repositories', 'history', 'working'])
       return
     }
     // An edit of a Jujutsu working copy also moves its commit.
@@ -992,16 +999,32 @@ export function RepoAtelier({
 
   // A workspace cache can serve both the workbench and a conversation session.
   const workingCopyId = status.data?.workingCopy?.commitId
-  const newChangeHead = sessionScope === true && visible && !allScope && !tiled && repositoryReady && commitBased
-    && repoInfo.enclosing === true && repoInfo.capabilities?.newChange === true
-    && checkedPaths.length === 1 && checkedPaths[0] === state.repo && status.status === 'ready'
+  const sessionWorkspace = sessionScope === true && visible && !allScope && !tiled && repositoryReady && commitBased
+    && repoInfo.enclosing === true && state.repo !== null
+  const sessionHead = sessionWorkspace && checkedPaths.length === 1 && checkedPaths[0] === state.repo && status.status === 'ready'
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
-  const changeTargets = newChangeHead !== null && repoInfo?.capabilities?.changeTargets === true
+  const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
+  const nameRoot = sessionWorkspace && repoInfo.capabilities?.naming === true && checkedPaths.length ? state.repo : null
+  const naming = useMemo(() => nameRoot ? { repo: nameRoot, selected: checkedPaths, head: sessionHead } : null,
+    [nameRoot, checkedPaths, sessionHead])
+  const changeTargets = naming !== null || (newChangeHead !== null && repoInfo?.capabilities?.changeTargets === true)
+  function locateName(sha: string) {
+    const index = rowIndex.get(sha)
+    if (index === selectedRow) timelineControl.current?.revealSelection()
+    pendingRevealRef.current = index === undefined ? sha : null
+    activateTimelineNode(index === undefined || !currentHistory ? sha : rows[index].node)
+  }
   const actions = useRepoActions({
     api,
     scopeId,
     newChangeHead,
+    naming,
+    locateName,
+    pinReading: sha => {
+      // A protected @ can move to a new child. Keep reading the exact old revision, with the same folds and anchor.
+      if (selectedTree?.path === state.repo && detailNode === sha) update({ node: sha, nodeChosen: true })
+    },
     selectChangedTarget: target => {
       selectNode(target, true)
       pendingRevealRef.current = target
@@ -1044,9 +1067,15 @@ export function RepoAtelier({
   const timelineChangeActions: CommitActionsHandler | undefined = changeTargets
     ? (commit, point, anchor) => openChangeActions(commit.sha, point, anchor as HTMLElement | null) : undefined
   const timelineRefActions: RefActionsHandler | undefined = changeTargets ? (reference, event, anchor) => {
-    if (reference.kind !== 'bookmark' && reference.kind !== 'tag') return
+    if (reference.kind !== 'bookmark' && reference.kind !== 'tag' && reference.kind !== 'remote') return
     event.preventDefault()
     event.stopPropagation()
+    if (naming) {
+      pendingReadyFocusRef.current = false
+      actions.openChangeActions(reference.sha, event, anchor as HTMLElement | null, { ...reference, kind: reference.kind })
+      return
+    }
+    if (reference.kind === 'remote' || reference.remote) return
     // A badge locates its attached revision. The operation never resolves a movable name.
     if (detailNode !== reference.sha) selectNode(reference.sha, true)
     openChangeActions(reference.sha, event, anchor as unknown as HTMLElement | null)
@@ -2122,9 +2151,9 @@ export function RepoAtelier({
     settledRepositoriesKey, setTiled, switchRepo, turnGraph, update, visible])
 
   const selectedRow = rowOf(rowIndex, state.node)
-  const summaryIndex = state.node === null ? undefined : commitIndex.get(state.node)
+  const summaryIndex = detailNode === null ? undefined : commitIndex.get(detailNode)
   const summary = summaryIndex === undefined ? null : commits[summaryIndex] ?? null
-  const detailChange = changeTargets && detailNode !== null ? commits[commitIndex.get(detailNode) ?? -1] : undefined
+  const detailChange = changeTargets ? summary : null
   const hasTimelineRows = rows.length > 0
   const activeSelectedRow = allScope ? activityIndex : selectedRow
   const timelineSettled = allScope ? selectedActivity !== null || activity.status === 'ready' || activity.status === 'error'
@@ -2976,6 +3005,18 @@ export function RepoAtelier({
     onCancel: actions.cancelDialog,
     t,
   }
+  const actionsMenu = actions.menu && (
+    <RefActionsMenu
+      target={actions.menu}
+      busy={actions.menu.domain === 'sync'
+        ? actions.menu.scope === 'all' ? actions.batchSyncing
+          : actions.menu.repo !== null && actions.inFlight.has(actions.menu.repo)
+        : actions.repoBusy}
+      t={t}
+      onChoose={actions.chooseMenuAction}
+      onClose={actions.closeMenu}
+    />
+  )
 
   // A folded column is named by its subject: the discovery scope, or the repository.
   const folded = (id: ColumnId): FoldedColumn => (id === 'repos' ? {
@@ -3228,7 +3269,11 @@ export function RepoAtelier({
         onLoadBranches={loadBranches}
         onSwitchBranch={actions.switchBranch}
         onBranchActions={actions.openBranchActions}
-        onBrowseRefs={baseCapabilities?.branchOps ? element => actions.browseRefs({ kind: 'branch' }, element) : undefined}
+        onBrowseRefs={naming ? element => {
+          pendingReadyFocusRef.current = false
+          actions.browseNames(element)
+        } : baseCapabilities?.branchOps ? element => actions.browseRefs({ kind: 'branch' }, element) : undefined}
+        onWorkingCopyRef={naming ? timelineRefActions : undefined}
         onRestoreFocus={() => { if (!restoreNavFocus()) pendingReadyFocusRef.current = true }}
         notice={panelResult || notice?.domain === 'worktree' ? null : notice}
         allRepositoryCount={allScope ? repositories.list.length : null}
@@ -3410,7 +3455,19 @@ export function RepoAtelier({
           ...(index < columns.length - 1 ? [dividerAfter(column.id, column.width)] : []),
         ])}
       </div>
-      {panelResult ? (
+      {panelResult && notice.domain === 'name' ? (
+        <div className="vcs-notice vcs-panel-result vcs-notice-info" data-name-result="" role="status">
+          {notice.text}
+          {notice.moved && <>
+            {' '}<Button size="sm" data-name-locate="target" onClick={() => { if (notice.moved) locateName(notice.moved.target) }}>
+              {t(notice.moved.tag ? 'name.locateTag' : 'name.locateBookmark')}
+            </Button>
+            {' '}<Button size="sm" data-name-locate="head" onClick={() => { if (notice.moved) locateName(notice.moved.head) }}>
+              {t('name.locateHead')}
+            </Button>
+          </>}
+        </div>
+      ) : panelResult ? (
         <p className={`vcs-notice vcs-panel-result${notice.tone === 'info' ? ' vcs-notice-info' : ''}`}
           role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>
       ) : null}
@@ -3430,16 +3487,14 @@ export function RepoAtelier({
           locale={locale}
         />
       ) : null}
-      <RefActionsMenu
-        target={actions.menu}
-        busy={actions.menu?.domain === 'sync'
-          ? actions.menu.scope === 'all' ? actions.batchSyncing
-            : actions.menu.repo !== null && actions.inFlight.has(actions.menu.repo)
-          : actions.repoBusy}
-        t={t}
-        onChoose={actions.chooseMenuAction}
-        onClose={actions.closeMenu}
-      />
+      {actionsMenu && actions.browser?.domain === 'name' ? (
+        <div className="vcs-ref-browser-menu" onKeyDown={event => {
+          if (event.key !== 'Tab') return
+          event.preventDefault()
+          event.stopPropagation()
+          actions.closeMenu(true)
+        }}>{actionsMenu}</div>
+      ) : actionsMenu}
       {actions.dialog === null ? null : actions.dialog.domain === 'branch' ? (
         <BranchDialog
           key={`${actions.dialog.kind}:${actions.dialog.branch}`}
@@ -3472,6 +3527,11 @@ export function RepoAtelier({
               : <p role="status" className="vcs-dialog-busy">{t('branch.working')}</p>}
             <div className="vcs-dialog-actions"><Button onClick={actions.cancelDialog}>{t('branch.cancel')}</Button></div>
           </Dialog>
+        )
+      ) : actions.dialog.domain === 'name' ? (
+        actions.dialog.kind === 'browse' ? null : (
+          <NameDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+            onConfirm={actions.confirmName} onClearError={actions.clearDialogError} onDraft={actions.saveNameDraft} />
         )
       ) : actions.dialog.domain === 'change' && actions.dialog.kind !== 'new' ? (
         <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
@@ -3518,7 +3578,14 @@ export function RepoAtelier({
           onConfirm={actions.confirmDialog}
         />
       )}
-      {actions.browser && (
+      {actions.browser?.domain === 'name' ? (
+        <div hidden={actions.browser !== actions.dialog}>
+          <NameBrowser repo={actions.browser.repo} commits={commits} t={t} onCancel={actions.cancelDialog}
+            suspended={actions.browser !== actions.dialog || actions.menu !== null} open={actions.openChangeActions}
+            onLocate={sha => { resetActionsUi(); locateName(sha) }}
+            hasMore={log.hasMore} loading={log.loadingMore} loadMore={() => { void loadMore() }} />
+        </div>
+      ) : actions.browser && (
         <div key="ref-browser" hidden={actions.browser !== actions.dialog}>
           <RefBrowser {...actions.browser.options} repo={actions.browser.repo} api={api} busy={actions.repoBusy}
             suspended={actions.browser !== actions.dialog} readOnly={!showCurrentHead && !tileAnchorActions}

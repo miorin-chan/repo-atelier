@@ -43,7 +43,19 @@ function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta 
 
 /** The localized row label for one action of one target kind. */
 function actionLabel(target: RefMenuTarget, action: string, t: Translate): string {
-  if (target.kind === 'change') return t(action === 'describe' ? 'change.describe' : 'change.fromHere')
+  if (target.kind === 'change') {
+    switch (action) {
+      case 'new': return t('change.fromHere')
+      case 'describe': return t('change.describe')
+      case 'bookmark': return t('name.createBookmark')
+      case 'advance': return t('name.advanceHere')
+      case 'advance-head': return t('name.advanceHead')
+      case 'tag': return t('name.createTag')
+      case 'locate': return t('tile.openTimeline')
+      case 'copy-name': return t('name.copy')
+      case 'copy-id': return t('commit.copySha')
+    }
+  }
   if (target.kind === 'worktree') {
     return t(action === 'forget' ? 'worktree.forgetWorkspace'
       : target.commitBased ? 'worktree.removeWorkspace' : 'worktree.removeWorktree')
@@ -92,7 +104,8 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   const item = ({ id: action, label, danger, disabled: reason }: RefChoice<string>) => {
     // Keep display and clipboard actions available during a write.
     const mode = batch !== undefined && isBatchSyncMode(action) ? action : null
-    const readOnly = target.domain === 'refs' && (action === 'details' || action === 'copy-name' || action === 'copy-id')
+    const readOnly = (target.domain === 'refs' || target.domain === 'change')
+      && (action === 'details' || action === 'locate' || action === 'copy-name' || action === 'copy-id')
     const disabledReason = mode !== null ? undefined
       : reason ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
     const disabled = mode === null && ((busy && !readOnly) || disabledReason !== undefined)

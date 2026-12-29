@@ -1,4 +1,4 @@
-/** Exercise the working-copy action in React DOM, including the actual HTTP client. */
+/** Exercise Jujutsu actions in React DOM, including the actual HTTP client. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
@@ -15,6 +15,7 @@ const repo = '/source tree'
 const sibling = '/review'
 const head = 'a'.repeat(40)
 const child = 'b'.repeat(40)
+const review = 'c'.repeat(40)
 const impact = { workspace: 'default', head, changeId: 'parent', conflict: false, immutable: false, affectedWorkspaces: [] }
 const result = { head: child, changeId: 'newchild', conflict: false }
 const target = 'd'.repeat(40)
@@ -22,7 +23,25 @@ const rewritten = 'e'.repeat(40)
 const selected = { ...impact, target, targetChangeId: 'original', description: 'Title\n\nBody\n', targetConflict: false,
   targetImmutable: false, descendants: 3, rewriteWorkspaces: [], mayAbandon: false, fingerprint: 'f'.repeat(64) }
 
-async function panel(context, { inspect = () => impact, write, enclosing = true, newChange = true, changeTargets = false } = {}) {
+// Both working copies descend from the bookmark. Naming can leave the session on a new child.
+const revisions = {
+  [head]: { sha: head, changeId: 'p'.repeat(32), subject: 'Session', parents: [target] },
+  [review]: { sha: review, changeId: 'r'.repeat(32), subject: 'Review', parents: [target] },
+  [target]: { sha: target, changeId: 't'.repeat(32), subject: 'Title', parents: [] },
+  [child]: { sha: child, changeId: 'n'.repeat(32), subject: '', parents: [head] },
+}
+const draft = { name: 'draft', commit: target, changeId: revisions[target].changeId, subject: 'Title' }
+
+function namedHistory(current, historical, landed) {
+  const order = current.head === child ? [child, head, review, target] : [head, review, target]
+  return order.map(sha => {
+    const refs = sha === target ? historical.refs.filter(ref => ref.kind !== landed?.kind || ref.name !== landed?.name) : []
+    if (sha === landed?.sha) refs.unshift({ kind: landed.kind, name: landed.name })
+    return { ...historical, ...revisions[sha], refs, workingCopy: sha === current.head }
+  })
+}
+
+async function panel(context, { inspect = () => impact, write, enclosing = true, newChange = true, changeTargets = false, naming } = {}) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { document } = window
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 1000 })
@@ -30,12 +49,27 @@ async function panel(context, { inspect = () => impact, write, enclosing = true,
   const calls = []
   const reads = []
   const unexpected = []
-  let current = impact
+  let current = naming ? { ...impact, changeId: revisions[head].changeId } : impact
   let selectedSha = target
   let description = selected.description
+  let landed
   const fetch = async (url, init) => {
     const { pathname, searchParams } = new URL(url, window.location.href)
-    if (pathname === '/api/vcs.change') {
+    if (pathname === '/api/vcs.name' && naming) {
+      if (init.method === 'GET') {
+        const request = { method: 'GET', name: '', ...Object.fromEntries(searchParams), selected: searchParams.getAll('selected') }
+        calls.push(request)
+        return Response.json(await naming.inspect(request))
+      }
+      const request = { method: init.method, ...JSON.parse(init.body) }
+      calls.push(request)
+      if (write) return write()
+      landed = { kind: request.action === 'tag' ? 'tag' : 'bookmark', name: request.name, sha: request.target }
+      if (naming.movesHead) current = { ...result, changeId: revisions[child].changeId }
+      return Response.json({ head: current.head, changeId: current.changeId, conflict: current.conflict,
+        workspace: 'default', name: request.name, target: request.target, targetChangeId: revisions[request.target].changeId })
+    }
+    if (pathname === '/api/vcs.change' && !naming) {
       if (init.method === 'GET') {
         calls.push({ method: 'GET', ...Object.fromEntries(searchParams) })
         return Response.json(await inspect(init.signal, searchParams.get('target')))
@@ -54,22 +88,24 @@ async function panel(context, { inspect = () => impact, write, enclosing = true,
     }
     const preview = searchParams.get('worktree') === sibling
     const commit = { sha: current.head, changeId: current.changeId, author: 'Ada', authorTime: 1700000000000,
-      subject: current.changeId, parents: current.head === child ? [head] : [], refs: [], workingCopy: true }
+      subject: current.changeId, parents: [selectedSha], refs: [], workingCopy: true }
     const historical = { ...commit, sha: selectedSha, subject: description.split('\n')[0], changeId: selected.targetChangeId,
       parents: [], workingCopy: false, refs: [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', name: 'v1' }] }
+    const commits = naming ? namedHistory(current, historical, landed) : [commit, historical]
+    const capabilities = { ...JUJUTSU_CAPABILITIES, newChange, changeTargets, naming: !!naming }
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{
-        path: repo, name: 'source tree', enclosing, capabilities: { ...JUJUTSU_CAPABILITIES, newChange, changeTargets },
-        worktrees: [{ path: repo, name: 'default', head: current.head }, { path: sibling, name: 'review', head: 'c'.repeat(40) }],
+        path: repo, name: 'source tree', enclosing, capabilities,
+        worktrees: [{ path: repo, name: 'default', head: current.head }, { path: sibling, name: 'review', head: review }],
       }] })
       case '/api/vcs.status':
         reads.push(searchParams.get('readOnly'))
-        return Response.json({ defaultNode: '@', capabilities: JUJUTSU_CAPABILITIES, workingCopy: {
-          node: '@', commitId: preview ? 'c'.repeat(40) : current.head, changeId: preview ? 'other' : current.changeId,
+        return Response.json({ defaultNode: '@', capabilities, workingCopy: {
+          node: '@', commitId: preview ? review : current.head, changeId: preview ? revisions[review].changeId : current.changeId,
           refs: [], summary: { changed: 0, added: 0, deleted: 0 },
         } })
-      case '/api/vcs.log': return Response.json({ commits: [{ ...commit, parents: [historical.sha] }, historical] })
-      case '/api/vcs.commit': return Response.json({ commit: { ...(searchParams.get('sha') === selectedSha ? historical : commit), files: [] } })
+      case '/api/vcs.log': return Response.json({ commits })
+      case '/api/vcs.commit': return Response.json({ commit: { ...commits.find(row => row.sha === searchParams.get('sha')), files: [] } })
     }
     unexpected.push([init.method, pathname])
     return new Response(null, { status: 404 })
@@ -400,5 +436,345 @@ for (const [code, message] of [['worktree-stale', 'change.expired'], ['worktree-
     assert.equal(query('.vcs-dialog-error').textContent, `${message} change.draft`)
     await click(submit())
     assert.deepEqual(calls.map(call => call.method), ['GET', 'POST'])
+  })
+}
+
+async function namePanel(context, { preview = () => ({}), movesHead = false, write } = {}) {
+  const inspect = async request => {
+    const revision = revisions[request.target]
+    return {
+      head, changeId: revisions[head].changeId, conflict: false, workspace: 'default',
+      target: revision.sha, targetChangeId: revision.changeId, subject: revision.subject, targetEmpty: false, targetConflict: false,
+      candidates: request.action === 'advance' && request.target !== target ? [draft] : [],
+      existing: request.action === 'advance' && request.name === draft.name ? [target] : [],
+      protectedCommits: movesHead ? [head] : [], affectedWorkspaces: [], movesHead,
+      blocked: request.name ? null : 'missing', fingerprint: selected.fingerprint, ...await preview(request),
+    }
+  }
+  const view = await panel(context, { changeTargets: true, naming: { inspect, movesHead }, write })
+  const { click, query, calls } = view
+  const row = sha => [...document.querySelectorAll('.vcs-timeline-row')]
+    .find(node => node.querySelector('.vcs-timeline-sha').textContent === revisions[sha].changeId.slice(0, 8))
+  const trigger = sha => row(sha).closest('.vcs-change-row')?.querySelector('.vcs-change-actions')
+  const menu = async sha => {
+    assert.ok(trigger(sha), 'a concrete revision has an actions menu')
+    await click(trigger(sha))
+  }
+  const action = id => query(`[data-change-action="${id}"]`)
+  const choose = async id => {
+    assert.ok(action(id), `expected a ${id} action`)
+    await click(action(id))
+  }
+  const dialog = () => query('.vcs-name-dialog')
+  const field = () => query('#vcs-name')
+  const submit = () => dialog().querySelector('[type="submit"]')
+  const checkDraft = async change => {
+    // Advance the name check debounce without replacing jsdom's focus timers for the whole test.
+    context.mock.timers.enable({ apis: ['setTimeout'] })
+    try {
+      await change()
+      await act(async () => context.mock.timers.tick(500))
+    } finally {
+      context.mock.timers.reset()
+    }
+  }
+  const input = (text, control = field()) => checkDraft(() => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, text)
+    control.dispatchEvent(new window.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+  }))
+  const escape = async element => {
+    await act(async () => { element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))) })
+  }
+  const posts = () => calls.filter(call => call.method === 'POST')
+  const checkboxes = () => [...document.querySelectorAll('.vcs-checkout-menu [role="menuitemcheckbox"]')]
+  const toggleWorkspaces = async (...names) => {
+    await click(query('.vcs-checkout-button'))
+    for (const name of names) {
+      const checkbox = checkboxes().find(item => item.querySelector('.vcs-menu-item-name').textContent === name)
+      assert.ok(checkbox, `expected workspace ${name}`)
+      await click(checkbox)
+    }
+    await click(query('.vcs-checkout-button'))
+  }
+  return { ...view, row, trigger, menu, action, choose, dialog, field, submit, input, posts, checkboxes, toggleWorkspaces, checkDraft, escape }
+}
+
+test('multiple workspaces allow a safe bookmark on review@ without enabling change writes or losing the reading position', async context => {
+  const view = await namePanel(context, {
+    preview: ({ name }) => name === 'protected' ? { blocked: 'shared', affectedWorkspaces: ['review'], protectedCommits: [review] } : {},
+  })
+  const { toggleWorkspaces, menu, row, action, choose, field, input, submit, dialog, click, query, calls, posts, checkboxes } = view
+  await toggleWorkspaces('review')
+  await click(row(target))
+  await menu(review)
+  assert.ok(!query('.vcs-new-change') && !action('new') && !action('describe') && !action('advance-head'))
+  assert.ok(action('advance') && action('tag'))
+  await choose('bookmark')
+  assert.ok(document.activeElement === field())
+  await input('protected')
+  assert.match(dialog().querySelector('[role="alert"]').textContent, /name.shared.*review/u)
+  assert.equal(field().value, 'protected')
+  assert.equal(submit().getAttribute('aria-disabled'), 'true')
+  await click(submit())
+  assert.deepEqual(posts(), [])
+  await input('feature/search')
+  const request = { scopeId, repo, selected: [repo, sibling], target: review, action: 'bookmark', name: 'feature/search' }
+  assert.deepEqual(calls.at(-1), { method: 'GET', ...request })
+  assert.match(dialog().textContent, /name.stays/u)
+  await act(async () => { submit().click(); submit().click() })
+  assert.deepEqual(posts(), [{ method: 'POST', ...request, head, workspace: 'default', fingerprint: selected.fingerprint }])
+  assert.ok(!dialog())
+  assert.match(query('[data-name-result]').textContent, /name.bookmarkResult.*feature\/search/u)
+  assert.equal(row(review).querySelector('.vcs-ref-bookmark').textContent, request.name)
+  assert.equal(row(target).getAttribute('aria-current'), 'true')
+  assert.match(row(review).textContent, /review@/u)
+  assert.match(row(head).textContent, /default@/u)
+  await click(query('.vcs-checkout-button'))
+  assert.deepEqual(checkboxes().map(item => item.getAttribute('aria-checked')), ['true', 'true'])
+})
+
+test('previewing only review advances a chosen bookmark to the concrete revision from the detail menu', async context => {
+  const { toggleWorkspaces, click, row, query, action, choose, field, submit, calls, dialog, input, posts } = await namePanel(context)
+  await toggleWorkspaces('review', 'default')
+  await click(row(review))
+  assert.ok(query('.vcs-detail .vcs-change-actions'))
+  await click(query('.vcs-detail .vcs-change-actions'))
+  assert.ok(!query('.vcs-new-change') && !action('new') && !action('describe') && !action('advance-head'))
+  assert.ok(action('bookmark') && action('tag'))
+  await choose('advance')
+  const request = { scopeId, repo, selected: [sibling], target: review, action: 'advance' }
+  assert.deepEqual(calls, [{ method: 'GET', ...request, name: '' }])
+  assert.deepEqual([...field().options].map(option => option.value).filter(Boolean), ['draft'])
+  assert.equal(submit().getAttribute('aria-disabled'), 'true')
+  await input('draft')
+  assert.match(dialog().textContent, /name.from.*ddddddd.*Title.*name.to.*ccccccc.*Review/u)
+  await click(submit())
+  assert.deepEqual(posts(), [{ method: 'POST', ...request, name: 'draft', head, workspace: 'default', fingerprint: selected.fingerprint }])
+  assert.ok(!row(target).querySelector('.vcs-ref-bookmark'))
+  assert.equal(row(review).querySelector('.vcs-ref-bookmark').textContent, 'draft')
+  assert.equal(row(review).getAttribute('aria-current'), 'true')
+  assert.ok(!row(head).classList.contains('vcs-working-copy-row'))
+})
+
+test('a tag protecting @ shows the risk and refreshes both the tag and the new working copy with separate links', async context => {
+  const { click, menu, choose, input, row, submit, dialog, query, posts, reads } = await namePanel(context, {
+    movesHead: true, preview: () => ({ targetConflict: true, conflict: true }),
+  })
+  await menu(head)
+  await choose('tag')
+  await input('v2')
+  assert.match(dialog().textContent, /source tree/u)
+  assert.match(dialog().textContent, /name.protected/u)
+  assert.match(dialog().textContent, /name.moves.*default/u)
+  assert.match(dialog().textContent, /name.inherit/u)
+  await click(submit())
+  assert.deepEqual(posts(), [{ method: 'POST', scopeId, repo, selected: [repo], target: head, action: 'tag', name: 'v2',
+    head, workspace: 'default', fingerprint: selected.fingerprint }])
+  assert.deepEqual(reads, ['1', '1'])
+  const feedback = query('[data-name-result]').textContent
+  assert.match(feedback, /name.tagResult.*v2/u)
+  assert.match(feedback, /"workspace":"default"/u)
+  assert.match(feedback, /"target":"pppppppp.*aaaaaaa/u)
+  assert.match(feedback, /"head":"nnnnnnnn.*bbbbbbb/u)
+  assert.equal(row(head).querySelector('.vcs-ref-tag').textContent, 'v2')
+  assert.equal(row(head).getAttribute('aria-current'), 'true')
+  assert.ok(row(child).classList.contains('vcs-working-copy-row'))
+  await click(query('[data-name-locate="head"]'))
+  assert.equal(row(child).getAttribute('aria-current'), 'true')
+  await click(query('[data-name-locate="target"]'))
+  assert.equal(row(head).getAttribute('aria-current'), 'true')
+  assert.equal(posts().length, 1)
+})
+
+test('a tag requiring a single workspace keeps its draft and checks it again after the selection changes', async context => {
+  const view = await namePanel(context, {
+    movesHead: true, preview: ({ selected, name }) => name && selected.length > 1 ? { blocked: 'single' } : {},
+  })
+  const { toggleWorkspaces, menu, choose, field, input, submit, dialog, click, posts, row, escape, checkDraft, calls } = view
+  await toggleWorkspaces('review')
+  await menu(head)
+  await choose('tag')
+  await input('v2')
+  assert.match(dialog().querySelector('[role="alert"]').textContent, /name.single.*default/u)
+  assert.equal(submit().getAttribute('aria-disabled'), 'true')
+  await click(submit())
+  assert.deepEqual(posts(), [])
+  assert.equal(field().value, 'v2')
+  assert.match(row(review).textContent, /review@/u)
+  await escape(field())
+  await toggleWorkspaces('review')
+  await menu(head)
+  await checkDraft(() => choose('tag'))
+  assert.equal(field().value, 'v2')
+  assert.deepEqual(calls.at(-1), { method: 'GET', scopeId, repo, selected: [repo], target: head, action: 'tag', name: 'v2' })
+  assert.ok(!dialog().querySelector('[role="alert"]'))
+  assert.deepEqual(posts(), [])
+})
+
+async function openBookmark(row) {
+  await act(async () => {
+    row.querySelector('.vcs-ref-bookmark').dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+}
+
+function recheckButton(dialog) {
+  return [...dialog.querySelectorAll('button')].find(button => button.textContent === 'name.check')
+}
+
+test('the eligible bookmark shortcut fixes the old bookmark and points at empty @ itself', async context => {
+  const { row, choose, dialog, query, click, submit, calls, posts } = await namePanel(context, {
+    preview: () => ({ targetEmpty: true }),
+  })
+  await click(row(review))
+  await openBookmark(row(target))
+  const request = { scopeId, repo, selected: [repo], target: head, action: 'advance' }
+  assert.deepEqual(calls, [{ method: 'GET', ...request, name: '' }])
+  await choose('advance-head')
+  assert.deepEqual(calls.at(-1), { method: 'GET', ...request, name: 'draft' })
+  assert.match(dialog().textContent, /draft/u)
+  assert.match(dialog().textContent, /name.empty/u)
+  assert.ok(document.activeElement === query('.vcs-name-dialog .vcs-dialog-actions [type="button"]'))
+  await click(submit())
+  assert.deepEqual(posts(), [{ method: 'POST', ...request, name: 'draft', head, workspace: 'default', fingerprint: selected.fingerprint }])
+  assert.equal(row(head).querySelector('.vcs-ref-bookmark').textContent, 'draft')
+  assert.equal(row(review).getAttribute('aria-current'), 'true')
+})
+
+test('a bookmark absent from the candidate set has no shortcut, and preview scopes never probe @', async context => {
+  const { row, calls, action, toggleWorkspaces, query, escape } = await namePanel(context, { preview: () => ({ candidates: [] }) })
+  await openBookmark(row(target))
+  assert.ok(!action('advance-head'))
+  assert.deepEqual(calls.map(call => call.target), [head])
+  await escape(query('.vcs-ref-ops'))
+  await toggleWorkspaces('review')
+  await openBookmark(row(target))
+  assert.ok(!action('advance-head') && !action('new') && !action('describe'))
+  await escape(query('.vcs-ref-ops'))
+  await toggleWorkspaces('default')
+  await openBookmark(row(target))
+  assert.ok(query('.vcs-ref-ops') && !action('advance-head') && !action('new') && !action('describe'))
+  assert.equal(calls.length, 1)
+})
+
+test('a bookmark moved after opening the list cannot be advanced and Escape restores the filtered list', async context => {
+  const moved = { ...draft, commit: rewritten, changeId: 'x'.repeat(32) }
+  const { query, input, choose, dialog, submit, posts, click, escape } = await namePanel(context, {
+    preview: ({ name }) => name ? { candidates: [moved], existing: [rewritten] } : {},
+  })
+  assert.ok(query('.vcs-open-refs'))
+  await click(query('.vcs-open-refs'))
+  const search = () => query('.vcs-ref-browser input')
+  const more = () => query('.vcs-ref-browser .vcs-ref-more')
+  await input('dra', search())
+  await click(more())
+  await choose('advance-head')
+  assert.equal(dialog().querySelector('[role="alert"]').textContent, t('name.shortcutStale', { name: 'draft' }))
+  assert.ok(!recheckButton(dialog()))
+  assert.equal(submit().getAttribute('aria-disabled'), 'true')
+  await click(submit())
+  assert.deepEqual(posts(), [])
+  await escape(document.activeElement)
+  assert.ok(!dialog())
+  assert.equal(search().value, 'dra')
+  assert.ok(document.activeElement === more())
+})
+
+for (const fixed of [true, false]) {
+  test(`an expired advance ${fixed ? 'shortcut requires reopening' : 'picker permits a fresh check'} without replay`, async context => {
+    const { menu, row, choose, input, dialog, submit, click, calls, posts } = await namePanel(context, {
+      write: () => Response.json({ error: { code: 'worktree-stale' } }, { status: 409 }),
+    })
+    if (fixed) {
+      await openBookmark(row(target))
+      await choose('advance-head')
+    } else {
+      await menu(head)
+      await choose('advance')
+      await input('draft')
+    }
+    await click(submit())
+    const message = t(fixed ? 'name.shortcutStale' : 'name.advanceStale', { name: 'draft' })
+    assert.equal(dialog().querySelector('[role="alert"]').textContent, message)
+    assert.equal(submit().getAttribute('aria-disabled'), 'true')
+    await click(submit())
+    const check = recheckButton(dialog())
+    if (fixed) {
+      assert.ok(!check)
+      assert.equal(calls.at(-1).method, 'POST')
+    } else {
+      assert.ok(check)
+      await click(check)
+      assert.deepEqual(calls.at(-1), { method: 'GET', scopeId, repo, selected: [repo], target: head, action: 'advance', name: 'draft' })
+      assert.ok(!dialog().querySelector('[role="alert"]'))
+    }
+    assert.equal(posts().length, 1)
+  })
+}
+
+test('late approval for a previous name cannot override a duplicate, and Escape restores the menu trigger', async context => {
+  const pending = Promise.withResolvers()
+  const { menu, choose, input, field, dialog, trigger, submit, posts, click, calls, escape } = await namePanel(context, {
+    preview: ({ name }) => name === 'first' ? pending.promise : name === 'v1' ? { blocked: 'duplicate', existing: [target] } : {},
+  })
+  await menu(head)
+  await choose('tag')
+  await input('first')
+  assert.equal(calls.at(-1).name, 'first')
+  await input('v1')
+  await act(async () => pending.resolve({}))
+  assert.match(dialog().textContent, /name.duplicate/u)
+  assert.match(dialog().textContent, /name.existing.*ddddddd/u)
+  assert.equal(field().value, 'v1')
+  await click(submit())
+  assert.deepEqual(posts(), [])
+  await escape(field())
+  assert.ok(!dialog())
+  assert.ok(document.activeElement === trigger(head))
+})
+
+test('losing and regaining session scope retires an approved name without discarding the draft', async context => {
+  const { menu, choose, input, mount, dialog, field, submit, calls, click } = await namePanel(context)
+  await menu(target)
+  await choose('bookmark')
+  await input('feature/ready')
+  assert.match(dialog().textContent, /name.stays/u)
+  assert.notEqual(submit().getAttribute('aria-disabled'), 'true')
+  const inspected = calls.length
+  await mount({ sessionScope: false })
+  await mount()
+  assert.equal(field().value, 'feature/ready')
+  assert.match(dialog().querySelector('[role="alert"]').textContent, /name.stale/u)
+  assert.equal(submit().getAttribute('aria-disabled'), 'true')
+  await click(submit())
+  assert.equal(calls.length, inspected, 'restoring the scope cannot renew or submit an old confirmation')
+})
+
+for (const [code, message] of [['worktree-stale', /name.stale/u], ['worktree-partial', /change.unknown/u]]) {
+  test(`a ${code} bookmark write keeps the draft and never replays the old confirmation`, async context => {
+    const { menu, choose, input, field, dialog, submit, posts, click, query, calls, reads, checkDraft } = await namePanel(context, {
+      write: () => Response.json({ error: { code } }, { status: 409 }),
+    })
+    await menu(target)
+    await choose('bookmark')
+    await input('save-me')
+    await click(submit())
+    assert.equal(field().value, 'save-me')
+    assert.match(dialog().querySelector('[role="alert"]').textContent, message)
+    assert.equal(submit().getAttribute('aria-disabled'), 'true')
+    await click(submit())
+    assert.deepEqual(reads, ['1', '1'])
+    const check = recheckButton(dialog())
+    if (code === 'worktree-stale') {
+      assert.ok(check)
+      await checkDraft(() => click(check))
+      assert.equal(calls.at(-1).method, 'GET')
+      assert.equal(calls.at(-1).name, 'save-me')
+      assert.ok(!dialog().querySelector('[role="alert"]'))
+    } else {
+      assert.ok(!check && field().readOnly)
+    }
+    assert.equal(posts().length, 1)
+    assert.ok(!query('[data-name-result]'))
   })
 }

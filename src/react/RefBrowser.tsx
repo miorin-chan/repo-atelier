@@ -182,7 +182,7 @@ function LocalRows({ entries, ...props }: RowProps & { entries: RefEntry[] }) {
   ))
 }
 
-function moveInList(event: KeyboardEvent<HTMLElement>, list: HTMLElement | null, fromSearch = false) {
+export function moveInList(event: KeyboardEvent<HTMLElement>, list: HTMLElement | null, fromSearch = false) {
   if (!list || !unmodified(event) || event.shiftKey || event.nativeEvent?.isComposing) return
   const { key } = event
   if (fromSearch && key !== 'ArrowUp' && key !== 'ArrowDown') return
