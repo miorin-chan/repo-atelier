@@ -49,7 +49,7 @@ test('a new file is typed where the cursor is, opens in its text, and undo takes
 
     // Esc leaves everything as it was.
     const sent = actions.length
-    harness.document.activeElement = treeRow('src/')
+    await press('Home')
     await click(pane().querySelector('[aria-label="file.newFolder"]'))
     await type('themes')
     await press('Escape')
@@ -60,13 +60,16 @@ test('a new file is typed where the cursor is, opens in its text, and undo takes
     await press('Enter')
     assert.deepEqual(actions.at(-1), { action: 'create', path: 'src/themes/' })
     assert.equal(active().dataset.treePath, 'src/themes/', 'an empty folder is listed, though it changes no status')
+    await press('z', UNDO)
+    assert.ok(!treeRow('src/themes/'))
+    assert.equal(active().dataset.treePath, 'src/a.js', 'the keyboard goes on to the next row')
   })
 })
 
 test('a rename takes the opened file, its draft, and its line along, and undo brings them back', async () => {
   const host = fakeHost()
   const { actions } = host
-  await withPanel(host, { scopeId: 'organize-move' }, async ({ harness, pane, treeRow, current, press, type, nameField, openCard, arrive }) => {
+  await withPanel(host, { scopeId: 'organize-move' }, async ({ harness, pane, treeRow, current, press, type, step, nameField, openCard, arrive }) => {
     await openCard('merged|src/a.js')
     current().replace('mine\n')
     current().at = 3
@@ -78,6 +81,7 @@ test('a rename takes the opened file, its draft, and its line along, and undo br
     await type('lib/code')
     await press('Enter')
     assert.deepEqual(actions, [{ action: 'move', moves: [{ from: 'src/', to: 'lib/code/' }] }])
+    assert.match(textOf(step()), /file\.did\.renamed:.*"to":"lib\/code"/u, 'a new directory is part of the new name')
     const isAt = path => {
       assert.equal(pane().getAttribute('aria-label'), path)
       assert.deepEqual([current().text(), current().at], ['mine\n', 3])
@@ -208,6 +212,20 @@ test('a refused step stays undoable only while it could still work', async () =>
     const sent = actions.length
     await press('z', UNDO)
     assert.equal(actions.length, sent, 'nothing is left to undo')
+  })
+})
+
+test('a key acts on the row that has the focus, however the focus got there', async () => {
+  const host = fakeHost()
+  await withPanel(host, { scopeId: 'organize-focus' }, async ({ harness, treeRow, press, openCard, arrive }) => {
+    await openCard('merged|src/a.js')
+    // A screen reader focuses a row without a click or a key.
+    const row = treeRow('README.md')
+    harness.document.activeElement = row
+    row.parentElement.props.onFocus({ target: row })
+    await arrive()
+    await press('Delete')
+    assert.deepEqual(host.actions.map(action => action.paths), [['README.md']])
   })
 })
 

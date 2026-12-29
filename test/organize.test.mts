@@ -24,6 +24,7 @@ test('a new path renames or moves an entry of the same kind', () => {
   }
   assert.deepEqual(['src/a.test.ts', 'src/Makefile', 'src/.env', 'src/v1.2/'].map(selected), ['a.test', 'Makefile', '.env', 'v1.2'])
   assert.equal(summarizeMove([{ from: 'src/a.ts', to: 'src/b.ts' }]).kind, 'renamed')
+  assert.equal(summarizeMove([{ from: 'src/a.ts', to: 'lib/b.ts' }]).kind, 'renamed')
   assert.equal(summarizeMove([{ from: 'src/a.ts', to: 'lib/a.ts' }]).kind, 'moved')
 })
 

@@ -102,9 +102,9 @@ export function neighborOf(stops: readonly FileTreeStop[], deleted: readonly str
   return stops[next >= 0 ? next : stays.lastIndexOf(true)]?.path ?? null
 }
 
-/** Say what a move did, in the words of a rename when the entry stayed in its directory. */
+/** Say what a move did, in the words of a rename when the entry has a new name. */
 export function summarizeMove(moves: readonly FileMove[]): FileStepSummary {
   const { from, to } = moves[0]!
-  return moves.length === 1 && parentDir(from) === parentDir(to)
+  return moves.length === 1 && baseName(from) !== baseName(to)
     ? { kind: 'renamed', from, to } : { kind: 'moved', from, to, count: moves.length }
 }

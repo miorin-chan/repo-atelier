@@ -1986,6 +1986,7 @@ export function RepoAtelier({
     overviewScrollRef.current = nextHydrated.state.overviewScroll
     activityScrollRef.current = nextHydrated.state.activityScroll
     activityScrollOnReturn.current = false
+    fileSearch.current = ''
     activityReading.current.clear()
     activityDiffCache.current.clear()
     activityDetailCache.current.clear()

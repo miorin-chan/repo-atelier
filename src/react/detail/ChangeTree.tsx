@@ -854,6 +854,12 @@ export interface ChangeTreeProps {
   locale?: string
 }
 
+/** A renamed file's old name; one that moved shows where from, since its name may be the same. */
+function formerName(from: string, to: string): string {
+  const old = splitPath(from)
+  return old.dir === splitPath(to).dir ? old.base : from
+}
+
 /** Render the change tree of one node. */
 export function ChangeTree({
   api, repo, rev, rows: nextRows, rowExpansion, budget, folds, context, onSetContext, canReadContent = false,
@@ -2815,7 +2821,7 @@ export function ChangeTree({
                 <span className="vcs-tree-file-name">
                   {row.entry.origPath === undefined
                     ? null
-                    : <span className="vcs-dim">{splitPath(row.entry.origPath).base} →</span>}
+                    : <span className="vcs-dim">{formerName(row.entry.origPath, row.path)} →</span>}
                   <strong>{row.name}</strong>
                   {expanded && parts.dir !== '' ? <span className="vcs-tree-parent vcs-dim">{parts.dir}</span> : null}
                 </span>

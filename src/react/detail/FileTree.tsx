@@ -228,7 +228,10 @@ export function FileTree({
       return
     }
     setPicked(NO_ROWS)
-    settleOn(row)
+    // A row that was already listed is a creation taken back, so the keyboard goes to the row after it.
+    const next = stops.some(stop => stop.path === row) ? neighborOf(stops, [row]) : row
+    if (next === null) treeRef.current?.focus({ preventScroll: true })
+    else settleOn(next)
   }
   const move = async (moves: readonly FileMove[]) => {
     const row = await organizer?.move(moves) ?? null
@@ -462,7 +465,12 @@ export function FileTree({
         aria-multiselectable={organizer === null ? undefined : true}
         data-drop={dropDir === '' ? '' : undefined}
         onKeyDown={onKeyDown}
-        onFocus={event => { focusedRow.current = event.target.dataset.treePath ?? null }}
+        onFocus={event => {
+          const row = event.target.dataset.treePath ?? null
+          focusedRow.current = row
+          // A screen reader moves the focus on its own; a key must act on that row, not on the last one.
+          if (row !== null) setCursor(row)
+        }}
         onBlur={() => { focusedRow.current = null }}
         onContextMenu={event => { openMenu(event, null) }}
         onDragOver={event => { onDragOver(event, '') }}
@@ -565,11 +573,16 @@ function NameField({ label, initial, select, depth, onCommit, onCancel }: NameFi
 function stepText(summary: FileStepSummary, t: Translate, locale?: string): string {
   switch (summary.kind) {
     case 'created': return t('file.did.created', { name: baseName(summary.path) })
-    case 'renamed': return t('file.did.renamed', { from: baseName(summary.from), to: baseName(summary.to) })
+    case 'renamed': {
+      // A name typed together with a new directory is shown with it.
+      const to = parentDir(summary.from) === parentDir(summary.to) ? baseName(summary.to) : plainPath(summary.to)
+      return t('file.did.renamed', { from: baseName(summary.from), to })
+    }
     case 'moved': {
-      const dir = plainPath(parentDir(summary.to)) || t('file.root')
-      return summary.count === 1 ? t('file.did.moved', { name: baseName(summary.from), dir })
-        : formatPlural(t, 'file.did.movedMany', summary.count, locale, { dir })
+      const dir = plainPath(parentDir(summary.to))
+      const root = dir === ''
+      return summary.count === 1 ? t(root ? 'file.did.movedRoot' : 'file.did.moved', { name: baseName(summary.from), dir })
+        : formatPlural(t, root ? 'file.did.movedManyRoot' : 'file.did.movedMany', summary.count, locale, { dir })
     }
     case 'deleted':
       return summary.count === 1 ? t('file.did.deleted', { name: baseName(summary.path) }) : formatPlural(t, 'file.did.deletedMany', summary.count, locale)

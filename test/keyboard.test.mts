@@ -4764,7 +4764,13 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
       return result
     }
 
+    // A move shows where the file was, since its name says nothing; a new name in the same directory is enough.
+    const formerName = key => textOf(head(key).querySelector('.vcs-tree-file-name').querySelector('.vcs-dim'))
+    await mount([{ id: 'unstaged', header: true, entries: [{ path: 'lib/a.js', status: 'R', origPath: 'src/a.js' }] }])
+    assert.equal(formerName('unstaged|lib/a.js'), 'src/a.js →')
+    harness.unmount()
     await mount(separate)
+    assert.equal(formerName('staged|src/a.js'), 'old.js →')
     assert.equal(control('staged|').attributes.get('data-stage-direction'), 'unstage')
     assert.equal(control('staged|').attributes.get('title'), 'stage.unstageAll')
     assert.equal(control('unstaged|src').attributes.get('title'), 'stage.stageFolder · src/')
