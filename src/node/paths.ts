@@ -22,6 +22,11 @@ export function isGitMetadataPath(path: string): boolean {
   return path.split('/').some(part => part.toLowerCase() === '.git')
 }
 
+/** A path inside the metadata of either backend, which no working-tree write may reach. */
+export function isRepositoryMetadataPath(path: string): boolean {
+  return isGitMetadataPath(path) || path.split('/').some(part => part.toLowerCase() === '.jj')
+}
+
 /** Accept one abbreviated or full commit id. */
 export function validateSha(value: unknown): string | undefined {
   if (typeof value !== 'string' || !INPUT_SHA.test(value)) return undefined

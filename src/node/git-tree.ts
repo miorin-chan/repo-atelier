@@ -19,6 +19,8 @@ import type { AtelierHost } from './host.js'
 
 import { containPath } from './contain.js'
 import { CONTENT_MAX_BYTES, looksBinary } from './content.js'
+import { contentAnswer } from '../core/content-search.js'
+import type { ContentSearchAnswer, RawHit } from '../core/content-search.js'
 import { DIFF_MAX_BYTES, isBinaryDiff } from '../core/diff.js'
 import { outputTooLarge, VcsError } from '../core/errors.js'
 import type { GitRunner } from './git.js'
@@ -142,11 +144,13 @@ async function readDirectory(
 }
 
 /**
- * Drop ignored entries. `check-ignore` never reports a tracked file, but it
+ * Drop ignored entries, or mark them when they are asked for. `check-ignore` never reports a tracked file, but it
  * does report a directory whose pattern matches even when files below it are
  * tracked, so an ignored directory stays when the index holds anything in it.
  */
-async function visibleEntries(git: GitRunner, root: string, entries: readonly TreeEntry[], signal: AbortSignal): Promise<TreeEntry[]> {
+async function visibleEntries(
+  git: GitRunner, root: string, entries: readonly TreeEntry[], withIgnored: boolean, signal: AbortSignal,
+): Promise<TreeEntry[]> {
   if (entries.length === 0) return []
   const checked = await git.run(['check-ignore', '-z', '--stdin'], {
     cwd: root,
@@ -167,25 +171,28 @@ async function visibleEntries(git: GitRunner, root: string, entries: readonly Tr
       ? new Set(ignoredDirs.map(entry => entry.path))
       : new Set(ignoredDirs.filter(entry => listed.stdout.split('\0').some(path => path.startsWith(entry.path))).map(entry => entry.path))
   }
-  return entries.filter(entry => {
+  return entries.flatMap(entry => {
     const path = entry.type === 'dir' ? entry.path.slice(0, -1) : entry.path
-    return !ignored.has(path) || tracked.has(entry.path)
+    if (!ignored.has(path) || tracked.has(entry.path)) return [entry]
+    return withIgnored ? [{ ...entry, ignored: true as const }] : []
   })
 }
 
 /** One directory of a working tree. */
-async function worktreeListing(ctx: AtelierHost, git: GitRunner, root: string, dir: string, signal: AbortSignal): Promise<TreeListing> {
+async function worktreeListing(
+  ctx: AtelierHost, git: GitRunner, root: string, dir: string, withIgnored: boolean, signal: AbortSignal,
+): Promise<TreeListing> {
   if (isGitMetadataPath(dir)) return { kind: 'missing', path: dir }
   const read = await readDirectory(ctx, root, dir, signal)
   if (read === undefined) return { kind: 'missing', path: dir }
-  const visible = await visibleEntries(git, root, read.entries, signal)
+  const visible = await visibleEntries(git, root, read.entries, withIgnored, signal)
   const entries = shownEntries(visible)
   // A nested repository is an entry of its own, never part of this checkout's tree.
   const dirs = entries.filter(entry => entry.type === 'dir')
   const levels = new Map(await mapLimited(dirs, FS_CONCURRENCY, async entry => [entry.path, await readDirectory(ctx, root, entry.path, signal)] as const))
   const marked = entries.map(entry => (
     entry.type === 'dir' && levels.get(entry.path)?.nested === true
-      ? { name: entry.name, path: entry.path.slice(0, -1), type: 'submodule' as const }
+      ? { ...entry, path: entry.path.slice(0, -1), type: 'submodule' as const }
       : entry
   ))
   let first = true
@@ -196,7 +203,8 @@ async function worktreeListing(ctx: AtelierHost, git: GitRunner, root: string, d
     first = false
     // Only a directory with one child can fold, so only those children need the ignore check.
     const single = read.filter(([, level]) => level !== undefined && !level.nested && level.entries.length === 1)
-    const visible = new Set((await visibleEntries(git, root, single.map(([, level]) => level!.entries[0]), signal)).map(entry => entry.path))
+    // An ignored child keeps a row of its own, so the mark stays on what is ignored.
+    const visible = new Set((await visibleEntries(git, root, single.map(([, level]) => level!.entries[0]), false, signal)).map(entry => entry.path))
     return new Map(single.map(([path, level]) => [path, level!.entries.filter(entry => visible.has(entry.path))]))
   })
   return finishListing(dir.slice(0, -1), folded, visible.length)
@@ -205,7 +213,7 @@ async function worktreeListing(ctx: AtelierHost, git: GitRunner, root: string, d
 /** One directory of a commit, a stash, or a working tree. */
 export function gitTree(ctx: AtelierHost, git: GitRunner, root: string, target: TreeTarget, signal: AbortSignal): Promise<TreeListing> {
   return target.scope === 'worktree'
-    ? worktreeListing(ctx, git, root, target.path, signal)
+    ? worktreeListing(ctx, git, root, target.path, target.ignored === true, signal)
     : revisionListing(git, root, target, signal)
 }
 
@@ -240,6 +248,51 @@ export async function gitTreeSearch(git: GitRunner, root: string, target: TreeTa
   const { paths, cut } = await versionPaths(git, root, target, signal)
   const answer = searchPaths(paths, query)
   return cut ? { ...answer, truncated: true } : answer
+}
+
+/** Output a content search may read before its answer is cut short. */
+const CONTENT_MAX_OUTPUT = 4 * 1024 * 1024
+
+/** Read `git grep -z -n` output: path, line number, and text of each hit. */
+export function parseGrep(output: string, prefix = ''): RawHit[] {
+  const hits: RawHit[] = []
+  for (let at = 0; at < output.length;) {
+    const pathEnd = output.indexOf('\0', at)
+    const lineEnd = output.indexOf('\0', pathEnd + 1)
+    const textEnd = output.indexOf('\n', lineEnd + 1)
+    // Only a capped read stops inside a record.
+    if (pathEnd < 0 || lineEnd < 0 || textEnd < 0) break
+    hits.push({ path: output.slice(at + prefix.length, pathEnd), line: Number(output.slice(pathEnd + 1, lineEnd)), text: output.slice(lineEnd + 1, textEnd) })
+    at = textEnd + 1
+  }
+  return hits
+}
+
+/**
+ * Search the text of every file of a commit, a stash, or a working tree. The
+ * repository's own `grep.*` settings must not change what is printed, so each
+ * one that could is overridden.
+ */
+export async function gitContentSearch(
+  git: GitRunner, root: string, version: TreeVersion, query: string, signal: AbortSignal,
+): Promise<ContentSearchAnswer> {
+  const trees = version.scope === 'worktree' ? [null] : await revisionTrees(git, root, version, signal)
+  const read = async (tree: string | null) => {
+    const found = await git.run([
+      '--no-pager', 'grep', '-z', '-n', '-I', '-F', '-i', '--full-name', '--no-color', '--no-column', '--no-heading', '--no-break',
+      '--no-textconv', '--no-recurse-submodules', ...tree === null ? ['--untracked'] : [], '-e', query, ...tree === null ? [] : [tree], '--',
+    ], { cwd: root, signal, maxBytes: CONTENT_MAX_OUTPUT })
+    // Finding nothing exits with 1 and prints nothing.
+    if (!found.lossy && found.exitCode !== 0 && (found.exitCode !== 1 || found.stdout !== '')) {
+      throw new VcsError('internal', 'The files could not be searched.')
+    }
+    return { hits: parseGrep(found.stdout, tree === null ? '' : `${tree}:`), cut: found.lossy }
+  }
+  const [first, ...rest] = await Promise.all(trees.map(read))
+  // A stash's untracked commit adds the files its working-tree commit does not have.
+  const known = new Set(first.hits.map(hit => hit.path))
+  const hits = [...first.hits, ...rest.flatMap(found => found.hits.filter(hit => !known.has(hit.path)))]
+  return contentAnswer(hits, query, first.cut || rest.some(found => found.cut))
 }
 
 /** Where one version keeps a regular file: a blob, or a file in the working tree. */

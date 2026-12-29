@@ -15,6 +15,7 @@ import { basename, dirname, join } from 'node:path'
 import type { AtelierHost, AtelierFsTarget } from '../host.js'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
+import type { ContentSearchAnswer } from '../../core/content-search.js'
 import { TIMEOUT_MS } from '../command.js'
 import type { RunOptions } from '../command.js'
 import {
@@ -43,7 +44,9 @@ import {
 } from '../../core/diff.js'
 import { blobContent, CONTENT_MAX_BYTES, countLines, looksBinary } from '../content.js'
 import type { ContentTarget, FileContent } from '../content.js'
-import { gitCompare, gitTree, gitTreeSearch } from '../git-tree.js'
+import type { FileFacts } from '../file-ops.js'
+import { gitFileFacts } from '../git-files.js'
+import { gitCompare, gitContentSearch, gitTree, gitTreeSearch } from '../git-tree.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import { GitRunner } from '../git.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
@@ -790,6 +793,20 @@ export class GitBackend {
   /** The paths of a working tree, a commit, or a stash that match a query. */
   treeSearch(root: string, target: TreeTarget, query: string, signal: AbortSignal): Promise<TreeSearchAnswer> {
     return gitTreeSearch(this.git, root, target, query, signal)
+  }
+
+  contentSearch(root: string, version: TreeVersion, query: string, signal: AbortSignal): Promise<ContentSearchAnswer> {
+    return gitContentSearch(this.git, root, version, query, signal)
+  }
+
+  fileFacts(root: string, paths: readonly string[], signal: AbortSignal): Promise<FileFacts> {
+    return gitFileFacts(this.git, root, paths, signal)
+  }
+
+  async metadataDir(root: string, signal: AbortSignal): Promise<string> {
+    const directory = await gitDirectory(this.ctx, this.git, root, signal)
+    if (directory === null) throw new VcsError('internal', 'The Git directory could not be read.')
+    return directory
   }
 
   /** The stage-0 index entry at exactly one path, or null when there is none. */

@@ -2414,6 +2414,17 @@ test('tree lists the working tree as the editor sees it without following links 
   // An ignored directory is not part of the tree the editor shows, though it exists on disk.
   assert.deepEqual((await f.tree({ scope: 'worktree', path: 'build/' })).body.entries, [])
 
+  // Asked for, ignored entries are listed and marked; a commit has none to add.
+  mkdirSync(join(f.repo, 'notes', 'cache'))
+  writeFileSync(join(f.repo, 'notes', 'cache', 'x.log'), 'log\n')
+  const all = await f.tree({ scope: 'worktree', path: '', ignored: '1' })
+  assert.deepEqual(all.body.entries.filter(entry => entry.ignored).map(entry => entry.path), ['build/', 'debug.log'])
+  assert.equal(all.body.total, root.body.total + 2)
+  assert.deepEqual((await f.tree({ scope: 'worktree', path: 'build/', ignored: '1' })).body.entries,
+    [{ name: 'out.js', path: 'build/out.js', type: 'file', size: 6, ignored: true }])
+  assert.deepEqual((await f.tree({ scope: 'worktree', path: 'notes/', ignored: '1' })).body.entries.map(entry => entry.path), ['notes/cache/', 'notes/todo.md'])
+  assert.equal((await f.tree({ scope: 'commit', rev: f.sha, path: '', ignored: '1' })).body.total, 9)
+
   assert.equal((await stat(join(f.repo, '.git', 'index'), { bigint: true })).mtimeNs, indexBefore.mtimeNs)
   assert.equal(gitRaw(f.repo, ['--no-optional-locks', 'status', '--porcelain=v2', '-z']), statusBefore)
 })

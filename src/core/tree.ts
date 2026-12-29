@@ -43,6 +43,8 @@ export interface TreeVersion {
 export interface TreeTarget extends TreeVersion {
   /** Repository-relative directory with a trailing slash, or the empty string for the root. */
   path: string
+  /** Whether a working tree lists ignored entries too, marked as such. */
+  ignored?: boolean
 }
 
 /**
@@ -78,6 +80,8 @@ export interface TreeEntry {
   executable?: true
   /** An unresolved Jujutsu conflict. */
   conflict?: true
+  /** The backend ignores the entry; listed only on request. */
+  ignored?: true
   /** Blob bytes, where the backend reports them cheaply. */
   size?: number
   /** The commit a submodule records, when known. */
@@ -222,6 +226,27 @@ export function listFromFiles(dir: string, files: readonly TreeFile[]): TreeList
   const entries = [...[...top.dirs].map(dir => ({ name: baseName(dir), path: `${dir}/`, type: 'dir' as const })), ...top.files.map(fileEntry)]
   const shown = shownEntries(entries).map(entry => (entry.type === 'dir' ? chain(entry.path.slice(0, -1)) : entry))
   return finishListing(dir, shown, entries.length)
+}
+
+/**
+ * Cut folded chains that skip over something the backend does not record.
+ * `extra` names the unrecorded directories inside one directory of a chain,
+ * other than the one the chain continues with.
+ */
+export async function unfoldChains(
+  entries: readonly TreeEntry[], extra: (dir: string, next: string) => Promise<boolean>,
+): Promise<TreeEntry[]> {
+  const cut = async (entry: TreeEntry): Promise<TreeEntry> => {
+    const names = entry.name.split('/')
+    if (entry.type !== 'dir' || names.length === 1) return entry
+    const base = entry.path.slice(0, -entry.name.length - 1)
+    for (let depth = 1; depth < names.length; depth += 1) {
+      const name = names.slice(0, depth).join('/')
+      if (await extra(`${base}${name}/`, names[depth])) return { ...entry, name, path: `${base}${name}/` }
+    }
+    return entry
+  }
+  return Promise.all(entries.map(cut))
 }
 
 /**

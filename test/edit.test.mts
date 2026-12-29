@@ -4,84 +4,16 @@
  */
 
 import test from 'node:test'
-import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 
 import { EDIT_MAX_BYTES, lineEndingOf, toLineFeeds, withLineEnding } from '../dist/core/edit.js'
 import { GIT_WORKTREE_CAPABILITIES } from '../dist/core/capabilities.js'
-import { createHandlers } from '../dist/node/index.js'
-import { applyGitTestEnv, callJson, createFakeFs, createFakeSubprocess, git, initRepo, postJson, route } from './.helpers/host-harness.mts'
-
-applyGitTestEnv()
-process.env.JJ_CONFIG = '/dev/null'
-process.env.JJ_USER = 'Test User'
-process.env.JJ_EMAIL = 'test@example.com'
-
-const HAS_JJ = (() => {
-  try {
-    execFileSync('jj', ['--version'], { stdio: 'ignore' })
-    return true
-  } catch {
-    return false
-  }
-})()
-
-const EDIT = '/api/vcs.edit'
-
-/** Route handlers over one directory whose filesystem guards writes by version, as DSH's does. */
-function serve(t: TestContext, setup: (cwd: string) => void, { below = '', failWrite = false } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'atelier-edit-')))
-  t.after(() => { rmSync(root, { recursive: true, force: true }) })
-  setup(root)
-  const cwd = join(root, below)
-  const base = createFakeFs()
-  const versionOf = (path: string) => {
-    const info = statSync(path, { bigint: true })
-    return `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
-  }
-  const policies: unknown[] = []
-  const lifetime = new AbortController()
-  t.after(() => { lifetime.abort() })
-  const routes = createHandlers({
-    fs: {
-      ...base,
-      async stat(target: { targetKey: string }) {
-        const info = await base.stat(target)
-        return info === undefined ? undefined : { ...info, version: versionOf(target.targetKey) }
-      },
-      async writeText(target: { targetKey: string }, text: string, guard: { kind: string, version: string }, _signal: unknown, policy: unknown) {
-        policies.push(policy)
-        if (failWrite) throw Object.assign(new Error(`EACCES ${target.targetKey}`), { code: 'FS_PERMISSION_DENIED' })
-        assert.equal(guard.kind, 'replaceIfVersion')
-        if (guard.version !== versionOf(target.targetKey)) throw Object.assign(new Error('changed'), { code: 'FS_STALE_VERSION' })
-        writeFileSync(target.targetKey, text)
-        return { version: versionOf(target.targetKey) }
-      },
-    },
-    subprocess: createFakeSubprocess(),
-    scopes: { get: (id: string) => id === 's' ? { cwd } : undefined, directories: () => [cwd] },
-  } as never, { signal: lifetime.signal })
-  const open = (path: string, extra = {}) => callJson(routes.editFile, route(EDIT, { scopeId: 's', repo: root, path, ...extra }))
-  const save = (file: object, extra = {}) => postJson(routes.saveFile, EDIT, { scopeId: 's', repo: root, ...file, ...extra })
-  return { root, cwd, routes, policies, open, save }
-}
-
-/** One committed repository holding the given files. */
-function repository(files: Record<string, string | Buffer>) {
-  return (root: string) => {
-    initRepo(root)
-    for (const [path, content] of Object.entries(files)) {
-      mkdirSync(dirname(join(root, path)), { recursive: true })
-      writeFileSync(join(root, path), content)
-    }
-    git(root, ['add', '-A'])
-    git(root, ['commit', '-qm', 'init'])
-  }
-}
+import { git } from './.helpers/host-harness.mts'
+import { HAS_JJ, jjRepository, repository, serve } from './.helpers/working-tree.mts'
 
 test('a line ending is one kind throughout, and restoring it is exact', () => {
   assert.equal(lineEndingOf(''), 'lf')
@@ -169,6 +101,18 @@ test('an edit stays in the repository, the scope directory, and the entry checko
   assert.equal(readFileSync(join(root, 'pkg/inside.txt'), 'utf8'), 'one\n')
 })
 
+test('a link into repository metadata does not make it editable', async t => {
+  const { root, open, save } = serve(t, root => {
+    repository({ 'a.txt': 'one\n' })(root)
+    symlinkSync('.git', join(root, 'metadata'))
+  })
+  const config = readFileSync(join(root, '.git/config'), 'utf8')
+  assert.equal((await open('metadata/config')).body.error.code, 'bad-request')
+  const { version } = (await open('a.txt')).body
+  assert.equal((await save({ path: 'metadata/config', text: 'x\n', lineEnding: 'lf', version })).body.error.code, 'bad-request')
+  assert.equal(readFileSync(join(root, '.git/config'), 'utf8'), config)
+})
+
 test('a failed write is reported without the host path', async t => {
   const { root, open, save } = serve(t, repository({ 'a.txt': 'one\n' }), { failWrite: true })
   const answer = await save({ ...(await open('a.txt')).body, text: 'two\n' })
@@ -177,10 +121,7 @@ test('a failed write is reported without the host path', async t => {
 })
 
 test('a Jujutsu working copy takes the edit in its next snapshot', { skip: !HAS_JJ }, async t => {
-  const { root, open, save } = serve(t, root => {
-    execFileSync('jj', ['git', 'init', '--no-colocate', root], { stdio: 'ignore' })
-    writeFileSync(join(root, 'a.txt'), 'one\n')
-  })
+  const { root, open, save } = serve(t, jjRepository({ 'a.txt': 'one\n' }))
   const opened = await open('a.txt')
   assert.equal(opened.status, 200)
   assert.equal((await save({ ...opened.body, text: 'two\n' })).status, 200)

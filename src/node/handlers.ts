@@ -48,9 +48,12 @@ import {
 import type { DiscoveredRepository } from './repositories.js'
 import { DIFF_MAX_LINES } from '../core/diff.js'
 import { CONTENT_SCOPES } from './content.js'
+import { CONTENT_QUERY_MIN } from '../core/content-search.js'
 import { isLineEnding } from '../core/edit.js'
+import { parseFileAction } from '../core/files.js'
+import { runFileAction } from './file-ops.js'
 import { readEditableFile, writeEditableFile } from './edit.js'
-import type { EditPlace } from './edit.js'
+import type { EditPlace } from './worktree-place.js'
 import type { ContentScope } from './content.js'
 import { parseTreeDir, SEARCH_QUERY_MAX, TREE_SCOPES } from '../core/tree.js'
 import type { TreeScope, TreeTarget, TreeVersion } from '../core/tree.js'
@@ -107,8 +110,10 @@ export interface VcsRouteHandlers {
   file: RouteHandler
   editFile: RouteHandler
   saveFile: RouteHandler
+  organizeFiles: RouteHandler
   tree: RouteHandler
   treeSearch: RouteHandler
+  contentSearch: RouteHandler
   compare: RouteHandler
   log: RouteHandler
   commit: RouteHandler
@@ -793,6 +798,11 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await readEditableFile(ctx, place, path, request.signal))
   }
 
+  /** What a write to working-tree files changes: an edit of a working-copy commit moves that commit as well. */
+  function editDomains(repo: RepositoryTarget) {
+    return repo.backend.capabilities.workingCopy === 'commit' ? REFS : [WORKING]
+  }
+
   /** Handle `POST /api/vcs.edit`. The write leaves the index alone. */
   async function saveFile(request: Request): Promise<Response> {
     const { body, query } = await readWrite(request, 'File editing')
@@ -804,9 +814,20 @@ export function createHandlers(ctx: AtelierHost, {
     if (typeof version !== 'string' || version === '') throw badRequest('version must name the content that was opened.')
     const { repo, place } = await requireEditPlace(query, request.signal)
     return runWrite(repo, request, () => writeEditableFile(ctx, place, { path, text, lineEnding, version }, request.signal), {
-      // An edit of a working-copy commit moves that commit as well.
-      domains: repo.backend.capabilities.workingCopy === 'commit' ? REFS : [WORKING],
+      domains: editDomains(repo),
     })
+  }
+
+  /** Handle `POST /api/vcs.files`: create, move, delete, or take one of them back. The index stays as it is. */
+  async function organizeFiles(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Organizing files')
+    const action = parseFileAction(body, validateRelPath)
+    if (action === undefined) throw badRequest('The request must name repository-relative files and one action on them.')
+    const { repo, place } = await requireEditPlace(query, request.signal)
+    const { fileFacts, metadataDir } = repo.backend
+    if (fileFacts === undefined || metadataDir === undefined) throw badRequest('This repository has no files to organize here.')
+    const backend = { fileFacts: fileFacts.bind(repo.backend), metadataDir: metadataDir.bind(repo.backend) }
+    return runWrite(repo, request, () => runFileAction(ctx, place, backend, action, request.signal), { domains: editDomains(repo) })
   }
 
   /** Read a version a tree route names: `scope` and `rev`, or another pair of names. */
@@ -854,7 +875,7 @@ export function createHandlers(ctx: AtelierHost, {
       throw badRequest('This repository cannot list its files.')
     }
     await repo.backend.require(request.signal)
-    const target = treeTarget(query, repo, query.get('path') ?? '')
+    const target = { ...treeTarget(query, repo, query.get('path') ?? ''), ignored: query.get('ignored') === '1' && repo.capabilities.ignoredFiles }
     return json(await repo.backend.tree(repo.root, target, request.signal))
   }
 
@@ -872,6 +893,21 @@ export function createHandlers(ctx: AtelierHost, {
     await repo.backend.require(request.signal)
     const target = treeTarget(query, repo, '')
     return json(await repo.backend.treeSearch(repo.root, target, text, request.signal))
+  }
+
+  /** Handle `GET /api/vcs.content-search`. */
+  async function contentSearch(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const repo = await requireBrowseTarget(query, request.signal)
+    if (repo.capabilities.browse !== true || typeof repo.backend.contentSearch !== 'function') {
+      throw badRequest('This repository cannot search its files.')
+    }
+    const text = query.get('query') ?? ''
+    if (text.trim().length < CONTENT_QUERY_MIN || text.length > SEARCH_QUERY_MAX || /[\0\r\n]/u.test(text)) {
+      throw badRequest(`query must be one line of ${CONTENT_QUERY_MIN}–${SEARCH_QUERY_MAX} characters.`)
+    }
+    await repo.backend.require(request.signal)
+    return json(await repo.backend.contentSearch(repo.root, treeVersion(query, repo), text, request.signal))
   }
 
   /** Handle `GET /api/vcs.log`. */
@@ -1615,7 +1651,7 @@ export function createHandlers(ctx: AtelierHost, {
   const raw: VcsRouteHandlers = {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
-    overview, activity, watch, status, untracked, diff, file, editFile, saveFile, tree, treeSearch, compare, log, commit, stash, stashCheck, stashOp,
+    overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
     turn, fetch, sync, branches, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
     stage, stageHistory,
   }

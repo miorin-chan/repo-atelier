@@ -34,9 +34,11 @@ export type {
   UntrackedListing,
   WorkingCopySummary,
 } from '../../core/protocol.js'
+import type { ContentSearchAnswer } from '../../core/content-search.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { DiffComparison } from '../../core/diff.js'
 import type { SyncMode } from '../sync.js'
+import type { FileFacts } from '../file-ops.js'
 import type { Limiter } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
 import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../staging.js'
@@ -210,6 +212,12 @@ export interface VcsBackend {
   compare?(root: string, path: string, base: TreeVersion, version: TreeVersion, signal: AbortSignal): Promise<VersionComparison>
   /** The paths of one version that match a query. */
   treeSearch?(root: string, target: TreeTarget, query: string, signal: AbortSignal): Promise<TreeSearchAnswer>
+  /** The lines of one version's files that contain a query. */
+  contentSearch?(root: string, version: TreeVersion, query: string, signal: AbortSignal): Promise<ContentSearchAnswer>
+  /** Inspect working-tree entries that are about to move or go. */
+  fileFacts?(root: string, paths: readonly string[], signal: AbortSignal): Promise<FileFacts>
+  /** The checkout's own metadata directory. */
+  metadataDir?(root: string, signal: AbortSignal): Promise<string>
   /** One page of history. */
   log(root: string, page: LogPage, signal: AbortSignal): Promise<LogPageAnswer>
   /** One page of local activity, without snapshotting a working copy. */

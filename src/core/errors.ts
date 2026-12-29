@@ -83,6 +83,13 @@ export const ERROR_STATUS = Object.freeze({
   'file-outside-scope': 409,
   'file-too-large': 413,
   'file-write-failed': 500,
+  // Organizing working-tree files.
+  'file-exists': 409,
+  'file-nested-repository': 409,
+  'file-conflicted': 409,
+  'file-in-use': 409,
+  'file-undo-stale': 409,
+  'file-action-failed': 500,
 })
 
 /** One stable error code: a key of {@link ERROR_STATUS}. */
@@ -121,6 +128,22 @@ export class StashWriteError extends VcsError {
     super(code, code === 'stash-blocked' ? 'The stash action is blocked by local repository state.'
       : 'The stash apply left conflicts in the working tree. The stash was kept.', detail)
     this.fields = fields
+  }
+}
+
+/** A refusal to organize files, naming the entry that stands in the way. */
+export class FileActionError extends VcsError {
+  readonly fields: { path: string }
+
+  constructor(code: 'file-exists' | 'file-nested-repository' | 'file-conflicted' | 'file-in-use' | 'file-undo-stale', path: string) {
+    super(code, {
+      'file-exists': 'Something already has this name. Nothing was changed.',
+      'file-nested-repository': 'Submodules and nested repositories cannot be moved or deleted here.',
+      'file-conflicted': 'Resolve the conflict in this file before moving or deleting it.',
+      'file-in-use': 'A running session works in this directory.',
+      'file-undo-stale': 'This entry has content that was added after it was created.',
+    }[code])
+    this.fields = { path }
   }
 }
 
@@ -184,5 +207,5 @@ export function errorResponse(error: unknown): Response {
   const message = error instanceof VcsError
     ? error.message
     : 'The version control request could not be completed.'
-  return json({ error: { code, message, ...(error instanceof StashWriteError ? error.fields : {}) } }, ERROR_STATUS[code])
+  return json({ error: { code, message, ...(error instanceof StashWriteError || error instanceof FileActionError ? error.fields : {}) } }, ERROR_STATUS[code])
 }

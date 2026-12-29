@@ -12,6 +12,7 @@ import type { AtelierHost } from './host.js'
 import { CommandRunner } from './command.js'
 import { isBinaryDiff } from '../core/diff.js'
 import { isRecord } from '../core/errors.js'
+import type { RawHit } from '../core/content-search.js'
 import type { CommitNode, JjRef } from '../core/protocol.js'
 export type { JjRef } from '../core/protocol.js'
 import { isFullSha } from './paths.js'
@@ -322,6 +323,38 @@ export const JJ_TREE_TEMPLATE = [
   '"conflict" => self.conflict()',
   `}) ++ "${NEWLINE}"`,
 ].join(' ')
+
+/** One hit of `jj file search -n`: path, line number, text. */
+const JJ_HIT = /^(.+?):(\d+):(.*)$/u
+
+/**
+ * Read `jj file search -n` output. The command separates path, line number,
+ * and text with colons and escapes none of them, so a path that holds `:3:`
+ * is only told apart by the list of files that have hits: `names` is asked
+ * for when a line can be read in more than one way.
+ */
+export async function parseJjHits(output: string, names: () => Promise<readonly string[]>): Promise<RawHit[]> {
+  const lines = output.split('\n').filter(line => line !== '')
+  let known: Promise<readonly string[]> | undefined
+  const hits: RawHit[] = []
+  for (const line of lines) {
+    const match = JJ_HIT.exec(line)
+    if (match === null) continue
+    let [, path, number, text] = match
+    if (JJ_HIT.test(text)) {
+      known ??= names()
+      const named = (await known).filter(name => line.startsWith(`${name}:`) && /^\d+:/u.test(line.slice(name.length + 1)))
+      const longest = named.sort((a, b) => b.length - a.length)[0]
+      if (longest !== undefined && longest !== path) {
+        path = longest
+        ;[number] = line.slice(path.length + 1).split(':', 1)
+        text = line.slice(path.length + number.length + 2)
+      }
+    }
+    hits.push({ path, line: Number(number), text })
+  }
+  return hits
+}
 
 /** One path per line, as JSON so any file name survives. */
 export const JJ_PATH_TEMPLATE = `json(self.path()) ++ "${NEWLINE}"`

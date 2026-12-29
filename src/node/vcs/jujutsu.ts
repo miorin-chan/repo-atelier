@@ -11,6 +11,8 @@
  * workspace. Reads of the implicit `@` can share its in-flight snapshot.
  */
 
+import { join } from 'node:path'
+
 import type { AtelierHost } from '../host.js'
 
 import type { CommandResult, RunOptions } from '../command.js'
@@ -31,6 +33,9 @@ import {
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
 import { blobContent, CONTENT_MAX_BYTES, countLines, looksBinary } from '../content.js'
 import type { ContentTarget, FileContent } from '../content.js'
+import { contentAnswer } from '../../core/content-search.js'
+import type { ContentSearchAnswer } from '../../core/content-search.js'
+import { UNRECORDED_SAMPLE_MAX } from '../../core/files.js'
 import { listFromFiles, readComparison, SEARCH_SCAN_MAX, searchPaths } from '../../core/tree.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { JjCommit, JjEntry, JjRecord } from '../jujutsu.js'
@@ -50,10 +55,13 @@ import {
   mergeJjFiles,
   parseJjCommit,
   parseJjEntry,
+  parseJjHits,
   parseJjRecords,
   parseJjStats,
   parseJjTreeEntry,
 } from '../jujutsu.js'
+import type { FileFacts } from '../file-ops.js'
+import { unrecordedOnDisk, withEmptyDirs } from '../worktree-files.js'
 import { discoverJjWorkspaces, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
@@ -544,7 +552,8 @@ export class JujutsuBackend {
         ...type === 'submodule' && entry.id !== null ? { commit: entry.id } : {},
       }]
     })
-    const listing = listFromFiles(dir, files)
+    const recorded = listFromFiles(dir, files)
+    const listing = rev === WORKING_COPY_NODE ? await withEmptyDirs(root, recorded, signal) : recorded
     if (listing.kind === 'missing' && dir === '') return { kind: 'dir', path: '', entries: [], total: 0, truncated: listed.lossy }
     return listed.lossy && listing.kind === 'dir' ? { ...listing, truncated: true } : listing
   }
@@ -586,5 +595,46 @@ export class JujutsuBackend {
     })
     const answer = searchPaths(paths, query)
     return listed.lossy ? { ...answer, truncated: true } : answer
+  }
+
+  /** Search the text of every file of a commit. */
+  async contentSearch(root: string, version: TreeVersion, query: string, signal: AbortSignal): Promise<ContentSearchAnswer> {
+    const rev = await this.#treeRevision(root, version, signal)
+    // Everything after the kind is the literal text, quotes and backslashes included.
+    const search = (...options: string[]) => this.#read(
+      ['file', 'search', '-r', rev, '--skip-binary', ...options, '--pattern', `substring-i:${query}`],
+      { cwd: root, signal, maxBytes: CONTENT_MAX_BYTES * 2 },
+    )
+    const found = await search('-n')
+    if (found.exitCode !== 0 && !found.lossy) throw new VcsError('internal', 'The files could not be searched.')
+    const output = found.lossy ? found.stdout.slice(0, found.stdout.lastIndexOf('\n') + 1) : found.stdout
+    const hits = await parseJjHits(output, async () => (await search('--name-only')).stdout.split('\n'))
+    return contentAnswer(hits, query, found.lossy)
+  }
+
+  /**
+   * Inspect working-copy entries that are about to move or go. The snapshot
+   * records everything Jujutsu tracks first, so what is left on disk without a
+   * record is ignored or was too large to be tracked on its own.
+   */
+  async fileFacts(root: string, paths: readonly string[], signal: AbortSignal): Promise<FileFacts> {
+    await this.#observe(root, signal, { fresh: true })
+    const listed = await this.#read(
+      ['file', 'list', '-r', WORKING_COPY_NODE, '-T', JJ_TREE_TEMPLATE, '--', ...paths.map(jjPrefixPattern)],
+      { cwd: root, signal, maxBytes: TREE_LIST_MAX_BYTES },
+    )
+    if (listed.lossy) throw outputTooLarge()
+    if (listed.exitCode !== 0) throw new VcsError('internal', 'The working copy could not be read.')
+    const recorded = parseJjRecords(listed.stdout).map(parseJjTreeEntry).filter(entry => entry !== undefined)
+    const onDisk = await unrecordedOnDisk(root, paths, recorded.map(entry => entry.path), signal)
+    return {
+      nested: recorded.find(entry => entry.fileType === 'git-submodule')?.path ?? onDisk.nested,
+      conflicted: recorded.find(entry => entry.conflict)?.path ?? null,
+      unrecorded: { paths: onDisk.paths.slice(0, UNRECORDED_SAMPLE_MAX), total: onDisk.paths.length, more: false },
+    }
+  }
+
+  async metadataDir(root: string): Promise<string> {
+    return join(root, '.jj')
   }
 }

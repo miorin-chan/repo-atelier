@@ -3,7 +3,7 @@
  *
  * Capabilities are data, not a backend id: the panel reads `workingCopy`,
  * `staging`, `changeId`, `snapshots`, `sync`, `branchSwitch`, `branchOps`,
- * `tagOps`, `commitOps`, `stashOps`, `contentRead`, `browse`, `fileEdit`, and `ranges` to choose
+ * `tagOps`, `commitOps`, `stashOps`, `contentRead`, `browse`, `fileEdit`, `ignoredFiles`, and `ranges` to choose
  * between the working-tree row and a working-copy commit, between
  * staged/unstaged groups and one changes group, whether to offer branch sync,
  * branch actions, tag actions, and commit actions, whether a diff can show the
@@ -61,8 +61,10 @@ export interface VcsCapabilities {
   contentRead: boolean
   /** Whether a version's file tree can be listed and searched, for the file layer. */
   browse: boolean
-  /** Whether a text file of the entry checkout can be edited on disk. */
+  /** Whether files of the entry checkout can be edited, created, moved, and deleted on disk. */
   fileEdit: boolean
+  /** Whether a working tree's listing can include the files the backend ignores. */
+  ignoredFiles: boolean
   worktreeCreate: boolean
   worktreeRemove: boolean
   worktreeForget: boolean
@@ -108,6 +110,7 @@ export const GIT_CAPABILITIES: VcsCapabilities = Object.freeze({
   /** The working tree, commits, and stashes list their files. */
   browse: true,
   fileEdit: true,
+  ignoredFiles: true,
   worktreeCreate: true,
   worktreeRemove: true,
   worktreeForget: false,
@@ -166,6 +169,8 @@ export const JUJUTSU_CAPABILITIES: VcsCapabilities = Object.freeze({
   browse: true,
   /** The next snapshot records the edit in the working-copy commit. */
   fileEdit: true,
+  /** Jujutsu lists what it tracks and says nothing about the rest. */
+  ignoredFiles: false,
   worktreeCreate: true,
   worktreeRemove: false,
   worktreeForget: true,
