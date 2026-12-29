@@ -12,13 +12,14 @@ import type {
 } from '@miorin/workspace-repositories/core'
 import type { RepositoryLimit } from './repository-config-limits.js'
 import type { BatchScope } from './batch-scope.js'
+import type { ChangeCommand } from './change.js'
 
 export type { ConfigBackendEntry, ConfigPathEntry, RepositorySource }
 
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
 
-/** Working copy identity verified after creating a child. */
+/** Working copy identity verified after a change operation. */
 export interface NewChangeResult {
   head: string
   changeId: string
@@ -31,6 +32,28 @@ export interface ChangeImpact extends NewChangeResult {
   immutable: boolean
   affectedWorkspaces: string[]
 }
+
+/** The selected parent or rewritten revision, separate from the current working copy. */
+export interface ChangeTargetResult extends NewChangeResult {
+  target: string
+  targetChangeId: string
+  /** Visible descendants before the operation, excluding the target itself. */
+  descendants: number
+}
+
+/** Snapshot dependencies apply to both actions. Only describe rewrites the target. */
+export interface ChangeTargetImpact extends ChangeImpact, ChangeTargetResult {
+  description: string
+  targetConflict: boolean
+  targetImmutable: boolean
+  rewriteWorkspaces: string[]
+  mayAbandon: boolean
+  fingerprint: string
+}
+
+export type ChangeWrite =
+  | { action: 'new'; target?: never }
+  | ({ target: string; fingerprint: string } & ChangeCommand)
 
 /** One ref a commit row or ref list shows, shared by the backends and client. */
 export interface VcsRef {

@@ -131,12 +131,12 @@ export class VcsError extends Error {
   }
 }
 
-/** A snapshot could affect other workspaces discovered at write time. */
+/** A snapshot or description rewrite could affect other workspaces. */
 export class SharedChangeError extends VcsError {
   readonly fields: { affectedWorkspaces: string[] }
 
   constructor(affectedWorkspaces: string[]) {
-    super('worktree-protected', 'Other workspaces depend on the current working copy.')
+    super('worktree-protected', 'Other workspaces depend on a revision this operation could rewrite.')
     this.fields = { affectedWorkspaces }
   }
 }

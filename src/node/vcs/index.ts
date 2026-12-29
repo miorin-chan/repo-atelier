@@ -18,6 +18,7 @@ import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activ
 import type {
   BranchListing,
   ChangeImpact,
+  ChangeWrite,
   ContentTarget,
   FetchMode,
   FileContent,
@@ -187,9 +188,9 @@ export interface VcsBackend {
   /** Read-only head identity without scanning the working tree. */
   head(root: string, signal: AbortSignal): Promise<VcsHead | null>
   /** Read the recorded working copy without taking a snapshot. */
-  changeImpact?(root: string, head: string, signal: AbortSignal): Promise<ChangeImpact>
-  /** Create a child only if the same working copy is still current. */
-  newChange?(root: string, head: string, workspace: string, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
+  changeImpact?(root: string, head: string, signal: AbortSignal, target?: string): Promise<ChangeImpact>
+  /** Recheck the working copy and any selected revision before writing. */
+  changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
   /** Working state and the file groups. */
   status(root: string, signal: AbortSignal, options?: { snapshot?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */

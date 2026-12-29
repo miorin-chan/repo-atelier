@@ -24,7 +24,8 @@ import type { AtelierHost } from './host.js'
 
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
-import type { PublishTarget } from '../core/protocol.js'
+import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
+import type { ChangeWrite, PublishTarget } from '../core/protocol.js'
 import { branchRequest, expectedCheckout, isRefName, mergeChoice, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
@@ -126,7 +127,7 @@ export interface VcsRouteHandlers {
   tagOp: RouteHandler
   commitOp: RouteHandler
   changeImpact: RouteHandler
-  newChange: RouteHandler
+  changeOp: RouteHandler
   worktreeOp: RouteHandler
   stage: RouteHandler
   stageHistory: RouteHandler
@@ -1428,20 +1429,38 @@ export function createHandlers(ctx: AtelierHost, {
   async function changeImpact(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     if (query.getAll('head').length !== 1) throw badRequest('Specify one working-copy commit.')
+    const targets = query.getAll('target')
+    if (targets.length > 1 || targets.some(id => !isFullSha(id))) throw badRequest('Specify one full target commit id.')
     const { repo, head } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
-    return json(await repo.backend.changeImpact!(repo.root, head, request.signal))
+    return json(await repo.backend.changeImpact!(repo.root, head, request.signal, targets[0]))
   }
 
-  async function newChange(request: Request): Promise<Response> {
-    const { body, query } = await readWrite(request, 'Create a child change')
-    const { workspace, selected } = body
-    if (body.action !== 'new' || typeof workspace !== 'string' || !workspace || new URL(request.url).search
-      || Object.keys(body).some(key => !['scopeId', 'repo', 'selected', 'head', 'workspace', 'action'].includes(key))) {
-      throw badRequest('Choose the current working copy as the only parent.')
+  function changeRequest(body: Record<string, unknown>): ChangeWrite {
+    const { action, target, fingerprint, description } = body
+    const fields = ['scopeId', 'repo', 'selected', 'head', 'workspace', 'action']
+    if (target !== undefined) fields.push('target', 'fingerprint')
+    if (action === 'describe') fields.push('description')
+    if (Object.keys(body).some(key => !fields.includes(key))) throw badRequest('Unexpected change fields.')
+    if (action === 'new' && target === undefined) return { action }
+    if (!isFullSha(target) || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) {
+      throw badRequest('Review one target revision first.')
     }
+    if (action === 'new') return { action, target, fingerprint }
+    if (action === 'describe' && typeof description === 'string' && !description.includes('\0')
+      && Buffer.byteLength(description) <= CHANGE_DESCRIPTION_BYTES && Buffer.from(description).toString() === description) {
+      return { action, target, fingerprint, description }
+    }
+    throw badRequest('Choose a change action and a valid description.')
+  }
+
+  async function changeOp(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Change operation')
+    const { workspace, selected } = body
+    if (typeof workspace !== 'string' || !workspace || new URL(request.url).search) throw badRequest('Choose one workspace.')
+    const op = changeRequest(body)
     const { signal } = request
     const { repo, head, cwd, scopeId } = await changeTarget(query, selected, body.head, signal)
-    if (!repo.backend.newChange) throw badRequest('This repository cannot create a child change.')
+    if (!repo.backend.changeOp) throw badRequest('This repository cannot modify changes.')
     let changed = false
     return runWrite(repo, request, async store => {
       if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
@@ -1450,7 +1469,7 @@ export function createHandlers(ctx: AtelierHost, {
         throw new VcsError('worktree-stale', 'The session workspace has changed.')
       }
       try {
-        return await repo.backend.newChange!(repo.root, head, workspace, signal, () => {
+        return await repo.backend.changeOp!(repo.root, head, workspace, op, signal, () => {
           const scope = ctx.scopes.get(scopeId)
           if (scope?.kind !== 'session' || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The session workspace has changed.')
           changed = true
@@ -1724,7 +1743,7 @@ export function createHandlers(ctx: AtelierHost, {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
-    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, newChange, worktreeOp,
+    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(
