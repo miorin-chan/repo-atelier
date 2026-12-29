@@ -20,17 +20,17 @@ function fixture(t: TestContext) {
   const request = { scopeId: 's', repo: root, action: 'delete-remote', branch: 'origin/topic', remote: 'origin', expectedTip }
   const remove = (fields = {}) => postJson(routes.branchOp, '/api/vcs.branch', { ...request, ...fields })
   const snapshot = () => [run('show-ref'), git(bare, ['show-ref'])]
-  return { run, bare, tracking, remoteRef, expectedTip, remove, snapshot }
+  return { root, run, bare, tracking, remoteRef, expectedTip, remove, snapshot }
 }
 
 for (const state of ['advanced', 'fetched', 'gone']) {
   test(`remote deletion leaves both repositories unchanged when the tip is ${state}`, async t => {
-    const { run, bare, tracking, remoteRef, expectedTip, remove, snapshot } = fixture(t)
+    const { root, run, bare, tracking, remoteRef, expectedTip, remove, snapshot } = fixture(t)
     if (state === 'gone') git(bare, ['update-ref', '-d', remoteRef])
     else {
       run('commit', '--allow-empty', '-qm', 'peer advanced')
-      // Address the bare path directly to leave the displayed tracking ref behind.
-      run('push', '-q', bare, `HEAD:${remoteRef}`)
+      // Fetch from the bare repo so Git does not update root's tracking ref.
+      git(bare, ['fetch', '-q', root, `HEAD:${remoteRef}`])
       if (state === 'fetched') run('fetch', '-q', 'origin')
       assert.equal(run('rev-parse', tracking), state === 'fetched' ? run('rev-parse', 'HEAD') : expectedTip)
     }

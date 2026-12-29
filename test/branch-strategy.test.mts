@@ -606,6 +606,17 @@ test('default squash honors the fast-forward policy without constraining an expl
   assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
 })
 
+test('configured squash succeeds without ambient git identity when useConfigOnly is set', async t => {
+  const { run, op, expected, local, add } = fixture(t)
+  add('local')
+  run('config', 'user.useConfigOnly', 'true')
+  run('config', '--unset', 'user.name')
+  run('config', '--unset', 'user.email')
+  run('config', 'branch.main.mergeOptions', '--squash')
+  assert.equal((await op({ action: 'merge', ...local, expected: expected() })).result, 'squashed')
+  assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
+})
+
 test('squash refuses settings that require a signed source or an immediate commit before staging', async t => {
   const { run, op, expected, local, snapshot } = fixture(t)
   const request = { action: 'merge', ...local, expected: expected() } as const

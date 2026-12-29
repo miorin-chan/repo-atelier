@@ -243,7 +243,7 @@ async function configuredSquashTree(
   git: GitRunner, root: string, head: string, target: string, options: string, explicit: boolean, signal: AbortSignal,
 ): Promise<string> {
   const blocked = () => new VcsError('merge-blocked', 'The configured squash could not be computed.')
-  const settings = '^(merge\\.|diff\\.|filter\\.|pull\\.twohead$|core\\.(attributesfile|autocrlf|eol|filemode|symlinks)$)'
+  const settings = '^(merge\\.|diff\\.|filter\\.|pull\\.twohead$|core\\.(attributesfile|autocrlf|eol|filemode|symlinks)$|user\\.useConfigOnly$)'
   const [objects, config] = await Promise.all([
     git.ok(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, signal }),
     isolatedGitConfig(git, root, settings, blocked, signal),
@@ -258,6 +258,11 @@ async function configuredSquashTree(
     const env = {
       ...config, GIT_DIR: join(cwd, '.git'), GIT_WORK_TREE: cwd, GIT_OBJECT_DIRECTORY: directory,
       GIT_NO_REPLACE_OBJECTS: '1', ATELIER_OPTIONS: options,
+      // `git merge` checks committer identity upfront even when `--squash` writes no commit.
+      GIT_AUTHOR_NAME: 'Repo Atelier',
+      GIT_AUTHOR_EMAIL: 'preview@repo-atelier.invalid',
+      GIT_COMMITTER_NAME: 'Repo Atelier',
+      GIT_COMMITTER_EMAIL: 'preview@repo-atelier.invalid',
     }
     const run = (...args: string[]) => git.run(args, { cwd, signal, env })
     if ((await run('update-ref', 'HEAD', head)).exitCode !== 0) throw blocked()
