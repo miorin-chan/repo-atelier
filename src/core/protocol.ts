@@ -289,6 +289,12 @@ export interface SyncAnswer {
   published?: boolean
 }
 
+/** First push creates the same branch on this remote and sets its upstream. */
+export interface PublishTarget {
+  branch: string
+  remote: string
+}
+
 /** The receiving checkout as it appeared when a history change was confirmed. */
 export interface ExpectedCheckout {
   worktree: string

@@ -5736,7 +5736,7 @@ test('sync push pushes without fetching and publishes unpublished branches when 
   git(sync.local, ['checkout', '-qb', 'topic'])
   commitLine(sync.local, 'topic.txt', 'topic1\n')
   const topicHead = git(sync.local, ['rev-parse', 'HEAD'])
-  const published = await postSync(sync.handlers.sync, body)
+  const published = await postSync(sync.handlers.sync, { ...body, publish: { branch: 'topic', remote: 'origin' } })
   assert.deepEqual(published, { status: 200, body: { upstream: 'origin/topic', pulled: 0, pushed: 1, published: true } })
   assert.equal(git(sync.remote, ['rev-parse', 'topic']), topicHead)
   assert.equal(git(sync.local, ['config', '--get', 'branch.topic.remote']), 'origin')
@@ -5759,13 +5759,13 @@ test('sync push pushes without fetching and publishes unpublished branches when 
   assert.equal(ambiguous.body.error.code, 'multiple-remotes')
 
   git(sync.local, ['config', 'checkout.defaultRemote', 'origin'])
-  const byCheckoutDefault = await postSync(sync.handlers.sync, body)
+  const byCheckoutDefault = await postSync(sync.handlers.sync, { ...body, publish: { branch: 'topic2', remote: 'origin' } })
   assert.deepEqual(byCheckoutDefault, { status: 200, body: { upstream: 'origin/topic2', pulled: 0, pushed: 1, published: true } })
 
   git(sync.local, ['checkout', '-qb', 'topic3'])
   commitLine(sync.local, 'topic3.txt', 'topic3\n')
   git(sync.local, ['config', 'remote.pushDefault', 'other'])
-  const byPushDefault = await postSync(sync.handlers.sync, body)
+  const byPushDefault = await postSync(sync.handlers.sync, { ...body, publish: { branch: 'topic3', remote: 'other' } })
   assert.deepEqual(byPushDefault, { status: 200, body: { upstream: 'other/topic3', pulled: 0, pushed: 5, published: true } })
 
   // Zero remotes fail cleanly with 409 no-remote.

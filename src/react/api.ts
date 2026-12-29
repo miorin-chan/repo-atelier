@@ -22,6 +22,7 @@ import type {
   ExpectedCheckout,
   FileContent,
   CommitNode as HistoryCommit,
+  PublishTarget,
   RemoteListing as RemotesAnswer,
   RepositoryConfigDescription as RepositoryConfigAnswer,
   RepositorySource,
@@ -539,7 +540,8 @@ export interface Api {
   /** One completed turn's recorded repository head and change totals. */
   turn(turn: number, seq?: number | null, signal?: AbortSignal): Promise<unknown>
   /** Bring the checked-out branch level with its upstream, or run one pull/push mode. */
-  sync(repo: string, mode?: SyncMode): Promise<SyncAnswer>
+  sync(repo: string, mode?: SyncMode, publish?: PublishTarget): Promise<SyncAnswer>
+  previewPublish(repo: string, signal?: AbortSignal): Promise<PublishTarget>
   /** Fetch Git remote refs without synchronizing the checkout. */
   fetch(repo: string, request: FetchRequest): Promise<FetchAnswer>
   /** Stage or unstage a file, selected lines, or the files of a group or folder. */
@@ -869,8 +871,12 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       return get('/api/vcs.turn', { turn, seq }, signal)
     },
 
-    sync(repo, mode) {
-      return post('/api/vcs.sync', mode === undefined || mode === 'sync' ? { repo } : { repo, mode })
+    sync(repo, mode, publish) {
+      return post('/api/vcs.sync', mode === undefined || mode === 'sync' ? { repo } : { repo, mode, publish })
+    },
+
+    previewPublish(repo, signal) {
+      return get('/api/vcs.remotes', { repo, publish: 1 }, signal)
     },
 
     fetch(repo, request) {

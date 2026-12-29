@@ -73,6 +73,7 @@ import { columnLayout, isShown, LAYOUT_COLUMNS } from './columns.js'
 import type { ColumnId, PanelLayout } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
 import { BranchDialog } from './BranchDialogs.jsx'
+import { PublishDialog } from './PublishDialog.jsx'
 import { TagDialog } from './TagDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { StashDialog } from './StashDialog.jsx'
@@ -3363,6 +3364,15 @@ export function RepoAtelier({
           loadBranches={(tileAnchorActions ? baseCapabilities : capabilities)?.branchSwitch === true ? loadBranches : undefined}
           onClearError={actions.clearDialogError}
           onConfirm={actions.confirmDialog}
+        />
+      ) : actions.dialog.domain === 'sync' ? (
+        <PublishDialog
+          key={actions.dialog.repo}
+          {...dialogCommon}
+          blocked={actions.inFlight.has(actions.dialog.repo) && !actions.dialogWriting}
+          api={api}
+          repo={actions.dialog.repo}
+          onConfirm={actions.confirmPublish}
         />
       ) : actions.dialog.domain === 'tag' ? (
         <TagDialog

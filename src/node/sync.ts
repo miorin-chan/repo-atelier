@@ -14,9 +14,9 @@
  */
 
 import type { GitRunner } from './git.js'
-import type { SyncAnswer } from './vcs/index.js'
+import type { PublishTarget, SyncAnswer } from '../core/protocol.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
-import { badRequest, VcsError } from '../core/errors.js'
+import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
 import { configValue, listUsableRemotes, readBranchUpstream, redactDetail, runPorcelainPush } from './git-utils.js'
 import { commitAt, rebaseCurrentOntoRevision, validateBranchName } from './ref-utils.js'
 
@@ -44,10 +44,13 @@ async function checkedOutCommitBranch(
   unbornMessage: string,
 ): Promise<string> {
   const [symbolic, verified] = await Promise.all([
-    git.run(['symbolic-ref', '-q', '--short', 'HEAD'], { cwd: root, signal }),
+    git.run(['symbolic-ref', '-q', 'HEAD'], { cwd: root, signal }),
     git.run(['rev-parse', '-q', '--verify', 'HEAD^{commit}'], { cwd: root, signal }),
   ])
-  const branch = symbolic.exitCode === 0 ? symbolic.stdout.trim() : ''
+  if (symbolic.lossy || verified.lossy) throw outputTooLarge()
+  // --short can spell main as heads/main when a tag has the same name.
+  const ref = symbolic.exitCode === 0 && symbolic.stdout.endsWith('\n') ? symbolic.stdout.slice(0, -1) : ''
+  const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : ''
   if (branch === '') throw new VcsError('no-upstream', 'Sync needs a checked-out branch.')
   if (verified.exitCode !== 0) throw badRequest(unbornMessage)
   return branch
@@ -130,19 +133,23 @@ async function fastForwardUpstream(git: GitRunner, root: string, signal: AbortSi
   }
 }
 
-/** Resolve which configured remote an unpublished branch push targets. */
-async function resolvePublishRemote(git: GitRunner, root: string, signal: AbortSignal): Promise<string> {
-  const usable = await listUsableRemotes(git, root, signal)
-  if (usable.length === 0) {
-    throw new VcsError('no-remote', 'This repository has no configured remote to push to.')
-  }
-  if (usable.length === 1) return usable[0]
-  const [pushDefault, defaultRemote] = await Promise.all([
+/** An explicit destination takes precedence even when only one other remote is usable. */
+async function resolvePublishRemote(git: GitRunner, root: string, branch: string, signal: AbortSignal): Promise<string> {
+  const [usable, branchRemote, pushDefault, defaultRemote] = await Promise.all([
+    listUsableRemotes(git, root, signal),
+    configValue(git, root, `branch.${branch}.pushRemote`, signal),
     configValue(git, root, 'remote.pushDefault', signal),
     configValue(git, root, 'checkout.defaultRemote', signal),
   ])
-  if (pushDefault !== null && usable.includes(pushDefault)) return pushDefault
-  if (defaultRemote !== null && usable.includes(defaultRemote)) return defaultRemote
+  if (usable.length === 0) {
+    throw new VcsError('no-remote', 'This repository has no configured remote to push to.')
+  }
+  const configured = branchRemote ?? pushDefault ?? defaultRemote
+  if (configured !== null) {
+    if (!usable.includes(configured)) throw new VcsError('remote-missing', 'The configured push remote is not available.')
+    return configured
+  }
+  if (usable.length === 1) return usable[0]
   throw new VcsError('multiple-remotes', 'This repository has multiple remotes and no default push remote.')
 }
 
@@ -154,15 +161,41 @@ async function countCommits(git: GitRunner, root: string, revArgs: readonly stri
   return Number.isSafeInteger(count) && count >= 0 ? count : 0
 }
 
-/** Push the checked-out branch to its configured upstream, or publish it when it has none. */
-async function pushCheckedOutBranch(git: GitRunner, root: string, signal: AbortSignal): Promise<SyncAnswer> {
+/** A partially configured upstream is not an invitation to publish. */
+async function pushTarget(git: GitRunner, root: string, signal: AbortSignal): Promise<
+  | { kind: 'upstream', branch: string }
+  | { kind: 'publish', branch: string, remote: string }
+> {
   const branch = await checkedOutCommitBranch(git, root, signal, 'The branch has no commits to push.')
   const [configuredRemote, configuredMerge] = await Promise.all([
     configValue(git, root, `branch.${branch}.remote`, signal),
     configValue(git, root, `branch.${branch}.merge`, signal),
   ])
+  if (configuredRemote !== null || configuredMerge !== null) return { kind: 'upstream', branch }
+  await validateBranchName(git, root, branch, signal, 'That branch name is not a valid branch name.')
+  return { kind: 'publish', branch, remote: await resolvePublishRemote(git, root, branch, signal) }
+}
 
-  if (configuredRemote !== null && configuredMerge !== null) {
+/** Preview only first publication, using the same destination selection as the write. */
+export async function previewPublish(
+  git: GitRunner, root: string, signal: AbortSignal,
+): Promise<PublishTarget> {
+  const target = await pushTarget(git, root, signal)
+  if (target.kind !== 'publish') throw new VcsError('publish-stale', 'This branch already has an upstream configuration.')
+  return { branch: target.branch, remote: target.remote }
+}
+
+/** Push the checked-out branch to its configured upstream, or publish it when it has none. */
+async function pushCheckedOutBranch(
+  git: GitRunner, root: string, signal: AbortSignal, publish?: PublishTarget,
+): Promise<SyncAnswer> {
+  const target = await pushTarget(git, root, signal)
+  const { branch } = target
+  // Never change a confirmed publication into a normal push, or vice versa.
+  if (target.kind === 'publish' ? publish?.branch !== branch || publish.remote !== target.remote : publish !== undefined) {
+    throw new VcsError('publish-stale', 'Review the branch and publication destination before pushing.')
+  }
+  if (target.kind === 'upstream') {
     const { remote, merge } = await readBranchUpstream(git, root, branch, signal, {
       allowLocal: false,
       missingMessage: 'This branch has no remote upstream to push to.',
@@ -183,12 +216,7 @@ async function pushCheckedOutBranch(git: GitRunner, root: string, signal: AbortS
     }
   }
 
-  if (configuredRemote !== null || configuredMerge !== null) {
-    throw new VcsError('no-upstream', 'This branch has an upstream push cannot use.')
-  }
-
-  await validateBranchName(git, root, branch, signal, 'That branch name is not a valid branch name.')
-  const targetRemote = await resolvePublishRemote(git, root, signal)
+  const targetRemote = target.remote
   const newCommits = await countCommits(git, root, ['HEAD', '--not', `--remotes=${targetRemote}`], signal)
   const { pushed } = await runPorcelainPush(git, root, {
     remote: targetRemote,
@@ -210,8 +238,9 @@ export async function syncGitBranch(
   signal: AbortSignal,
   onFetch?: (remote: string) => void,
   mode: SyncMode = 'sync',
+  publish?: PublishTarget,
 ): Promise<SyncAnswer> {
-  if (mode === 'push') return pushCheckedOutBranch(git, root, signal)
+  if (mode === 'push') return pushCheckedOutBranch(git, root, signal, publish)
   if (mode === 'pull-rebase' && await commitAt(git, root, 'REBASE_HEAD', signal) !== null) {
     throw new VcsError('rebase-blocked', 'A rebase is already in progress in this repository.')
   }

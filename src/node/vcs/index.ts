@@ -21,6 +21,7 @@ import type {
   FetchMode,
   FileContent,
   OverviewRepository,
+  PublishTarget,
   RemoteListing,
   SyncAnswer,
   UntrackedListing,
@@ -233,7 +234,9 @@ export interface VcsBackend {
   /** Run one index write with history recording around it. */
   aroundHistoryWrite?<T>(root: string, signal: AbortSignal, write: () => Promise<T>): Promise<T>
   /** Sync, pull, pull-rebase, or push the checked-out branch with its upstream. */
-  sync?(root: string, signal: AbortSignal, onFetch?: (remote: string) => void, mode?: SyncMode): Promise<SyncAnswer>
+  sync?(root: string, signal: AbortSignal, onFetch?: (remote: string) => void, mode?: SyncMode, publish?: PublishTarget): Promise<SyncAnswer>
+  /** Resolve a first push without contacting the destination. */
+  previewPublish?(root: string, signal: AbortSignal): Promise<PublishTarget>
   /** Select configured remote(s) to fetch without integrating their commits. */
   fetchRemotes?(root: string, requested: string | undefined, mode: FetchMode, signal: AbortSignal): Promise<string[]>
   fetch?(root: string, remote: string, mode: FetchMode, signal: AbortSignal): Promise<void>

@@ -280,6 +280,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'tag-exists': 'error.tagExists',
   'tag-missing': 'error.tagMissing',
   'remote-missing': 'error.remoteMissing',
+  'publish-stale': 'error.publishStale',
   'remote-branch-missing': 'error.remoteBranchMissing',
   'tag-push-failed': 'error.tagPushFailed',
   'tag-failed': 'error.tagFailed',

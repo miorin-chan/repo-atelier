@@ -68,7 +68,8 @@ import { runGitCommitOp } from '../commit-ops.js'
 import { listStashes, readStashDetail, requireStash } from '../stash.js'
 import type { StashCheck, StashDetailAnswer, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
 import { checkStash, runStashOp } from '../stash-ops.js'
-import { syncGitBranch } from '../sync.js'
+import { previewPublish, syncGitBranch } from '../sync.js'
+import type { PublishTarget } from '../../core/protocol.js'
 import type { SyncMode } from '../sync.js'
 import { fetchGitRemote, selectGitFetchRemotes } from '../fetch.js'
 import type { FetchMode } from '../fetch.js'
@@ -1130,9 +1131,15 @@ export class GitBackend {
     return runStashOp(this.ctx, this.git, root, request, signal)
   }
 
+  previewPublish(root: string, signal: AbortSignal): Promise<PublishTarget> {
+    return previewPublish(this.git, root, signal)
+  }
+
   /** Sync the checked-out branch with its upstream; see `../sync.js`. */
-  async sync(root: string, signal: AbortSignal, onFetch?: (remote: string) => void, mode: SyncMode = 'sync'): Promise<SyncAnswer> {
-    return syncGitBranch(this.git, root, signal, onFetch, mode)
+  async sync(
+    root: string, signal: AbortSignal, onFetch?: (remote: string) => void, mode: SyncMode = 'sync', publish?: PublishTarget,
+  ): Promise<SyncAnswer> {
+    return syncGitBranch(this.git, root, signal, onFetch, mode, publish)
   }
 
   fetchRemotes(root: string, requested: string | undefined, mode: FetchMode, signal: AbortSignal): Promise<string[]> {

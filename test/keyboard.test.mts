@@ -4026,6 +4026,12 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
   try {
     await withGitPanel([unpub, beta], {
       width: 1200, panelState: { reposFolded: false, historyFolded: false },
+      read(query) {
+        if (query.pathname !== '/api/vcs.remotes') return {}
+        assert.equal(query.searchParams.get('repo'), tileAlpha)
+        assert.equal(query.searchParams.get('publish'), '1')
+        return { branch: 'main', remote: 'origin' }
+      },
       async write(path, body, json) {
         if (path === '/api/vcs.fetch') {
           if (body.repo === tileAlpha) {
@@ -4045,7 +4051,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
         if (body.mode === 'push') return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
         return json({ upstream: 'origin/main', pulled: 2, pushed: 1 })
       },
-    }, async ({ harness, body, writes }) => {
+    }, async ({ harness, body, dialog, submit, escape, writes }) => {
       const headerSync = () => body.querySelector('.vcs-sidebar').querySelector('.vcs-sync')
       const rowSync = path => body.querySelector(`[data-overview-key="repo:${path}"]`)?.querySelector('.vcs-overview-sync')
       const menu = () => body.querySelector('.vcs-ref-ops')
@@ -4066,10 +4072,22 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       assert.equal(noUpstreamItems[2].attributes.get('aria-disabled'), 'true')
       assert.equal(noUpstreamItems[3].attributes.get('aria-disabled'), undefined)
 
-      // Push publishes the unpublished branch and restores focus to the header Sync button.
+      // Opening the preview and cancelling never sends a write.
       harness.mouseClick(noUpstreamItems[3])
       await harness.settle()
-      assert.deepEqual(writes[0], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
+      assert.match(textOf(dialog()), /origin.*refs\/heads\/main.*origin\/main/u)
+      await escape()
+      assert.equal(writes.length, 0)
+      assert.equal(harness.document.activeElement, headerSync())
+      openContextMenu(headerSync())
+      await harness.settle()
+      harness.mouseClick(menuItems()[3])
+      await harness.settle()
+      submit()
+      await harness.settle()
+      assert.deepEqual(writes[0], ['/api/vcs.sync', {
+        scopeId: 'tiled-git', repo: tileAlpha, mode: 'push', publish: { branch: 'main', remote: 'origin' },
+      }])
       assert.ok(harness.document.activeElement === headerSync(), 'focus returns to header Sync button')
       assert.match(textOf(body.querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
 
@@ -4337,15 +4355,17 @@ test('tiled column headers and action bar sync button expose sync and context me
   const unpub = tileRepo(tileAlpha, [], undefined, null)
   unpub.pointers[0] = { ...unpub.pointers[0], upstream: null, track: null }
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
+  const destination = Promise.withResolvers()
   await withGitPanel([unpub, beta], {
     expanded: [tileAlpha],
+    read: query => query.pathname === '/api/vcs.remotes' ? destination.promise : {},
     write(path, body, json) {
       if (path === '/api/vcs.fetch') return json({ outcome: 'fetched', remote: 'origin' })
       assert.equal(path, '/api/vcs.sync')
       if (body.mode === 'push') return json({ upstream: 'origin/main', pulled: 0, pushed: 1, published: true })
       return json({ upstream: 'origin/main', pulled: 2, pushed: 0 })
     },
-  }, async ({ harness, body, chip, action, bar, writes }) => {
+  }, async ({ harness, body, chip, action, dialog, submit, writes }) => {
     const colSync = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync')
     const colNote = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync-note')
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
@@ -4388,9 +4408,45 @@ test('tiled column headers and action bar sync button expose sync and context me
     assert.equal(items[3].attributes.get('aria-disabled'), undefined)
     harness.mouseClick(items[3])
     await harness.settle()
-    assert.deepEqual(writes[2], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha, mode: 'push' }])
+    assert.match(textOf(dialog()), /tag.remotesLoading/u)
+    submit()
+    await harness.settle()
+    assert.equal(writes.length, 2)
+    destination.resolve({ branch: 'main', remote: 'origin' })
+    await harness.settle()
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes[2], ['/api/vcs.sync', {
+      scopeId: 'tiled-git', repo: tileAlpha, mode: 'push', publish: { branch: 'main', remote: 'origin' },
+    }])
     const alphaHead = body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === tileAlpha)
     assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
+  })
+})
+
+test('first push from a different repository row keeps the confirmed target visible after refusal', async () => {
+  const beta = tileRepo(tileBeta, [])
+  beta.pointers[0].upstream = null
+  await withGitPanel([tileRepo(tileAlpha, []), beta], {
+    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    read: query => query.pathname === '/api/vcs.remotes' && query.searchParams.get('repo') === tileBeta
+      ? { branch: 'main', remote: 'fork' } : {},
+    write: (_route, _request, json) => json({ error: { code: 'publish-stale' } }, 409),
+  }, async ({ harness, body, dialog, submit, writes, escape }) => {
+    const row = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
+    openContextMenu(row.querySelector('.vcs-overview-sync'))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]')[3])
+    await harness.settle()
+    assert.match(textOf(dialog()), /fixture\/beta.*fork.*refs\/heads\/main/u)
+    submit()
+    await harness.settle()
+    assert.equal(writes[0][1].repo, tileBeta)
+    assert.match(textOf(dialog()), /fork.*error.publishStale/u)
+    submit()
+    await harness.settle()
+    assert.equal(writes.length, 1)
+    await escape()
   })
 })
 

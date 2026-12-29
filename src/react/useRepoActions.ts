@@ -42,7 +42,7 @@ import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
 import type { EditableFile } from '../core/edit.js'
-import type { ExpectedCheckout } from '../core/protocol.js'
+import type { ExpectedCheckout, PublishTarget } from '../core/protocol.js'
 import type { FileAction } from '../core/files.js'
 import type { SaveOutcome } from './detail/FileView.jsx'
 import type { OrganizeOutcome } from './detail/organize.js'
@@ -175,6 +175,7 @@ export interface SyncMenuTarget extends RefMenuTargetBase {
   kind: 'sync'
   scope: 'repository' | 'all'
   repo: string | null
+  unpublished?: boolean
   batch?: {
     /** The chosen left-click action; the menu lists the modes as radio items. */
     mode: BatchSyncMode
@@ -243,6 +244,7 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
 
 /** The open confirmation dialog. */
 export type RepoDialogRequest = BranchDialogRequest | TagDialogRequest | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
+  | { domain: 'sync'; kind: 'push'; repo: string }
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
   | { kind: 'create'; detach?: string }
@@ -264,7 +266,7 @@ export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions
 /** Where focus returns after a menu closes. */
 interface MenuReturn {
   element: HTMLElement | null
-  domain: RepoDialogRequest['domain'] | 'sync'
+  domain: RepoDialogRequest['domain']
   restore?: () => void
 }
 
@@ -370,6 +372,7 @@ export interface RepoActions {
   chooseMenuAction: (action: string) => void
   openAction: (action: RepoAction, restore?: () => void) => boolean
   confirmDialog: (values: DialogConfirmValues) => void
+  confirmPublish: (target: PublishTarget) => void
   cancelDialog: () => void
 }
 
@@ -419,8 +422,9 @@ export function useRepoActions({
   const selectedRepo = stateRef.current.repo
   const activeWrite = selectedRepo === null ? null : (inFlight.get(selectedRepo) ?? null)
   const repoBusy = activeWrite !== null
-  const dialogWriting = activeWrite !== null && dialog !== null
-    && activeWrite.domain === dialog.domain && activeWrite.action === dialog.kind
+  const dialogWrite = dialog?.domain === 'sync' ? inFlight.get(dialog.repo) : activeWrite
+  const dialogWriting = dialogWrite != null && dialog !== null
+    && dialogWrite.domain === dialog.domain && dialogWrite.action === dialog.kind
   const isRepoWriting = useCallback((repo: string) => inFlightRef.current.has(repo), [])
 
   /** Clear menu/dialog UI when switching repositories or sessions without disturbing in-flight locks. */
@@ -548,19 +552,34 @@ export function useRepoActions({
     repo: string,
     mode: SyncMode = 'sync',
     batch = false,
+    publish?: PublishTarget,
   ): Promise<RepoWriteResult<SyncAnswer>> => {
     if (sessionRef.current !== scopeId || inFlightRef.current.has(repo)) return { started: false }
     setNotice(null, repo)
-    return runRepoWrite(repo, 'sync', mode, () => api.sync(repo, mode), run => {
+    return runRepoWrite(repo, 'sync', mode, () => api.sync(repo, mode, publish), run => {
       const outcome: Notice = run.ok
         ? { tone: 'info', text: syncMessage(t, run.value, locale, mode), domain: 'sync' }
         : { tone: 'error', text: errorMessage(t, run.error), domain: 'sync' }
       if (sessionRef.current === scopeId) {
         if (!batch) refresh('sync', repo)
-        setNotice(outcome, repo)
+        if (publish === undefined || run.ok) setNotice(outcome, repo)
       }
     })
   }, [api, locale, refresh, runRepoWrite, scopeId, sessionRef, setNotice, t])
+
+  const confirmPublish = useCallback((target: PublishTarget): void => {
+    if (dialog?.domain !== 'sync' || dialogError !== null) return
+    const opener = menuReturnRef.current
+    void syncRepository(dialog.repo, 'push', false, target).then(run => {
+      if (!run.started || sessionRef.current !== scopeId || menuReturnRef.current !== opener) return
+      if (!run.ok) {
+        setDialogError(run.error)
+        return
+      }
+      setDialog(null)
+      restoreFocus()
+    })
+  }, [dialog, dialogError, restoreFocus, scopeId, sessionRef, syncRepository])
 
   /** Run one batch action under the overview's shared single-flight batch guard. */
   const runBatchAction = useCallback(async (
@@ -662,6 +681,7 @@ export function useRepoActions({
         kind: 'sync',
         scope: 'repository',
         repo: target.repo,
+        unpublished: target.upstream === null,
         name: target.name,
         detail: target.detail,
         actions: [...SYNC_MENU_ACTIONS],
@@ -1104,6 +1124,9 @@ export function useRepoActions({
             restoreFocus(false)
             void syncRepositories(menu.batch.syncPaths, menu.batch.total, kind, menu.batch.range)
           }
+        } else if (menu.repo !== null && kind === 'push' && menu.unpublished) {
+          setDialogError(null)
+          setDialog({ domain: 'sync', kind, repo: menu.repo })
         } else if (menu.repo !== null && kind !== 'sync') {
           restoreFocus(false)
           if (kind === 'fetch') void fetchRepository(menu.repo)
@@ -1299,6 +1322,7 @@ export function useRepoActions({
     chooseMenuAction,
     openAction,
     confirmDialog,
+    confirmPublish,
     cancelDialog,
   }
 }

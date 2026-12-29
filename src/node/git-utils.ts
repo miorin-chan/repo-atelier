@@ -155,18 +155,20 @@ export async function listUsableRemotes(git: GitRunner, root: string, signal?: A
   return usable
 }
 
-/** Read one git config value. */
+/** Return null only for a missing key. An empty or padded destination must not select a fallback. */
 export async function configValue(
   git: GitRunner,
   root: string,
   key: string,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  const result = await git.run(['config', '--get', key], { cwd: root, signal })
+  const result = await git.run(['config', '--null', '--get', key], { cwd: root, signal })
   if (result.lossy) throw outputTooLarge()
-  if (result.exitCode !== 0) return null
-  const value = result.stdout.trim()
-  return value === '' ? null : value
+  if (result.exitCode === 1) return null
+  if (result.exitCode !== 0 || !result.stdout.endsWith('\0')) {
+    throw new VcsError('internal', 'The Git configuration could not be read.')
+  }
+  return result.stdout.slice(0, -1)
 }
 
 /** Read and validate one local branch's configured upstream remote and merge ref. */
@@ -188,7 +190,7 @@ export async function readBranchUpstream(
   if (remote === null || merge === null || (!allowLocal && remote === '.')) {
     throw new VcsError('no-upstream', missingMessage)
   }
-  if (UNSAFE_NAME.test(remote) || !MERGE_REF.test(merge)) {
+  if (!SAFE_REMOTE.test(remote) || UNSAFE_NAME.test(remote) || !MERGE_REF.test(merge)) {
     throw new VcsError('no-upstream', invalidMessage)
   }
   return { remote, merge }
@@ -207,8 +209,9 @@ export async function runPorcelainPush(
   }: PorcelainPushTarget,
   signal?: AbortSignal,
 ): Promise<{ pushed: boolean }> {
+  // Even an explicit refspec otherwise follows reachable annotated tags when push.followTags is set.
   const result = await git.run(
-    ['push', '--porcelain', ...(setUpstream ? ['--set-upstream'] : []), remote, ...args],
+    ['push', '--porcelain', '--no-follow-tags', ...(setUpstream ? ['--set-upstream'] : []), remote, ...args],
     { cwd: root, signal, timeoutMs: REMOTE_TIMEOUT_MS },
   )
   if (result.exitCode !== 0) {

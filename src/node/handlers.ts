@@ -24,7 +24,7 @@ import type { AtelierHost } from './host.js'
 
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
-import type { ExpectedCheckout } from '../core/protocol.js'
+import type { ExpectedCheckout, PublishTarget } from '../core/protocol.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
@@ -1166,6 +1166,14 @@ export function createHandlers(ctx: AtelierHost, {
       throw badRequest('mode must be sync, pull, pull-rebase, or push.')
     }
     const mode: SyncMode = (rawMode as SyncMode | undefined) ?? 'sync'
+    let publish: PublishTarget | undefined
+    if (body.publish !== undefined) {
+      const target = body.publish
+      if (mode !== 'push' || !isRecord(target) || !isRefName(target.branch) || !isRefName(target.remote)) {
+        throw badRequest('publish requires push mode, a branch and a remote.')
+      }
+      publish = { branch: target.branch, remote: target.remote }
+    }
 
     const repo = await requireRepository(query, request.signal)
     const backend = repo.backend
@@ -1176,7 +1184,7 @@ export function createHandlers(ctx: AtelierHost, {
     const runSync = backend.sync
     return runWrite(repo, request, store => runSync.call(backend, repo.root, request.signal, remote => {
       if (store !== null) fetchSchedule.markFetched({ store, remote })
-    }, mode), { considerHistory: true, domains: REFS })
+    }, mode, publish), { considerHistory: true, domains: REFS })
   }
 
   /**
@@ -1194,12 +1202,19 @@ export function createHandlers(ctx: AtelierHost, {
   }
 
   /**
-   * Handle `GET /api/vcs.remotes`, the destinations a tag can be pushed to.
+   * List tag destinations or preview the destination for a first branch push.
    */
   async function remotes(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     const repo = await requireRepository(query, request.signal)
     const backend = repo.backend
+    if (query.has('publish')) {
+      if (query.get('publish') !== '1' || backend.capabilities.sync !== true || typeof backend.previewPublish !== 'function') {
+        throw badRequest('This request cannot preview a first push.')
+      }
+      await backend.require(request.signal)
+      return json(await backend.previewPublish(repo.root, request.signal))
+    }
     if ((backend.capabilities.tagOps !== true && backend.capabilities.branchOps !== true)
       || typeof backend.remotes !== 'function') {
       throw badRequest('This repository has no remotes to list.')

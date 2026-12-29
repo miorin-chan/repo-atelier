@@ -58,6 +58,7 @@ export const ERROR_STATUS = Object.freeze({
   'stash-conflict': 409,
   'stash-failed': 409,
   'remote-missing': 409,
+  'publish-stale': 409,
   'remote-branch-missing': 409,
   'tag-push-failed': 502,
   'tag-failed': 409,
