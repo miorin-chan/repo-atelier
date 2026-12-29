@@ -38,6 +38,7 @@ import type {
 import type { DiffHunk } from '../core/diff.js'
 import type { EditableFile, SavedFile } from '../core/edit.js'
 import type { FileAction, FileAnswer } from '../core/files.js'
+import { UNRECORDED_SAMPLE_MAX } from '../core/files.js'
 import type { ContentSearchAnswer } from '../core/content-search.js'
 import type { FetchAnswer } from '../core/fetch-schedule.js'
 import type { OverviewRepository } from './overview/model.js'
@@ -75,6 +76,8 @@ export interface ApiFailure {
   readonly currentHead?: string | null
   /** The file or directory the Host names as the reason. */
   readonly path?: string
+  /** Original relative paths of retained deletions, when available. */
+  readonly paths?: string[]
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 }
@@ -98,6 +101,7 @@ export class ApiError extends Error {
   readonly currentRef?: string | null
   readonly currentHead?: string | null
   readonly path?: string
+  readonly paths?: string[]
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 
@@ -107,6 +111,9 @@ export class ApiError extends Error {
     this.code = code
     this.status = status
     if (typeof error?.path === 'string') this.path = error.path
+    if (code === 'worktree-trash' && Array.isArray(error?.paths)) {
+      this.paths = error.paths.slice(0, UNRECORDED_SAMPLE_MAX).filter((path): path is string => typeof path === 'string' && path !== '')
+    }
     if (typeof error?.currentRef === 'string' || error?.currentRef === null) this.currentRef = error.currentRef
     if (typeof error?.currentHead === 'string' || error?.currentHead === null) this.currentHead = error.currentHead
     Object.assign(this, stashFailureFields(error))

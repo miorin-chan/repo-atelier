@@ -4,6 +4,7 @@ import type { AtelierHost } from './host.js'
 
 import { canonicalDirectory } from './contain.js'
 import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
+import { requireNoRetainedFiles } from './file-trash.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory, hasGitOperation, redactDetail } from './git-utils.js'
 import { isFullSha, sameRepoPath } from './paths.js'
@@ -133,7 +134,10 @@ export async function removeGitWorktree(
     throw new VcsError('worktree-unreferenced', 'Create a branch or tag for this detached commit before removing the worktree.')
   }
   await runWorktreeMutation({
-    recheck,
+    recheck: async () => {
+      await recheck()
+      await requireNoRetainedFiles(ctx, gitDir, signal)
+    },
     changed,
     run: () => git.run(['-c', 'status.showUntrackedFiles=all', '-c', 'core.fsmonitor=false', 'worktree', 'remove', '--', path], { cwd: root, signal }),
     verify: async (result) => {

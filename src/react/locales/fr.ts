@@ -465,6 +465,8 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeInUse": "Une session utilise cette copie de travail.",
   "error.worktreeLocked": "Cet arbre de travail est verrouillé.",
   "error.worktreeDirty": "La copie de travail contient des modifications locales, des fichiers non suivis ou des fichiers ignorés. Enregistrez votre travail avant de continuer.",
+  "error.worktreeTrash": "Les copies des fichiers récemment supprimés seraient perdues. Annulez la suppression ou sauvegardez ces copies au préalable.",
+  "error.worktreeTrashUnknown": "Impossible de vérifier les copies conservées. Vérifiez les données de récupération de cet arbre de travail.",
   "error.worktreeUnreferenced": "Des commits de cette copie de travail n’ont aucune autre référence. Préservez-les avant de la retirer.",
   "error.worktreeUnsupported": "Cette action est indisponible pour ce dépôt ou cette version du système de contrôle de version.",
   "error.worktreeFailed": "L’action sur la copie de travail n’a pas abouti.",

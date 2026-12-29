@@ -435,6 +435,8 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeInUse": "有会话正在使用此检出。",
   "error.worktreeLocked": "此工作树已锁定。",
   "error.worktreeDirty": "此检出有本地改动、未跟踪文件或忽略的文件。请先保留改动再继续。",
+  "error.worktreeTrash": "此操作会清除仍在保留期的删除副本。请先撤销删除或备份这些副本。",
+  "error.worktreeTrashUnknown": "无法核实删除副本的状态。请先检查此工作树的回收目录。",
   "error.worktreeUnreferenced": "此检出包含没有其他引用的提交。请保留这些提交后再移除。",
   "error.worktreeUnsupported": "当前仓库或版本控制工具版本不支持此操作。",
   "error.worktreeFailed": "未能完成检出操作。",

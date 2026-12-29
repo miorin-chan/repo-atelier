@@ -76,6 +76,7 @@ export const ERROR_STATUS = Object.freeze({
   'worktree-in-use': 409,
   'worktree-locked': 409,
   'worktree-dirty': 409,
+  'worktree-trash': 409,
   'worktree-unreferenced': 409,
   'worktree-unsupported': 409,
   'worktree-exists': 409,
@@ -120,6 +121,16 @@ export class VcsError extends Error {
     this.name = 'VcsError'
     this.code = isCode(code) ? code : 'internal'
     if (typeof detail === 'string' && detail !== '') this.detail = detail
+  }
+}
+
+/** An empty sample means the retained copies could not be verified. */
+export class WorktreeTrashError extends VcsError {
+  readonly fields: { paths: string[] }
+
+  constructor(paths: string[]) {
+    super('worktree-trash', 'Check the retained files before removing this worktree.')
+    this.fields = { paths }
   }
 }
 
@@ -224,6 +235,7 @@ export function errorResponse(error: unknown): Response {
     ? error.message
     : 'The version control request could not be completed.'
   const fields = error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
+    || error instanceof WorktreeTrashError
     ? error.fields : {}
   return json({ error: { code, message, ...fields } }, ERROR_STATUS[code])
 }

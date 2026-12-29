@@ -18,8 +18,9 @@ import { dirname, join } from 'node:path'
 import type { AtelierHost } from './host.js'
 
 import { badRequest, errorCode, FileActionError, isAbortError, notFound, VcsError } from '../core/errors.js'
-import { isDirPath, plainPath, topmostPaths, TRASH_DAYS, TRASH_ID } from '../core/files.js'
+import { isDirPath, plainPath, topmostPaths } from '../core/files.js'
 import type { DeleteAsk, FileAction, FileAnswer, FileMove, FileUndo, UnrecordedContent } from '../core/files.js'
+import { pruneTrash, trashDirectory } from './file-trash.js'
 import { entryAt } from './worktree-files.js'
 import { placeEntry } from './worktree-place.js'
 import type { EditPlace, PlacedEntry } from './worktree-place.js'
@@ -54,8 +55,6 @@ interface Work {
   backend: FileBackend
   signal: AbortSignal
 }
-
-const TRASH_MS = TRASH_DAYS * 24 * 60 * 60 * 1000
 
 /** Codes a filesystem without hard links answers `link` with. */
 const NO_LINK_CODES = new Set(['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EMLINK'])
@@ -232,18 +231,7 @@ async function move(work: Work, moves: readonly FileMove[]): Promise<FileUndo> {
 
 /** Where deleted entries of one checkout wait. */
 async function trashDir({ backend, place, signal }: Work): Promise<string> {
-  return join(await backend.metadataDir(place.root, signal), 'repo-atelier', 'trash')
-}
-
-/** Drop the entries nobody took back in time. */
-async function pruneTrash(trash: string, now: number): Promise<void> {
-  const names = await readdir(trash).catch((): string[] => [])
-  for (const name of names) {
-    const time = TRASH_ID.exec(name)?.[1]
-    if (time !== undefined && now - Number.parseInt(time, 36) > TRASH_MS) {
-      await rm(join(trash, name), { recursive: true, force: true }).catch(() => {})
-    }
-  }
+  return trashDirectory(await backend.metadataDir(place.root, signal))
 }
 
 /** Put entries away, or answer with what the user has to know first. */

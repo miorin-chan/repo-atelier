@@ -1040,6 +1040,7 @@ select.vcs-dialog-input {
 
 .vcs-dialog-error,
 .vcs-dialog-warning {
+  overflow-wrap: anywhere;
   margin: 0 0 12px;
   padding: 6px 10px;
   border-radius: var(--atelier-radius-sm, 8px);

@@ -3,6 +3,7 @@ import { basename, join } from 'node:path'
 import type { AtelierHost } from './host.js'
 
 import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
+import { requireNoRetainedFiles } from './file-trash.js'
 import { GitRunner } from './git.js'
 import { gitDirectory, redactDetail } from './git-utils.js'
 import { durableGitCommit, gitWorktreeRegistrations, requireIdleGitWorktree, requireNoPrivateGitRefs } from './git-worktree-ops.js'
@@ -146,7 +147,11 @@ export async function deleteJjWorkspace(
   const gitDir = await checkColocatedWorkspace(ctx, runner, common, tree, signal)
   if (action === 'remove') await requireSnapshottedFiles(ctx, runner, tree.path, gitDir !== null, signal)
   await runWorktreeMutation({
-    recheck,
+    recheck: async () => {
+      await recheck()
+      if (action === 'remove') await requireNoRetainedFiles(ctx, join(tree.path, '.jj'), signal)
+      if (gitDir !== null) await requireNoRetainedFiles(ctx, gitDir, signal)
+    },
     changed,
     run: () => runner.run(['workspace', action, '--', workspaceName], { cwd: root, signal }),
     verify: async (result) => {

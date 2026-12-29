@@ -465,6 +465,8 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeInUse": "Eine Sitzung verwendet diesen Checkout.",
   "error.worktreeLocked": "Dieser Worktree ist gesperrt.",
   "error.worktreeDirty": "Der Checkout enthält lokale Änderungen, nicht verfolgte oder ignorierte Dateien. Sichern Sie Ihre Arbeit, bevor Sie fortfahren.",
+  "error.worktreeTrash": "Die Kopien kürzlich gelöschter Dateien würden verloren gehen. Machen Sie den Löschvorgang rückgängig oder sichern Sie die Kopien.",
+  "error.worktreeTrashUnknown": "Die aufbewahrten Dateien konnten nicht geprüft werden. Prüfen Sie die Wiederherstellungsdaten dieses Arbeitsbaums.",
   "error.worktreeUnreferenced": "Der Checkout enthält Commits ohne weitere Referenz. Sichern Sie diese vor dem Entfernen.",
   "error.worktreeUnsupported": "Diese Aktion ist für dieses Repository oder diese VCS-Version nicht verfügbar.",
   "error.worktreeFailed": "Die Checkout-Aktion wurde nicht abgeschlossen.",

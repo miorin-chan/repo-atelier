@@ -435,6 +435,8 @@ const dictionary: LocaleDict = Object.freeze({
   "error.worktreeInUse": "セッションがこのチェックアウトを使用中です。",
   "error.worktreeLocked": "このワークツリーはロックされています。",
   "error.worktreeDirty": "チェックアウトにローカルの変更、未追跡のファイル、または無視されているファイルがあります。続行する前に作業を保存してください。",
+  "error.worktreeTrash": "保管期間中の削除済みファイルが失われます。先に削除を取り消すか、保管中のコピーをバックアップしてください。",
+  "error.worktreeTrashUnknown": "削除済みファイルの保管状態を確認できません。このワークツリーの復元用データを確認してください。",
   "error.worktreeUnreferenced": "他に参照されていないコミットがあります。削除する前にコミットを保持してください。",
   "error.worktreeUnsupported": "このリポジトリまたは VCS バージョンでは、この操作を利用できません。",
   "error.worktreeFailed": "チェックアウト操作を完了できませんでした。",

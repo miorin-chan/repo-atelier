@@ -7,7 +7,7 @@
  */
 
 import type { Translate } from './translate.js'
-import type { BranchOpAnswer, CommitMenuAction, CommitOpAnswer } from './api.js'
+import type { ApiFailure, BranchOpAnswer, CommitMenuAction, CommitOpAnswer } from './api.js'
 import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
 
@@ -317,9 +317,10 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 }
 
 /** Localized text for one API failure, falling back to the Host message. */
-export function errorMessage(t: Translate, error: {
-  code?: string; message?: string; path?: string; currentRef?: string | null; currentHead?: string | null
-} | null | undefined): string {
+export function errorMessage(t: Translate, error: ApiFailure | null | undefined): string {
+  if (error?.code === 'worktree-trash') {
+    return error.paths?.length ? `${t('error.worktreeTrash')} ${error.paths.join(' · ')}` : t('error.worktreeTrashUnknown')
+  }
   if (error?.code === 'checkout-stale' && error.currentRef !== undefined) {
     return `${t('error.checkoutStale')} ${error.currentRef ?? 'HEAD'} · ${error.currentHead ? shortSha(error.currentHead) : '—'}`
   }
