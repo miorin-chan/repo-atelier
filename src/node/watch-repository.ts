@@ -57,6 +57,11 @@ interface GitTarget {
   gitDir: string | null
 }
 
+/** One subscription batches ref changes before a read or queues one retry during it. */
+type RefRefresh =
+  | { kind: 'waiting', timer: ReturnType<typeof setTimeout> }
+  | { kind: 'reading', queued: boolean }
+
 /** Whether a repository-relative path belongs in the working-tree view. */
 function worktreePath(path: string): boolean {
   return path !== '.' && !path.split('/').some(part => part === '.git' || part === '.jj' || part.startsWith('.watchman-cookie-'))
@@ -166,34 +171,45 @@ async function gitMetadata(
 ): Promise<void[]> {
   const setups: Array<Promise<void>> = []
   const exact = new Map<string, () => void>()
-  let refRefresh: ReturnType<typeof setTimeout> | undefined
-  let refGeneration = 0
+  let refRefresh: RefRefresh | undefined
   async function refreshRefs(): Promise<void> {
     if (backend.watchedRefs === undefined || signal.aborted) return
-    const generation = ++refGeneration
-    const reads: Array<Promise<string[]>> = []
-    for (const { root } of targets) reads.push(backend.watchedRefs(root, signal))
-    const refs = new Set((await Promise.all(reads)).flat())
-    if (generation !== refGeneration || signal.aborted) return
-    for (const [ref, off] of exact) {
-      if (refs.has(ref)) continue
-      off()
-      exact.delete(ref)
-    }
-    for (const ref of refs) {
-      if (!exact.has(ref)) exact.set(ref, watchRef(files, common, ref, receive, signal))
+    const read = { kind: 'reading' as const, queued: false }
+    refRefresh = read
+    try {
+      const reads: Array<Promise<string[]>> = []
+      for (const { root } of targets) reads.push(backend.watchedRefs(root, signal))
+      // One failed checkout must not release the batch while siblings are still running.
+      const results = await Promise.allSettled(reads)
+      if (signal.aborted || read.queued || !results.every(result => result.status === 'fulfilled')) return
+      const refs = new Set(results.flatMap(result => result.value))
+      for (const [ref, off] of exact) {
+        if (refs.has(ref)) continue
+        off()
+        exact.delete(ref)
+      }
+      for (const ref of refs) {
+        if (!exact.has(ref)) exact.set(ref, watchRef(files, common, ref, receive, signal))
+      }
+    } finally {
+      refRefresh = undefined
+      if (read.queued) scheduleRefs()
     }
   }
   function scheduleRefs() {
-    if (refRefresh !== undefined) return
-    refRefresh = setTimeout(() => {
-      refRefresh = undefined
+    if (backend.watchedRefs === undefined || signal.aborted || refRefresh?.kind === 'waiting') return
+    if (refRefresh?.kind === 'reading') {
+      refRefresh.queued = true
+      return
+    }
+    const timer = setTimeout(() => {
       void refreshRefs().catch(() => {})
     }, PATH_BATCH_MS)
-    refRefresh.unref?.()
+    timer.unref?.()
+    refRefresh = { kind: 'waiting', timer }
   }
   keep(() => {
-    clearTimeout(refRefresh)
+    if (refRefresh?.kind === 'waiting') clearTimeout(refRefresh.timer)
     for (const off of exact.values()) off()
     exact.clear()
   })
