@@ -1011,6 +1011,37 @@
   font-size: 13px;
 }
 
+.vcs-change-dialog textarea.vcs-dialog-input {
+  flex: none;
+  height: auto;
+  min-height: 72px;
+  max-height: 40vh;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.vcs-change-dialog .vcs-dialog-text code {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-change-dialog summary {
+  cursor: pointer;
+}
+
+.vcs-change-dialog details > code {
+  user-select: text;
+  white-space: normal;
+}
+
+.vcs-change-subject {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--atelier-alias-label-primary);
+}
+
 .vcs-dialog-select {
   position: relative;
   display: block;
@@ -1513,6 +1544,17 @@ select.vcs-dialog-input {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.vcs-change-row .vcs-timeline-row {
+  padding-right: 36px;
+}
+
+.vcs-change-row-end {
+  position: absolute;
+  right: 4px;
+  display: flex;
+  align-items: center;
 }
 
 .vcs-timeline-title {

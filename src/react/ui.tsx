@@ -392,7 +392,7 @@ export function RefBadge({ reference, onRefContextMenu, onRefActivate, tooltipSi
   const current = reference.current === true
   const remote = reference.kind === 'remote'
     && typeof reference.remote === 'string' && typeof reference.branch === 'string'
-  const actionableKind = reference.kind === 'branch' || reference.kind === 'tag' || reference.kind === 'stash' || remote
+  const actionableKind = reference.kind === 'branch' || reference.kind === 'bookmark' || reference.kind === 'tag' || reference.kind === 'stash' || remote
   const interactive = actionableKind && typeof onRefActivate === 'function'
   const contextOnly = actionableKind && !interactive && typeof onRefContextMenu === 'function'
   const title = current ? `HEAD -> ${reference.name}` : reference.name
@@ -440,6 +440,29 @@ export function RefBadge({ reference, onRefContextMenu, onRefActivate, tooltipSi
       >
         {reference.name}
       </span>
+    </Tooltip>
+  )
+}
+
+/** A separate button keeps the timeline row itself a single navigation stop. */
+export function ChangeActionsButton({ label, open, tabIndex }: {
+  label: string
+  open: (point: { clientX: number; clientY: number }, element: HTMLButtonElement) => void
+  tabIndex?: number
+}) {
+  return (
+    <Tooltip label={label} side="bottom" delayMs={300}>
+      <button type="button" className="vcs-icon-button vcs-change-actions" aria-label={label} aria-haspopup="menu" tabIndex={tabIndex}
+        onClick={event => open(anchorMenuPoint(event.currentTarget), event.currentTarget)}
+        onContextMenu={event => { event.preventDefault(); open(event, event.currentTarget) }}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+          if (!isContextMenuKey(event)) return
+          event.preventDefault()
+          open(anchorMenuPoint(event.currentTarget), event.currentTarget)
+        }}>
+        <MoreIcon />
+      </button>
     </Tooltip>
   )
 }

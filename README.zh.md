@@ -42,7 +42,8 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 按需装入自己的原语与主题 token 前缀，再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
 宿主将请求中的作用域身份解析成面板可读的目录。
 
-要让用户从当前 `@` 新建 Jujutsu 子变更，服务端查询会话作用域时返回 `kind: 'session'`，会话面板传入 `sessionScope`。
+要让用户新建 Jujutsu 子变更和修改描述，服务端查询会话作用域时返回 `kind: 'session'`，会话面板传入 `sessionScope`。
+历史栏头部从当前 `@` 新建，历史行和详情菜单操作选中的版本。
 用户须单选会话所在的工作区。全局工作台省略该属性，作用域返回 `kind: 'workspace'`。
 
 需要跨挂载复用数据时，宿主实现 `WorkspaceCacheOptions['createStore']`，

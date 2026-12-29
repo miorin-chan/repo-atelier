@@ -24,7 +24,7 @@ import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlur
 import { Tooltip } from '../primitives.js'
 import { anchorMenuPoint, findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
+import { ChangeActionsButton, LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { Bar, TimelineSkeleton } from '../skeleton.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
@@ -119,6 +119,7 @@ export interface TimelineProps {
   onOpen: () => void
   onRefActions?: RefActionsHandler | undefined
   onCommitActions?: CommitActionsHandler | undefined
+  onChangeActions?: CommitActionsHandler | undefined
   onStashActions?: StashActionsHandler | undefined
   control?: { current: TimelineControl | null } | undefined
   t: Translate
@@ -161,7 +162,7 @@ function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStat
 /** Render the timeline. */
 export function Timeline({
   rows: timelineRows, layout, worktrees = [], selectedRow, onSelectRow, onMove, onOpen,
-  onRefActions, onCommitActions, onStashActions, control, t, locale,
+  onRefActions, onCommitActions, onChangeActions, onStashActions, control, t, locale,
   loading, loadingMore, error, hasMore, truncated, stashesTruncated, onLoadMore, onRetry,
   initialScrollTop = 0, onScrollOffset, canLoadMore = true,
 }: TimelineProps) {
@@ -239,7 +240,9 @@ export function Timeline({
       ? shortChangeId(commit.changeId)
       : shortSha(commit.sha)
     const subject = commit.subject === '' ? t('commit.noDescription') : commit.subject
-    return (
+    const changeActions = commit.changeId ? onChangeActions : undefined
+    const openActions = changeActions ?? onCommitActions
+    const button = (
       <Tooltip
         key={commit.sha}
         label={[copyLabels.join(', '), commit.changeId ?? shortSha(commit.sha), subject].filter(Boolean).join('  ')}
@@ -250,7 +253,7 @@ export function Timeline({
         <button
           className={`vcs-timeline-row${copies.length > 0 ? ' vcs-working-copy-row' : ''}`}
           {...common}
-          {...(onCommitActions === undefined ? {} : rowActions((point, anchor) => { onCommitActions(commit, point, anchor) }))}
+          {...(openActions === undefined ? {} : rowActions((point, anchor) => { openActions(commit, point, anchor) }))}
         >
           <span className="vcs-timeline-title">{subject}</span>
           <span className="vcs-timeline-meta">
@@ -290,6 +293,16 @@ export function Timeline({
           </span>
         </button>
       </Tooltip>
+    )
+    if (!changeActions) return button
+    return (
+      <div key={commit.sha} className="vcs-change-row">
+        {button}
+        <div className="vcs-change-row-end" style={{ top: `${index * ROW_HEIGHT}px`, height: `${ROW_HEIGHT}px` }}>
+          <ChangeActionsButton label={t('change.actions', { id: shortId })} tabIndex={index === focusRow ? 0 : -1}
+            open={(point, element) => changeActions(commit, point, element)} />
+        </div>
+      </div>
     )
   }
 

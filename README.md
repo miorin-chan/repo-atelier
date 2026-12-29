@@ -51,9 +51,10 @@ In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after
 and, optionally, its own primitives and theme token prefix.
 The host resolves each scope identity to the directory the panel may read.
 
-To let users create a Jujutsu child of `@`, return `kind: 'session'` from the server's scope lookup
-and pass `sessionScope` to the conversation panel.
-Only the workspace enclosing the session can be selected.
+To let users create Jujutsu children and edit descriptions, return `kind: 'session'`
+from the server's scope lookup and pass `sessionScope` to the conversation panel.
+Both actions require selecting only the workspace enclosing the session.
+The History header starts a child of `@`. Row and detail menus act on the selected revision.
 Omit the prop on shared workbenches and return `kind: 'workspace'` for their scopes.
 
 To share data between mounts, supply `createWorkspaceCache({ createStore })` as the `cache` prop.

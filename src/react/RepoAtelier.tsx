@@ -78,6 +78,7 @@ import { Dialog } from './Dialog.jsx'
 import { RefBrowser } from './RefBrowser.jsx'
 import { RefOperationDialog } from './RefOperationDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
+import { ChangeTargetDialog } from './ChangeTargetDialog.jsx'
 import { StashDialog } from './StashDialog.jsx'
 import { WorktreeDialog } from './WorktreeDialog.jsx'
 import { RepositoryConfigDialog } from './RepositoryConfigDialog.jsx'
@@ -102,7 +103,7 @@ import type {
   WorkspaceCacheEntry,
 } from './workspace-cache.js'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
-import { Button, PaneResizer } from './ui.jsx'
+import { Button, ChangeActionsButton, PaneResizer } from './ui.jsx'
 import { onPanelCommand } from './commands.js'
 import {
   applyReadingSnapshot, extractReadingSnapshot, onReadingHandoff, pendingRevealNode, registerReadingReader,
@@ -996,10 +997,15 @@ export function RepoAtelier({
     && checkedPaths.length === 1 && checkedPaths[0] === state.repo && status.status === 'ready'
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
+  const changeTargets = newChangeHead !== null && repoInfo?.capabilities?.changeTargets === true
   const actions = useRepoActions({
     api,
     scopeId,
     newChangeHead,
+    selectChangedTarget: target => {
+      selectNode(target, true)
+      pendingRevealRef.current = target
+    },
     repo: showCurrentHead || tileAnchorActions ? state.repo : null,
     stateRef,
     sessionRef,
@@ -1031,9 +1037,21 @@ export function RepoAtelier({
   const hasOpenOverlay = actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
   // The timeline hands over its structural row and anchor types; the actions
   // controller holds the same objects as the panel's rows.
-  const timelineRefActions: RefActionsHandler | undefined = capabilities?.branchOps === true || capabilities?.tagOps === true
-    ? (reference, event, anchor) => { actions.onRefActions(reference, event, anchor as unknown as HTMLElement | null) }
-    : undefined
+  const openChangeActions = (sha: string, point: MenuPoint, element: HTMLElement | null) => {
+    pendingReadyFocusRef.current = false
+    actions.openChangeActions(sha, point, element)
+  }
+  const timelineChangeActions: CommitActionsHandler | undefined = changeTargets
+    ? (commit, point, anchor) => openChangeActions(commit.sha, point, anchor as HTMLElement | null) : undefined
+  const timelineRefActions: RefActionsHandler | undefined = changeTargets ? (reference, event, anchor) => {
+    if (reference.kind !== 'bookmark' && reference.kind !== 'tag') return
+    event.preventDefault()
+    event.stopPropagation()
+    // A badge locates its attached revision. The operation never resolves a movable name.
+    if (detailNode !== reference.sha) selectNode(reference.sha, true)
+    openChangeActions(reference.sha, event, anchor as unknown as HTMLElement | null)
+  } : capabilities?.branchOps === true || capabilities?.tagOps === true
+    ? (reference, event, anchor) => { actions.onRefActions(reference, event, anchor as unknown as HTMLElement | null) } : undefined
   const timelineCommitActions: CommitActionsHandler | undefined = capabilities?.commitOps === true
     ? (commit, point, anchor) => { actions.openCommitActions(commit as unknown as CommitNode, point, anchor as unknown as HTMLElement | null) }
     : undefined
@@ -2106,6 +2124,7 @@ export function RepoAtelier({
   const selectedRow = rowOf(rowIndex, state.node)
   const summaryIndex = state.node === null ? undefined : commitIndex.get(state.node)
   const summary = summaryIndex === undefined ? null : commits[summaryIndex] ?? null
+  const detailChange = changeTargets && detailNode !== null ? commits[commitIndex.get(detailNode) ?? -1] : undefined
   const hasTimelineRows = rows.length > 0
   const activeSelectedRow = allScope ? activityIndex : selectedRow
   const timelineSettled = allScope ? selectedActivity !== null || activity.status === 'ready' || activity.status === 'error'
@@ -2919,6 +2938,7 @@ export function RepoAtelier({
       onRetry={() => { advanceBackground(['history']) }}
       onRefActions={timelineRefActions}
       onCommitActions={timelineCommitActions}
+      onChangeActions={timelineChangeActions}
       onStashActions={timelineStashActions}
       initialScrollTop={timelineScrollRef.current}
       onScrollOffset={top => {
@@ -3324,9 +3344,11 @@ export function RepoAtelier({
         onSaveStash={canStage && capabilities?.stashOps === true ? actions.openStashSave : undefined}
         onStashActions={timelineStashActions}
         stageDisabled={actions.repoBusy || refreshing !== null || detailStatus.status !== 'ready'}
-        onRefActions={capabilities?.branchOps === true || capabilities?.tagOps === true
-          ? actions.onRefActions
-          : undefined}
+        toolsStart={detailChange?.changeId ? (
+          <ChangeActionsButton label={t('change.actions', { id: shortChangeId(detailChange.changeId) })}
+            open={(point, element) => openChangeActions(detailChange.sha, point, element)} />
+        ) : undefined}
+        onRefActions={timelineRefActions}
         t={t}
         locale={locale}
       />
@@ -3451,6 +3473,9 @@ export function RepoAtelier({
             <div className="vcs-dialog-actions"><Button onClick={actions.cancelDialog}>{t('branch.cancel')}</Button></div>
           </Dialog>
         )
+      ) : actions.dialog.domain === 'change' && actions.dialog.kind !== 'new' ? (
+        <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+          onConfirm={actions.confirmChangeTarget} />
       ) : actions.dialog.domain === 'change' ? (
         <Dialog {...dialogCommon} titleId="vcs-new-change-title" title={t('change.new')}
           canSubmit={newChangeHead === actions.dialog.impact.head} cancelAutofocus

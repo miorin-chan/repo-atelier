@@ -6354,7 +6354,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   }
   const primary = { ...base, sha: 'b'.repeat(40), changeId: 'main', parents: [base.sha], subject: 'Source work', workingCopy: true }
   let preview = { ...base, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work' }
-  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true }
+  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true }
   const historyReads = []
   const statusReads = []
   let requestedDiff = null
@@ -6421,14 +6421,18 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     await harness.settle()
     const body = harness.document.body
     const newChange = () => body.querySelector('.vcs-new-change')
+    const changeActions = () => body.querySelector('.vcs-change-actions')
     assert.ok(body.querySelector('.vcs-checkout-button'))
     assert.ok(!newChange(), 'a host must explicitly identify a conversation session')
+    assert.ok(!changeActions())
     mount(false)
     await harness.settle()
     assert.ok(!newChange(), 'the global workbench cannot use a capability cached by a session')
+    assert.ok(!changeActions())
     mount(true)
     await harness.settle()
     assert.ok(newChange(), 'the session can create a child from the current working copy')
+    assert.ok(changeActions())
     const trigger = body.querySelector('.vcs-checkout-button')
     const menu = () => body.querySelector('.vcs-checkout-menu')
     const choices = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
@@ -6483,6 +6487,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [repo, sibling] })
     assert.equal(copies().length, 2)
     assert.ok(!newChange(), 'a multi-workspace selection has no single editing target')
+    assert.ok(!changeActions())
     assert.match(timeline(), /review preview@/u)
     harness.keyDown(other, 'Escape')
     assert.ok(harness.document.activeElement === trigger)
@@ -6503,6 +6508,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [sibling] })
     assert.ok(!newChange(), 'the sibling preview cannot create a child change')
+    assert.ok(!changeActions())
     assert.doesNotMatch(timeline(), /Source work/u)
     assert.equal(textOf(body.querySelector('.vcs-node-title')), 'Preview work')
     harness.keyDown(harness.document.activeElement, 'Home')

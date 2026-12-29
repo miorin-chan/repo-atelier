@@ -34,6 +34,7 @@ type AnyActionMeta = CommitActionMeta | BranchActionMeta | SyncActionMeta | NonN
 
 /** Look up descriptor metadata for one action of one target kind. */
 function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta | undefined {
+  if (kind === 'change') return undefined
   if (kind === 'commit') return commitActionMeta(action)
   if (kind === 'stash') return stashActionMeta(action)
   if (kind === 'sync') return syncActionMeta(action)
@@ -42,6 +43,7 @@ function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta 
 
 /** The localized row label for one action of one target kind. */
 function actionLabel(target: RefMenuTarget, action: string, t: Translate): string {
+  if (target.kind === 'change') return t(action === 'describe' ? 'change.describe' : 'change.fromHere')
   if (target.kind === 'worktree') {
     return t(action === 'forget' ? 'worktree.forgetWorkspace'
       : target.commitBased ? 'worktree.removeWorkspace' : 'worktree.removeWorktree')
@@ -70,7 +72,7 @@ export interface RefActionsMenuProps {
 export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefActionsMenuProps) {
   if (target === null) return null
 
-  const menuLabel = target.kind === 'worktree'
+  const menuLabel = target.kind === 'change' ? t('change.actions', { id: target.name }) : target.kind === 'worktree'
     ? t('worktree.actions', { name: target.name })
     : target.kind === 'sync'
     ? (target.scope === 'all' ? t('all.syncMenuLabel') : t('sync.menuLabel', { target: target.name }))
@@ -107,6 +109,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           role={mode === null ? 'menuitem' : 'menuitemradio'}
           className={`vcs-menu-item vcs-ref-ops-item${danger ? ' vcs-ref-ops-danger' : ''}`}
           data-ops-item=""
+          data-change-action={target.kind === 'change' ? action : undefined}
           aria-checked={mode === null ? undefined : mode === batch?.mode}
           aria-disabled={disabled ? 'true' : undefined}
           aria-description={disabledReason}
@@ -139,7 +142,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           <Tooltip label={target.stash.message || t('stash.untitled')} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
             <span className="vcs-ref-ops-detail">{target.stash.message || t('stash.untitled')}</span>
           </Tooltip>
-        ) : (target.kind === 'commit' || target.kind === 'worktree' || target.kind === 'sync') && target.detail ? (
+        ) : (target.kind === 'commit' || target.kind === 'change' || target.kind === 'worktree' || target.kind === 'sync') && target.detail ? (
           <Tooltip label={target.detail} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
             <span className="vcs-ref-ops-detail">{target.detail}</span>
           </Tooltip>

@@ -13,6 +13,7 @@ import type { UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
+import type { ChangeCommand } from '../core/change.js'
 import type { MergeReason } from '../core/errors.js'
 import type {
   BranchManagementRequest, BranchManagementResult, MergeChoice, MergeOutcome, RefIdentity, RefListing, RefQuery,
@@ -21,6 +22,8 @@ import type {
 import type {
   BranchListing as BranchesAnswer,
   ChangeImpact,
+  ChangeTargetImpact,
+  ChangeTargetResult,
   CommitFile,
   ConfigBackendEntry as RepositoryConfigBackend,
   ConfigPathEntry as RepositoryConfigPath,
@@ -72,6 +75,8 @@ export type {
   UntrackedAnswer,
   VcsRef,
 }
+
+export type { ChangeCommand }
 
 /** The parts of a thrown failure the panel reads. */
 export interface ApiFailure {
@@ -593,6 +598,8 @@ export interface Api {
   changeImpact(repo: string, head: string, signal: AbortSignal): Promise<ChangeImpact>
   /** Start editing a child of the exact working copy that was inspected. */
   newChange(repo: string, target: Pick<ChangeImpact, 'head' | 'workspace'>): Promise<NewChangeResult>
+  changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal): Promise<ChangeTargetImpact>
+  changeTarget(repo: string, impact: ChangeTargetImpact, command: ChangeCommand): Promise<ChangeTargetResult>
   /** Create, remove, or forget a checkout of the selected repository. */
   worktree(repo: string, request: WorktreeRequest): Promise<{ path: string }>
 }
@@ -619,6 +626,18 @@ function isAborted(error: unknown, signal?: AbortSignal): boolean {
 function toAbortError(error: unknown): unknown {
   if (failureOf(error).name === 'AbortError') return error
   return new DOMException('The request was aborted.', 'AbortError')
+}
+
+function workspaceNames(names: unknown): boolean {
+  return Array.isArray(names) && names.every(name => typeof name === 'string' && name !== '')
+}
+
+function verifyWorkingCopy(impact: ChangeImpact, head: string) {
+  if (impact.head !== head) throw new ApiError('worktree-stale', 'The working copy changed.', 409)
+  if (typeof impact.workspace !== 'string' || !impact.workspace || typeof impact.changeId !== 'string' || !impact.changeId
+    || typeof impact.conflict !== 'boolean' || typeof impact.immutable !== 'boolean' || !workspaceNames(impact.affectedWorkspaces)) {
+    throw new ApiError('worktree-protected', 'Could not verify the working copy.', 409)
+  }
 }
 
 /** Create the Session-scoped API. */
@@ -965,13 +984,36 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
     async changeImpact(repo, head, signal) {
       const impact = await get<ChangeImpact>('/api/vcs.change', { repo, selected: repo, head }, signal)
-      if (impact.head !== head) throw new ApiError('worktree-stale', 'The working copy changed.', 409)
-      if (typeof impact.workspace !== 'string' || !impact.workspace || typeof impact.changeId !== 'string' || !impact.changeId
-        || typeof impact.conflict !== 'boolean' || typeof impact.immutable !== 'boolean'
-        || !Array.isArray(impact.affectedWorkspaces) || !impact.affectedWorkspaces.every(name => typeof name === 'string' && name)) {
-        throw new ApiError('worktree-protected', 'Could not verify the working copy.', 409)
+      verifyWorkingCopy(impact, head)
+      return impact
+    },
+
+    async changeTargetImpact(repo, head, target, signal) {
+      const impact = await get<ChangeTargetImpact>('/api/vcs.change', { repo, selected: repo, head, target }, signal)
+      verifyWorkingCopy(impact, head)
+      if (impact.target !== target) throw new ApiError('worktree-stale', 'The target changed.', 409)
+      if (typeof impact.targetChangeId !== 'string' || !impact.targetChangeId || typeof impact.description !== 'string'
+        || typeof impact.targetConflict !== 'boolean' || typeof impact.targetImmutable !== 'boolean'
+        || !Number.isSafeInteger(impact.descendants) || impact.descendants < 0 || !workspaceNames(impact.rewriteWorkspaces)
+        || typeof impact.mayAbandon !== 'boolean' || typeof impact.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(impact.fingerprint)) {
+        throw new ApiError('worktree-protected', 'Could not verify the target.', 409)
       }
       return impact
+    },
+
+    async changeTarget(repo, { head, changeId, workspace, target, targetChangeId, descendants, fingerprint }, command) {
+      const result = await post<ChangeTargetResult>('/api/vcs.change', {
+        repo, selected: [repo], head, workspace, target, fingerprint, ...command,
+      })
+      if (typeof result.head !== 'string' || !/^[a-f0-9]{40}$/u.test(result.head) || typeof result.changeId !== 'string' || !result.changeId
+        || typeof result.conflict !== 'boolean' || typeof result.target !== 'string' || !/^[a-f0-9]{40}$/u.test(result.target)
+        || result.targetChangeId !== targetChangeId || result.descendants !== descendants
+        || (command.action === 'new'
+          ? result.target !== target || result.head === head || result.head === target
+          : result.target === target || result.changeId !== changeId || (target === head && result.target !== result.head))) {
+        throw new ApiError('worktree-partial', 'Could not verify the change.', 409)
+      }
+      return result
     },
 
     async newChange(repo, { head, workspace }) {
