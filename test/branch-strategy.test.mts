@@ -633,6 +633,19 @@ test('squash distinguishes an empty verification setting from a valueless switch
   assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
 })
 
+test('an unrelated ignored file does not turn ff-only divergence into a merge conflict', async t => {
+  const { op, expected, local, add, write, read, snapshot } = fixture(t, 'shared')
+  add('shared', 'local work')
+  write('ignored', 'private')
+  const before = snapshot()
+  const calls: string[][] = []
+  await assert.rejects(op({ action: 'merge', ...local, expected: expected(), strategy: 'ff-only' }, argv => calls.push(argv)),
+    { code: 'merge-blocked', fields: { mergeReason: 'ff-only' } })
+  assert.ok(!calls.some(argv => argv.includes('merge-tree')))
+  assert.deepEqual(snapshot(), before)
+  assert.equal(read('ignored'), 'private')
+})
+
 test('a clean remote squash stages only the merged tree and keeps the receiving branch and ignored files', async t => {
   const { run, op, expected, remote, add, write, read, oid, root } = fixture(t)
   const head = add('local')

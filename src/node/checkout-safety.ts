@@ -10,7 +10,7 @@ import { isFullSha, isGitMetadataPath } from './paths.js'
 export const SWITCH = ['switch', '--no-overwrite-ignore', '--no-recurse-submodules', '--quiet'] as const
 export const MERGE = ['merge', '--no-overwrite-ignore', '--quiet'] as const
 
-type MergeCheckout = { kind: 'merge'; head: string } & ({ target: string } | { tree: string })
+type MergeCheckout = { kind: 'merge'; head: string } & ({ target: string; ffOnly: boolean } | { tree: string })
 type Checkout = { kind: 'hard-reset'; target: string } | MergeCheckout
 
 /** Reject incomplete listings, including Git warnings about directories it could not read. */
@@ -38,7 +38,7 @@ export async function previewMergeTree(
 }
 
 /** Previews and fast-forward checks must see the same ancestry as the final merge. */
-export async function mergeBase(git: GitRunner, root: string, head: string, target: string, signal: AbortSignal): Promise<string> {
+async function mergeBase(git: GitRunner, root: string, head: string, target: string, signal: AbortSignal): Promise<string> {
   const base = await git.run(['--no-replace-objects', 'merge-base', head, target], { cwd: root, signal })
   const common = base.stdout.trim()
   if (base.exitCode !== 0 || base.lossy || !isFullSha(common)) {
@@ -56,6 +56,7 @@ async function mergeDestinations(git: GitRunner, root: string, checkout: MergeCh
     const { target } = checkout
     const common = await mergeBase(git, root, head, target, signal)
     if (common === target) return []
+    if (checkout.ffOnly && common !== head) throw new MergeBlockedError('ff-only')
     tree = common === head ? target : await previewMergeTree(git, root, head, target, signal)
   }
   // A rename contributes its destination. Paths deleted on our side and left deleted are harmless.

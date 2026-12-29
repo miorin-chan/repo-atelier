@@ -313,7 +313,7 @@ export async function mergeRevisionIntoCurrent(
   const tree = squash === null ? null : await squashTree(git, root, before, targetSha, squash, strategy === 'squash', signal)
   const unchanged = before === targetSha || (squash !== null && tree === null)
   if (!unchanged) {
-    const destination = tree === null ? { target: targetSha } : { tree }
+    const destination = tree === null ? { target: targetSha, ffOnly: strategy === 'ff-only' } : { tree }
     await requireSafeCheckout(git, root, { kind: 'merge', head: before, ...destination }, signal)
   }
   if (squash !== null) await requireCleanSquash(git, root, signal)
