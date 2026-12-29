@@ -87,7 +87,7 @@ import type { StageHistoryTips, StageReplayResult, StageResult } from '../stage-
 import type { Worktree, WorktreeOptions } from '../worktrees.js'
 import { discoverGitWorktrees, gitCommonDirAt } from '../worktrees.js'
 import { createGitWorktree, removeGitWorktree } from '../git-worktree-ops.js'
-import type { GitVersion, Limiter, OverviewRepository } from '../overview.js'
+import type { GitVersion, OverviewReadOptions, OverviewRepository } from '../overview.js'
 import { readGitOverview, readGitVersion } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import type { VcsCapabilities } from '../../core/capabilities.js'
@@ -208,9 +208,8 @@ export class GitBackend {
   }
 
   /** One repository's pointers, bases, and occupancy for the overview. */
-  async overview(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository> {
-    const version = await this.version(root, options.signal)
-    return readGitOverview({ ctx: this.ctx, git: this.git, root, version, ...options })
+  overview(root: string, options: OverviewReadOptions): Promise<OverviewRepository> {
+    return readGitOverview({ ctx: this.ctx, git: this.git, root, ...options, getVersion: () => this.version(root, options.signal) })
   }
 
   /** Registered sibling trees can be browsed, never used for panel actions. */

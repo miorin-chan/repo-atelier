@@ -802,22 +802,33 @@ Git 原生命令遇到这些占用时可能已经恢复了 U，或直接覆盖�
 Host 从会话目录逐层列出目录，最深 6 层，最多 20,000 次列举，至多返回 50 个候选。
 扫描跳过 `.git`、`.jj`、`node_modules` 和符号链接，排除与已登记仓库共用后端元数据目录或主检出位于会话目录外的候选。
 
-每个 Git 仓库的读取：
+批量全景复用同一轮仓库发现中经校验的 Git 工作树列表。
+列表在菜单补齐占位行和跨仓库裁剪之前保留，只供本轮读取。
+探测中断、结果截断或首项与入口目录不符时，全景重新执行 `worktree list`。
+指定单仓库时也独立读取。排队结束后，复用列表的仓库逐项复核规范路径、工作树根和共享 Git 目录。
+入口失效时拒绝该仓库，其他检出失效时跳过该项。
 
-- 检出来自经校验的 `worktree list`（与工作树菜单同一来源），
-  每个检出用一次 `status --porcelain=v2 -z --untracked-files=normal` 计改动条目数（整次请求共用 4 路并发），
+每个 Git 仓库按以下方式读取。
+
+- 每个检出用一次 `status --porcelain=v2 -z --untracked-files=normal` 计改动条目数（整次请求共用 4 路并发），
   用其 Git 目录下的 `rebase-merge`、`rebase-apply`、`MERGE_HEAD`、`CHERRY_PICK_HEAD`、
   `REVERT_HEAD`、`BISECT_LOG` 判断进行中操作。
+  主检出的共享目录恰好是根目录下的 `.git` 时直接解析该目录。
+  关联检出和其他布局仍单独查询检出自己的 Git 目录。
   在 `default-workspace` 实测，51 棵工作树的状态读取共 526 ms（单棵最长 335 ms）。
 - 一次 `for-each-ref refs/heads refs/remotes` 读出指针、上游与 `%(upstream:track)`；
   候选主线依次是各远程 `HEAD` 指向的分支、存在的 `main` / `master`，都没有时用主工作树的分支。
-- 基线：Git 2.47 起每批 64 个指针用一次带多个 `%(is-base:<commit>)` 的 `for-each-ref`，没有候选选中时取最后一个候选。
+- 只有一条候选主线时直接用作基线。
+  多条候选时，Git 2.47 起每批 64 个指针用一次带多个 `%(is-base:<commit>)` 的 `for-each-ref`，
+  没有候选选中时取最后一个候选。
   更旧的 Git 对每个候选跑 `rev-list --left-right --count`，取领先最少、其次落后最少的候选，平局按引用名顺序；
   在 `default-workspace` 上与 `%(is-base:)` 的结果 97/100 一致，差异来自它的第一父提交启发式。
-- 领先 / 落后：Git 2.41 起每个基线一次 `%(ahead-behind:<base>)`，
-  更旧的 Git 和游离检出用 `rev-list --left-right --count`。
+- 指针和基线指向同一提交时，领先和落后都为零。
+  其余提交从 Git 2.41 起每个基线一次 `%(ahead-behind:<base>)`，更旧的 Git 和游离检出用 `rev-list --left-right --count`。
   计数都以提交 ID 为键，引用名不进格式串。
-- 独有：有远程的仓库读一次 `rev-list --parents --branches --not --remotes` 得到未发布子图，
+  仅在需要选择基线或计算距离时查询 Git 版本。
+- 有远程时，本地分支与任一远程跟踪分支指向同一提交即可确定独有数为零。
+  仍有待计算的本地分支时，读一次 `rev-list --parents --branches --not --remotes` 得到未发布子图，
   每个分支在子图内从自己的提交出发计数；子图超过 50,000 个提交时改为逐个分支 `rev-list --count <tip> --not --remotes`。
   游离检出计 `--not --branches --remotes`，无远程的仓库计对基线的领先数，贮藏记为 1。
 - 贮藏与历史共用 `stash list`，用快照的基底提交确定直接「应用」所需的候选主线，不计算贮藏自身的距离。

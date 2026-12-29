@@ -5,7 +5,8 @@ import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { UNLISTED_SCAN_REPOSITORY_MAX } from '@miorin/workspace-repositories/core'
-import { createHandlers } from './.helpers/fake-host.mts'
+import { createHandlers, testHost } from './.helpers/fake-host.mts'
+import { createBackends } from '../dist/node/index.js'
 import {
   countStatusEntries, parseGitVersion, parseRefRecords, parseTrack, unpublishedCounts, versionAtLeast,
 } from '../dist/node/overview.js'
@@ -209,6 +210,118 @@ test('overview streams every discovered repository with bases, distances, unique
   assert.equal(topic.base, 'main')
   assert.equal(topic.unique, 2)
   assert.equal(pointer(local, 'branch', 'main').isBase, true)
+})
+
+test('bulk overview reuses one worktree listing per root only within its discovery pass', async () => {
+  const listings: string[] = []
+  const traced = createHandlers(host({ subprocess: createFakeSubprocess({
+    beforeSpawn({ argv, cwd }) { if (argv.includes('worktree')) listings.push(cwd) },
+  }) }))
+  const params = { scopeId: 's-overview' }
+  const first = repositoryLines((await overview(params, traced.overview)).lines)
+  assert.deepEqual(first.find(repo => repo.path === fixture.fork)?.checkouts.map((tree: Line) => tree.path).sort(),
+    [fixture.fork, fixture.linked, fixture.loose].sort())
+  assert.equal(listings.filter(path => path === fixture.local).length, 1)
+  assert.equal(listings.filter(path => path === fixture.fork).length, 1)
+  await overview(params, traced.overview)
+  assert.equal(listings.filter(path => path === fixture.local).length, 2)
+  await overview({ ...params, repo: fixture.local }, traced.overview)
+  assert.equal(listings.filter(path => path === fixture.local).length, 3)
+})
+
+test('interrupted and truncated discovery both fall back to a full worktree listing', async t => {
+  const ctx = host()
+  const backends = createBackends(testHost(ctx) as never)
+  const gitBackend = backends.get('git')!
+  const worktrees = gitBackend.worktrees.bind(gitBackend)
+  t.mock.method(gitBackend, 'worktrees', async function* (...args: Parameters<typeof worktrees>) {
+    const [root] = args
+    for await (const tree of worktrees(...args)) {
+      yield tree
+      if (root === fixture.fork) throw new Error('interrupted after the anchor')
+      if (root === fixture.local) {
+        // Exceed the discovery limit before the picker can deduplicate the rows.
+        for (let i = 0; i < 51; i++) yield tree
+      }
+    }
+  })
+  const traced = createHandlers(ctx, { backends })
+  const { lines } = await overview({ scopeId: 's-overview' }, traced.overview)
+  const fork = repositoryLines(lines).find(entry => entry.path === fixture.fork)
+  assert.deepEqual(fork?.checkouts.map((tree: Line) => tree.path).sort(), [fixture.fork, fixture.linked, fixture.loose].sort())
+  const local = repositoryLines(lines).find(entry => entry.path === fixture.local)
+  assert.deepEqual(local?.checkouts.map((tree: Line) => tree.path), [fixture.local])
+  assert.equal(local.truncated, false)
+})
+
+test('a linked checkout replaced after discovery never supplies overview status', async t => {
+  const linked = join(fixture.scratch, 'replaced')
+  git(fixture.local, ['worktree', 'add', '-q', '--detach', linked, 'main'])
+  t.after(() => { git(fixture.local, ['worktree', 'remove', '--force', linked]) })
+  const reads: string[] = []
+  const ctx = host({ subprocess: createFakeSubprocess({
+    beforeSpawn({ argv, cwd }) {
+      if (argv.some(arg => ['status', 'remote', 'stash', 'for-each-ref'].includes(arg))) reads.push(cwd)
+    },
+  }) })
+  const backends = createBackends(testHost(ctx) as never)
+  const gitBackend = backends.get('git')!
+  const read = gitBackend.overview!.bind(gitBackend)
+  t.mock.method(gitBackend, 'overview', async (...[root, options]: Parameters<typeof read>) => {
+    if (root === fixture.local || root === linked) {
+      const marker = join(linked, '.git')
+      const original = git(linked, ['rev-parse', '--absolute-git-dir'])
+      writeFileSync(marker, `gitdir: ${join(fixture.outside, '.git')}\n`)
+      try { return await read(root, options) }
+      finally { writeFileSync(marker, `gitdir: ${original}\n`) }
+    }
+    return read(root, options)
+  })
+  const traced = createHandlers(ctx, { backends })
+  const { lines } = await overview({ scopeId: 's-overview' }, traced.overview)
+  const local = repositoryLines(lines).find(entry => entry.path === fixture.local)
+  assert.deepEqual(local?.checkouts.map((tree: Line) => tree.path), [fixture.local])
+  assert.ok(!reads.includes(linked))
+
+  // When the replaced tree itself is the session anchor, reject the whole group.
+  sessions.set('linked', { header: { cwd: linked } })
+  t.after(() => { sessions.delete('linked') })
+  reads.length = 0
+  const rejected = await overview({ scopeId: 'linked' }, traced.overview)
+  assert.equal(rejected.lines.find(line => line.path === linked)?.error.code, 'not-a-repo')
+  assert.deepEqual(reads, [])
+})
+
+test('a single baseline and identical tips need no Git graph or version probes', async t => {
+  sessions.set('single', { header: { cwd: fixture.deep } })
+  t.after(() => { sessions.delete('single') })
+  git(fixture.deep, ['branch', 'alias', 'main'])
+  const seen: string[][] = []
+  const traced = createHandlers(host({ subprocess: fakeSubprocess(argv => { seen.push(argv); return argv }) }))
+  const { lines } = await overview({ scopeId: 'single' }, traced.overview)
+  const [repo] = repositoryLines(lines)
+  const alias = pointer(repo, 'branch', 'alias')
+  assert.deepEqual([alias.base, alias.ahead, alias.behind, alias.unique], ['main', 0, 0, 0])
+  assert.ok(!seen.flat().some(arg => arg.includes('%(is-base:') || arg.includes('%(ahead-behind:') || arg === 'rev-list' || arg === 'version'))
+})
+
+test('overview skips unpublished history only while every local tip is known on a remote', async t => {
+  const root = join(fixture.scratch, 'tracking')
+  initRepo(root)
+  commit(root, 'file', 'base', 'base')
+  git(root, ['remote', 'add', 'origin', fixture.outside])
+  git(root, ['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+  git(root, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main'])
+  sessions.set('tracking', { header: { cwd: root } })
+  t.after(() => { sessions.delete('tracking') })
+  const seen: string[][] = []
+  const traced = createHandlers(host({ subprocess: fakeSubprocess(argv => { seen.push(argv); return argv }) }))
+  const read = async () => repositoryLines((await overview({ scopeId: 'tracking' }, traced.overview)).lines)[0]
+  assert.equal(pointer(await read(), 'branch', 'main').unique, 0)
+  assert.ok(!seen.some(argv => argv.includes('--remotes')))
+  commit(root, 'file', 'ahead', 'ahead')
+  assert.equal(pointer(await read(), 'branch', 'main').unique, 1)
+  assert.ok(seen.some(argv => argv.includes('--remotes')))
 })
 
 test('overview does not walk nested directories or stream unlisted roots', async () => {

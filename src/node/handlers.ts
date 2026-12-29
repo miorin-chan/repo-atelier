@@ -39,7 +39,7 @@ import { createBackends } from './vcs/index.js'
 import type { BackendRegistry, VcsBackend, VcsCapabilities } from './vcs/index.js'
 import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './log.js'
 import { createLimiter, mapLimited, unsupportedOverview } from './overview.js'
-import type { OverviewRepository } from './overview.js'
+import type { GitOverviewWorktrees, OverviewRepository } from './overview.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { isFullSha, repositoryName, sameRepoPath, validateRelPath, validateSha } from './paths.js'
 import { RESET_MODES } from './ref-utils.js'
@@ -361,7 +361,9 @@ export function createHandlers(ctx: AtelierHost, {
   }
 
   /** Group checkouts of the same backend and store under a session-allowed anchor. */
-  async function groupRepositories(roots: DiscoveredRepository[], signal: AbortSignal): Promise<{ repositories: GroupedRepository[], worktreesTruncated: boolean }> {
+  async function groupRepositories(roots: DiscoveredRepository[], signal: AbortSignal) {
+    // Keep complete backend results separate from the picker's synthetic anchors and shared sibling budget.
+    const gitWorktrees = new Map<string, GitOverviewWorktrees>()
     const probed = await mapLimited(roots, 8, async repo => {
       const backend = repo.vcs === undefined ? undefined : backends.get(repo.vcs)
       if (typeof backend?.worktrees !== 'function') return { repo, entry: { ...repo, capabilities: backend?.capabilities } as GroupedRepository, trees: null as Worktree[] | null, forgotten: false, truncated: false }
@@ -380,6 +382,9 @@ export function createHandlers(ctx: AtelierHost, {
               truncated = true
               break
             }
+          }
+          if (repo.vcs === 'git' && !truncated && trees.length > 0 && sameRepoPath(trees[0].path, repo.path)) {
+            gitWorktrees.set(repo.path, { commonDir, trees })
           }
         }
       } catch (error) {
@@ -438,7 +443,7 @@ export function createHandlers(ctx: AtelierHost, {
       }
       repositories.push({ ...entry, worktrees })
     }
-    return { repositories, worktreesTruncated }
+    return { repositories, worktreesTruncated, gitWorktrees }
   }
 
   async function runFindRepositories(cwd: string, signal: AbortSignal) {
@@ -449,11 +454,10 @@ export function createHandlers(ctx: AtelierHost, {
       if (signal.aborted || isAbortError(error)) throw error
     }
     const found = await discoverRepositories(ctx, cwd, signal, topEntries)
+    const { gitWorktrees, ...grouped } = await groupRepositories(found.repositories, signal)
     return {
-      listing: {
-        ...found,
-        ...await groupRepositories(found.repositories, signal),
-      },
+      listing: { ...found, ...grouped },
+      gitWorktrees,
       topEntries,
     }
   }
@@ -615,27 +619,27 @@ export function createHandlers(ctx: AtelierHost, {
     if (requested.length > 1) throw badRequest('Request one repository or every repository.')
     const cwd = await canonicalDirectory(ctx, scopeCwd, request.signal)
     if (cwd === null) throw new VcsError('no-cwd', 'The session working directory is not available.')
-    let targets: Array<{ path: string, vcs: string }>
+    let targets: Array<{ path: string, vcs: string, gitWorktrees?: GitOverviewWorktrees }>
     if (requested.length === 1) {
       const repo = await requireRepository(query, request.signal)
       await repo.backend.require(request.signal)
       targets = [{ path: repo.root, vcs: repo.vcs }]
     } else {
-      const { repositories: grouped } = await findRepositories(scopeCwd, request.signal)
-      targets = grouped.flatMap(entry => entry.vcs === undefined ? [] : [{ path: entry.path, vcs: entry.vcs }])
+      const { listing, gitWorktrees } = await findRepositoriesWithEntries(scopeCwd, request.signal)
+      targets = listing.repositories.flatMap(({ path, vcs }) => vcs === undefined ? [] : [{ path, vcs, gitWorktrees: gitWorktrees.get(path) }])
     }
     const reading = new AbortController()
     const signal = AbortSignal.any([request.signal, reading.signal])
     const statusLimiter = createLimiter(4)
     const encoder = new TextEncoder()
 
-    const readOne = async (path: string, vcs: string): Promise<Record<string, unknown>> => {
+    const readOne = async ({ path, vcs, gitWorktrees }: typeof targets[number]): Promise<Record<string, unknown>> => {
       const registered = true
       const backend = backends.get(vcs)
       if (typeof backend?.overview !== 'function') return { type: 'repository', repository: unsupportedOverview(path, vcs, registered) }
       try {
         await backend.require(signal)
-        const repository: OverviewRepository = await backend.overview(path, { registered, statusLimiter, signal })
+        const repository: OverviewRepository = await backend.overview(path, { registered, statusLimiter, signal, gitWorktrees })
         return { type: 'repository', repository }
       } catch (error) {
         if (signal.aborted) throw error
@@ -653,7 +657,7 @@ export function createHandlers(ctx: AtelierHost, {
         const run = async () => {
           send({ type: 'scope', cwd, repositories: targets.length })
           const limiter = createLimiter(4)
-          await Promise.all(targets.map(target => limiter.run(async () => { send(await readOne(target.path, target.vcs)) })))
+          await Promise.all(targets.map(target => limiter.run(async () => { send(await readOne(target)) })))
           send({ type: 'done' })
         }
         run().then(() => {

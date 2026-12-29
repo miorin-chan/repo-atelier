@@ -39,10 +39,12 @@ export type {
   OverviewRepository,
 } from '../core/protocol.js'
 import type { GitRunner } from './git.js'
+import { canonicalDirectory } from './contain.js'
 import { gitDirectory, readGitOperation, remoteNames } from './git-utils.js'
-import { isFullSha, repositoryName } from './paths.js'
+import { isFullSha, repositoryName, sameRepoPath } from './paths.js'
 import { listStashes } from './stash.js'
 import { discoverGitWorktrees, gitCommonDirAt } from './worktrees.js'
+import type { Worktree } from './worktrees.js'
 
 /** Most checkouts one repository's overview reads. */
 export const OVERVIEW_CHECKOUT_MAX = 51
@@ -213,17 +215,27 @@ function leftRight(stdout: string): [number, number] | null {
   return match === null ? null : [Number(match[1]), Number(match[2])]
 }
 
-/** What one Git overview read needs from its caller. */
-export interface GitOverviewOptions {
-  ctx: AtelierHost
-  git: GitRunner
-  root: string
+/** Complete, anchor-first checkouts from the current discovery pass only. */
+export interface GitOverviewWorktrees {
+  commonDir: string
+  trees: readonly Worktree[]
+}
+
+export interface OverviewReadOptions {
   registered: boolean
   signal: AbortSignal
   /** Shared bound for the per-checkout status reads of one request. */
   statusLimiter?: Limiter
-  /** The installed Git release; read once per request. */
-  version: GitVersion | null
+  gitWorktrees?: GitOverviewWorktrees
+}
+
+/** What one Git overview read needs from its caller. */
+export interface GitOverviewOptions extends OverviewReadOptions {
+  ctx: AtelierHost
+  git: GitRunner
+  root: string
+  /** Resolve Git features only when there is a graph comparison to run. */
+  getVersion(): Promise<GitVersion | null>
 }
 
 /** Run one read that must succeed, failing with `output-too-large` on a capped stdout. */
@@ -243,12 +255,18 @@ export async function readGitVersion(git: GitRunner, cwd: string, signal: AbortS
 async function occupancy(
   ctx: AtelierHost,
   git: GitRunner,
-  path: string,
+  tree: OverviewCheckout,
+  common: string | null,
   signal: AbortSignal,
 ): Promise<{ dirty: number | null, operation: OverviewOperation | null }> {
+  const { path } = tree
   const status = await git.run(['status', '--porcelain=v2', '-z', '--untracked-files=normal'], { cwd: path, signal })
   const dirty = status.exitCode === 0 && !status.lossy ? countStatusEntries(status.stdout) : null
-  const operation = await gitDirectory(ctx, git, path, signal).then(directory =>
+  // A linked checkout has its own operation files even when it anchors this overview.
+  const metadata = tree.primary && common !== null && sameRepoPath(common, join(path, '.git'))
+    ? canonicalDirectory(ctx, common, signal)
+    : gitDirectory(ctx, git, path, signal)
+  const operation = await metadata.then(directory =>
     directory === null ? null : readGitOperation(ctx, directory, signal)).catch(error => {
     if (signal.aborted) throw error
     return null
@@ -337,17 +355,19 @@ async function aheadBehind(
   signal: AbortSignal,
 ): Promise<Map<string, [number, number]>> {
   const counts = new Map<string, [number, number]>()
+  const wanted = new Set(revisions)
+  if (wanted.delete(base)) counts.set(base, [0, 0])
+  if (wanted.size === 0) return counts
   if (modern) {
     // One listing answers every ref; a detached head no ref names is counted below.
     const stdout = await read(git, root, ['for-each-ref', `--format=%(objectname)%00%(ahead-behind:${base})`, 'refs/heads', 'refs/remotes'], signal)
-    const wanted = new Set(revisions)
     for (const line of (stdout ?? '').split('\n')) {
       const [oid, value] = line.split('\0')
       const pair = leftRight(value ?? '')
       if (oid !== undefined && pair !== null && wanted.has(oid)) counts.set(oid, pair)
     }
   }
-  const rest = revisions.filter(revision => !counts.has(revision))
+  const rest = [...wanted].filter(revision => !counts.has(revision))
   await mapLimited(rest, FALLBACK_CONCURRENCY, async revision => {
     const pair = leftRight(await read(git, root, ['rev-list', '--left-right', '--count', `${revision}...${base}`], signal) ?? '')
     if (pair !== null) counts.set(revision, pair)
@@ -381,14 +401,31 @@ async function commitSummary(git: GitRunner, root: string, sha: string, signal: 
   return { time: seconds(time), subject: subject.join('\0') }
 }
 
+/** Recheck membership after the overview queue wait, before reading a checkout's status. */
+async function* overviewTrees(options: GitOverviewOptions, common: string | null): AsyncGenerator<Worktree> {
+  const { ctx, git, root, signal, gitWorktrees } = options
+  if (gitWorktrees === undefined) {
+    yield* discoverGitWorktrees(ctx, git, root, signal, { commonDir: common })
+    return
+  }
+  if (!gitWorktrees.trees.length || !sameRepoPath(gitWorktrees.trees[0].path, root)) return
+  for (const tree of gitWorktrees.trees) {
+    const path = await canonicalDirectory(ctx, tree.path, signal)
+    const current = path !== null && sameRepoPath(path, tree.path) ? await gitCommonDirAt(git, path, signal) : null
+    if (current !== null && sameRepoPath(current, gitWorktrees.commonDir)) yield tree
+    else if (sameRepoPath(tree.path, root)) return
+  }
+}
+
 /** Read one Git repository's overview. */
 export async function readGitOverview(options: GitOverviewOptions): Promise<OverviewRepository> {
-  const { ctx, git, root, registered, signal, version } = options
+  const { ctx, git, root, registered, signal } = options
   const statusLimiter = options.statusLimiter ?? createLimiter(4)
   let truncated = false
 
+  const common = options.gitWorktrees?.commonDir ?? await gitCommonDirAt(git, root, signal)
   const checkouts: OverviewCheckout[] = []
-  for await (const tree of discoverGitWorktrees(ctx, git, root, signal)) {
+  for await (const tree of overviewTrees(options, common)) {
     if (checkouts.length === OVERVIEW_CHECKOUT_MAX) {
       truncated = true
       break
@@ -399,14 +436,13 @@ export async function readGitOverview(options: GitOverviewOptions): Promise<Over
     })
   }
   if (checkouts.length === 0) throw new VcsError('not-a-repo', 'The repository could not be read.')
-  const [common, remoteList, refsOut, tagsOut, { stashes, stashesTruncated }] = await Promise.all([
-    gitCommonDirAt(git, root, signal),
+  const [remoteList, refsOut, tagsOut, { stashes, stashesTruncated }] = await Promise.all([
     remoteNames(git, root, signal),
     git.run(['for-each-ref', `--count=${OVERVIEW_REF_MAX + 1}`, `--format=${REF_FORMAT}`, 'refs/heads', 'refs/remotes'], { cwd: root, signal }),
     git.run(['for-each-ref', '--format=x', 'refs/tags'], { cwd: root, signal }),
     listStashes(git, root, signal),
     Promise.all(checkouts.map(tree => statusLimiter.run(async () => {
-      Object.assign(tree, await occupancy(ctx, git, tree.path, signal))
+      Object.assign(tree, await occupancy(ctx, git, tree, common, signal))
     }))),
   ])
   const remotes = [...remoteList].sort()
@@ -442,7 +478,10 @@ export async function readGitOverview(options: GitOverviewOptions): Promise<Over
   // distance for the stash itself; classify the snapshot's base commit.
   const baseTips = [...new Set([...commits, ...stashes.map(stash => stash.base)])]
 
-  const bases = candidates.length === 0 ? new Map<string, string>()
+  // With one candidate the fallback and every possible choice are identical.
+  const compare = candidates.length > 1 || (candidates.length === 1 && commits.some(oid => oid !== oidOf.get(candidates[0])))
+  const version = compare ? await options.getVersion() : null
+  const bases = candidates.length < 2 ? new Map<string, string>()
     : versionAtLeast(version, IS_BASE_VERSION)
       ? await isBaseChoices(git, root, candidates, baseTips, signal)
       : await nearestCandidates(git, root, candidates, baseTips, signal)
@@ -468,7 +507,10 @@ export async function readGitOverview(options: GitOverviewOptions): Promise<Over
   }
 
   const noRemote = remotes.length === 0
-  const branchTips = refs.filter(record => record.refname.startsWith('refs/heads/')).map(record => record.oid)
+  // A remote-tracking ref at the exact commit proves every ancestor is published.
+  // Missing refs (including those beyond the listing cap) prove nothing.
+  const remoteTips = new Set(refs.filter(record => record.refname.startsWith('refs/remotes/')).map(record => record.oid))
+  const branchTips = refs.filter(record => record.refname.startsWith('refs/heads/') && !remoteTips.has(record.oid)).map(record => record.oid)
   const uniques = noRemote ? new Map<string, number>() : await branchUniques(git, root, branchTips, signal)
 
   const pointers: OverviewPointer[] = refs.map(record => {

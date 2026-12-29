@@ -56,7 +56,7 @@ import type { DiffComparison } from '../../core/diff.js'
 import type { SyncMode } from '../sync.js'
 import type { RefIdentity, RefListing, RefQuery, RemoteTagListing } from '../../core/refs.js'
 import type { FileFacts } from '../file-ops.js'
-import type { Limiter } from '../overview.js'
+import type { OverviewReadOptions } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
 import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../staging.js'
 import type { StatusBranch, StatusGroups } from '../../core/status.js'
@@ -295,7 +295,7 @@ export interface VcsBackend {
   stashCheck?(root: string, sha: string, mode: StashMode, index: boolean, signal: AbortSignal): Promise<StashCheck>
   stashOp?(root: string, request: StashRequest, signal: AbortSignal): Promise<StashResult>
   /** One repository's pointers, bases, and occupancy for the overview. */
-  overview?(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository>
+  overview?(root: string, options: OverviewReadOptions): Promise<OverviewRepository>
 }
 
 /** The instantiated backends for one Host context, by id. */
