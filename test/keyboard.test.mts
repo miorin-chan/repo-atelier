@@ -2408,7 +2408,7 @@ test('tiled direct actions wait for another repository’s status and share the 
 
     betaStatus.resolve()
     await harness.settle()
-    assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main"\}/u)
+    assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main \(1111111\)"\}/u)
     await escape()
     assert.ok(harness.document.activeElement === merge)
 
@@ -2418,7 +2418,7 @@ test('tiled direct actions wait for another repository’s status and share the 
     assert.ok(items.some(item => textOf(item) === 'branch.rename'))
     harness.mouseClick(items.find(item => textOf(item).startsWith('branch.merge:')))
     await harness.settle()
-    assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main"\}/u)
+    assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main \(1111111\)"\}/u)
     await escape()
 
     harness.mouseClick(chip(tileBeta, 'origin/next'))
