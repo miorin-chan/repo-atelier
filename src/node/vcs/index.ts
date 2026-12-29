@@ -221,6 +221,8 @@ export interface VcsBackend {
   diff(root: string, target: DiffTarget, signal: AbortSignal): Promise<DiffAnswer>
   /** One file's full text at one version. */
   file?(root: string, target: ContentTarget, signal: AbortSignal): Promise<FileContent>
+  /** Refuse an unresolved checkout entry without snapshotting it. */
+  requireEditable?(root: string, path: string, signal: AbortSignal): Promise<void>
   /** One directory's direct children at one version. */
   tree?(root: string, target: TreeTarget, signal: AbortSignal): Promise<TreeListing>
   /** One file's changes between two versions. */

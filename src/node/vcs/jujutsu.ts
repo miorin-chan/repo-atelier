@@ -66,7 +66,7 @@ import { discoverJjWorkspaces, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } f
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
 import type { ChangeWrite, NameQuery, NameWrite } from '../../core/protocol.js'
-import { runChange, readChangeImpact } from '../jujutsu-change.js'
+import { runChange, readChangeImpact, readConflictFiles } from '../jujutsu-change.js'
 import { readNameImpact, runName } from '../jujutsu-name.js'
 import type { Limiter, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
@@ -423,6 +423,7 @@ export class JujutsuBackend {
       commit: {
         ...commit,
         message: commit.message ?? '',
+        ...commit.conflict && await readConflictFiles(this.runner, root, signal, commit.sha),
         files: truncated ? files.slice(0, COMMIT_FILE_MAX) : files,
       },
       truncated,
@@ -532,6 +533,15 @@ export class JujutsuBackend {
     // decoded text exact; another store's ids are passed through unverified.
     if (entry.id.length === 40 || entry.id.length === 64) return blobContent(path, text, entry.id, undefined)
     return { kind: 'text', path, text, lines: countLines(text), oid: entry.id }
+  }
+
+  async requireEditable(root: string, path: string, signal: AbortSignal): Promise<void> {
+    const entry = await this.#read(['--at-op=@', 'file', 'list', '-r', '@', '-T', 'self.conflict()', '--', jjFilePattern(path)],
+      { cwd: root, signal, maxBytes: FILE_LIST_MAX_BYTES })
+    // Untracked files have no recorded entry. A failed check must not enable the editor.
+    if (entry.exitCode !== 0 || entry.lossy || (entry.stdout !== '' && entry.stdout !== 'false')) {
+      throw new VcsError('file-not-editable', 'Could not verify a conflict-free file.')
+    }
   }
 
   /** The commit a tree request reads, after the shared snapshot when it is `@`. */

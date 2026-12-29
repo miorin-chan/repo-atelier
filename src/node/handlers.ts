@@ -790,7 +790,8 @@ export function createHandlers(ctx: AtelierHost, {
     const query = new URL(request.url).searchParams
     const path = validateRelPath(query.get('path'))
     if (path === undefined) throw badRequest('path must be a repository-relative file path.')
-    const { place } = await requireEditPlace(query, request.signal)
+    const { repo, place } = await requireEditPlace(query, request.signal)
+    await repo.backend.requireEditable?.(repo.root, path, request.signal)
     return json(await readEditableFile(ctx, place, path, request.signal))
   }
 
@@ -809,9 +810,10 @@ export function createHandlers(ctx: AtelierHost, {
     if (!isLineEnding(lineEnding)) throw badRequest('lineEnding is lf or crlf.')
     if (typeof version !== 'string' || version === '') throw badRequest('version must name the content that was opened.')
     const { repo, place } = await requireEditPlace(query, request.signal)
-    return runWrite(repo, request, () => writeEditableFile(ctx, place, { path, text, lineEnding, version }, request.signal), {
-      domains: editDomains(repo),
-    })
+    return runWrite(repo, request, async () => {
+      await repo.backend.requireEditable?.(repo.root, path, request.signal)
+      return writeEditableFile(ctx, place, { path, text, lineEnding, version }, request.signal)
+    }, { domains: editDomains(repo) })
   }
 
   /** Handle `POST /api/vcs.files`: create, move, delete, or take one of them back. The index stays as it is. */
@@ -1443,16 +1445,26 @@ export function createHandlers(ctx: AtelierHost, {
   }
 
   function changeRequest(body: Record<string, unknown>): ChangeWrite {
-    const { action, target, fingerprint, description } = body
+    const { action, target, fingerprint, description, reference } = body
     const fields = ['scopeId', 'repo', 'selected', 'head', 'workspace', 'action']
     if (target !== undefined) fields.push('target', 'fingerprint')
     if (action === 'describe') fields.push('description')
+    if (action === 'merge') fields.push('reference')
     if (Object.keys(body).some(key => !fields.includes(key))) throw badRequest('Unexpected change fields.')
     if (action === 'new' && target === undefined) return { action }
     if (!isFullSha(target) || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) {
       throw badRequest('Review one target revision first.')
     }
-    if (action === 'new') return { action, target, fingerprint }
+    if (action === 'new' || action === 'edit') return { action, target, fingerprint }
+    if (action === 'merge') {
+      if (reference === undefined) return { action, target, fingerprint }
+      if (!isRecord(reference) || Object.keys(reference).length !== 2
+        || (reference.kind !== 'bookmark' && reference.kind !== 'tag') || !isRefName(reference.name)
+        || reference.name.includes('@') || Buffer.from(reference.name).toString() !== reference.name) {
+        throw badRequest('Choose one local bookmark or tag.')
+      }
+      return { action, target, fingerprint, reference: { kind: reference.kind, name: reference.name } }
+    }
     if (action === 'describe' && typeof description === 'string' && !description.includes('\0')
       && Buffer.byteLength(description) <= CHANGE_DESCRIPTION_BYTES && Buffer.from(description).toString() === description) {
       return { action, target, fingerprint, description }

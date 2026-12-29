@@ -125,7 +125,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push', publish?: { branch, remote } }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |
 | `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head`、可选完整提交 `target` | `ChangeImpact`，指定目标时为 `ChangeTargetImpact` |
-| `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' \| 'describe', ... }` | `NewChangeResult`，指定目标时为 `ChangeTargetResult` |
+| `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' \| 'describe' \| 'edit' \| 'merge', ... }` | `NewChangeResult`，指定目标时为 `ChangeTargetResult` |
 | `GET /api/vcs.name` | `scopeId`、`repo`、可重复的 `selected`、完整提交 `target`、`action`、可选 `name` | `NameImpact`，含严格祖先候选、原落点、影响、拒绝原因和指纹 |
 | `POST /api/vcs.name` | JSON `{ scopeId, repo, selected, target, action: 'bookmark' \| 'advance' \| 'tag', name, head, workspace, fingerprint }` | `NameResult`，返回名称、目标与实际工作副本 |
 | `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision?, source? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
@@ -405,24 +405,39 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 从历史行或详情进入时，`target` 指定完整的提交 ID。
 读取固定在同一操作 ID 上，以可见头为终点枚举目标及其后代，避免显式提交 ID 将已经隐藏的旧版本带回候选集。
-`affectedWorkspaces` 表示快照影响，`rewriteWorkspaces` 表示描述改写影响。
-目标描述、保护、冲突、后代数和当前空变更离开后可能消失的提示随预检返回。
-`fingerprint` 包含预检结果及排序后的后代提交 ID，同数量的后代被替换也使确认过期。
+`affectedWorkspaces` 表示快照影响，`rewriteWorkspaces` 表示编辑或改写目标会涉及的工作区。
+`relation` 标出目标相对当前提交的位置。`headSubject`、`headEmpty`、`headMerge` 描述离开的版本。
+`mayAbandon` 标记换起点时可能被丢弃的空变更，合并始终保留当前父提交。
+编辑与合并复用命名的逐区保护规则检查，也允许由完整提交 ID 固定的保护头。
+动态规则可能在父提交未移动时改变其保护状态，例如 `merges()-` 会保护新合并的父提交。
+无法核对的工作区列入 `uncertainWorkspaces`，阻止这两项操作。
+各命令须使用一致的保护规则。`fingerprint` 包含预检结果及排序后的后代提交 ID，同数量的后代被替换也使确认过期。
 
 从当前 `@` 快捷新建只提交 `action: 'new'` 与公共字段。
 指定版本时附 `target` 和 `fingerprint`。
+`edit` 将工作区切到该版本，`merge` 按 `@`、目标的顺序调用 `jj new`。
+从本地名称发起的合并另传 `reference: { kind: 'bookmark' | 'tag', name }`，按精确名称核对唯一落点。
 `describe` 必须指定版本，另传 `description`，允许清空，拒绝 NUL 和超过 65,536 个 UTF-8 字节的输入。
 正文经标准输入交给 `jj describe --stdin`。
 共享存储的写锁内再次核对会话、工作区名、完整提交 ID 和全部登记，跨区影响返回 `worktree-protected`。
 已确认受影响的工作区名随错误的 `affectedWorkspaces` 返回，供面板点名提示。
 Jujutsu 先做快照再解析修订集。
 用 `@ & commit_id(完整ID)` 约束原工作位置，快照改写 `@` 时交集为空，返回 `worktree-stale`。
-指定目标时要求交集能追溯到根提交，修改描述还要核对写入前后的可见后代集合及其他工作区的占用。
-锁只协调面板内写入，无法锁住外部命令。完成后只读核对工作区位置。
+指定目标时要求交集能追溯到根提交。编辑、修改描述和合并还核对目标可见后代集合及其他工作区的占用。
+离开原本会保留的空变更时，在修订表达式中再次排除最后一个引用刚被移走的情况。
+编辑与合并先核对操作 ID，单独记录会话快照，再核对原提交和操作 ID，关闭自动更新过期工作区。
+面板锁无法约束外部命令。最后一次检查与 Jujutsu 自动快照之间，外部进程仍可能同时改动文件或增加依赖。
+完成后只读核对全部工作位置，发现其他工作区改变时报告结果不明。
 新建检查唯一父版本，修改描述按变更 ID 排除操作前已有的版本，核对新版本的正文与后代数。
-返回的 `head` 是实际工作位置，`target` 是选中的父版本或修改后的提交，`descendants` 是操作前的后代数。
+返回的 `head` 是实际工作位置，`target` 是选中版本或改描述后的提交，`descendants` 是操作前的后代数。
+编辑与合并返回有序的 `parents`。编辑核对原提交和变更 ID，合并核对新变更与两个父提交的顺序。
 结果无法确认时返回 `worktree-partial`，可能写入后均使仓库列表、历史与工作副本失效。
 面板重读不再触发快照。
+
+编辑和合并的回执以及 `vcs.commit` 的 `commit` 按完整提交 ID 查询 `self.conflicted_files()`。
+仅在冲突清单完整且不超过 500 项时附 `conflictFiles`。
+查询失败仍保留 `conflict`，独立于差异文件清单。
+`vcs.edit` 打开和锁内保存前均只读查询 `@` 的对应文件，未解决冲突返回 `409 file-not-editable`。
 
 `vcs.name` 复用上述会话身份、仓库根和共享存储锁。
 `selected` 是已登记的工作区绝对路径数组，写入始终从会话根执行。

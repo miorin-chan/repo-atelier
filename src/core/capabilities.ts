@@ -57,7 +57,7 @@ export interface VcsCapabilities {
   commitOps: boolean
   /** Whether this checkout supports creating a child of the working copy. */
   newChange?: boolean
-  /** Whether a concrete history revision can be described or used as a parent. */
+  /** Whether a concrete revision can be edited, described or used as a parent of a child or merge. */
   changeTargets?: boolean
   /** Local names on exact Jujutsu revisions, including shared read views. */
   naming?: boolean

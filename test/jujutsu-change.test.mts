@@ -34,6 +34,7 @@ function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu', beforeSpawn
   const jj = (...args: string[]) => run(repo, ...args)
   const read = (...args: string[]) => jj('--ignore-working-copy', '--at-op=@', ...args)
   const field = (template: string, rev = '@') => read('log', '-G', '-r', rev, '-T', template)
+  const parents = (rev = '@'): string[] => JSON.parse(field('json(parents.map(|p| p.commit_id()))', rev))
   const op = () => read('op', 'log', '-G', '-n', '1', '-T', 'id')
   const add = (name: string, rev: string) => jj('workspace', 'add', '--name', name, '-r', rev, join(home, name))
   mkdirSync(repo)
@@ -66,7 +67,14 @@ function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu', beforeSpawn
     assert.ok(change?.methods.includes('POST'), `POST ${path} is registered`)
     return postJson(change.fetch, path, body)
   }
-  return { home, repo, env, run, jj, read, field, op, add, query, impact, request, preview, post }
+  const browse = async (endpoint: 'commit' | 'file', params: Record<string, string>) => {
+    const entry = routes.find(item => item.path === `/api/vcs.${endpoint}`)
+    assert.ok(entry?.methods.includes('GET'))
+    const { status, body } = await callJson(entry.fetch, route(entry.path, { scopeId: 'session', repo, ...params }))
+    assert.equal(status, 200, JSON.stringify(body))
+    return body
+  }
+  return { home, repo, env, run, jj, read, field, parents, op, add, query, impact, request, preview, post, browse }
 }
 
 test('change impact reads an empty @ without snapshotting unrecorded files or moving the operation head', { skip: !HAS_JJ }, async t => {
@@ -318,6 +326,7 @@ test('a historical target previews the empty checkout it may replace and becomes
   const { info, form } = await preview(target, head)
   assert.deepEqual(info, {
     workspace: 'default', head, changeId: field('change_id'), conflict: false, immutable: false, affectedWorkspaces: [],
+    headEmpty: true, headMerge: false, headSubject: '', relation: 'ancestor',
     target, targetChangeId, description: 'subject\n\nbody\n', targetConflict: false, targetImmutable: false,
     descendants: 1, rewriteWorkspaces: [], mayAbandon: true, fingerprint: form.fingerprint,
   })
@@ -456,7 +465,7 @@ test('changing a side descendant invalidates a description preview even at equal
 })
 
 for (const guard of ['immutable', 'shared']) {
-  test(`the ${guard} ancestor permits a new child but blocks description rewrites`, { skip: !HAS_JJ }, async t => {
+  test(`the ${guard} ancestor permits a new child but blocks editing and description rewrites`, { skip: !HAS_JJ }, async t => {
     const { jj, env, add, field, op, preview, post } = fixture(t)
     jj('describe', '-m', 'ancestor')
     const target = field('commit_id')
@@ -470,9 +479,11 @@ for (const guard of ['immutable', 'shared']) {
     assert.deepEqual(info.rewriteWorkspaces, review ? ['review'] : [])
     assert.equal(info.descendants, review ? 2 : 1)
     const before = op()
-    const refused = await post({ ...form, action: 'describe', description: 'blocked' })
-    assert.deepEqual([refused.status, refused.body.error?.code], [409, 'worktree-protected'])
-    if (review) assert.deepEqual(refused.body.error.affectedWorkspaces, ['review'])
+    for (const command of [{ action: 'describe', description: 'blocked' }, { action: 'edit' }]) {
+      const refused = await post({ ...form, ...command })
+      assert.deepEqual([refused.status, refused.body.error?.code], [409, 'worktree-protected'])
+      if (review) assert.deepEqual(refused.body.error.affectedWorkspaces, ['review'])
+    }
     assert.equal(op(), before)
     const child = await post(form)
     assert.equal(child.status, 200, JSON.stringify(child.body))
@@ -482,7 +493,7 @@ for (const guard of ['immutable', 'shared']) {
   })
 }
 
-test('a shared checkout blocks both actions even on an unrelated target before a snapshot', { skip: !HAS_JJ }, async t => {
+test('a shared checkout blocks all change actions even on an unrelated target before a snapshot', { skip: !HAS_JJ }, async t => {
   const { repo, jj, add, field, op, preview, post } = fixture(t)
   jj('describe', '-m', 'other branch')
   const target = field('commit_id')
@@ -493,14 +504,14 @@ test('a shared checkout blocks both actions even on an unrelated target before a
   assert.deepEqual(info.rewriteWorkspaces, [])
   const before = op()
   writeFileSync(join(repo, 'late'), 'not recorded\n')
-  for (const action of [form, { ...form, action: 'describe', description: 'blocked' }]) {
-    const { status, body } = await post(action)
+  for (const action of ['new', 'describe', 'edit', 'merge']) {
+    const { status, body } = await post({ ...form, action, ...(action === 'describe' ? { description: 'blocked' } : {}) })
     assert.deepEqual([status, body.error?.code, body.error?.affectedWorkspaces], [409, 'worktree-protected', ['review']])
   }
   assert.equal(op(), before)
 })
 
-for (const action of ['describe', 'new']) {
+for (const action of ['describe', 'new', 'edit', 'merge']) {
   test(`a late snapshot blocks ${action} on a historical target still visible after snapshotting`, { skip: !HAS_JJ }, async t => {
     const { repo, jj, read, field, preview, post } = fixture(t)
     jj('describe', '-m', 'ancestor')
@@ -508,7 +519,7 @@ for (const action of ['describe', 'new']) {
     jj('new', '-m', 'current')
     const { info, form } = await preview(target)
     writeFileSync(join(repo, 'late'), 'after preview\n')
-    const { status, body } = await post(action === 'new' ? form : { ...form, action, description: 'outdated' })
+    const { status, body } = await post({ ...form, action, ...(action === 'describe' ? { description: 'outdated' } : {}) })
     assert.deepEqual([status, body.error?.code], [409, 'worktree-stale'])
     assert.notEqual(field('commit_id'), form.head)
     assert.equal(field('change_id'), info.changeId)
@@ -560,4 +571,349 @@ test('target routes reject revsets, duplicate ids, extra flags and invalid descr
     assert.deepEqual([status, body.error?.code], [400, 'bad-request'])
   }
   assert.equal(op(), before)
+})
+
+test('edit checks out the original revision and preserves its named descendant and file contents', { skip: !HAS_JJ }, async t => {
+  const { repo, jj, read, field, parents, op, preview, post } = fixture(t)
+  const file = join(repo, 'file')
+  writeFileSync(file, 'original\n')
+  jj('describe', '-m', 'original')
+  const target = field('commit_id')
+  const targetChangeId = field('change_id')
+  jj('new', '-m', 'next subject\n\nbody')
+  writeFileSync(file, 'descendant\n')
+  jj('bookmark', 'create', 'tip')
+  const before = op()
+  const { info, form } = await preview(target)
+  assert.equal(info.headSubject, 'next subject')
+  assert.equal(info.headEmpty, false)
+  assert.equal(info.headMerge, false)
+  assert.equal(info.relation, 'ancestor')
+  assert.equal(info.mayAbandon, false)
+  assert.equal(op(), before)
+  const edit = { ...form, action: 'edit' }
+  const { status, body } = await post(edit)
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.deepEqual(body, {
+    head: target, changeId: targetChangeId, conflict: false, target, targetChangeId, descendants: 1, parents: ['0'.repeat(40)],
+  })
+  assert.equal(field('commit_id'), target)
+  assert.deepEqual(parents(), body.parents)
+  assert.equal(field('commit_id', 'tip'), form.head)
+  assert.equal(read('file', 'show', '-r', 'tip', 'file'), 'descendant')
+  assert.equal(readFileSync(file, 'utf8'), 'original\n')
+  const written = op()
+  const replay = await post(edit)
+  assert.deepEqual([replay.status, replay.body.error?.code], [409, 'worktree-stale'])
+  assert.equal(op(), written)
+})
+
+for (const relation of ['ancestor', 'descendant']) {
+  test(`merge keeps an empty first parent when the selected revision is its ${relation}`, { skip: !HAS_JJ }, async t => {
+    const { jj, field, parents, preview, post } = fixture(t)
+    jj('describe', '-m', 'base')
+    jj('new')
+    const head = field('commit_id')
+    let target = field('commit_id', '@-')
+    if (relation === 'descendant') {
+      jj('new', '-m', 'descendant')
+      target = field('commit_id')
+      jj('edit', head)
+    }
+    const { info, form } = await preview(target, head)
+    assert.equal(info.relation, relation)
+    assert.equal(info.headEmpty, true)
+    const { status, body } = await post({ ...form, action: 'merge' })
+    assert.equal(status, 200, JSON.stringify(body))
+    assert.deepEqual(body, {
+      head: field('commit_id'), changeId: field('change_id'), conflict: false, target, targetChangeId: info.targetChangeId,
+      descendants: info.descendants, parents: [head, target],
+    })
+    assert.deepEqual(parents(), [head, target])
+    assert.notEqual(body.changeId, info.changeId)
+    assert.notEqual(body.changeId, info.targetChangeId)
+    assert.equal(field('hidden', `commit_id(${head})`), 'false')
+  })
+}
+
+test('a revision checked out elsewhere is a valid second parent but cannot be edited from this session', { skip: !HAS_JJ }, async t => {
+  const { home, repo, jj, add, field, parents, op, preview, post } = fixture(t)
+  jj('describe', '-m', 'first')
+  add('review', 'root()')
+  const review = join(home, 'review')
+  const target = field('commit_id', 'review@')
+  writeFileSync(join(review, 'pending'), 'not recorded\n')
+  const { info, form } = await preview(target)
+  assert.equal(info.relation, 'unrelated')
+  assert.deepEqual(info.rewriteWorkspaces, ['review'])
+  assert.deepEqual(info.affectedWorkspaces, [])
+  const before = op()
+  for (const action of ['edit', 'merge']) {
+    const multiple = await post({ ...form, action, selected: [repo, review] })
+    assert.deepEqual([multiple.status, multiple.body.error?.code], [400, 'bad-request'])
+    const other = await post({ ...form, action, selected: [review] })
+    assert.deepEqual([other.status, other.body.error?.code], [403, 'forbidden'])
+  }
+  const edit = await post({ ...form, action: 'edit' })
+  assert.deepEqual([edit.status, edit.body.error?.code, edit.body.error?.affectedWorkspaces], [409, 'worktree-protected', ['review']])
+  assert.equal(op(), before)
+  const merge = await post({ ...form, action: 'merge' })
+  assert.equal(merge.status, 200, JSON.stringify(merge.body))
+  assert.deepEqual(merge.body.parents, [form.head, target])
+  assert.deepEqual(parents(), [form.head, target])
+  assert.equal(field('commit_id', 'review@'), target)
+  assert.equal(readFileSync(join(review, 'pending'), 'utf8'), 'not recorded\n')
+})
+
+function conflictingSides({ repo, jj, field }: ReturnType<typeof fixture>) {
+  const path = 'both sides.txt'
+  const file = join(repo, path)
+  writeFileSync(file, 'base\n')
+  jj('new', '-m', 'left')
+  writeFileSync(file, 'left\n')
+  jj('bookmark', 'create', 'left')
+  const target = field('commit_id')
+  jj('new', '@-', '-m', 'right')
+  writeFileSync(file, 'right\n')
+  jj('bookmark', 'create', 'right')
+  return { file, path, target }
+}
+
+test('a zero-diff merge exposes read-only conflicts before edit abandons the unnamed merge', { skip: !HAS_JJ }, async t => {
+  const context = fixture(t)
+  const { field, parents, op, preview, post, browse } = context
+  const { file, path, target } = conflictingSides(context)
+  const { info, form } = await preview(target)
+  const { status, body } = await post({ ...form, action: 'merge', reference: { kind: 'bookmark', name: 'left' } })
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.deepEqual(body, {
+    head: field('commit_id'), changeId: field('change_id'), conflict: true, target, targetChangeId: info.targetChangeId,
+    descendants: 0, parents: [form.head, target], conflictFiles: [path],
+  })
+  assert.deepEqual(parents(), [form.head, target])
+  assert.equal(field('commit_id', 'left'), target)
+  assert.equal(field('commit_id', 'right'), form.head)
+  assert.equal(field('empty'), 'true')
+  assert.equal(field('conflict'), 'true')
+  const before = op()
+  const { commit } = await browse('commit', { sha: body.head })
+  assert.equal(commit.sha, body.head)
+  assert.deepEqual(commit.parents, body.parents)
+  assert.equal(commit.conflict, true)
+  assert.deepEqual(commit.files, [])
+  assert.deepEqual(commit.conflictFiles, [path])
+  const content = await browse('file', { scope: 'commit', rev: body.head, path })
+  assert.equal(content.kind, 'text')
+  assert.match(content.text, /^<<<<<<<[\s\S]*^>>>>>>>/mu)
+  assert.match(content.text, /left/u)
+  assert.match(content.text, /right/u)
+  const leave = await preview(target)
+  assert.equal(leave.info.headEmpty, true)
+  assert.equal(leave.info.headMerge, true)
+  assert.equal(leave.info.conflict, true)
+  assert.equal(leave.info.mayAbandon, true)
+  assert.equal(op(), before)
+  const edit = await post({ ...leave.form, action: 'edit' })
+  assert.equal(edit.status, 200, JSON.stringify(edit.body))
+  assert.equal(edit.body.head, target)
+  assert.equal(field('hidden', `commit_id(${body.head})`), 'true')
+  assert.equal(readFileSync(file, 'utf8'), 'left\n')
+})
+
+test('a failed conflict path read keeps the verified merge successful without claiming an empty list', { skip: !HAS_JJ }, async t => {
+  let attempted = false
+  const context = fixture(t, 'jujutsu', ({ argv }) => {
+    if (!argv.some(arg => arg.includes('conflicted_files()'))) return
+    attempted = true
+    throw new Error('conflict paths unavailable')
+  })
+  const { field, parents, preview, post } = context
+  const { target } = conflictingSides(context)
+  const { form } = await preview(target)
+  const { status, body } = await post({ ...form, action: 'merge' })
+  assert.equal(attempted, true)
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.equal(body.conflict, true)
+  assert.equal(Object.hasOwn(body, 'conflictFiles'), false)
+  assert.equal(body.head, field('commit_id'))
+  assert.equal(field('conflict'), 'true')
+  assert.deepEqual(body.parents, [form.head, target])
+  assert.deepEqual(parents(), body.parents)
+})
+
+test('a local tag supplies an immutable second parent without moving its target', { skip: !HAS_JJ }, async t => {
+  const { jj, field, parents, preview, post } = fixture(t)
+  jj('describe', '-m', 'release')
+  const target = field('commit_id')
+  jj('new', 'root()', '-m', 'current')
+  jj('tag', 'set', 'v1.0', '-r', target)
+  const { info, form } = await preview(target)
+  assert.equal(info.targetImmutable, true)
+  const { status, body } = await post({ ...form, action: 'merge', reference: { kind: 'tag', name: 'v1.0' } })
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.equal(body.target, target)
+  assert.deepEqual(body.parents, [form.head, target])
+  assert.deepEqual(parents(), body.parents)
+  assert.equal(field('commit_id', 'tags(exact:"v1.0")'), target)
+})
+
+for (const kind of ['bookmark', 'tag']) {
+  test(`a moved ${kind} invalidates a merge even when the selected commit remains visible`, { skip: !HAS_JJ }, async t => {
+    const { repo, env, jj, field, op, preview, post } = fixture(t)
+    writeFileSync(env.JJ_CONFIG, '[revset-aliases]\n"immutable_heads()" = "none()"\n')
+    jj('describe', '-m', 'target')
+    const target = field('commit_id')
+    jj(kind, 'set', 'topic')
+    jj('new', '-m', 'next')
+    const next = field('commit_id')
+    jj('new', 'root()', '-m', 'current')
+    const { form } = await preview(target)
+    jj(kind, 'set', 'topic', '-r', next, ...(kind === 'tag' ? ['--allow-move'] : []))
+    const before = op()
+    writeFileSync(join(repo, 'pending'), 'unrecorded\n')
+    const { status, body } = await post({ ...form, action: 'merge', reference: { kind, name: 'topic' } })
+    assert.deepEqual([status, body.error?.code], [409, 'worktree-stale'])
+    assert.equal(op(), before)
+    assert.equal(field('commit_id'), form.head)
+    assert.equal(field('commit_id', `${kind}s(exact:"topic")`), next)
+    assert.equal(field('hidden', `commit_id(${target})`), 'false')
+  })
+}
+
+test('a bookmark moved between final inspection and merge execution cannot select either parent', { skip: !HAS_JJ }, async t => {
+  let external: string | undefined
+  const { jj, field, op, preview, post } = fixture(t, 'jujutsu', ({ argv }) => {
+    if (external || !argv.includes('new')) return
+    jj('bookmark', 'set', 'topic', '-r', next)
+    external = op()
+  })
+  jj('describe', '-m', 'target')
+  const target = field('commit_id')
+  jj('bookmark', 'create', 'topic')
+  jj('new', '-m', 'next')
+  const next = field('commit_id')
+  jj('new', 'root()', '-m', 'current')
+  const { form } = await preview(target)
+  const { status, body } = await post({ ...form, action: 'merge', reference: { kind: 'bookmark', name: 'topic' } })
+  assert.deepEqual([status, body.error?.code], [409, 'worktree-stale'])
+  assert.equal(op(), external)
+  assert.equal(field('commit_id'), form.head)
+  assert.equal(field('commit_id', 'topic'), next)
+})
+
+test('edit detects a descendant rewrite after inspection without switching the checkout', { skip: !HAS_JJ }, async t => {
+  let external: string | undefined
+  const { jj, field, op, preview, post } = fixture(t, 'jujutsu', ({ argv }) => {
+    if (external || !argv.includes('edit')) return
+    jj('describe', side, '-m', 'external edit')
+    external = op()
+  })
+  jj('describe', '-m', 'target')
+  const target = field('commit_id')
+  jj('new', '-m', 'side')
+  const side = field('commit_id')
+  jj('new', 'root()', '-m', 'current')
+  const { form } = await preview(target)
+  const { status, body } = await post({ ...form, action: 'edit' })
+  assert.deepEqual([status, body.error?.code], [409, 'worktree-stale'])
+  assert.equal(op(), external)
+  assert.equal(field('commit_id'), form.head)
+  assert.equal(field('hidden', `commit_id(${side})`), 'true')
+})
+
+test('edit cannot discard a conflicted empty merge when its last bookmark moves at execution', { skip: !HAS_JJ }, async t => {
+  let external: string | undefined
+  const context = fixture(t, 'jujutsu', ({ argv }) => {
+    if (external || !argv.includes('edit')) return
+    jj('bookmark', 'set', 'saved', '-r', 'left')
+    external = op()
+  })
+  const { jj, field, op, preview, post } = context
+  const { target } = conflictingSides(context)
+  jj('new', 'right', 'left')
+  jj('bookmark', 'create', 'saved')
+  const { info, form } = await preview(target)
+  assert.equal(info.headMerge, true)
+  assert.equal(info.headEmpty, true)
+  assert.equal(info.headSubject, '')
+  assert.equal(info.conflict, true)
+  assert.equal(info.mayAbandon, false)
+  assert.equal(field('commit_id', 'saved'), form.head)
+  const { status, body } = await post({ ...form, action: 'edit' })
+  assert.ok(external)
+  assert.equal(field('commit_id', 'saved'), target)
+  assert.deepEqual([status, body.error?.code, field('commit_id'), field('hidden', `commit_id(${form.head})`)],
+    [409, 'worktree-stale', form.head, 'false'])
+  assert.equal(op(), external)
+  assert.equal((await preview(target)).info.mayAbandon, true)
+})
+
+test('a late file before edit cannot rebase a review workspace attached at execution', { skip: !HAS_JJ }, async t => {
+  let attached: string | undefined
+  const { home, repo, jj, add, run, field, read, preview, post } = fixture(t, 'jujutsu', ({ argv }) => {
+    if (attached || !argv.includes('edit')) return
+    run(review, 'new', 'default@', '-m', 'reviewchild')
+    attached = field('commit_id', 'review@')
+  })
+  jj('describe', '-m', 'target')
+  const target = field('commit_id')
+  jj('new', '-m', 'current')
+  add('review', 'root()')
+  const review = join(home, 'review')
+  const original = field('commit_id', 'review@')
+  const { info, form } = await preview(target)
+  writeFileSync(join(repo, 'late'), 'after preview\n')
+  const { status, body } = await post({ ...form, action: 'edit' })
+  // An early snapshot can reject the edit before the external command ever runs.
+  const expectedReview = attached ?? original
+  assert.deepEqual([status, body.error?.code, field('commit_id', 'review@')], [409, 'worktree-stale', expectedReview])
+  assert.equal(run(review, 'log', '-G', '-r', '@', '-T', 'commit_id'), expectedReview)
+  assert.equal(field('change_id'), info.changeId)
+  assert.notEqual(field('commit_id'), form.head)
+  assert.equal(read('file', 'show', 'late'), 'after preview')
+})
+
+test('a rule protecting merge parents cannot silently freeze a sibling checkout', { skip: !HAS_JJ }, async t => {
+  const { env, jj, add, field, op, preview, post } = fixture(t)
+  jj('describe', '-m', 'first')
+  add('review', 'root()')
+  writeFileSync(env.JJ_CONFIG, '[revset-aliases]\n"immutable_heads()" = "merges()-"\n')
+  const target = field('commit_id', 'review@')
+  const before = op()
+  const { info, form } = await preview(target)
+  const result = await post({ ...form, action: 'merge' })
+  assert.deepEqual([result.status, result.body.error?.code], [409, 'worktree-protected'])
+  assert.deepEqual(info.uncertainWorkspaces, ['default', 'review'])
+  assert.equal(op(), before)
+  assert.equal(field('immutable', 'review@'), 'false')
+  assert.equal(field('commit_id', 'review@'), target)
+})
+
+test('same-head changes, root merges and malformed reference inputs are rejected before snapshotting', { skip: !HAS_JJ }, async t => {
+  const { repo, jj, field, op, preview, post } = fixture(t)
+  jj('describe', '-m', 'parent')
+  jj('bookmark', 'create', 'topic')
+  jj('new', '-m', 'current')
+  const head = field('commit_id')
+  const before = op()
+  writeFileSync(join(repo, 'late'), 'unrecorded\n')
+  const same = await preview(head)
+  assert.equal(same.info.relation, 'same')
+  const root = await preview('0'.repeat(40))
+  const { form } = await preview(field('commit_id', '@-'))
+  const reference = { kind: 'bookmark', name: 'topic' }
+  const merge = { ...form, action: 'merge' }
+  for (const invalid of [
+    { ...same.form, action: 'edit' }, { ...same.form, action: 'merge' }, { ...root.form, action: 'merge' },
+    { ...form, action: 'edit', reference }, { ...form, action: 'edit', description: 'override' },
+    { ...merge, description: 'override' }, { ...merge, target: undefined }, { ...merge, fingerprint: undefined },
+    { ...merge, reference: 'topic' }, { ...merge, reference: { kind: 'remote', name: 'topic' } },
+    { ...merge, reference: { ...reference, force: true } }, { ...merge, reference: { ...reference, name: '--ignore-immutable' } },
+    { ...merge, reference: { ...reference, name: 'topic") | all()' } },
+  ]) {
+    const { status, body } = await post(invalid)
+    assert.deepEqual([status, body.error?.code], [400, 'bad-request'], JSON.stringify(invalid))
+  }
+  assert.equal(op(), before)
+  assert.equal(field('commit_id'), head)
 })

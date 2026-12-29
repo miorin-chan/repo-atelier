@@ -6,4 +6,14 @@ export function recordedDescription(value: string): string {
   return value === '' || value.endsWith('\n') ? value : `${value}\n`
 }
 
-export type ChangeCommand = { action: 'new' } | { action: 'describe'; description: string }
+/** A local name chosen as the second parent, checked again before merging. */
+export interface MergeReference {
+  kind: 'bookmark' | 'tag'
+  name: string
+}
+
+export type ChangeCommand =
+  | { action: 'new' }
+  | { action: 'describe'; description: string }
+  | { action: 'edit' }
+  | { action: 'merge'; reference?: MergeReference }

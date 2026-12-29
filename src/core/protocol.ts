@@ -33,16 +33,30 @@ export interface ChangeImpact extends NewChangeResult {
   affectedWorkspaces: string[]
 }
 
-/** The selected parent or rewritten revision, separate from the current working copy. */
+/** The selected revision (after rewriting for describe) and the actual working copy. */
 export interface ChangeTargetResult extends NewChangeResult {
   target: string
   targetChangeId: string
   /** Visible descendants before the operation, excluding the target itself. */
   descendants: number
+  /** Actual working-copy parents returned after edit and merge, in order. */
+  parents?: string[]
+  /** Only reported for a conflict with a complete, readable path list. */
+  conflictFiles?: string[]
 }
 
-/** Snapshot dependencies apply to both actions. Only describe rewrites the target. */
-export interface ChangeTargetImpact extends ChangeImpact, ChangeTargetResult {
+/** Editing a shared ancestor would allow a future snapshot to rewrite it. */
+export interface ChangeTargetImpact extends ChangeImpact {
+  target: string
+  targetChangeId: string
+  descendants: number
+  headEmpty: boolean
+  headMerge: boolean
+  headSubject: string
+  /** Workspaces whose policy may change protection when checking out a revision or adding a merge. */
+  uncertainWorkspaces?: string[]
+  /** Position of the target relative to the recorded working copy. */
+  relation: 'same' | 'ancestor' | 'descendant' | 'unrelated'
   description: string
   targetConflict: boolean
   targetImmutable: boolean
