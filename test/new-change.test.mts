@@ -1,15 +1,12 @@
 /** Exercise Jujutsu actions in React DOM, including the actual HTTP client. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { JSDOM } from 'jsdom'
-import * as react from 'react'
-import * as jsxRuntime from 'react/jsx-runtime'
+import { act } from 'react'
 
 import { JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
-import { loadClientModule, t } from './.helpers/keyboard-harness.mts'
+import { t } from './.helpers/keyboard-harness.mts'
+import { mountPanel } from './.helpers/jujutsu-panel.mts'
 
-const { act } = react
-const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', { react, jsxRuntime })
 const scopeId = 'session-jj'
 const repo = '/source tree'
 const sibling = '/review'
@@ -51,11 +48,6 @@ function namedHistory(current, historical, landed) {
 async function panel(context, {
   inspect = () => impact, write, enclosing = true, newChange = true, changeTargets = false, naming, mergeResult, initialTarget = target,
 } = {}) {
-  const { window } = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true })
-  const { document } = window
-  Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 1000 })
-  Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get: () => 640 })
-  window.HTMLElement.prototype.scrollIntoView = () => {}
   const calls = []
   const reads = []
   const files = []
@@ -115,7 +107,7 @@ async function panel(context, {
     const commits = naming ? namedHistory(current, historical, landed)
       : current.head === target ? [previous, { ...historical, workingCopy: true }]
       : current.parents?.length === 2 ? [commit, previous, historical] : [commit, historical]
-    const capabilities = { ...JUJUTSU_CAPABILITIES, newChange, changeTargets, naming: !!naming }
+    const capabilities = { ...JUJUTSU_CAPABILITIES, newChange, changeTargets, naming: !!naming, revisionOps: false }
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{
         path: repo, name: 'source tree', enclosing, capabilities,
@@ -144,40 +136,15 @@ async function panel(context, {
     unexpected.push([init.method, pathname])
     return new Response(null, { status: 404 })
   }
-  // The keyboard harness replaces only CodeMirror, whose layout jsdom cannot measure.
-  const editors = []
-  const globals = { window, document, fetch, IS_REACT_ACT_ENVIRONMENT: true, sessionStorage: window.sessionStorage,
-    __TEST_EDITOR__(options) {
-      editors.push({ text: options.text, readOnly: options.readOnly })
-      return { text: () => options.text, position: () => ({ line: 1, top: 0 }), focus: () => options.parent.focus(),
-        setDisk() {}, showLine() {}, configure() {}, destroy() {} }
-    },
-    HTMLElement: window.HTMLElement, Node: window.Node, Element: window.Element, requestAnimationFrame: window.requestAnimationFrame,
-    cancelAnimationFrame: window.cancelAnimationFrame }
-  const saved = Object.getOwnPropertyDescriptors(globalThis)
-  Object.assign(globalThis, globals)
-  const { createRoot } = await import('react-dom/client')
-  const root = createRoot(document.querySelector('main'))
-  context.after(async () => {
-    await act(() => root.unmount())
-    window.close()
-    for (const key of Object.keys(globals)) {
-      if (saved[key]) Object.defineProperty(globalThis, key, saved[key])
-      else delete globalThis[key]
-    }
+  const view = await mountPanel(context, scopeId, fetch)
+  context.after(() => {
     assert.deepEqual(unexpected, [])
     assert.ok(reads.length > 0 && reads.every(value => value === '1'), 'all status reads bypass snapshots')
   })
-  const mount = (props = {}) => act(async () => {
-    root.render(react.createElement(RepoAtelier, { scopeId, sessionScope: true, locale: 'en', t, ...props }))
-  })
-  await mount()
-  const query = selector => document.querySelector(selector)
-  const start = () => query('.vcs-new-change')
-  const click = (element = start()) => act(async () => element.click())
-  const notice = () => query('.vcs-panel-result')?.textContent
+  const start = () => view.query('.vcs-new-change')
+  const click = (element = start()) => view.click(element)
   const resolveConflict = () => { current = { ...current, head: rewritten, conflict: false, conflictFiles: undefined } }
-  return { calls, reads, mount, query, start, click, notice, files, editors, resolveConflict }
+  return { ...view, calls, reads, start, click, files, resolveConflict }
 }
 
 async function targetPanel(context, changes = {}, options = {}) {
@@ -185,19 +152,10 @@ async function targetPanel(context, changes = {}, options = {}) {
   const { query, click } = view
   const row = () => query('.vcs-timeline-row:not(.vcs-working-copy-row)')
   const menu = (entry = row()) => click(entry.closest('.vcs-change-row').querySelector('.vcs-change-actions'))
-  const choose = async action => {
-    const button = query(`[data-change-action="${action}"]`)
-    assert.ok(button, `expected menu action ${action}`)
-    await click(button)
-  }
   const field = () => query('#vcs-change-description')
   const submit = () => query('.vcs-change-dialog [type="submit"]')
-  const input = text => act(async () => {
-    const textarea = field()
-    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(textarea, text)
-    textarea.dispatchEvent(new window.Event('input', { bubbles: true }))
-  })
-  return { ...view, row, menu, choose, field, submit, input }
+  const input = text => view.fill(field(), text)
+  return { ...view, row, menu, field, submit, input }
 }
 
 test('new change inspects and writes once, then selects the child without taking another snapshot', async context => {
@@ -684,11 +642,6 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
     assert.ok(trigger(sha), 'a concrete revision has an actions menu')
     await click(trigger(sha))
   }
-  const action = id => query(`[data-change-action="${id}"]`)
-  const choose = async id => {
-    assert.ok(action(id), `expected a ${id} action`)
-    await click(action(id))
-  }
   const dialog = () => query('.vcs-name-dialog')
   const field = () => query('#vcs-name')
   const submit = () => dialog().querySelector('[type="submit"]')
@@ -702,26 +655,9 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
       context.mock.timers.reset()
     }
   }
-  const input = (text, control = field()) => checkDraft(() => act(async () => {
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, text)
-    control.dispatchEvent(new window.Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
-  }))
-  const escape = async element => {
-    await act(async () => { element.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-    await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))) })
-  }
+  const input = (text, control = field()) => checkDraft(() => view.fill(control, text))
   const posts = () => calls.filter(call => call.method === 'POST')
-  const checkboxes = () => [...document.querySelectorAll('.vcs-checkout-menu [role="menuitemcheckbox"]')]
-  const toggleWorkspaces = async (...names) => {
-    await click(query('.vcs-checkout-button'))
-    for (const name of names) {
-      const checkbox = checkboxes().find(item => item.querySelector('.vcs-menu-item-name').textContent === name)
-      assert.ok(checkbox, `expected workspace ${name}`)
-      await click(checkbox)
-    }
-    await click(query('.vcs-checkout-button'))
-  }
-  return { ...view, row, trigger, menu, action, choose, dialog, field, submit, input, posts, checkboxes, toggleWorkspaces, checkDraft, escape }
+  return { ...view, row, trigger, menu, dialog, field, submit, input, posts, checkDraft }
 }
 
 test('multiple workspaces allow a safe bookmark on review@ without enabling change writes or losing the reading position', async context => {

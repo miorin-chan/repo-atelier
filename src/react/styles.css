@@ -789,6 +789,10 @@
   max-height: min(420px, calc(100vh - 16px));
 }
 
+.vcs-ref-ops[data-ref-kind='change'] {
+  max-height: calc(100vh - 16px);
+}
+
 .vcs-ref-ops-title {
   display: flex;
   align-items: center;
@@ -854,7 +858,7 @@
   opacity: 0.65;
 }
 
-.vcs-ref-ops[data-ref-kind='worktree'] .vcs-ref-ops-item {
+.vcs-ref-ops:is([data-ref-kind='worktree'], [data-ref-kind='change']) .vcs-ref-ops-item {
   display: grid;
   height: auto;
   min-height: 28px;
@@ -862,7 +866,7 @@
   gap: 0;
 }
 
-.vcs-ref-ops[data-ref-kind='worktree'] .vcs-menu-item-name,
+.vcs-ref-ops:is([data-ref-kind='worktree'], [data-ref-kind='change']) .vcs-menu-item-name,
 .vcs-worktree-action-reason {
   overflow-wrap: anywhere;
   white-space: normal;
@@ -878,8 +882,9 @@
   }
 }
 
-.vcs-ref-ops-danger {
-  color: var(--atelier-alias-state-error-primary);
+.vcs-ref-ops-danger,
+.vcs-button.vcs-button-danger {
+  color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 70%, var(--atelier-alias-label-primary));
 }
 
 @media (hover: hover) {
@@ -1058,7 +1063,7 @@
   overflow-wrap: anywhere;
 }
 
-.vcs-name-dialog .vcs-dialog-input-wrap {
+.vcs-change-dialog .vcs-dialog-input-wrap {
   box-sizing: border-box;
   width: 100%;
 }
@@ -1084,6 +1089,56 @@
   list-style: none;
   border-radius: var(--atelier-radius-sm, 8px);
   background: var(--atelier-alias-bg-layer-1);
+}
+
+.vcs-revision-dialog {
+  width: min(460px, 100%);
+}
+
+.vcs-revision-dialog .vcs-dialog-text {
+  margin-bottom: 8px;
+}
+
+.vcs-revision-candidates,
+.vcs-revision-files {
+  margin: 0 0 10px;
+  padding: 4px;
+  overflow-y: auto;
+  max-height: min(184px, 28vh);
+  list-style: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: var(--atelier-alias-bg-layer-1);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-revision-candidates .vcs-menu-item {
+  display: block;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.vcs-revision-candidates .vcs-change-subject {
+  -webkit-line-clamp: 2;
+}
+
+.vcs-revision-option {
+  margin-bottom: 8px;
+}
+
+.vcs-revision-files li {
+  padding: 2px 4px;
+  white-space: pre-wrap;
+}
+
+.vcs-revision-files .vcs-dialog-check,
+.vcs-revision-option .vcs-dialog-check {
+  max-width: 100%;
+  margin: 0;
 }
 
 .vcs-dialog-select {
@@ -1261,7 +1316,6 @@ select.vcs-dialog-input {
 }
 
 .vcs-button.vcs-button-danger {
-  color: var(--atelier-alias-state-error-primary);
   --dsh-button-outline-color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 30%, transparent);
   --atelier-alias-interactive-bg-hover: color-mix(in srgb, var(--atelier-alias-state-error-primary) 8%, transparent);
 }

@@ -44,6 +44,7 @@ import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
 import type { MergeReference } from '../core/change.js'
+import { REVISION_ACTIONS, type RevisionAction, type RevisionImpact, type RevisionWrite } from '../core/revision.js'
 import type { EditableFile } from '../core/edit.js'
 import type { ChangeImpact, ChangeTargetImpact, ExpectedCheckout, NameAction, NameImpact, PublishTarget } from '../core/protocol.js'
 import { useRead } from './useRefReads.js'
@@ -52,7 +53,7 @@ import type { SaveOutcome } from './detail/FileView.jsx'
 import type { OrganizeOutcome } from './detail/organize.js'
 
 /** One write domain under the per-repository lock. */
-export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'change' | 'name' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
+export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'change' | 'revision' | 'name' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
 
 /** One write in flight for one repository. */
 export interface RepoWrite {
@@ -181,7 +182,11 @@ export interface SyncMenuTarget extends RefMenuTargetBase {
 /** The open actions menu. */
 export type RefMenuTarget = BranchMenuTarget | CommitMenuTarget | WorktreeMenuTarget | StashMenuTarget | SyncMenuTarget | ChangeMenuTarget
 
-type ChangeAction = ChangeCommand['action'] | NameAction | 'advance-head' | 'locate' | 'copy-name' | 'copy-id'
+type ChangeAction = ChangeCommand['action'] | RevisionAction | NameAction | 'advance-head' | 'locate' | 'copy-name' | 'copy-id'
+
+function isRevisionAction(action: ChangeAction): action is RevisionAction {
+  return REVISION_ACTIONS.some(kind => kind === action)
+}
 
 function canMergeChange(head: string, target: string): boolean {
   return head !== target && !/^0+$/u.test(head) && !/^0+$/u.test(target)
@@ -260,6 +265,14 @@ export type ChangeTargetRequest = {
   target: string
 } & ({ kind: 'merge'; reference?: MergeReference } | { kind: 'from' | 'describe' | 'edit'; reference?: never })
 
+export interface RevisionRequest {
+  domain: 'revision'
+  kind: RevisionAction
+  repo: string
+  head: string
+  target: string
+}
+
 /** A name always pins a commit in the session repository, even when only a sibling is checked. */
 interface NameScope {
   repo: string
@@ -287,7 +300,7 @@ interface NameBrowserRequest {
 export type RepoDialogRequest = BranchDialogRequest | RefDialog | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
   | { domain: 'sync'; kind: 'push'; repo: string }
   | { domain: 'change'; kind: 'new'; repo: string; impact: ChangeImpact }
-  | ChangeTargetRequest | NameRequest | NameBrowserRequest
+  | ChangeTargetRequest | RevisionRequest | NameRequest | NameBrowserRequest
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
   | { kind: 'create'; detach?: string; source?: RefIdentity }
@@ -327,11 +340,13 @@ export interface UseRepoActionsParams {
   statusData: StatusData | null
   /** The full working-copy commit id while this session may create a child. */
   newChangeHead: string | null
+  /** The full working-copy commit id while this session may operate on revisions. */
+  revisionHead: string | null
   naming: NameScope | null
   locateName: (sha: string) => void
   pinReading: (sha: string) => void
   selectChangedTarget: (sha: string) => void
-  followChangeHead: () => void
+  followRevision: (focus: string, head: string) => void
   worktrees?: readonly WorktreeInfo[]
   /** Its backend's capabilities. */
   capabilities: RepositoryCapabilities | null
@@ -393,6 +408,7 @@ export interface RepoActions {
   confirmChange: () => void
   openChangeActions: (sha: string, point: MenuPoint, element: HTMLElement | null, reference?: ChangeReference) => void
   confirmChangeTarget: (impact: ChangeTargetImpact, command: ChangeCommand) => void
+  confirmRevision: (write: RevisionWrite, impact: RevisionImpact) => void
   browseNames: (element: HTMLElement) => void
   saveNameDraft: (value: string) => void
   confirmName: (impact: NameImpact, name: string) => void
@@ -455,7 +471,7 @@ function expectedCheckout(status: StatusData | null, repo: string): ExpectedChec
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees, newChangeHead, selectChangedTarget,
-  naming, locateName, pinReading, followChangeHead,
+  naming, locateName, pinReading, revisionHead, followRevision,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, batchConcurrency, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
@@ -851,7 +867,8 @@ export function useRepoActions({
   }, [capabilities, commitIndex, commits, head, reachability, statusData])
 
   const canTarget = newChangeHead !== null && capabilities?.changeTargets === true
-  const changeRoot = naming?.repo ?? (canTarget ? repo : null)
+  const menuHead = newChangeHead ?? revisionHead
+  const changeRoot = naming?.repo ?? (canTarget || revisionHead ? repo : null)
   const browseNames = (element: HTMLElement) => {
     if (!naming) return
     menuReturnRef.current = { element, domain: 'name' }
@@ -881,6 +898,7 @@ export function useRepoActions({
       }
       if (naming) actions.push('bookmark', 'advance', 'tag')
       if (merge) actions.push('merge')
+      if (revisionHead && !/^0+$/u.test(sha)) actions.push(...REVISION_ACTIONS)
     }
     if (!actions.length) return
     if (!browser) menuReturnRef.current = { element, domain: 'change' }
@@ -888,7 +906,7 @@ export function useRepoActions({
       && reference?.kind !== 'remote' && !reference?.remote && !reference?.conflict
       ? worktrees?.find(tree => tree.path === changeRoot)?.name : undefined
     setMenu({
-      domain: 'change', kind: 'change', repo: changeRoot, head: newChangeHead, target: sha, reference,
+      domain: 'change', kind: 'change', repo: changeRoot, head: menuHead, target: sha, reference,
       ...(singleWorkspace && { singleWorkspace }),
       name: naming && reference ? reference.name : shortChangeId(commit?.changeId ?? sha),
       detail: reference?.conflict ? `${t('overview.operation.bookmarkConflict')} · ${shortSha(sha)}`
@@ -1265,6 +1283,11 @@ export function useRepoActions({
           }
           return
         }
+        if (isRevisionAction(kind)) {
+          if (!repo || !revisionHead || menu.head !== revisionHead || menu.repo !== repo || menu.reference) return
+          setDialog({ domain: 'revision', kind, repo, head: revisionHead, target: menu.target })
+          return
+        }
         if (!repo || !canTarget || menu.head !== newChangeHead || menu.repo !== repo) return
         if (kind === 'new' && menu.target === newChangeHead) {
           if (browser) setDialog(null)
@@ -1437,16 +1460,17 @@ export function useRepoActions({
     || (dialog.fixedName !== undefined && naming.head !== dialog.target)
   )
   useEffect(() => {
-    if (menu?.domain === 'change' && (menu.head !== newChangeHead || menu.repo !== changeRoot
+    if (menu?.domain === 'change' && (menu.head !== menuHead || menu.repo !== changeRoot
       || (!canTarget && menu.actions.includes('new'))
+      || (!revisionHead && menu.actions.some(isRevisionAction))
       || (!naming && (menu.actions.includes('locate') || menu.actions.includes('bookmark'))))) closeMenu(true)
     if (dialogWriting || dialogError) return
-    if (staleName || (dialog?.domain === 'change' && dialog.kind !== 'new'
-      && (!canTarget || dialog.head !== newChangeHead || dialog.repo !== repo))) {
+    if (staleName || (dialog?.domain === 'revision' && (dialog.head !== revisionHead || dialog.repo !== repo))
+      || (dialog?.domain === 'change' && dialog.kind !== 'new' && (!canTarget || dialog.head !== newChangeHead || dialog.repo !== repo))) {
       // Keep the mounted editor and its draft, but retire the inspected target.
       setDialogError({ code: 'worktree-stale' })
     }
-  }, [canTarget, changeRoot, closeMenu, dialog, dialogError, dialogWriting, menu, naming, newChangeHead, repo, staleName])
+  }, [canTarget, changeRoot, closeMenu, dialog, dialogError, dialogWriting, menu, menuHead, naming, newChangeHead, repo, revisionHead, staleName])
 
   useEffect(() => {
     if (dialog?.domain !== 'change' || dialog.kind !== 'new' || dialogWriting || dialog.impact.head === newChangeHead) return
@@ -1506,18 +1530,17 @@ export function useRepoActions({
     })
   }
 
-  const confirmChangeTarget = (impact: ChangeTargetImpact, command: ChangeCommand) => {
-    if (!repo || !canTarget || dialog?.domain !== 'change' || dialog.kind === 'new' || dialogError
-      || dialog.repo !== repo || repo !== writeRootRef.current || sessionRef.current !== scopeId
-      || impact.target !== dialog.target || impact.head !== newChangeHead || dialog.head !== newChangeHead
-      || impact.affectedWorkspaces.length || command.action !== (dialog.kind === 'from' ? 'new' : dialog.kind)
-      || ((command.action === 'edit' || command.action === 'merge') && impact.uncertainWorkspaces?.length)
-      || ((command.action === 'describe' || command.action === 'edit') && (impact.targetImmutable || impact.rewriteWorkspaces.length))
-      || (command.action === 'edit' && impact.target === impact.head)
-      || (command.action === 'merge' && (!canMergeChange(impact.head, impact.target)
-        || command.reference?.kind !== dialog.reference?.kind || command.reference?.name !== dialog.reference?.name))) return
+  /** Refresh even after an uncertain outcome. Only the original dialog may move the reader. */
+  const writeTarget = <T,>(
+    request: ChangeTargetRequest | RevisionRequest,
+    execute: (repo: string) => Promise<T>,
+    select: (value: T) => void,
+    result: (value: T) => Extract<Notice, { domain: 'change' }>,
+  ) => {
+    const { repo, domain, kind } = request
+    if (dialogError || repo !== writeRootRef.current || sessionRef.current !== scopeId) return
     const opener = menuReturnRef.current
-    void runRepoWrite(repo, 'change', dialog.kind, () => api.changeTarget(repo, impact, command), run => {
+    void runRepoWrite(repo, domain, kind, () => execute(repo), run => {
       if (sessionRef.current !== scopeId) return
       const current = stateRef.current.repo === repo && menuReturnRef.current === opener
       if (!run.ok) {
@@ -1525,23 +1548,56 @@ export function useRepoActions({
         refresh('change', repo, true)
         return
       }
-      const { target, changeId, descendants, head, conflict, conflictFiles } = run.value
-      const follow = command.action === 'edit' || command.action === 'merge'
       // Invalidate the old head before following @ or publishing a conflict result.
       refresh('change', repo, true)
       if (current) {
         setDialog(null)
-        if (command.action === 'describe') selectChangedTarget(target)
-        else if (follow) followChangeHead()
-        else resetReadingForNewHead()
+        select(run.value)
         restoreFocus()
       }
+      setNotice(result(run.value), repo)
+    })
+  }
+
+  const confirmChangeTarget = (impact: ChangeTargetImpact, command: ChangeCommand) => {
+    if (!canTarget || dialog?.domain !== 'change' || dialog.kind === 'new'
+      || impact.target !== dialog.target || impact.head !== newChangeHead || dialog.head !== newChangeHead
+      || impact.affectedWorkspaces.length || command.action !== (dialog.kind === 'from' ? 'new' : dialog.kind)
+      || ((command.action === 'edit' || command.action === 'merge') && impact.uncertainWorkspaces?.length)
+      || ((command.action === 'describe' || command.action === 'edit') && (impact.targetImmutable || impact.rewriteWorkspaces.length))
+      || (command.action === 'edit' && impact.target === impact.head)
+      || (command.action === 'merge' && (!canMergeChange(impact.head, impact.target)
+        || command.reference?.kind !== dialog.reference?.kind || command.reference?.name !== dialog.reference?.name))) return
+    const follow = command.action === 'edit' || command.action === 'merge'
+    writeTarget(dialog, root => api.changeTarget(root, impact, command), ({ target, head }) => {
+      if (command.action === 'describe') selectChangedTarget(target)
+      else if (follow) followRevision(head, head)
+      else resetReadingForNewHead()
+    }, ({ target, changeId, descendants, head, conflict, conflictFiles }) => {
       const text = command.action === 'describe'
         ? t('change.saved', { sha: shortSha(target), number: formatCount(descendants, locale) })
         : command.action === 'new' ? t('change.created', { id: shortChangeId(changeId) })
           : t(command.action === 'edit' ? 'change.edited' : 'change.merged', { id: `${shortChangeId(changeId)} · ${shortSha(head)}` })
       const conflicts = follow && conflict ? { head, changeId, files: conflictFiles } : undefined
-      setNotice({ domain: 'change', tone: 'info', text, conflicts }, repo)
+      return { domain: 'change', tone: 'info', text, conflicts }
+    })
+  }
+
+  const confirmRevision = (write: RevisionWrite, impact: RevisionImpact) => {
+    if (!revisionHead || dialog?.domain !== 'revision'
+      || dialog.head !== revisionHead || write.head !== revisionHead || write.target !== dialog.target
+      || write.action !== dialog.kind || /^0+$/u.test(write.target) || impact.blocked !== null || impact.affectedWorkspaces.length
+      || impact.head !== write.head || impact.source.sha !== write.target || impact.destination?.sha !== write.destination
+      || impact.workspace !== write.workspace || impact.fingerprint !== write.fingerprint) return
+    writeTarget(dialog, root => api.writeRevision(root, write, impact), ({ focus, head }) => {
+      followRevision(focus, head)
+    }, ({ action, focus, focusChangeId, remainder, conflicts }) => {
+      const message = t(`revision.done.${action}`, {
+        id: `${shortChangeId(focusChangeId)} · ${shortSha(focus)}`,
+        ...(remainder && { remainder: shortSha(remainder) }),
+      })
+      const text = conflicts.length ? `${message} ${formatPlural(t, 'revision.conflictCount', conflicts.length, locale)}` : message
+      return { domain: 'change', tone: 'info', text }
     })
   }
 
@@ -1654,6 +1710,7 @@ export function useRepoActions({
     confirmChange: () => { if (dialog?.domain === 'change' && dialog.kind === 'new') runChange(dialog) },
     openChangeActions,
     confirmChangeTarget,
+    confirmRevision,
     openWorktreeCreate,
     openWorktreeActions,
     confirmWorktree,

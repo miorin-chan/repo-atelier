@@ -55,7 +55,9 @@ To enable Jujutsu change, bookmark and tag actions, return `kind: 'session'`
 from the server's scope lookup and pass `sessionScope` to the conversation panel.
 Register both methods of `/api/vcs.change` for creating a child, editing a change
 or its description, and creating a two-parent merge.
-These actions require selecting only the session workspace.
+Register `GET` and `POST` on `/api/vcs.revision` for duplicate, insert before or after,
+rebase, squash, file-level split, revert and abandon.
+Both routes require selecting only the session workspace.
 Register both methods of `/api/vcs.name` so users can name a revision while viewing several workspaces
 when the impact check allows it.
 The History header starts a child of `@`. Row and detail menus act on the selected revision.

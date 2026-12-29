@@ -130,6 +130,7 @@ export function writeReason(write: RepoWrite): string {
     case 'commit': return COMMIT_BUSY_KEYS[write.action] ?? 'branch.working'
     case 'change': return write.action === 'describe' ? 'change.saving'
       : write.action === 'edit' ? 'change.editing' : write.action === 'merge' ? 'change.merging' : 'change.working'
+    case 'revision': return 'revision.working'
     case 'name': return 'name.writing'
     case 'stage': return 'stage.updatingIndex'
     case 'worktree': return write.action === 'remove' ? 'worktree.removing' : 'worktree.working'

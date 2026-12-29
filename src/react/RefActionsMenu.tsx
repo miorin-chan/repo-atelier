@@ -41,6 +41,18 @@ function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta 
   return branchActionMeta(action)
 }
 
+function actionGroup(kind: RefMenuTarget['kind'], action: string) {
+  if (kind !== 'change') return actionMeta(kind, action)?.group
+  switch (action) {
+    case 'bookmark': case 'advance': case 'tag': case 'advance-head': return 'names'
+    case 'merge': case 'duplicate': case 'insertBefore': case 'insertAfter': return 'create'
+    case 'rebase': case 'squash': case 'split': return 'rewrite'
+    case 'revert': case 'abandon': return 'undo'
+    case 'locate': case 'copy-name': case 'copy-id': return 'inspect'
+    default: return 'change'
+  }
+}
+
 /** The localized row label for one action of one target kind. */
 function actionLabel(target: RefMenuTarget, action: string, t: Translate): string {
   if (target.kind === 'change') {
@@ -56,6 +68,7 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
       case 'locate': return t('tile.openTimeline')
       case 'copy-name': return t('name.copy')
       case 'copy-id': return t('commit.copySha')
+      default: return t(`revision.${action}`)
     }
   }
   if (target.kind === 'worktree') {
@@ -101,7 +114,8 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   const batch = target.kind === 'sync' ? target.batch : undefined
   const choices: RefChoice<string>[] = target.domain === 'refs' ? target.choices : target.actions.map(id => ({
     id, label: actionLabel(target, id, t), disabled: target.disabledActions?.[id],
-    danger: target.kind === 'worktree' ? id === 'remove' : actionMeta(target.kind, id)?.destructive,
+    danger: target.kind === 'worktree' ? id === 'remove'
+      : target.kind === 'change' ? id === 'abandon' : actionMeta(target.kind, id)?.destructive,
   }))
   const item = ({ id: action, label, danger, disabled: reason }: RefChoice<string>) => {
     // Keep display and clipboard actions available during a write.
@@ -169,8 +183,8 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         <p className="vcs-change-scope">{t('change.single', { workspace: target.singleWorkspace })}</p>
       )}
       {batch === undefined ? choices.map((choice, index) => {
-        const group = actionMeta(target.kind, choice.id)?.group
-        const previousGroup = index > 0 ? actionMeta(target.kind, choices[index - 1].id)?.group : group
+        const group = actionGroup(target.kind, choice.id)
+        const previousGroup = index > 0 ? actionGroup(target.kind, choices[index - 1].id) : group
         return (
           <div key={choice.id}>
             {index > 0 && group !== previousGroup ? <div className="vcs-ref-ops-sep" role="separator" /> : null}

@@ -9,6 +9,7 @@ import {
   errorMessage, formatPlural, PLURAL_CATEGORIES, pluralCategory, pluralKey, statusKey,
 } from '../dist/react/format.js'
 import { ERROR_STATUS } from '../dist/core/errors.js'
+import { REVISION_ACTIONS, REVISION_BLOCKS } from '../dist/core/revision.js'
 
 /** Languages DSH supports and this panel must ship. */
 const LOCALES = ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
@@ -323,6 +324,14 @@ test('every dictionary key is referenced in client or capability sources', () =>
   referenced.add('error.network')
 
   const { plain, plural } = splitKeys(DICTIONARIES.en)
+  const revisionKeys = [
+    ...REVISION_ACTIONS.flatMap(action => [`revision.${action}`, `revision.hint.${action}`, `revision.done.${action}`]),
+    ...REVISION_BLOCKS.filter(reason => reason !== 'unknown').map(reason => `revision.blocked.${reason}`),
+  ]
+  for (const key of revisionKeys) {
+    assert.ok(plain.has(key), `Missing revision translation: ${key}`)
+    referenced.add(key)
+  }
   const unusedPlain = [...plain].filter(key => !referenced.has(key)).sort()
   const unusedPlural = [...plural.keys()].filter(base => !referenced.has(base)).sort()
   assert.deepEqual(unusedPlain, [])

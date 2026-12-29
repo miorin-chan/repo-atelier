@@ -6361,7 +6361,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   const primary = { ...revision, sha: 'b'.repeat(40), changeId: 'main', parents: [base.sha], subject: 'Source work', workingCopy: true }
   let preview = { ...revision, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work',
     refs: [{ kind: 'tag', name: 'v2' }] }
-  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true, naming: true }
+  const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true, naming: true, revisionOps: true }
   const historyReads = []
   const statusReads = []
   let requestedDiff = null
@@ -6435,10 +6435,18 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
       await harness.settle()
       const items = body.querySelectorAll('[data-change-action]')
       assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), actions)
+      const danger = items.filter(item => item.classList.contains('vcs-ref-ops-danger'))
+      assert.deepEqual(danger.map(item => item.attributes.get('data-change-action')), actions.filter(action => action === 'abandon'))
+      if (danger.length) {
+        assert.equal(body.querySelector('.vcs-ref-ops').querySelectorAll('[role="separator"]').length, 4)
+        assert.equal(textOf(items.at(-1)), 'revision.abandon')
+      }
       assert.ok(harness.document.activeElement === items[0])
       harness.keyDown(items[0], 'End')
       assert.ok(harness.document.activeElement === items.at(-1))
-      harness.keyDown(items.at(-1), 'Escape')
+      harness.keyDown(items.at(-1), 'Home')
+      assert.ok(harness.document.activeElement === items[0])
+      harness.keyDown(items[0], 'Escape')
       await harness.settle()
       assert.ok(harness.document.activeElement === row)
     }
@@ -6462,9 +6470,10 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     const timeline = () => textOf(body.querySelector('.vcs-timeline'))
     const copies = () => body.querySelectorAll('.vcs-working-copy-row')
     const naming = ['bookmark', 'advance', 'tag']
-    await checkChangeMenu(copies()[0], ['new', 'describe', ...naming])
+    const revisions = ['duplicate', 'insertBefore', 'insertAfter', 'rebase', 'squash', 'split', 'revert', 'abandon']
+    await checkChangeMenu(copies()[0], ['new', 'describe', ...naming, ...revisions])
     const rowFor = commit => body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(commit.subject))
-    await checkChangeMenu(rowFor(base), ['new', 'edit', 'describe', ...naming, 'merge'])
+    await checkChangeMenu(rowFor(base), ['new', 'edit', 'describe', ...naming, 'merge', ...revisions])
     await checkChangeMenu(rowFor(root), ['new', 'edit', 'describe', ...naming])
     assert.equal(textOf(trigger), 'default@main', 'single Jujutsu workspace folds @ and change id into the trigger')
     assert.ok(body.querySelector('.vcs-working-copy') == null, 'no extra working-copy span when there are no bookmarks or conflict')
@@ -6584,6 +6593,68 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   } finally {
     releaseSnapshot?.()
   }
+  })
+})
+
+test('Jujutsu duplicate outside the selected history range reveals the copy while @ stays put', async () => {
+  await withHarness(async harness => {
+    const repo = '/jj-copy'
+    const capabilities = { ...JUJUTSU_CAPABILITIES, revisionOps: true }
+    const original = { sha: 'a'.repeat(40), changeId: 'k'.repeat(32), subject: 'Original', parents: ['0'.repeat(40)],
+      refs: [], author: 'Ada', authorTime: 1_700_000_000_000 }
+    const copy = { ...original, sha: 'b'.repeat(40), changeId: 'm'.repeat(32), subject: 'Duplicate' }
+    const ranges = []
+    let copied = false
+    globalThis.fetch = async (url, init) => {
+      const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
+      if (pathname === '/api/vcs.repositories') return Response.json({ repositories: [{
+        path: repo, name: 'jj-copy', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: original.sha }],
+      }] })
+      if (pathname === '/api/vcs.status') return Response.json({ defaultNode: '@', capabilities, workingCopy: {
+        node: '@', commitId: original.sha, changeId: original.changeId, conflict: false, refs: [], summary: { changed: 1, added: 1, deleted: 0 },
+      } })
+      if (pathname === '/api/vcs.log') {
+        const range = searchParams.get('ref')
+        ranges.push(range)
+        return Response.json({ commits: copied && range === 'all' ? [copy, original] : [original] })
+      }
+      if (pathname === '/api/vcs.commit') return Response.json({ commit: {
+        ...(searchParams.get('sha') === copy.sha ? copy : original), files: [],
+      } })
+      if (pathname === '/api/vcs.revision') {
+        if (init.method === 'GET') return Response.json({ workspace: 'default', head: original.sha, affected: 0,
+          source: { ...original, description: original.subject, conflict: false, immutable: false, empty: false, bookmarks: [] },
+          affectedWorkspaces: [], bookmarks: [], mayAbandon: false, files: [], blocked: null, fingerprint: 'f'.repeat(64) })
+        copied = true
+        return Response.json({ action: 'duplicate', target: original.sha, head: original.sha, changeId: original.changeId,
+          focus: copy.sha, focusChangeId: copy.changeId, conflicts: [] })
+      }
+      throw new Error(`Unexpected read ${pathname}`)
+    }
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-copy', sessionScope: true, t }))
+    await harness.settle()
+    const q = selector => harness.document.body.querySelector(selector)
+    harness.keyDown(q('.vcs-checkout-button'), 'ArrowDown')
+    await harness.settle()
+    const selected = harness.document.body.querySelectorAll('.vcs-range-option')[1]
+    harness.keyClick(selected)
+    await harness.settle()
+    harness.keyDown(selected, 'Escape')
+    const row = q('.vcs-working-copy-row')
+    row.focus()
+    harness.keyDown(row, 'F10', { shiftKey: true })
+    await harness.settle()
+    harness.keyClick(q('[data-change-action="duplicate"]'))
+    await harness.settle()
+    q('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    await harness.settle()
+    assert.deepEqual(ranges, ['all', '@', 'all'])
+    assert.match(textOf(q('.vcs-working-copy-row')), /Original/u)
+    const active = q('.vcs-timeline-row[aria-current="true"]')
+    assert.match(textOf(active), /Duplicate/u)
+    assert.ok(harness.document.activeElement === active)
+    assert.equal(textOf(q('.vcs-node-title')), copy.subject)
   })
 })
 

@@ -79,6 +79,7 @@ import { RefBrowser } from './RefBrowser.jsx'
 import { RefOperationDialog } from './RefOperationDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { ChangeTargetDialog } from './ChangeTargetDialog.jsx'
+import { RevisionDialog } from './RevisionDialog.jsx'
 import { NameDialog } from './NameDialog.jsx'
 import { NameBrowser } from './NameBrowser.jsx'
 import { StashDialog } from './StashDialog.jsx'
@@ -975,7 +976,9 @@ export function RepoAtelier({
     resetDirectories()
     diffCacheRef.current.clear()
     detailCacheRef.current.clear()
-    update({ node, nodeChosen: node !== null, anchor: null, folds: {}, context: {}, collapsed: {}, dirs: {} })
+    // A duplicate or a rewritten branch may lie outside the ancestors of @.
+    update({ node, nodeChosen: node !== null, anchor: null, folds: {}, context: {}, collapsed: {}, dirs: {},
+      ...(node !== null && worktreePath(node) === null && { ref: 'all' }) })
   }, [resetDirectories, update])
 
   const clearBranches = useCallback(() => {
@@ -1007,6 +1010,7 @@ export function RepoAtelier({
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
   const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
+  const revisionHead = repoInfo?.capabilities?.revisionOps === true ? sessionHead : null
   // A failed or pending read cannot establish that the conflicts were resolved.
   useEffect(() => {
     if (!conflicts || !sessionHead || !workingCopy || notice?.domain !== 'change') return
@@ -1023,6 +1027,7 @@ export function RepoAtelier({
   const naming = useMemo(() => nameRoot ? { repo: nameRoot, selected: checkedPaths, head: sessionHead } : null,
     [nameRoot, checkedPaths, sessionHead])
   const changeTargets = naming !== null || (newChangeHead !== null && repoInfo?.capabilities?.changeTargets === true)
+  const revisionMenus = changeTargets || revisionHead !== null
   function locateName(sha: string) {
     const index = rowIndex.get(sha)
     if (index === selectedRow) timelineControl.current?.revealSelection()
@@ -1033,6 +1038,7 @@ export function RepoAtelier({
     api,
     scopeId,
     newChangeHead,
+    revisionHead,
     naming,
     locateName,
     pinReading: sha => {
@@ -1043,10 +1049,10 @@ export function RepoAtelier({
       selectNode(target, true)
       pendingRevealRef.current = target
     },
-    followChangeHead: () => {
+    followRevision: (focus, head) => {
       const repo = stateRef.current.repo
       if (!repo) return
-      const node = worktreeNode(repo)
+      const node = focus === head ? worktreeNode(repo) : focus
       setOpened(null)
       resetReadingForNewHead(node)
       pendingRevealRef.current = node
@@ -1086,7 +1092,7 @@ export function RepoAtelier({
     pendingReadyFocusRef.current = false
     actions.openChangeActions(sha, point, element)
   }
-  const timelineChangeActions: CommitActionsHandler | undefined = changeTargets
+  const timelineChangeActions: CommitActionsHandler | undefined = revisionMenus
     ? (commit, point, anchor) => openChangeActions(commit.sha, point, anchor as HTMLElement | null) : undefined
   const timelineRefActions: RefActionsHandler | undefined = changeTargets ? (reference, event, anchor) => {
     if (reference.kind !== 'bookmark' && reference.kind !== 'tag' && reference.kind !== 'remote') return
@@ -2173,7 +2179,7 @@ export function RepoAtelier({
   const selectedRow = rowOf(rowIndex, state.node)
   const summaryIndex = detailNode === null ? undefined : commitIndex.get(detailNode)
   const summary = summaryIndex === undefined ? null : commits[summaryIndex] ?? null
-  const detailChange = changeTargets ? summary : null
+  const detailChange = revisionMenus ? summary : null
   const hasTimelineRows = rows.length > 0
   const activeSelectedRow = allScope ? activityIndex : selectedRow
   const timelineSettled = allScope ? selectedActivity !== null || activity.status === 'ready' || activity.status === 'error'
@@ -3580,6 +3586,9 @@ export function RepoAtelier({
           <NameDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
             onConfirm={actions.confirmName} onClearError={actions.clearDialogError} onDraft={actions.saveNameDraft} />
         )
+      ) : actions.dialog.domain === 'revision' ? (
+        <RevisionDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+          commits={commits} onConfirm={actions.confirmRevision} />
       ) : actions.dialog.domain === 'change' && actions.dialog.kind !== 'new' ? (
         <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
           onConfirm={actions.confirmChangeTarget} />

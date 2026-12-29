@@ -15,6 +15,7 @@ import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
 import type { ChangeCommand } from '../core/change.js'
 import type { MergeReason } from '../core/errors.js'
+import { REVISION_BLOCKS, type RevisionImpact, type RevisionPoint, type RevisionQuery, type RevisionResult, type RevisionWrite } from '../core/revision.js'
 import type {
   BranchManagementRequest, BranchManagementResult, MergeChoice, MergeOutcome, RefIdentity, RefListing, RefQuery,
   RemoteTagListing, TagRequest, TagResult, TagType,
@@ -605,6 +606,8 @@ export interface Api {
   newChange(repo: string, target: Pick<ChangeImpact, 'head' | 'workspace'>): Promise<NewChangeResult>
   changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal): Promise<ChangeTargetImpact>
   changeTarget(repo: string, impact: ChangeTargetImpact, command: ChangeCommand): Promise<ChangeTargetResult>
+  revisionImpact(repo: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
+  writeRevision(repo: string, write: RevisionWrite, impact: RevisionImpact): Promise<RevisionResult>
   /** Inspect the exact revision and local name without taking a snapshot. */
   nameImpact(repo: string, selected: string[], target: string, action: NameAction, name: string, signal: AbortSignal): Promise<NameImpact>
   writeName(repo: string, selected: string[], action: NameAction, name: string, impact: NameImpact): Promise<NameResult>
@@ -656,7 +659,7 @@ function fullChange(id: unknown): boolean {
   return typeof id === 'string' && /^[k-z]{32}$/u.test(id)
 }
 
-function validConflictFiles(paths: unknown): boolean {
+function validFileList(paths: unknown): boolean {
   return Array.isArray(paths) && paths.length > 0 && new Set(paths).size === paths.length
     && paths.every(path => typeof path === 'string' && !path.includes('\0')
       && path.split('/').every(part => part && part !== '.' && part !== '..'))
@@ -667,7 +670,7 @@ function matchesChange(impact: ChangeTargetImpact, command: ChangeCommand, resul
   const { parents, conflictFiles } = result
   if (!fullCommit(result.head) || !fullCommit(result.target) || typeof result.changeId !== 'string' || !result.changeId
     || typeof result.conflict !== 'boolean' || result.targetChangeId !== targetChangeId || result.descendants !== impact.descendants
-    || (conflictFiles !== undefined && (!result.conflict || !validConflictFiles(conflictFiles)))) return false
+    || (conflictFiles !== undefined && (!result.conflict || !validFileList(conflictFiles)))) return false
   switch (command.action) {
     case 'describe':
       return result.target !== target && result.changeId === changeId && (target !== head || result.target === result.head)
@@ -681,6 +684,52 @@ function matchesChange(impact: ChangeTargetImpact, command: ChangeCommand, resul
       return result.target === target && result.head !== head && result.head !== target
         && result.changeId !== changeId && result.changeId !== targetChangeId
         && Array.isArray(parents) && parents.length === 2 && parents[0] === head && parents[1] === target
+  }
+}
+
+function validRevision(point: RevisionPoint): boolean {
+  return isRecord(point) && fullCommit(point.sha) && fullChange(point.changeId) && typeof point.description === 'string'
+    && Array.isArray(point.parents) && point.parents.every(fullCommit) && workspaceNames(point.bookmarks)
+    && typeof point.conflict === 'boolean' && typeof point.immutable === 'boolean' && typeof point.empty === 'boolean'
+}
+
+function verifyRevisionImpact(impact: RevisionImpact, query: RevisionQuery) {
+  if (!isRecord(impact) || !validRevision(impact.source) || !fullCommit(impact.head)
+    || (impact.destination !== undefined && !validRevision(impact.destination))
+    || typeof impact.workspace !== 'string' || !impact.workspace || !workspaceNames(impact.affectedWorkspaces)
+    || !Number.isSafeInteger(impact.affected) || impact.affected < 0 || !workspaceNames(impact.bookmarks)
+    || typeof impact.mayAbandon !== 'boolean' || (impact.blocked !== null && !REVISION_BLOCKS.includes(impact.blocked))
+    || !Array.isArray(impact.files) || (impact.files.length && !validFileList(impact.files))
+    || typeof impact.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(impact.fingerprint)) {
+    throw new ApiError('worktree-protected', 'Could not verify the revision preview.', 409)
+  }
+  if (impact.head !== query.head || impact.source.sha !== query.target || (impact.destination?.sha !== query.destination
+    && !(impact.blocked === 'destination' && !impact.destination))) {
+    throw new ApiError('worktree-stale', 'A revision changed.', 409)
+  }
+}
+
+function matchesRevision(write: RevisionWrite, impact: RevisionImpact, result: RevisionResult): boolean {
+  if (!isRecord(result) || result.action !== write.action || result.target !== write.target
+    || !fullCommit(result.head) || !fullChange(result.changeId) || !fullCommit(result.focus) || !fullChange(result.focusChangeId)
+    || (result.head === result.focus && result.changeId !== result.focusChangeId)
+    || !Array.isArray(result.conflicts) || !result.conflicts.every(fullCommit)
+    || (result.remainder !== undefined && write.action !== 'split')) return false
+  const sameChange = result.focusChangeId === impact.source.changeId
+  const working = write.head === write.target
+  switch (write.action) {
+    case 'duplicate': case 'revert':
+      return result.head === write.head && result.focus !== write.head && result.focus !== write.target && !sameChange
+        && (!working || result.changeId === impact.source.changeId)
+    case 'insertBefore': case 'insertAfter':
+      return result.head === result.focus && result.head !== write.head && result.head !== write.target && !sameChange
+    case 'abandon': return result.head === result.focus && result.head !== write.target
+    case 'split':
+      return sameChange && result.focus !== write.target && fullCommit(result.remainder) && result.remainder !== result.focus
+        && result.remainder !== write.target && (!working || result.head === result.remainder)
+    case 'rebase': return sameChange && result.focus !== write.target && (!working || result.focus === result.head)
+    case 'squash': return result.focusChangeId === impact.destination?.changeId && result.focus !== write.target
+      && result.focus !== write.destination && (!working || result.head !== write.head)
   }
 }
 
@@ -980,7 +1029,7 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
     async commit(repo, sha, signal) {
       const answer = await get<CommitAnswer>('/api/vcs.commit', { ...browseTarget(repo), sha }, signal)
       const { commit } = answer
-      if (commit?.conflictFiles !== undefined && (!commit.conflict || !validConflictFiles(commit.conflictFiles))) {
+      if (commit?.conflictFiles !== undefined && (!commit.conflict || !validFileList(commit.conflictFiles))) {
         delete commit.conflictFiles
       }
       return answer
@@ -1060,6 +1109,22 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
     worktree(repo, request) {
       return post('/api/vcs.worktree', { repo, ...request })
+    },
+
+    async revisionImpact(repo, query, signal) {
+      const { action, target, head, destination, descendants, retainBookmarks } = query
+      const impact = await get<RevisionImpact>('/api/vcs.revision', {
+        repo, selected: repo, action, target, head, destination,
+        descendants: descendants ? 'true' : undefined, retainBookmarks: retainBookmarks ? 'true' : undefined,
+      }, signal)
+      verifyRevisionImpact(impact, query)
+      return impact
+    },
+
+    async writeRevision(repo, write, impact) {
+      const result = await post<RevisionResult>('/api/vcs.revision', { ...write, repo, selected: [repo] })
+      if (!matchesRevision(write, impact, result)) throw new ApiError('worktree-partial', 'Could not verify the revision result.', 409)
+      return result
     },
 
     async changeImpact(repo, head, signal) {
