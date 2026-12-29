@@ -222,18 +222,6 @@ async function fetchTag(
   return { tag, remote, oid: expectedTip }
 }
 
-/** The shared push guard checks the effective URL, advertised direct ref and lease before the deletion. */
-async function deleteRemoteTag(
-  git: GitRunner, root: string, request: RemoteTag, ref: string, signal: AbortSignal,
-): Promise<TagResult> {
-  const { tag, remote, expectedTip } = request
-  await runPorcelainPush(git, root, {
-    remote, args: [`--force-with-lease=${ref}:${expectedTip}`, `:${ref}`],
-    errorCode: 'tag-delete-failed', errorMessage: 'The remote did not delete the tag.',
-  }, signal)
-  return { tag, remote }
-}
-
 /** Fetch and remote deletion confirm the remote object. All other actions confirm the local object. */
 export async function runGitTagOp(
   git: GitRunner, root: string, request: TagRequest, signal: AbortSignal,
@@ -242,10 +230,11 @@ export async function runGitTagOp(
   if (!isFullSha(expectedTip) || /^0+$/u.test(expectedTip)) throw badRequest('A tag action requires a full object id.')
   const ref = await tagRef(git, root, tag, signal)
   if (request.action === 'fetch' || request.action === 'delete-remote') {
-    await requireTagRemote(git, root, request.remote, signal)
-    return request.action === 'fetch'
-      ? fetchTag(git, root, request, ref, signal)
-      : deleteRemoteTag(git, root, request, ref, signal)
+    const { remote } = request
+    await requireTagRemote(git, root, remote, signal)
+    if (request.action === 'fetch') return fetchTag(git, root, request, ref, signal)
+    await runPorcelainPush(git, root, { kind: 'delete', remote, ref, lease: expectedTip }, signal)
+    return { tag, remote }
   }
   const local = await localTag(git, root, ref, signal)
   if (local === null) throw new VcsError('tag-missing', 'That tag no longer exists.')
@@ -260,13 +249,11 @@ export async function runGitTagOp(
     case 'push': {
       const { remote } = request
       await requireTagRemote(git, root, remote, signal, 'push')
-      // Pin the checked object even if the tag changes before Git starts. ^{object} prevents a hex-named branch matching.
       const { pushed } = await runPorcelainPush(git, root, {
-        remote, args: [`${local.oid}^{object}:${ref}`],
+        kind: 'publish', remote, ref, oid: local.oid,
         recheck: async () => {
           if ((await localTag(git, root, ref, signal))?.oid !== expectedTip) throw refStale()
         },
-        errorCode: 'tag-push-failed', errorMessage: 'The remote did not accept the tag.',
       }, signal)
       return { tag, remote, pushed }
     }

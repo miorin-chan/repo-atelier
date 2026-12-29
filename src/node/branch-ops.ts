@@ -446,12 +446,9 @@ async function deleteGitRemoteBranch(
   }
   const target = await confirmed()
   // An implicit lease would silently accept a newer value fetched after the dialog opened.
-  const ref = `refs/heads/${target.branch}`
   await runPorcelainPush(git, root, {
-    remote: target.remote,
-    args: [`--force-with-lease=${ref}:${request.expectedTip}`, '--delete', ref],
+    kind: 'delete', remote: target.remote, ref: `refs/heads/${target.branch}`, lease: request.expectedTip,
     recheck: async () => { await confirmed() },
-    errorMessage: 'The remote did not accept the deletion.',
   }, signal)
   // Git usually prunes the tracking ref itself. Never remove a different value here.
   await git.run(['update-ref', '--no-deref', '-d', target.full, request.expectedTip], { cwd: root, signal })
@@ -495,9 +492,7 @@ async function pushGitBranch(
   }
   const { remote, merge, upstream } = await readTarget(request.expectedUpstream)
   const { pushed } = await runPorcelainPush(git, root, {
-    remote,
-    // A plain hexadecimal source can select a local ref whose name happens to be that ID.
-    args: [`${sha}^{commit}:${merge}`],
+    kind: 'publish', remote, ref: merge, oid: sha,
     recheck: async () => {
       await requireLocalBranch(git, root, branch, signal, sha)
       const latest = await readTarget(upstream)

@@ -206,10 +206,7 @@ async function pushCheckedOutBranch(
     const aheadCount = upstreamExists
       ? await countCommits(git, root, ['@{upstream}..HEAD'], signal)
       : await countCommits(git, root, ['HEAD', '--not', `--remotes=${remote}`], signal)
-    const { pushed } = await runPorcelainPush(git, root, {
-      remote,
-      args: [`refs/heads/${branch}:${merge}`],
-    }, signal)
+    const { pushed } = await runPorcelainPush(git, root, { kind: 'sync', remote, branch, ref: merge }, signal)
     return {
       upstream: `${remote}/${merge.slice('refs/heads/'.length)}`,
       pulled: 0,
@@ -220,9 +217,7 @@ async function pushCheckedOutBranch(
   const targetRemote = target.remote
   const newCommits = await countCommits(git, root, ['HEAD', '--not', `--remotes=${targetRemote}`], signal)
   const { pushed } = await runPorcelainPush(git, root, {
-    remote: targetRemote,
-    setUpstream: true,
-    args: [`refs/heads/${branch}:refs/heads/${branch}`],
+    kind: 'sync', remote: targetRemote, branch, ref: `refs/heads/${branch}`, setUpstream: true,
   }, signal)
   return {
     upstream: `${targetRemote}/${branch}`,
@@ -276,10 +271,7 @@ export async function syncGitBranch(
     return { upstream, pulled: behind, pushed: 0 }
   }
   if (ahead > 0) {
-    await runPorcelainPush(git, root, {
-      remote,
-      args: [`refs/heads/${branch}:${merge}`],
-    }, signal)
+    await runPorcelainPush(git, root, { kind: 'sync', remote, branch, ref: merge }, signal)
     return { upstream, pulled: 0, pushed: ahead }
   }
   return { upstream, pulled: 0, pushed: 0 }

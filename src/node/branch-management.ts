@@ -64,9 +64,8 @@ async function manageLocal(
   checkShortName(destination)
   await validateBranchName(git, root, destination, signal)
   await checkLocal(git, root, request, signal)
-  // A ref named like an object ID must not change which commit a push sends.
   const { pushed } = await runPorcelainPush(git, root, {
-    remote, args: [`${expectedTip}^{commit}:refs/heads/${destination}`],
+    kind: 'publish', remote, ref: `refs/heads/${destination}`, oid: expectedTip,
     recheck: () => checkLocal(git, root, request, signal),
   }, signal)
   if (!setUpstream) return { branch, pushed, upstream: expectedUpstream }

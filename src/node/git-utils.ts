@@ -75,21 +75,12 @@ export interface BranchUpstreamOptions {
   invalidMessage?: string
 }
 
-/** One remote push destination and its refspecs. */
-export interface PorcelainPushTarget {
-  /** Configured remote name. */
-  remote: string
-  /** One explicit refspec, or a deletion guarded by an exact lease. */
-  args: [string] | [string, string] | [string, '--delete', string]
-  /** Also record the pushed branch as upstream (`git push --set-upstream`). */
-  setUpstream?: boolean
-  /** Recheck local confirmations after the remote read, just before the write. */
-  recheck?: () => Promise<void>
-  /** Stable error code; `remote-failed` by default. */
-  errorCode?: VcsErrorCode
-  /** Browser-safe message. */
-  errorMessage?: string
-}
+/** Publish the current branch, publish a confirmed object, or delete with an explicit lease. */
+type PushRequest = { remote: string; ref: string } & (
+  | { kind: 'sync'; branch: string; setUpstream?: boolean }
+  | { kind: 'publish'; oid: string; recheck: () => Promise<void> }
+  | { kind: 'delete'; lease: string; recheck?: () => Promise<void> }
+)
 
 /**
  * Reduce a failed command's stderr to a short diagnostic safe for the Host
@@ -314,6 +305,11 @@ export async function readRemoteRef(
   return oid
 }
 
+function staleDeletion(ref: string): VcsError {
+  return ref.startsWith('refs/tags/') ? new VcsError('ref-stale', 'The remote tag changed or disappeared.')
+    : new VcsError('remote-branch-stale', 'The remote tip changed or the branch disappeared.')
+}
+
 /** A lease checks the object ID but Git can still follow a symbolic destination to another branch. */
 async function checkRemoteRef(
   git: GitRunner, root: string, target: PushDestination, remote: string, ref: string,
@@ -331,46 +327,51 @@ async function checkRemoteRef(
     if (resolved.exitCode !== 0 || resolved.lossy || resolved.stdout !== `${target.url}\n`) throw unsafePush()
   }
   const oid = await readRemoteRef(git, root, name, ref, errorCode, signal, env)
-  if (lease !== null && oid !== lease) {
-    if (errorCode === 'tag-delete-failed') throw new VcsError('ref-stale', 'The remote tag changed or disappeared.')
-    throw new VcsError('remote-branch-stale', 'The remote tip changed or the branch disappeared.')
-  }
+  if (lease !== null && oid !== lease) throw staleDeletion(ref)
 }
 
-/** Run `git push --porcelain` with a remote timeout and structured error/result parsing. */
+/** Derive the refspec from the same destination and object that the preflight checks. */
+function pushArgs(request: PushRequest): string[] {
+  const { ref } = request
+  const tag = ref.startsWith('refs/tags/')
+  if (request.kind === 'sync') {
+    if (tag) throw unsafePush()
+    return [`refs/heads/${request.branch}:${ref}`]
+  }
+  if (request.kind === 'delete') {
+    if (!isFullSha(request.lease)) throw unsafePush()
+    const guard = `--force-with-lease=${ref}:${request.lease}`
+    return tag ? [guard, `:${ref}`] : [guard, '--delete', ref]
+  }
+  // A plain hexadecimal source could select a ref named after the object.
+  if (!isFullSha(request.oid)) throw unsafePush()
+  return [`${request.oid}^{${tag ? 'object' : 'commit'}}:${ref}`]
+}
+
 export async function runPorcelainPush(
-  git: GitRunner,
-  root: string,
-  {
-    remote,
-    args,
-    setUpstream = false,
-    recheck,
-    errorCode = 'remote-failed',
-    errorMessage = 'The remote did not accept the push.',
-  }: PorcelainPushTarget,
-  signal?: AbortSignal,
+  git: GitRunner, root: string, request: PushRequest, signal?: AbortSignal,
 ): Promise<{ pushed: boolean }> {
-  const spec = args[args.length - 1]
-  const ref = spec.slice(spec.lastIndexOf(':') + 1)
-  const lease = args.length === 1 ? null : args[0].slice(`--force-with-lease=${ref}:`.length)
+  const { remote, ref } = request
+  const lease = request.kind === 'delete' ? request.lease : null
+  const tag = ref.startsWith('refs/tags/')
+  const errorCode = tag ? (lease === null ? 'tag-push-failed' : 'tag-delete-failed') : 'remote-failed'
   if (!/^refs\/(heads|tags)\//u.test(ref) || (await git.run(['check-ref-format', ref], { cwd: root, signal })).exitCode !== 0) {
     throw unsafePush()
   }
-  if (lease !== null && (!isFullSha(lease) || args[0] !== `--force-with-lease=${ref}:${lease}`)) throw unsafePush()
+  const args = pushArgs(request)
   const target = await pushDestination(git, root, remote, signal)
   await checkRemoteRef(git, root, target, remote, ref, lease, errorCode, signal)
   // A slow advertisement must not let a config edit redirect the subsequent write.
   const [current] = await Promise.all([
     pushDestination(git, root, remote, signal),
     checkPushTracking(git, root, remote, ref, signal),
-    recheck?.(),
+    request.kind !== 'sync' && request.recheck?.(),
   ])
   if (current.url !== target.url || (lease !== null && !current.sameAsFetch)) throw unsafePush()
   // Even an explicit refspec otherwise follows reachable annotated tags when push.followTags is set.
   const result = await git.run(
     ['-c', 'push.autoSetupRemote=false', 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no',
-      ...(setUpstream ? ['--set-upstream'] : []), remote, ...args],
+      ...(request.kind === 'sync' && request.setUpstream ? ['--set-upstream'] : []), remote, ...args],
     { cwd: root, signal, timeoutMs: REMOTE_TIMEOUT_MS },
   )
   if (result.exitCode !== 0) {
@@ -379,12 +380,9 @@ export async function runPorcelainPush(
     if (errorCode === 'tag-push-failed' && refused.includes('(already exists)')) {
       throw new VcsError('tag-conflict', 'The remote has a different tag with that name.')
     }
-    if (errorCode === 'tag-delete-failed' && refused.includes('(stale info)')) {
-      throw new VcsError('ref-stale', 'The remote tag changed or disappeared.')
-    }
-    if (refused.includes('(stale info)') && args.includes('--delete')) {
-      throw new VcsError('remote-branch-stale', 'The remote tip changed or the branch disappeared.')
-    }
+    if (lease !== null && refused.includes('(stale info)')) throw staleDeletion(ref)
+    const errorMessage = tag ? (lease ? 'The remote did not delete the tag.' : 'The remote did not accept the tag.')
+      : (lease ? 'The remote did not accept the deletion.' : 'The remote did not accept the push.')
     const detail = `${result.stderr}\n${refused}`.replaceAll(target.url, '***')
     throw new VcsError(errorCode, errorMessage, redactDetail(detail))
   }
