@@ -79,13 +79,14 @@ function decorations(history: LocalHistory): Map<string, Ref[]> {
 
 export async function gitViewLog(
   backend: GitBackend, root: string, page: LogPage, signal: AbortSignal,
-): Promise<LogPageAnswer & { historyVersion: string }> {
+): Promise<LogPageAnswer & { historyVersion: string; worktreeHeads: { path: string; head: string | null }[] }> {
   const { ref, skip, limit } = page
   if (ref !== 'HEAD' && ref !== 'all') throw badRequest('Choose HEAD or local history.')
   const history = await localHistory(backend, root, signal)
   const historyVersion = createHash('sha256').update(JSON.stringify([ref, history])).digest('hex')
   const roots = tips(history, ref)
-  if (roots.size === 0) return { commits: [], nextSkip: null, truncated: false, historyVersion }
+  const worktreeHeads = [{ path: root, head: history.head }]
+  if (roots.size === 0) return { commits: [], nextSkip: null, truncated: false, historyVersion, worktreeHeads }
 
   // Even with --no-decorate, %D reads other namespaces. Supply our pinned names below instead.
   const { stdout } = await backend.git.ok([
@@ -95,7 +96,7 @@ export async function gitViewLog(
   const refs = decorations(history)
   const commits = parseLog(stdout).map(commit => ({ ...commit, refs: refs.get(commit.sha) ?? [] }))
   const next = skip + commits.length
-  return { commits, nextSkip: commits.length ? next : null, truncated: next >= LOG_SKIP_MAX, historyVersion }
+  return { commits, nextSkip: commits.length ? next : null, truncated: next >= LOG_SKIP_MAX, historyVersion, worktreeHeads }
 }
 
 export async function gitViewRefs(

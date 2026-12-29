@@ -160,6 +160,7 @@ export interface HistoryHeaderProps {
   folded?: readonly FoldedColumn[]
   /** The panel's layout control, when this is the rightmost shown column. */
   layout?: ReactNode
+  gitView?: ReactNode
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -787,6 +788,7 @@ function HistoryMoreMenu({
 export function HistoryHeader({
   folded = [],
   layout = null,
+  gitView,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshSnapshots, refreshing, refreshShortcut, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onNewChange, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
@@ -863,6 +865,7 @@ export function HistoryHeader({
   const subject = (
     <>
       {repositoryTitle}
+      {gitView}
       {!all && onOperations && (
         <Tooltip label={t('operations.title')} side="bottom" delayMs={250}>
           <button type="button" className="vcs-icon-button" data-operation-history="" aria-label={t('operations.title')}

@@ -44,7 +44,7 @@ import { DraftDot } from './FileTree.jsx'
 import { FilePane } from './FilePane.jsx'
 import type { FileAccess, FilePaneControl, IgnoredFiles, OpenFile } from './FilePane.jsx'
 import { readingLineKey } from './reading-line.js'
-import type { ReadingLines, ReadVersion } from './reading-line.js'
+import type { ReadingLines, TextVersion } from './reading-line.js'
 import { useDraftPaths } from '../drafts.js'
 import { RenderMenu } from './RenderMenu.jsx'
 import { ColumnHeader } from '../ColumnHeader.jsx'
@@ -460,6 +460,7 @@ export interface DetailPaneProps {
 interface Return {
   path: string | null
   line: number | null
+  index?: true
 }
 
 /**
@@ -532,9 +533,9 @@ export function DetailPane({
 
   const commit = reading.detail?.kind === 'commit' ? reading.detail.commit : null
   const stash = reading.detail?.kind === 'stash' ? reading.detail.stash : null
-  const sourceGroups = useMemo(() => isWorktree ? worktreeGroups(status)
+  const sourceGroups = useMemo(() => isWorktree ? worktreeGroups(status, api.gitView)
     : stash !== null ? revisionGroups('stash', stash.files) : revisionGroups('commit', commit?.files ?? []),
-  [commit, isWorktree, stash, status])
+  [api.gitView, commit, isWorktree, stash, status])
   const mergedGroups = useMemo(() => canMergeStaging ? mergedWorktreeGroups(sourceGroups) : [], [canMergeStaging, sourceGroups])
   const groups = merged ? mergedGroups : sourceGroups
   // A running Host may still serve the previous status shape during a Client reload.
@@ -627,6 +628,7 @@ export function DetailPane({
   const canOpenFiles = files !== undefined && capabilities?.browse === true && capabilities.contentRead === true
   const openFile = canOpenFiles ? files.open : null
   const covered = openFile !== null
+  const index = openFile?.index === true
   // A result can open the file before this working copy's new commit has loaded.
   // Never use the previous commit's paths or permissions for the new version.
   const currentCommit = commit?.sha === node ? commit : null
@@ -635,14 +637,15 @@ export function DetailPane({
   const inspectOnly = (capabilities?.workingCopy === 'commit' && !currentCommit && conflict !== false)
     || (conflictFiles !== undefined && (conflictFiles.size === 0 || (openFile?.path != null && conflictFiles.has(openFile.path))))
   const commitRev = capabilities?.workingCopy === 'commit' ? node : commit?.sha ?? node
-  const version = useMemo<ReadVersion>(() => {
+  const version = useMemo<TextVersion>(() => {
+    if (index) return { scope: 'index', root: repo, rev: null }
     const at: FileVersion = isWorktree ? { scope: 'worktree', rev: null }
       : selectedStash !== null ? { scope: 'stash', rev: selectedStash } : { scope: 'commit', rev: commitRev }
     return { ...at, root: repo }
-  }, [commitRev, isWorktree, repo, selectedStash])
+  }, [commitRev, index, isWorktree, repo, selectedStash])
   const targetsOf = useCallback(
-    (entry: FileEntry) => (isWorktree ? diffTargets('merged', entry, null) : diffTargets(sourceGroups[0]?.id ?? 'commit', entry, rev)),
-    [isWorktree, rev, sourceGroups],
+    (entry: FileEntry) => (isWorktree ? diffTargets(index ? 'staged' : 'merged', entry, null) : diffTargets(sourceGroups[0]?.id ?? 'commit', entry, rev)),
+    [index, isWorktree, rev, sourceGroups],
   )
   const changeSource = useMemo(
     () => ({ cache, revision, worktreeRevision: isWorktree ? backgroundDiffRevision : undefined }),
@@ -651,7 +654,8 @@ export function DetailPane({
   // Files on disk are read again as the working tree changes; other versions never change.
   const freshness = isWorktree || writable ? JSON.stringify([revision, backgroundDiffRevision]) : ''
   const changeOf = useMemo(() => {
-    const entries = (canMergeStaging ? mergedGroups : sourceGroups).flatMap(group => group.entries)
+    const entries = index ? sourceGroups.find(group => group.id === 'staged')?.entries ?? []
+      : (canMergeStaging ? mergedGroups : sourceGroups).flatMap(group => group.entries)
     const changes = new Map(entries.filter(entry => entry.directory !== true).map(entry => [entry.path, entry]))
     const added = entries.filter(entry => entry.directory === true)
     return (path: string): FileEntry | undefined => {
@@ -661,7 +665,7 @@ export function DetailPane({
       const parent = added.find(directory => path.startsWith(directory.path))
       return parent === undefined ? undefined : { ...parent, path, directory: false }
     }
-  }, [canMergeStaging, mergedGroups, sourceGroups])
+  }, [canMergeStaging, index, mergedGroups, sourceGroups])
   const drafts = useDraftPaths(repo)
   const paneControl = useRef<FilePaneControl | null>(null)
   const conflictTrigger = useRef<HTMLButtonElement | null>(null)
@@ -672,16 +676,18 @@ export function DetailPane({
   }, [])
 
   /** Open one file at a line, putting the keyboard in its text. */
-  const openAt = useCallback(({ path, line }: OpenTarget) => {
+  const openAt = useCallback(({ path, line, index }: OpenTarget) => {
     if (files === undefined) return
     files.search.current = ''
-    if (line !== null) files.lines.set(readingLineKey(repo, path), { line, version })
-    files.onOpen({ path, node: files.node, focus: 'text' })
+    const at: TextVersion = index ? { scope: 'index', root: repo, rev: null } : version
+    if (line !== null) files.lines.set(readingLineKey(repo, path, at), { line, version: at })
+    files.onOpen({ path, node: files.node, focus: 'text', index })
   }, [files, repo, version])
   /** Look for a file, with the one under the cursor open beside the search. */
   const openFinder = () => {
     if (files === undefined) return
-    const target = treeControl.current?.openTarget() ?? null
+    const underCursor = treeControl.current?.openTarget() ?? null
+    const target = underCursor?.index ? null : underCursor
     files.search.current = ''
     if (target !== null && target.line !== null) files.lines.set(readingLineKey(repo, target.path), { line: target.line, version })
     files.onOpen({ path: target?.path ?? null, node: files.node, focus: 'search' })
@@ -695,7 +701,7 @@ export function DetailPane({
     files.onOpen(null)
   }, [files])
   const showChange = useCallback((path: string, line: number) => {
-    setReturning({ path, line })
+    setReturning({ path, line, index: files?.open?.index })
     files?.onOpen(null)
   }, [files])
   const triedDirs = useRef(new Set<string>())
@@ -705,7 +711,8 @@ export function DetailPane({
     const { path, line } = returning
     if (path !== null && !filesKnown) return
     const matches = path === null ? [] : allSections.filter(section => section.entry.path === path)
-    const section = matches.find(match => match.group !== 'staged') ?? matches[0]
+    const section = returning.index ? matches.find(match => match.group === 'staged')
+      : matches.find(match => match.group !== 'staged') ?? matches[0]
     if (path !== null) {
       // Open one level of rows at a time, as an untracked directory lists its files only once it is open.
       const parent = rows.find((row): row is DirRow | GroupRow => (row.kind === 'dir' || row.kind === 'group') && !row.expanded
@@ -856,7 +863,7 @@ export function DetailPane({
         : comparison.kind === 'merge'
           ? t('commit.baseMerge', { sha: shortSha(comparison.parent!) })
           : t('commit.baseParent', { sha: shortSha(comparison.parent!) })
-  const versionLabel = isWorktree ? worktree.label
+  const versionLabel = index ? t('changes.staged') : isWorktree ? worktree.label
     : writable ? t('timeline.worktree')
       : selectedStash !== null ? stashSource?.selector ?? shortSha(selectedStash) : shortSha(commitRev)
 
@@ -966,7 +973,7 @@ export function DetailPane({
                   <Button variant="ghost" className="vcs-files-button" aria-keyshortcuts="/" onClick={openFinder}>
                     {t('file.layer')}
                     <kbd className="vcs-key" aria-hidden="true">/</kbd>
-                    {drafts.size > 0 ? <DraftDot t={t} /> : null}
+                    {!api.gitView && drafts.size > 0 ? <DraftDot t={t} /> : null}
                   </Button>
                 </Tooltip>
               ) : null}
@@ -1058,7 +1065,8 @@ export function DetailPane({
           repo={repo}
           version={version}
           versionLabel={inspectOnly ? shortSha(commitRev) : versionLabel}
-          access={inspectOnly ? { kind: 'read' } : files.access}
+          checkingIndex={index && statusState === 'loading'}
+          access={inspectOnly || index ? { kind: 'read' } : files.access}
           conflictFiles={conflictFiles}
           freshness={freshness}
           file={openFile}

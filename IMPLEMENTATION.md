@@ -144,6 +144,64 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.stage` | JSON 请求体 `{ scopeId, repo, scope, path, oldPath?, fingerprint?, lines? }`，或目录与分组的 `{ scopeId, repo, scope, files }` | `{ scope, path, fileCount? }`（仅 `capabilities.stageOps` 为真时可用） |
 | `POST /api/vcs.stage-history` | JSON 请求体 `{ scopeId, repo, action: 'undo' \| 'redo', id }` | `{ action, stageHistory }`（仅 `capabilities.stageOps` 为真时可用） |
 
+### 临时 Git 只读请求
+
+[临时查看 Git](DESIGN.md#临时查看-git) 复用上述 `/api/vcs.*` 路由。
+`GET` 带 `view=git-readonly`、`scopeId` 和 `repo`（已获准的 Jujutsu 入口绝对路径）。
+可选的 `worktree` 指定一棵关联树的绝对路径，缺省使用入口树。
+每个字段只能给一次。[分派器](src/node/git-view.ts)只接受下表中的读取。
+未支持的操作和在 URL 或 JSON 中带 `view` 或 `viewKey` 的写入返回 `403 forbidden`，
+未知或重复的查询字段返回 `400 bad-request`。
+普通 `status` 的 `readOnly=1` 只控制快照，`operation` 原有的 `view` 仍选择操作详情的比较侧。
+
+| 路由后缀 | 其他查询字段 | 临时页的读取范围 |
+| --- | --- | --- |
+| `status` | `probe=1` 或普通状态查询（可带 `readOnly=1`） | 探测只返回 `{ repo, viewKey }`。完整状态带 `vcs: 'git'`、`GIT_VIEW_CAPABILITIES`、分组、`fileVersions` 和 `gitUpdate`，省略 `stageHistory` |
+| `watch` | `client?` | 单树 SSE，`ready` 带 `manual: true` 时提示手动刷新 |
+| `log` | `ref?`、`limit?`、`skip?`、`historyVersion?` | `all`（默认）取本地历史，`HEAD` 只从所选检出开始。返回 `historyVersion` 和仅含所选树的 `worktreeHeads`，无贮藏 |
+| `refs` | `kind=branch` 或 `tag`，可给 `search`、`offset` 或精确 `name` | 本地分支和提交标签，不含上游或其他工作树路径 |
+| `commit` | `sha` | 本地历史可达的完整提交 ID |
+| `diff` | `scope`、`path`、`oldPath?`、`fileVersion?`、`rev?` | `staged`、`unstaged`、`untracked` 或 `commit`。可带 `indexOid`，无 `lineStaging` 或 `fingerprint` |
+| `file` | `scope`、`path`、`fileVersion?`、`rev?` | `index`、`worktree` 或 `commit` |
+| `untracked` | `path?` | 展开未跟踪目录 |
+| `tree`、`tree-search`、`content-search` | `scope`、`rev?`，列目录用 `path?`，搜索用 `query` | `worktree` 或 `commit`。排除仓库元数据，工作树不开放忽略项和子模块内部 |
+
+**身份。** 每次请求重新加载作用域、仓库配置和主后端。
+主后端为 Git 时返回 `403 forbidden`。[登记检查](src/node/git-view-identity.ts)逐个固定当前操作头，
+用 `--ignore-working-copy --at-op=<id>` 读取 Jujutsu 工作区登记，全部一致后才访问关联树。
+核对两端的 Jujutsu 公共存储、`store/git_target`、Git 公共目录、工作树登记和独立 Git 目录的回指。
+`viewKey` 绑定作用域、配置修订、入口、目标、登记和目录身份。
+成功的 JSON 应答都带此值，后续请求和订阅可传回核对。
+数据读取结束后或订阅就绪前再次核实，身份不符返回 `400 not-a-repo`。
+客户端切换时另行作废旧请求，即使回到同一目标也不复用迟到结果。
+
+**历史。** [历史读取](src/node/git-view-history.ts)先固定所选 `HEAD`、本地分支和剥离到提交的本地标签，
+再将起点交给 `git log --stdin`，从同一份引用重建提交标记。
+续页带回首页的 `historyVersion`，遇 `409 ref-stale` 重读首页。
+仅 `scope=commit` 接受且要求 `rev`。
+按 ID 读取提交、文件或搜索前重新检查本地可达性，越界返回 `404 not-found`。
+
+**工作区。** [文件读取](src/node/git-view-files.ts)在读取前后核对 `indexVersion`，工作区应答返回该值。
+版本取所选树的 `HEAD` 和私有索引文件的设备号、inode、模式、大小及纳秒级 `ctime`、`mtime` 的摘要。
+从状态展开两段差异时均传回 `indexVersion`。
+涉及磁盘的差异或文件另核对路径和文件元数据，已有 `fileVersions[path]` 时作为 `fileVersion` 传回。
+失配返回 `409 stale-diff`，一起重查状态与两段差异。
+从已暂存卡片打开原文时使用 `scope=index`，单独记录行号，不挂载工作树的文件查找器。
+临时请求不与普通 Git 共享在途状态读取、文件正文、目录或差异缓存。
+
+**更新提示。** 全局工作台、关联树和会话所在仓库以外的入口都返回 `gitUpdate: 'unavailable'`。
+索引锁、进行中的操作、未合并和实际暂存分别对应 `locked`、`operation`、`conflict`、`staged`。
+其余检查复用 `checkSnapshot`，受阻或无法核实返回 `blocked` 或 `unknown`。
+只有 `ready` 附带 `updateHead`，不下发确认指纹。
+回到 Jujutsu 后按[快照协议](#命令隔离与后端能力)重新发起 `GET /api/vcs.snapshot`，
+确认后才发 `POST`，两次均不带临时标记。
+确认期间保留临时订阅，执行前仍在锁内复查。
+
+**本地命令。** [临时执行器](src/node/git-view-runner.ts)要求 Git 支持 `--no-lazy-fetch`，
+禁用传输、替换对象、外部差异、文本转换、文件监视助手和子模块递归。
+需要转换工作文件时，按生效配置为本次命令屏蔽 `clean`、`smudge` 和 `process` 过滤器，不修改用户配置。
+无法安全覆盖时停止相关读取。配置探测与命令执行分属两个进程，外部程序仍可能在两者之间更改配置。
+
 ### 自动刷新订阅
 
 - `vcs.watch` 使用同源 SSE。页签与文档可见时建立连接，隐藏或切换范围时关闭连接。
@@ -158,17 +216,20 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `WatchHub` 按规范化 `cwd` 相等或包含关系匹配在线观察流，
   使 `ws:<workspaceId>` 与同工作区兄弟会话流同时收到活动与配置变更失效通知；
   `scope-disposed` 仍只关闭被销毁会话自身的流。
-- Git 用独立的工作树监听与元数据监听。
+- 普通 Git 用独立的工作树监听与元数据监听。
   后者覆盖每棵工作树的 `HEAD`、index 和公共引用存储，动态监听当前分支与上游引用，并过滤锁文件与 Watchman cookie。
   公共目录的 `refs/stash` 与 `logs/refs/stash` 变化使 `history` 失效；丢弃非顶端的贮藏可能只更新引用日志。
   macOS 和 Windows 优先用原生递归监听，其他平台按目录数量设限。
   超出监听范围的变更可通过会话事件、重新激活或手动刷新发现。
-- Git 状态读取由 Host 按仓库根单飞。
+- 普通 Git 状态读取由 Host 按仓库根单飞。
   写入或工作树变更会使在途读取失效，后续请求等待一次新的共享读取。
+- 临时 Git 页同时监听所选树的工作文件、`HEAD`、索引和 `index.lock`、公共引用及 Jujutsu 操作头。
+  失效通知不按 `client` 过滤。收到 `repositories` 时重新核实目标，失效即关闭旧流。
 - Jujutsu 监听 `op_heads/heads`，以操作头标识避免重复通知。
   自动状态请求带 `readOnly=1`，比较按不可变提交 ID 读取。
   有变更的回合结束或迟订阅时，Host 复查后端与目标树归属，按回合和树去重。
   实际根目录有 Git 标记时直接向选中该树的面板发送 `working`，无需操作头变化。
+  已识别为共置树的订阅即使丢失 Git 标记也不启动快照，临时页已处理的回合不在重新订阅后补写。
   纯工作区走原快照路径。
 
 ### 远端抓取的调度

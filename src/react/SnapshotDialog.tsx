@@ -6,6 +6,7 @@ import { Dialog } from './Dialog.jsx'
 import { errorMessage, shortChangeId, shortSha } from './format.js'
 import type { Translate } from './translate.js'
 import { useRead } from './useRefReads.js'
+import { Button } from './ui.jsx'
 import type { SnapshotRequest } from './useRepoActions.js'
 import { withSnapshot } from './writeProtection.js'
 
@@ -17,6 +18,8 @@ interface Props {
   blocked: boolean
   onCancel: () => void
   onConfirm: (impact: SnapshotImpact) => void
+  invalidated?: boolean
+  onReviewGit?: () => void
   t: Translate
   locale?: string
 }
@@ -35,11 +38,11 @@ function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale
   }
 }
 
-export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, onConfirm, t, locale }: Props) {
+export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, onConfirm, invalidated, onReviewGit, t, locale }: Props) {
   const read = useCallback((signal: AbortSignal) => api.snapshotImpact(request.repo, request.head, signal), [api, request])
   const result = useRead(read)
   const impact = result.status === 'ready' ? result.data : null
-  const failure = error ?? (result.status === 'error' ? result.error : null)
+  const failure = error ?? (result.status === 'error' ? result.error : invalidated && !busy ? { code: 'worktree-stale' } : null)
   const canSubmit = !!impact && !failure && !busy && !blocked
   return (
     <Dialog className="vcs-snapshot-dialog" titleId="vcs-snapshot-title" title={t('snapshot.title')} t={t} busy={busy} blocked={blocked}
@@ -48,8 +51,12 @@ export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, o
       {impact && <p className="vcs-dialog-text">{t('change.current', { workspace: impact.workspace })}{' '}
         <code>{shortChangeId(impact.changeId)} · {shortSha(impact.head)}</code></p>}
       <p className="vcs-dialog-text">{t('snapshot.effect')}</p>
-      {failure ? <p className="vcs-dialog-error" role="alert">{withSnapshot(t, error, failureText(failure, !!error, t, locale))}</p>
+      {failure ? <p className="vcs-dialog-error" role="alert">{invalidated && !error && result.status !== 'error'
+        ? t('gitView.stale') : withSnapshot(t, error, failureText(failure, !!error, t, locale))}</p>
         : result.status === 'loading' ? <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p> : null}
+      {onReviewGit && failure?.code && !busy && ['worktree-stale', 'worktree-protected', 'worktree-dirty'].includes(failure.code) && (
+        <Button size="sm" variant="outline" data-git-view-staged="" onClick={onReviewGit}>{t('gitView.showStaged')}</Button>
+      )}
     </Dialog>
   )
 }

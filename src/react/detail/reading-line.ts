@@ -14,11 +14,15 @@ export interface ReadVersion extends FileVersion {
   root: string
 }
 
+/** The Git index can supply one text, but has no browsable directory tree or comparison route. */
+export type IndexVersion = { scope: 'index'; root: string; rev: null }
+export type TextVersion = ReadVersion | IndexVersion
+
 /** The line one file was being read at. */
 export interface ReadingLine {
   line: number
   /** The version the line belongs to. */
-  version: ReadVersion
+  version: TextVersion
   /** How far below the top of the view the line stood, in CSS pixels; absent when it was never on screen there. */
   top?: number | undefined
 }
@@ -27,8 +31,8 @@ export interface ReadingLine {
 export type ReadingLines = Map<string, ReadingLine>
 
 /** The key one file's line is kept under. */
-export function readingLineKey(repo: string, path: string): string {
-  return JSON.stringify([repo, path])
+export function readingLineKey(repo: string, path: string, version?: TextVersion): string {
+  return JSON.stringify(version?.scope === 'index' ? [repo, path, 'index'] : [repo, path])
 }
 
 /** Take the lines of files that moved to their new paths. */
@@ -51,7 +55,8 @@ export function sameVersion(a: ReadVersion, b: ReadVersion): boolean {
  * null when the line carries over as the same number: the same version, or a
  * working tree the current checkout cannot read.
  */
-export function compareBase(from: ReadVersion, current: ReadVersion): ReadVersion | null {
+export function compareBase(from: TextVersion, current: TextVersion): ReadVersion | null {
+  if (from.scope === 'index' || current.scope === 'index') return null
   if (sameVersion(from, current)) return null
   if (from.scope === 'worktree' && (current.scope === 'worktree' || from.root !== current.root)) return null
   return from

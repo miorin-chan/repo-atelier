@@ -77,7 +77,7 @@ export function useListings(
       inflight.current.set(path, controller)
       reader.tree(root, { scope: at.scope, rev: at.rev, path, ignored: all }, controller.signal).then(
         (listing): ListingState => {
-          if (at.scope !== 'worktree') rememberLru(listingCache, listingKey(root, at, path), listing, LISTING_CACHE_MAX)
+          if (at.scope !== 'worktree' && !reader.gitView) rememberLru(listingCache, listingKey(root, at, path), listing, LISTING_CACHE_MAX)
           return { status: 'ready', listing }
         },
         (): ListingState => ({ status: 'error' }),
@@ -102,8 +102,8 @@ export function useListings(
       missing.push(path)
     }
     if (missing.length === 0 && !refresh) return
-    const { repo: root, version: at } = readerRef.current
-    const cached = (path: string) => (at.scope === 'worktree' ? undefined : listingCache.get(listingKey(root, at, path)))
+    const { api: reader, repo: root, version: at } = readerRef.current
+    const cached = (path: string) => (at.scope === 'worktree' || reader.gitView ? undefined : listingCache.get(listingKey(root, at, path)))
     const wanted = refresh ? new Set(needed) : null
     setListings(previous => {
       const base = wanted === null

@@ -13,6 +13,14 @@ You can edit working tree files in place and create, rename, move, or delete the
 Undo is available until you close or reload the panel.
 A draft at the destination blocks a move or its undo.
 
+In Jujutsu, select one colocated workspace and choose **View Git** in History to browse local commits.
+Choose **Refresh and view** to compare `HEAD` with the index and the index with the files on disk.
+Open a staged file to read or copy its indexed text, even if the file has changed again on disk.
+**Back to Jujutsu** leaves `@` unchanged. If the session's own workspace passes the checks,
+**Review and update in Jujutsu** checks it again and asks for confirmation before recording changes.
+This view requires Git with `--no-lazy-fetch` and never downloads missing objects.
+It disables external filters, so an LFS pointer in the index may differ from the file on disk.
+
 Open **Branches and tags** from a Git repository or its History header to find a name beyond the current history page.
 Select a name to locate its commit, or use `…` or `Shift+F10` to open its actions.
 You can start a worktree at a release tag and push the fix to a chosen remote without switching the original checkout.
@@ -50,6 +58,7 @@ turn records, and logging) and serves the routes from `createAtelierRoutes(host,
 In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
 and, optionally, its own primitives and theme token prefix.
 The host resolves each scope identity to the directory the panel may read.
+Forward the [read-only Git queries](IMPLEMENTATION.md#临时-git-只读请求) and the `/api/vcs.watch` event stream unchanged.
 
 To enable Jujutsu change, bookmark and tag actions, return `kind: 'session'`
 from the server's scope lookup and pass `sessionScope` to the conversation panel.

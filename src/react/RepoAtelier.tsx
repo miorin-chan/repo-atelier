@@ -82,6 +82,7 @@ import { CommitDialog } from './CommitDialog.jsx'
 import { ChangeTargetDialog } from './ChangeTargetDialog.jsx'
 import { RevisionDialog } from './RevisionDialog.jsx'
 import { SnapshotDialog } from './SnapshotDialog.jsx'
+import { GitViewPanel, useGitSelection } from './GitViewPanel.jsx'
 import { NameDialog } from './NameDialog.jsx'
 import { NameBrowser } from './NameBrowser.jsx'
 import { StashDialog } from './StashDialog.jsx'
@@ -1107,7 +1108,28 @@ export function RepoAtelier({
     pendingReadyFocusRef.current = false
     setOperations({ key: operationKey, search, refresh: 0 })
   }
-  const hasOpenOverlay = showingOperations || actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
+  const gitRoot = repositoryReady && commitBased && repoInfo.vcs === 'jujutsu' && !allScope && !tiled
+    && checkedPaths.length === 1 && !repositories.configError && (workingCopy?.colocated || status.error)
+    ? checkedPaths[0] : null
+  const gitKey = JSON.stringify([scopeId, state.repo, gitRoot, graphRevision, repositories.configRevision])
+  const [gitPage, setGitPage] = useState<{
+    key: string; mode: 'reading' | 'review' | 'confirming' | 'stale'; refresh: number
+  } | null>(null)
+  const gitSelection = useGitSelection(scopeId, state.repo, gitRoot, gitKey, visible && !gitPage, background.repositories + manual.repositories)
+  const gitCurrent = gitSelection && gitPage?.key === gitKey ? gitPage : null
+  const confirmingGit = gitPage?.mode === 'confirming' || gitPage?.mode === 'stale'
+  const showingGitView = !!gitCurrent && !confirmingGit
+  const snapshotOpen = actions.dialog?.domain === 'change' && actions.dialog.kind === 'snapshot'
+  useEffect(() => {
+    if (gitPage && (confirmingGit ? !snapshotOpen : !gitCurrent)) setGitPage(null)
+  }, [gitPage, gitCurrent, confirmingGit, snapshotOpen])
+  const closeGitView = (gone: boolean) => {
+    setGitPage(null)
+    if (gone) setNotice({ tone: 'error', text: t('gitView.gone') })
+    advanceBackground(['repositories', 'working', 'history'])
+    setFocusTick(value => value + 1)
+  }
+  const hasOpenOverlay = showingGitView || showingOperations || actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
   // The timeline hands over its structural row and anchor types; the actions
   // controller holds the same objects as the panel's rows.
   const openChangeActions = (sha: string, point: MenuPoint, element: HTMLElement | null) => {
@@ -1346,6 +1368,10 @@ export function RepoAtelier({
   const activityRepo = selectedActivity === null ? undefined : activityRepos.get(selectedActivity.entry.repo)
 
   const refreshPanel = () => {
+    if (showingGitView || confirmingGit) {
+      if (showingGitView) setGitPage(current => current && { ...current, refresh: current.refresh + 1 })
+      return
+    }
     if (showingOperations) {
       setOperations(current => current && { ...current, refresh: current.refresh + 1 })
       return
@@ -1380,7 +1406,7 @@ export function RepoAtelier({
   }, [activity.status, allScope, selectedActivity, state.activityEntry, state.activitySelected, update])
 
   const overviewData = useOverview(api, {
-    active: reposShown && !waitingForSnapshots,
+    active: reposShown && !waitingForSnapshots && !showingGitView,
     reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, manual.working, overviewWriteRevision]),
     repo: state.repo,
     repoKey: JSON.stringify([state.repo, background.history, background.working]),
@@ -1722,6 +1748,7 @@ export function RepoAtelier({
 
   // The application shortcuts and host tab refresh binding.
   useEffect(() => onPanelCommand(scopeId, command => {
+    if (command !== 'refresh') setGitPage(current => current?.mode === 'reading' || current?.mode === 'review' ? null : current)
     if (command === 'overview') toggleRepos()
     else if (command === 'refresh') refreshPanelRef.current()
     else setTiled(!isTiled(stateRef.current))
@@ -1730,6 +1757,7 @@ export function RepoAtelier({
   // Expose live reading state for cross-view handoff and accept incoming handoffs.
   useEffect(() => registerReadingReader(scopeId, () => extractReadingSnapshot(persisted())), [persisted, scopeId])
   useEffect(() => onReadingHandoff(scopeId, ({ snapshot, preserveTiled }) => {
+    setGitPage(current => current?.mode === 'reading' || current?.mode === 'review' ? null : current)
     const current = persisted()
     const next = applyReadingSnapshot(current, snapshot, { preserveTiled })
     const repoChanged = current.repo !== next.repo
@@ -2078,7 +2106,7 @@ export function RepoAtelier({
   const currentGitRepo = repositoryReady && !allScope && repoInfo.vcs === 'git' ? state.repo : null
   const onWatchReconnect = useAutoFetch({
     api,
-    visible: visible && sessionRef.current === scopeId,
+    visible: visible && !showingGitView && sessionRef.current === scopeId,
     current: currentGitRepo,
     currentBusy: showingOperations || actions.repoBusy || refreshing !== null,
     repositories: repositories.status === 'ready' ? repositories.list : null,
@@ -2095,7 +2123,7 @@ export function RepoAtelier({
     vcs: repositoryReady ? repoInfo?.vcs ?? null : null,
     pathsKey: repositoryReady ? statusReadPathsKey : '[]',
     refresh: hostRefresh,
-    visible: visible && settledRepositoriesKey !== null && sessionRef.current === scopeId,
+    visible: visible && !showingGitView && settledRepositoriesKey !== null && sessionRef.current === scopeId,
     blocked: actions.repoBusy || hasOpenOverlay || refreshing !== null,
     repositories: settledRepositoriesKey !== repositoriesKey,
     working: repositoryReady && settledStatusKey !== statusKey,
@@ -3316,6 +3344,11 @@ export function RepoAtelier({
       <HistoryHeader
         folded={foldedBefore('history')}
         layout={layoutAt('history')}
+        gitView={gitSelection && <Button size="sm" variant="outline" data-git-view-open=""
+          disabled={hasOpenOverlay || actions.repoBusy || refreshing !== null} onClick={() => {
+            pendingReadyFocusRef.current = false
+            setGitPage({ key: gitKey, mode: 'reading', refresh: 0 })
+          }}>{t('gitView.open')}</Button>}
         repository={repoInfo}
         cwd={repositories.cwd}
         worktrees={worktrees}
@@ -3530,6 +3563,7 @@ export function RepoAtelier({
       tabIndex={-1}
       onFocus={event => {
         panelOwnsFocusRef.current = true
+        if (showingGitView) return
         const zone = zoneOf(event.target, rootRef.current)
         if (zone !== null) navZoneRef.current = zone
       }}
@@ -3542,6 +3576,25 @@ export function RepoAtelier({
       onClick={onClick}
       onKeyDown={onKeyDown}
     >
+      {gitSelection && gitCurrent && (
+        <GitViewPanel key={gitSelection.target.viewKey} selection={gitSelection} scopeId={scopeId}
+          name={[...new Set([repoInfo?.name, checkedTrees[0].name])].filter(Boolean).join(' · ')}
+          initial={state} visible={visible} width={width} t={t} locale={locale}
+          refresh={gitCurrent.refresh} hostRefresh={hostRefresh} confirming={confirmingGit} reviewStaged={gitCurrent.mode === 'review'}
+          snapshotHead={actions.repoBusy || refreshing !== null ? null : snapshotHead}
+          onBack={() => closeGitView(false)}
+          onGone={() => {
+            if (confirmingGit) setGitPage(current => current && { ...current, mode: 'stale' })
+            else closeGitView(true)
+          }}
+          onInvalidate={() => setGitPage(current => current?.mode === 'confirming' ? { ...current, mode: 'stale' } : current)}
+          onUpdate={head => {
+            const opener = rootRef.current?.querySelector<HTMLButtonElement>('[data-snapshot]')
+            if (!opener || actions.repoBusy || snapshotHead !== head || gitRoot !== state.repo) return closeGitView(true)
+            setGitPage({ ...gitCurrent, mode: 'confirming' })
+            actions.openSnapshot(opener)
+          }} />
+      )}
       {showingOperations && operationRoot && operationKind && (
         <OperationHistory key={operationKey} api={operationRoot === state.repo ? api : siblingApi}
           repo={operationRoot} kind={operationKind} t={t} locale={locale}
@@ -3556,14 +3609,14 @@ export function RepoAtelier({
             locateName(sha)
           }} />
       )}
-      <div className="vcs-columns" hidden={showingOperations}>
+      <div className="vcs-columns" hidden={showingOperations || showingGitView}>
         {columns.flatMap((column, index) => [
           column.id === 'repos' ? reposColumn(column.width)
             : column.id === 'history' ? historyColumn(column.width) : stepColumn(column.width),
           ...(index < columns.length - 1 ? [dividerAfter(column.id, column.width)] : []),
         ])}
       </div>
-      {showingOperations ? null : panelResult && notice.domain === 'name' ? (
+      {showingOperations || showingGitView ? null : panelResult && notice.domain === 'name' ? (
         <div className="vcs-notice vcs-panel-result vcs-notice-info" data-name-result="" role="status">
           {notice.text}
           {notice.moved && <>
@@ -3587,7 +3640,7 @@ export function RepoAtelier({
         <p className={`vcs-notice vcs-panel-result${notice.tone === 'info' ? ' vcs-notice-info' : ''}`}
           role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>
       ) : null}
-      <ProgressLine busy={progressBusy} label={headerWrite !== null ? t(writeReason(headerWrite)) : t('top.refreshing')} />
+      {!showingGitView && <ProgressLine busy={progressBusy} label={headerWrite !== null ? t(writeReason(headerWrite)) : t('top.refreshing')} />}
       {manageCurrentRepositories ? (
         <RepositoryConfigDialog
           api={api}
@@ -3655,6 +3708,11 @@ export function RepoAtelier({
           commits={commits} onConfirm={actions.confirmRevision} />
       ) : actions.dialog.domain === 'change' && actions.dialog.kind === 'snapshot' ? (
         <SnapshotDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+          invalidated={confirmingGit && (!gitCurrent || gitCurrent.mode === 'stale')}
+          onReviewGit={gitCurrent && confirmingGit ? () => {
+            actions.cancelDialog()
+            setGitPage({ ...gitCurrent, mode: 'review' })
+          } : undefined}
           onConfirm={actions.confirmSnapshot} />
       ) : actions.dialog.domain === 'change' && actions.dialog.kind !== 'new' ? (
         <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale} onRefusal={actions.onGuardRefusal}

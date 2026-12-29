@@ -67,17 +67,18 @@ export interface ComparisonBase {
 /**
  * File groups of the working tree.
  *
- * Untracked files and directories join the unstaged group: the group answers
- * whether the change enters the next commit, and the answer is the same. Their
- * `untracked` flag marks them as untracked, not their group.
+ * In a staging view untracked files join the unstaged group. A temporary
+ * checkout shows them apart from both comparisons against the index.
  */
-export function worktreeGroups(status: WorktreeStatus | null): FileGroup[] {
+export function worktreeGroups(status: WorktreeStatus | null, separateUntracked = false): FileGroup[] {
   const untracked = status?.groups?.untracked ?? []
+  const unstaged = status?.groups?.unstaged ?? []
   return [
     { id: 'staged', entries: status?.groups?.staged ?? [], header: true },
+    ...(separateUntracked ? [{ id: 'unstaged', entries: unstaged, header: true }] : []),
     {
-      id: 'unstaged',
-      entries: [...(status?.groups?.unstaged ?? []), ...untracked],
+      id: separateUntracked ? 'untracked' : 'unstaged',
+      entries: separateUntracked ? untracked : [...unstaged, ...untracked],
       header: true,
       untrackedTotal: status?.untrackedTotal ?? untracked.length,
       untrackedAdded: status?.untrackedAdded,
@@ -96,7 +97,7 @@ export function mergedWorktreeGroups(groups: readonly FileGroup[]): FileGroup[] 
         continue
       }
       const sources: Record<string, FileEntry> = files.get(entry.path) ?? {}
-      sources[group.id] = entry
+      sources[group.id === 'untracked' ? 'unstaged' : group.id] = entry
       files.set(entry.path, sources)
     }
   }

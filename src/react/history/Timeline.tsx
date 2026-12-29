@@ -53,6 +53,8 @@ export interface TimelineWorktree {
   refLabel: string | null
   status: TimelineStatus | null
   statusState: string
+  /** The checkout is visible before the first explicit status read. */
+  pendingLabel?: string
 }
 
 /** One working copy attached to a commit row. */
@@ -200,7 +202,8 @@ export function Timeline({
             <span className="vcs-timeline-title">{worktree.label}</span>
             <span className="vcs-timeline-meta">
               {worktree.refLabel === null ? null : <span className="vcs-worktree-ref">{worktree.refLabel}</span>}
-              <WorktreeMeta status={treeStatus} statusState={statusState} t={t} locale={locale} />
+              {treeStatus === null && worktree.pendingLabel !== undefined ? <span>{worktree.pendingLabel}</span>
+                : <WorktreeMeta status={treeStatus} statusState={statusState} t={t} locale={locale} />}
             </span>
           </button>
         </Tooltip>

@@ -254,6 +254,8 @@ export interface ChangeTreeControl {
 export interface OpenTarget {
   path: string
   line: number | null
+  /** The staged side of a temporary Git view opens the index, including index-only additions. */
+  index?: true
 }
 
 /** A place in one card: a new-side line of its comparison, or null for the card itself. */
@@ -1067,7 +1069,7 @@ export function ChangeTree({
   /** Ask for one full text through the shared cache and the queue; returns a canceller. */
   const requestContent = useCallback<ContentFetch>((target, newOid, onAnswer) => {
     const key = contentKey(repo, target, newOid)
-    const cached = cachedContent(key)
+    const cached = api.gitView ? undefined : cachedContent(key)
     if (cached !== undefined) {
       onAnswer({ status: 'ready', content: cached })
       return undefined
@@ -1083,7 +1085,7 @@ export function ChangeTree({
           onAnswer({ status: 'error' })
           return
         }
-        rememberContent(key, target, newOid, content)
+        if (!api.gitView) rememberContent(key, target, newOid, content)
         onAnswer({ status: 'ready', content })
       }, (error: RequestFailure) => {
         if (error?.name === 'AbortError' || controller.signal.aborted) return
@@ -1131,11 +1133,17 @@ export function ChangeTree({
     return -1
   }, [navIndexByKey])
 
+  // On re-entry a temporary view reloads each untracked directory. Its first
+  // listing may still be several levels above the saved file.
+  const awaitingFolder = api.gitView && initialAnchor !== null && rows.some(row =>
+    row.kind === 'loading' && initialAnchor.key.startsWith(`${row.key}/`))
+
   /** Report the row being read and the offset below its top. */
   const report = useCallback((): ReadingAnchor | undefined => {
     const root = scrollRef.current
     if (root === null) return
     // Switching away again during loading must not save a clamped scrollTop.
+    if (!restoredRef.current && awaitingFolder) return
     if (awaitingBody !== null) return { key: awaitingBody.key, offset: awaitingBody.offset }
     const tops: number[] = []
     const keys: string[] = []
@@ -1165,7 +1173,7 @@ export function ChangeTree({
     const anchor = { key, offset: Math.max(0, root.scrollTop - tops[index]) }
     onReading(anchor)
     return anchor
-  }, [awaitingBody, flowTop, navRows, onReading, readingRow])
+  }, [awaitingBody, awaitingFolder, flowTop, navRows, onReading, readingRow])
 
   /** Align one row below the sticky rows, but only when it is out of view. */
   const scrollRowIntoView = useCallback((index: number) => {
@@ -1989,6 +1997,10 @@ export function ChangeTree({
     return stopLine(line)
   }, [grouped, isRowFolded, lineAtStop, navRows])
 
+  const fileTarget = useCallback((row: FileRow, line = readingLine(row)): OpenTarget => (
+    api.gitView && row.group === 'staged' ? { path: row.path, line, index: true } : { path: row.path, line }
+  ), [api.gitView, readingLine])
+
   /** A double click on a diff line opens the file at it. The number column's clicks select lines instead. */
   const onTreeDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-line-stageable')) !== null) return
@@ -1999,7 +2011,7 @@ export function ChangeTree({
     if (row?.kind !== 'file' || !canOpen(row.entry)) return
     // The browser has selected the word under the pointer.
     window.getSelection?.()?.removeAllRanges()
-    onOpenFile?.({ path: row.path, line: lineAtStop(row.key, stopIndexOf(row.key, line)) })
+    onOpenFile?.(fileTarget(row, lineAtStop(row.key, stopIndexOf(row.key, line))))
   }
 
   const runKeyDown = useCallback((event: KeyEvent, { fromOutside = false } = {}): boolean | 'collapsed' | 'left' => {
@@ -2332,7 +2344,7 @@ export function ChangeTree({
 
   // Restore the reading position once the rows exist.
   useLayoutEffect(() => {
-    if (restoredRef.current || navRows.length === 0) return
+    if (restoredRef.current || navRows.length === 0 || awaitingFolder) return
     restoredRef.current = true
     const root = scrollRef.current
     if (root === null || initialAnchor === null) {
@@ -2351,7 +2363,7 @@ export function ChangeTree({
     const hunk = row === undefined ? -1 : hunkAtLine(row, line)
     setCursorAt(index >= 0 ? index : 0, hunk)
     report()
-  }, [awaitingBody, flowTop, grouped, hunkAtLine, indexOfKey, initialAnchor, navRows, report, setCursorAt])
+  }, [awaitingBody, awaitingFolder, flowTop, grouped, hunkAtLine, indexOfKey, initialAnchor, navRows, report, setCursorAt])
 
   // Rows changed: re-report the reading row so folding never leaves it stale.
   useLayoutEffect(() => {
@@ -2548,12 +2560,12 @@ export function ChangeTree({
       preserveLine,
       openTarget() {
         const row = navRows[cursorRef.current.row]
-        return row?.kind === 'file' && canOpen(row.entry) ? { path: row.path, line: readingLine(row) } : null
+        return row?.kind === 'file' && canOpen(row.entry) ? fileTarget(row) : null
       },
       reveal(key: string, line: number | null) { setRevealed({ key, line }) },
     }
     return () => { control.current = null }
-  }, [control, focusStop, navRows, onBulkFold, preserve, preserveLine, readingLine, report, restoreFocus, runKeyDown])
+  }, [control, fileTarget, focusStop, navRows, onBulkFold, preserve, preserveLine, report, restoreFocus, runKeyDown])
 
   /** The click handler every row shares: move the cursor, focus it, and flip the row. */
   const activateRow = (row: NavRow, expanded: boolean) => {
@@ -2736,7 +2748,7 @@ export function ChangeTree({
             onClick={() => { activateRow(row, row.expanded) }}
           >
             <Chevron open={row.expanded} />
-            <span className="vcs-tree-group-name">{t(`changes.${row.group}`)}</span>
+            <span className="vcs-tree-group-name">{t(row.group === 'untracked' ? 'status.untracked' : `changes.${row.group}`)}</span>
             <span className="vcs-tree-spacer" />
             <span className="vcs-tree-stat vcs-dim">{formatPlural(t, 'detail.fileCount', row.count, locale)}</span>
             <span className="vcs-tree-stat">
@@ -2835,7 +2847,7 @@ export function ChangeTree({
                   variant="ghost"
                   className="vcs-card-open"
                   aria-label={`${t('file.open')} · ${row.path}`}
-                  onClick={() => { onOpenFile({ path: row.path, line: readingLine(row) }) }}
+                  onClick={() => { onOpenFile(fileTarget(row)) }}
                 >
                   {t('file.open')}
                 </Button>
@@ -2850,7 +2862,9 @@ export function ChangeTree({
           </div>
         </div>
         <div className={expanded ? 'vcs-tree-file-body vcs-card-body' : 'vcs-tree-file-body'} id={bodyId} ref={bindBody(row.key)}>
+          {/* Retire both sides of the old index together, leaving the tree and its scroll position mounted. */}
           <FileBody
+            key={api.gitView && rev === null ? revision : undefined}
             fileKey={row.key}
             onRendered={target?.key === row.key ? onTargetDrawn : undefined}
             group={row.group}

@@ -1432,8 +1432,45 @@ select.vcs-dialog-input {
 }
 
 .vcs-columns[hidden],
+.vcs-git-view .vcs-column[hidden],
 .vcs-column.vcs-operation-history[hidden] {
   display: none;
+}
+
+.vcs-git-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.vcs-git-bar,
+.vcs-git-bar > strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.vcs-git-bar {
+  padding: 6px 8px 0;
+  flex-wrap: wrap;
+}
+
+.vcs-git-bar > span {
+  flex: 1 1 48px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-git-view > .vcs-note {
+  padding-bottom: 6px;
+  margin-bottom: 0;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
 }
 
 .vcs-column {
@@ -3841,6 +3878,7 @@ select.vcs-dialog-input {
   line-height: 16px;
 }
 
+.vcs-git-view .vcs-snapshot-note .vcs-button,
 .vcs-snapshot-note .vcs-button[data-snapshot] {
   min-width: 0;
   max-width: 100%;

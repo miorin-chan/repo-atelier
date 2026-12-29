@@ -28,7 +28,7 @@ import { FileView } from './FileView.jsx'
 import type { FileFacts, FileViewControl, FileViewProps } from './FileView.jsx'
 import type { FileSteps, OrganizeOutcome } from './organize.js'
 import { readingLineKey } from './reading-line.js'
-import type { ReadingLines, ReadVersion } from './reading-line.js'
+import type { ReadingLines, TextVersion } from './reading-line.js'
 import { RenderMenu } from './RenderMenu.jsx'
 import type { FileEntry } from './tree.js'
 import { useFileOrganizer } from './useFileOrganizer.js'
@@ -38,6 +38,8 @@ import type { ChangeSource, EditRefusal } from './version-file.js'
 export interface OpenFile {
   /** The opened file; null while the reader is still looking for one. */
   path: string | null
+  /** A staged card in the temporary Git view reads a single index entry. */
+  index?: true
   /** The timeline node the layer was opened on. */
   node: string
   /** Where the keyboard goes next: into the text or the search. The layer takes the request and clears it. */
@@ -89,9 +91,11 @@ export interface FilePaneControl {
 export interface FilePaneProps {
   api: Api
   repo: string
-  version: ReadVersion
+  version: TextVersion
   /** The version's name, such as `895ed63`. */
   versionLabel: string
+  /** Retire the old text and cancel its read while the index is rechecked. */
+  checkingIndex?: boolean
   access: FileAccess
   /** Conflicts in the recorded tree, including files absent from the diff. */
   conflictFiles?: ReadonlySet<string> | undefined
@@ -127,7 +131,7 @@ const NO_DRAFTS: ReadonlySet<string> = new Set()
 /** Render the layer over the step's column. */
 export function FilePane({
   api, repo, version, versionLabel, access, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, onToggleWrap, ignored, lines, search,
-  onShowChange, onLeave, width, folded, layout, control, conflictFiles, t, locale,
+  onShowChange, onLeave, width, folded, layout, control, conflictFiles, checkingIndex, t, locale,
 }: FilePaneProps) {
   const { path } = file
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -137,11 +141,12 @@ export function FilePane({
   const stored = useDraftPaths(repo)
   const drafts = access.kind === 'write' ? stored : NO_DRAFTS
   const [facts, setFacts] = useState<FileFacts | null>(null)
-  const shown = facts?.path === path ? facts : null
-  const narrow = width > 0 && width < FILE_PANE_SPLIT
+  const shown = !checkingIndex && facts?.path === path ? facts : null
+  const index = version.scope === 'index'
+  const narrow = !index && width > 0 && width < FILE_PANE_SPLIT
   // With room for one side only: the text, or the finder until a file is chosen.
   const [finding, setFinding] = useState(file.focus === 'search' || path === null)
-  const finderShown = !narrow || finding || path === null
+  const finderShown = !index && (!narrow || finding || path === null)
   const viewShown = !narrow || !finderShown
 
   const entry = path === null ? undefined : changeOf(path)
@@ -149,10 +154,11 @@ export function FilePane({
     || (entry?.status === 'U' && entry.untracked !== true)
   const added = entry !== undefined && (entry.untracked === true || entry.status === 'A')
   const targets = useMemo(() => (entry === undefined || added ? NO_TARGETS : targetsOf(entry)), [added, entry, targetsOf])
-  const onSave = access.kind === 'write' && !conflicted ? access.onSave : undefined
+  const onSave = access.kind === 'write' && !index && !conflicted ? access.onSave : undefined
   const dirty = path !== null && drafts.has(path)
 
   const focusSearch = useCallback(() => {
+    if (index) return
     if (finder.current !== null) {
       finder.current.focusSearch()
       return
@@ -160,7 +166,7 @@ export function FilePane({
     // A narrow column draws the finder first.
     setFinding(true)
     requestAnimationFrame(() => { finder.current?.focusSearch() })
-  }, [])
+  }, [index])
   const textShown = viewShown && path !== null
   const focus = useCallback(() => {
     if (!textShown) {
@@ -185,18 +191,18 @@ export function FilePane({
     open(chosen, focusText)
   }
   const [query, setQuery] = useState(search.current)
-  const { organizer, asked, revision } = useFileOrganizer(access.kind !== 'write' ? null : {
+  const { organizer, asked, revision } = useFileOrganizer(access.kind !== 'write' || index ? null : {
     repo, version, onOrganize: access.onOrganize, steps: access.steps, file, onFile, onCreated: created => { open(created, true) },
     dirs, onDirs, lines, place: () => view.current?.place() ?? null,
   })
 
   // Take the keyboard where the opening asked for it, once.
   useLayoutEffect(() => {
-    if (file.focus === null) return
+    if (checkingIndex || file.focus === null) return
     if (file.focus === 'search') focusSearch()
     else focus()
     onFile({ ...file, focus: null })
-  }, [file, focus, focusSearch, onFile])
+  }, [checkingIndex, file, focus, focusSearch, onFile])
 
   const save = (leave: boolean) => { view.current?.save(leave) }
   /** The keys of the layer, whichever of its parts has the keyboard; false leaves the key alone. */
@@ -207,7 +213,7 @@ export function FilePane({
     else if (event.key === 'Escape' && unmodified(event)) {
       if (view.current?.closeSearch() !== true) onLeave()
     } else if (isEditableTarget(event.target)) return false
-    else if (event.key === '/' && unmodified(event)) focusSearch()
+    else if (!index && event.key === '/' && unmodified(event)) focusSearch()
     // Nothing lies further back than the layer; Esc is the way out.
     else if (movement(event) !== BACK) return false
     event.preventDefault()
@@ -379,11 +385,12 @@ export function FilePane({
             locale={locale}
           />
         ) : null}
-        {path === null ? (viewShown ? <p className="vcs-file-status vcs-file-pick">{t('file.pick')}</p> : null) : (
+        {checkingIndex ? <p role="status" className="vcs-file-status">{t('gitView.checking')}</p>
+          : path === null ? (viewShown ? <p className="vcs-file-status vcs-file-pick">{t('file.pick')}</p> : null) : (
           // The text keeps its cursor and undo steps while the finder takes its place.
           <div className="vcs-file-text" data-hidden={viewShown ? undefined : ''}>
             <FileView
-              key={`${onSave === undefined ? 'read' : 'write'}:${path}`}
+              key={`${index ? 'index' : onSave === undefined ? 'read' : 'write'}:${api.gitView ? freshness : ''}:${path}`}
               api={api}
               repo={repo}
               version={version}

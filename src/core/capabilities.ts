@@ -156,7 +156,7 @@ export const GIT_VIEW_CAPABILITIES: VcsCapabilities = Object.freeze({
   fileEdit: false, ignoredFiles: false, worktreeCreate: false, worktreeRemove: false, worktreeForget: false,
   ranges: Object.freeze([
     { value: 'all', label: 'gitView.local', title: 'gitView.localTitle' },
-    GIT_CAPABILITIES.ranges[1],
+    { value: 'HEAD', label: 'history.head', title: 'history.headTitle' },
   ]),
   defaultRange: 'all',
 })

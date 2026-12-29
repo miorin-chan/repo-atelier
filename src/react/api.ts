@@ -64,7 +64,7 @@ import type { OverviewRepository } from './overview/model.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
 import type { StashBlockInfo, StashCheck, StashDetailAnswer, StashEntry, StashMode, StashPaths, StashRequest, StashResult } from '../core/stash-types.js'
 import type { FileEntry, StatusBranch, StatusGroups as LibStatusGroups } from '../core/status.js'
-import type { VcsCapabilities, VcsRange } from '../core/capabilities.js'
+import type { GitUpdate, VcsCapabilities, VcsRange } from '../core/capabilities.js'
 import { stashFailureFields } from './stash.js'
 import { isRecord } from './state.js'
 
@@ -404,6 +404,8 @@ export interface LogQuery {
   skip?: number
   limit?: number
   worktrees?: string[]
+  /** The local tips captured by the first temporary Git page. */
+  historyVersion?: string
 }
 
 export type FetchRequest = { mode: 'auto' } | { mode: 'manual'; remote?: string }
@@ -528,6 +530,8 @@ export type OverviewLine =
   | { type: 'done', failed?: boolean }
 
 export interface Api {
+  /** Skip cross-panel file caches for temporary, version-bound reads. */
+  readonly gitView?: true
   /** Repositories the Session may show. */
   repositories(signal?: AbortSignal): Promise<RepositoriesAnswer>
   /**
@@ -783,8 +787,102 @@ function verifyNameImpact(impact: NameImpact, target: string, action: NameAction
   }
 }
 
+export interface GitViewTarget {
+  anchor: string
+  root: string
+  viewKey?: string
+}
+
+export interface GitViewStatus extends StatusData {
+  viewKey: string
+  indexVersion: string
+  fileVersions: Record<string, string>
+  gitUpdate: GitUpdate
+  updateHead?: string
+}
+
+/** The shared file and detail components take Api. The transport admits only local reads. */
+export interface GitViewApi extends Api {
+  probe(signal: AbortSignal): Promise<{ viewKey: string; repo: { path: string; name: string } }>
+  status(repo: string, signal?: AbortSignal): Promise<GitViewStatus>
+  log(repo: string, page?: LogQuery, signal?: AbortSignal): Promise<LogAnswer & { historyVersion: string }>
+}
+
+interface GitViewOptions extends Pick<ApiOptions, 'fetchImpl' | 'EventSourceImpl'> {
+  status?: GitViewStatus
+  onFailure?: (code: string) => void
+  onManual?: (manual: boolean) => void
+}
+
+function unavailableView() {
+  return new ApiError('forbidden', 'This request is unavailable in the temporary Git view.', 403)
+}
+
+/** Bind even the ordinary file reader's requests to the same verified checkout. */
+function gitViewQuery(target: GitViewTarget, status: GitViewStatus | undefined, path: string, params: QueryParams): QueryParams {
+  const { anchor, root, viewKey } = target
+  if (params.repo !== root) throw unavailableView()
+  const trees = params.worktree
+  if (trees !== undefined && (!Array.isArray(trees) || trees.length > 1 || trees.some(tree => tree !== root))) throw unavailableView()
+  const query: QueryParams = { ...params, view: 'git-readonly', repo: anchor, worktree: anchor === root ? undefined : root, viewKey }
+  switch (path) {
+    case '/api/vcs.watch': case '/api/vcs.status': case '/api/vcs.commit': return query
+    case '/api/vcs.log':
+      if (params.ref !== undefined && params.ref !== 'all' && params.ref !== 'HEAD') throw unavailableView()
+      return query
+    case '/api/vcs.refs':
+      if ((params.kind !== 'branch' && params.kind !== 'tag') || params.base !== undefined) throw unavailableView()
+      return query
+    case '/api/vcs.untracked': break
+    case '/api/vcs.tree': case '/api/vcs.tree-search': case '/api/vcs.content-search':
+      if (params.ignored || (params.scope !== 'commit' && params.scope !== 'worktree')) throw unavailableView()
+      break
+    case '/api/vcs.file': case '/api/vcs.diff':
+      if (params.scope !== 'commit' && !(path === '/api/vcs.file' ? params.scope === 'worktree' || params.scope === 'index'
+        : params.scope === 'staged' || params.scope === 'unstaged' || params.scope === 'untracked')) throw unavailableView()
+      if (params.scope !== 'commit' && typeof params.path === 'string' && status && Object.hasOwn(status.fileVersions, params.path)) {
+        query.fileVersion = status.fileVersions[params.path]
+      }
+      break
+    default: throw unavailableView()
+  }
+  if (params.scope !== 'commit') query.indexVersion = status?.indexVersion
+  return query
+}
+
+/** Capture one selection by value. A later switch must create its own client. */
+export function createGitViewApi(scopeId: string, target: GitViewTarget, options: GitViewOptions = {}): GitViewApi {
+  const { anchor, root, viewKey = options.status?.viewKey } = target
+  if (options.status && (options.status.repo.path !== root || options.status.viewKey !== viewKey)) throw unavailableView()
+  const { api, get } = createClient(scopeId, { fetchImpl: options.fetchImpl, EventSourceImpl: options.EventSourceImpl },
+    { ...options, target: { anchor, root, viewKey } })
+  const client: GitViewApi = {
+    ...api,
+    gitView: true,
+    probe(signal) {
+      return get('/api/vcs.status', { repo: root, probe: 1 }, signal)
+    },
+    async status(repo, signal) {
+      const result = await get<Omit<GitViewStatus, 'stageHistory'>>('/api/vcs.status', { repo }, signal)
+      return { ...result, stageHistory: { undo: null, redo: null } }
+    },
+    log(repo, page = {}, signal) {
+      const { worktrees: worktree, ref, skip, limit, historyVersion } = page
+      return get('/api/vcs.log', { repo, worktree, ref, skip, limit, historyVersion }, signal)
+    },
+    refs(repo, { kind, search, offset, name, base }, signal) {
+      return get('/api/vcs.refs', { repo, kind, search, offset, name, base }, signal)
+    },
+  }
+  return Object.freeze(client)
+}
+
 /** Create the Session-scoped API. */
 export function createApi(scopeId: string, options: ApiOptions = {}): Api {
+  return createClient(scopeId, options).api
+}
+
+function createClient(scopeId: string, options: ApiOptions, view?: GitViewOptions & { target: GitViewTarget }) {
   const {
     fetchImpl = globalThis.fetch, base = '', worktreeOf = null, clientId = null,
     EventSourceImpl = globalThis.EventSource,
@@ -822,8 +920,9 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
   /** Send one GET request with standard credentials, caching, and abort normalization. */
   async function rawGet(path: string, params: QueryParams, signal?: AbortSignal): Promise<Response> {
+    const query = view ? gitViewQuery(view.target, view.status, path, params) : params
     try {
-      return await fetchImpl(`${base}${path}${queryString({ scopeId, ...params })}`, {
+      return await fetchImpl(`${base}${path}${queryString({ scopeId, ...query })}`, {
         method: 'GET',
         credentials: 'same-origin',
         cache: 'no-store',
@@ -837,11 +936,25 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
   /** One JSON read. */
   async function get<T>(path: string, params: QueryParams, signal?: AbortSignal): Promise<T> {
-    return await decode(await rawGet(path, params, signal), signal) as T
+    const response = await rawGet(path, params, signal)
+    try {
+      const result = await decode(response, signal)
+      if (view && (typeof result.viewKey !== 'string' || !result.viewKey || (view.target.viewKey && result.viewKey !== view.target.viewKey)
+        || (path === '/api/vcs.status' && (!isRecord(result.repo) || result.repo.path !== view.target.root)))) {
+        throw new ApiError('not-a-repo', 'The selected checkout is no longer available.', 400)
+      }
+      return result as T
+    } catch (error) {
+      if (view && error instanceof ApiError && ['not-a-repo', 'forbidden', 'no-session', 'no-cwd', 'stale-diff', 'ref-stale'].includes(error.code)) {
+        view.onFailure?.(error.code)
+      }
+      throw error
+    }
   }
 
   /** Only read-only POSTs (lookups and previews) carry a cancellation signal. */
   async function post<T>(path: string, values: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+    if (view) throw unavailableView()
     let response: Response
     try {
       response = await fetchImpl(`${base}${path}`, {
@@ -862,7 +975,7 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
     return await decode(response, signal, signal === undefined) as T
   }
 
-  return {
+  const api: Api = {
     repositories(signal) {
       return get('/api/vcs.repositories', {}, signal)
     },
@@ -907,23 +1020,35 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
     /** Subscribe while the panel is visible. EventSource reconnects after transport failures. */
     watch(repo, worktree, onReady, onInvalidate, onReconnect) {
+      const params = { repo, worktree, client: clientId }
+      const query = queryString({ scopeId, ...view ? gitViewQuery(view.target, view.status, '/api/vcs.watch', params) : params })
       if (typeof EventSourceImpl !== 'function') {
+        view?.onManual?.(true)
         onReady()
         return () => {}
       }
-      const query = queryString({ scopeId, repo, worktree, client: clientId })
       const source = new EventSourceImpl(`${base}/api/vcs.watch${query}`)
       let interrupted = false
-      source.addEventListener('ready', () => {
+      let closed = false
+      source.addEventListener('ready', event => {
+        if (closed) return
+        if (view?.onManual) {
+          let manual = true
+          try { manual = JSON.parse((event as MessageEvent).data || '{}').manual === true } catch { /* Retain the manual fallback. */ }
+          view.onManual(manual)
+        }
         onReady()
         if (interrupted) onReconnect?.()
         interrupted = false
       })
       source.addEventListener('error', () => {
+        if (closed) return
+        view?.onManual?.(true)
         interrupted = true
         if (source.readyState === EventSourceImpl.CLOSED) onReady()
       })
       source.addEventListener('invalidate', event => {
+        if (closed) return
         // `invalidate` is a MessageEvent carrying JSON; the DOM typings only
         // declare the standard EventSource events.
         const data = (event as MessageEvent).data as string
@@ -937,7 +1062,7 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
         if (change.origin === clientId && clientId !== null) return
         if (Array.isArray(change.domains)) onInvalidate(change.domains)
       })
-      return () => { source.close() }
+      return () => { closed = true; source.close() }
     },
 
     repositoryConfig(signal) {
@@ -1267,4 +1392,5 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       })
     },
   }
+  return { api, get }
 }

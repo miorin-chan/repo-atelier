@@ -27,7 +27,7 @@ import { Button } from '../ui.jsx'
 import { changeMarks } from './browse.js'
 import type { LineMarks } from './browse.js'
 import { compareBase, mapLine, readingLineKey } from './reading-line.js'
-import type { ReadingLines, ReadVersion } from './reading-line.js'
+import type { ReadingLines, TextVersion } from './reading-line.js'
 import { openVersionFile, readFileChange } from './version-file.js'
 import type { ChangeSource, EditRefusal, OpenedFile } from './version-file.js'
 import type { VcsTextDiff } from '../diff/FileDiff.js'
@@ -73,7 +73,7 @@ export interface FileViewControl {
 export interface FileViewProps {
   api: Api
   repo: string
-  version: ReadVersion
+  version: TextVersion
   path: string
   /** Changes when a working tree changes, so its text is read again; constant for other versions. */
   freshness: string
@@ -135,7 +135,7 @@ export function FileView({
   api, repo, version, path, freshness, refusal, allChanged, diffTargets, changeSource, wrap, lines,
   onSave, onShowChange, onLeave, onFacts, control, t,
 }: FileViewProps) {
-  const writable = onSave !== undefined
+  const writable = onSave !== undefined && version.scope !== 'index'
   const [opened, setOpened] = useState<OpenedFile | null>(null)
   const [readError, setReadError] = useState(false)
   const [attempt, setAttempt] = useState(0)
@@ -200,7 +200,7 @@ export function FileView({
   const highlight = useCodeHighlighter(languageForPath(path))
 
   // The line to open at: the one the file was last read at, carried to this version.
-  const lineKey = readingLineKey(repo, path)
+  const lineKey = readingLineKey(repo, path, version)
   const [place] = useState<{ current: Place }>(() => {
     const read = lines.get(lineKey)
     if (read === undefined) return { current: 'none' }
@@ -214,7 +214,7 @@ export function FileView({
   }, [place])
   useEffect(() => {
     // A working tree's version can change under the text; what is on screen moves with the text itself.
-    if (placed.current) return undefined
+    if (placed.current || version.scope === 'index') return undefined
     const read = lines.get(lineKey)
     const base = read === undefined ? null : compareBase(read.version, version)
     if (read === undefined || base === null) return undefined

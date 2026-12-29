@@ -14,22 +14,25 @@ import type { VcsTextDiff } from '../diff/FileDiff.js'
 import type { DiffFetchResult } from './ChangeTree.jsx'
 import { DIFF_CACHE_LIMIT, diffCacheKey, rememberLru } from './detail.js'
 import type { FileVersion } from './browse.js'
+import type { IndexVersion } from './reading-line.js'
 
 /** Texts of immutable versions kept for the page. */
 const TEXT_CACHE_MAX = 200
 const textCache = new Map<string, FileContent>()
 
 /** Read one file of a version. A stash keeps untracked files in a second commit. */
-export async function readVersionFile(api: Api, repo: string, version: FileVersion, path: string, signal: AbortSignal): Promise<FileContent> {
+export async function readVersionFile(api: Api, repo: string, version: FileVersion | IndexVersion, path: string, signal: AbortSignal): Promise<FileContent> {
+  if (version.scope === 'index') return api.file(repo, { scope: 'index', path }, signal)
   const key = JSON.stringify([repo, version.scope, version.rev, path])
-  const kept = version.scope === 'worktree' ? undefined : textCache.get(key)
+  const share = version.scope !== 'worktree' && !api.gitView
+  const kept = share ? textCache.get(key) : undefined
   if (kept !== undefined) return kept
   const target: ContentTarget = version.scope === 'worktree' ? { scope: 'worktree', path } : { scope: version.scope, path, rev: version.rev }
   let content = await api.file(repo, target, signal)
   if (content.kind === 'missing' && version.scope === 'stash') {
     content = await api.file(repo, { scope: 'stash-untracked', path, rev: version.rev }, signal)
   }
-  if (version.scope !== 'worktree') rememberLru(textCache, key, content, TEXT_CACHE_MAX)
+  if (share) rememberLru(textCache, key, content, TEXT_CACHE_MAX)
   return content
 }
 
@@ -77,10 +80,10 @@ export type OpenedFile =
 
 /** Open one file, for editing where its text can be edited. */
 export async function openVersionFile(
-  api: Api, repo: string, version: FileVersion, path: string, editable: boolean, signal: AbortSignal,
+  api: Api, repo: string, version: FileVersion | IndexVersion, path: string, editable: boolean, signal: AbortSignal,
 ): Promise<OpenedFile> {
   let refusal: EditRefusal | null = null
-  if (editable) {
+  if (editable && version.scope !== 'index') {
     try {
       return { kind: 'edit', file: await api.editableFile(repo, path, signal) }
     } catch (error) {
