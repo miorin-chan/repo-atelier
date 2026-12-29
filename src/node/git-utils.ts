@@ -15,6 +15,7 @@ import { canonicalDirectory } from './contain.js'
 import { outputTooLarge, VcsError } from '../core/errors.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
+import type { CheckedRef } from './ref-utils.js'
 import { isFullSha } from './paths.js'
 
 import type { GitOperation } from '../core/protocol.js'
@@ -76,7 +77,7 @@ export interface BranchUpstreamOptions {
 }
 
 /** Publish the current branch, publish a confirmed object, or delete with an explicit lease. */
-type PushRequest = { remote: string; ref: string } & (
+type PushRequest = { remote: string } & ({ ref: string } | { checkedRef: CheckedRef }) & (
   | { kind: 'sync'; branch: string; setUpstream?: boolean }
   | { kind: 'publish'; oid: string; recheck: () => Promise<void> }
   | { kind: 'delete'; lease: string; recheck?: () => Promise<void> }
@@ -227,10 +228,8 @@ interface PushDestination {
 async function pushDestination(
   git: GitRunner, root: string, remote: string, signal?: AbortSignal,
 ): Promise<PushDestination> {
-  if (remote === '.' || UNSAFE_NAME.test(remote) || !SAFE_REMOTE.test(remote)) throw unsafePush()
   const options = { cwd: root, signal }
-  const [name, urls, fetch, mirror, pushUrl, url] = await Promise.all([
-    git.run(['check-ref-format', `refs/remotes/${remote}/branch`], options),
+  const [urls, fetch, mirror, pushUrl, url] = await Promise.all([
     git.run(['remote', 'get-url', '--push', '--all', '--', remote], options),
     git.run(['remote', 'get-url', '--', remote], options),
     git.run(['config', '--bool', '--get', `remote.${remote}.mirror`], options),
@@ -241,7 +240,7 @@ async function pushDestination(
   if (urls.exitCode === 2 || (pushUrl === null && url === null)) {
     throw new VcsError('remote-missing', 'That remote is not available.')
   }
-  if (name.exitCode !== 0 || urls.exitCode !== 0 || urls.lossy || !/^[^\u0000-\u001f\u007f\ufffd]+\n$/u.test(urls.stdout)
+  if (urls.exitCode !== 0 || urls.lossy || !/^[^\u0000-\u001f\u007f\ufffd]+\n$/u.test(urls.stdout)
     || !(pushUrl ?? url)?.trim() || (mirror.exitCode !== 1 && (mirror.exitCode !== 0 || mirror.stdout !== 'false\n'))) {
     throw unsafePush()
   }
@@ -349,8 +348,7 @@ async function checkRemoteRef(
 }
 
 /** Derive the refspec from the same destination and object that the preflight checks. */
-function pushArgs(request: PushRequest): string[] {
-  const { ref } = request
+function pushArgs(request: PushRequest, ref: string): string[] {
   const tag = ref.startsWith('refs/tags/')
   if (request.kind === 'sync') {
     if (tag) throw unsafePush()
@@ -367,17 +365,23 @@ function pushArgs(request: PushRequest): string[] {
 }
 
 export async function runPorcelainPush(
-  git: GitRunner, root: string, request: PushRequest, signal?: AbortSignal,
+  git: GitRunner, root: string, request: PushRequest, signal: AbortSignal,
 ): Promise<{ pushed: boolean }> {
-  const { remote, ref } = request
+  const { remote } = request
+  const ref = 'checkedRef' in request ? request.checkedRef : request.ref
   const lease = request.kind === 'delete' ? request.lease : null
   const tag = ref.startsWith('refs/tags/')
   const errorCode = tag ? (lease === null ? 'tag-push-failed' : 'tag-delete-failed') : 'remote-failed'
-  if (!/^refs\/(heads|tags)\//u.test(ref) || (await git.run(['check-ref-format', ref], { cwd: root, signal })).exitCode !== 0) {
-    throw unsafePush()
-  }
-  const args = pushArgs(request)
-  const target = await pushDestination(git, root, remote, signal)
+  if (!/^refs\/(heads|tags)\//u.test(ref)) throw unsafePush()
+  if ('ref' in request && (await git.run(['check-ref-format', ref], { cwd: root, signal })).exitCode !== 0) throw unsafePush()
+  const args = pushArgs(request, ref)
+  if (tag) await requireTagRemote(git, root, remote, signal, lease === null ? 'push' : 'read')
+  else if (remote === '.' || UNSAFE_NAME.test(remote) || !SAFE_REMOTE.test(remote)) throw unsafePush()
+  const [target, name] = await Promise.all([
+    pushDestination(git, root, remote, signal),
+    tag ? null : git.run(['check-ref-format', `refs/remotes/${remote}/branch`], { cwd: root, signal }),
+  ])
+  if (name && name.exitCode !== 0) throw unsafePush()
   await checkRemoteRef(git, root, target, remote, ref, lease, errorCode, signal)
   // A slow advertisement must not let a config edit redirect the subsequent write.
   const [current] = await Promise.all([

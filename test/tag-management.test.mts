@@ -249,7 +249,14 @@ test('a push pins the raw tag object, even with a hex-named branch, and a failed
   await assert.rejects(act(request), { code: 'tag-push-failed' })
   assert.equal(oid('chosen'), expectedTip)
   run('remote', 'set-url', 'origin', path)
-  assert.equal((await act(request)).pushed, true)
+  const checked: string[] = []
+  const result = await act(request, argv => {
+    if (argv.includes('check-ref-format')) checked.push(argv.at(-1)!)
+  })
+  assert.equal(result.pushed, true)
+  assert.equal(checked.length, 2)
+  assert.ok(checked.includes('refs/tags/chosen'))
+  assert.ok(checked.some(ref => ref.startsWith('refs/remotes/origin/')))
   assert.equal(bare('for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags'), `refs/tags/chosen ${expectedTip}`)
   bare('tag', '-fa', 'chosen', '-m', 'other object')
   const remoteTip = bare('rev-parse', 'refs/tags/chosen')

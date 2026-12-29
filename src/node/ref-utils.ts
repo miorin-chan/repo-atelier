@@ -133,6 +133,8 @@ export async function readBranchRef(
   return ref === full ? { sha, direct, current: marker === '*', upstream: upstreamName(upstream), worktreePath } : null
 }
 
+export type CheckedRef = string & { readonly checkedRef: unique symbol }
+
 /** Validate a full ref name with `git check-ref-format`, rejecting revision syntax. */
 export async function validateRefFormat(
   git: GitRunner,
@@ -141,13 +143,12 @@ export async function validateRefFormat(
   invalidCode: VcsErrorCode,
   invalidMessage: string,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<CheckedRef> {
   // The full ref is checked, not `--branch`: `--branch` also expands `@{…}`
   // syntax, which would let a revision expression through as a new name.
   const checked = await git.run(['check-ref-format', fullRef], { cwd: root, signal })
-  if (checked.exitCode !== 0) {
-    throw new VcsError(invalidCode, invalidMessage)
-  }
+  if (checked.exitCode !== 0) throw new VcsError(invalidCode, invalidMessage)
+  return fullRef as CheckedRef
 }
 
 /** Validate a local branch name under `refs/heads/`. */
@@ -157,7 +158,7 @@ export function validateBranchName(
   branch: string,
   signal?: AbortSignal,
   message = 'That name is not a valid branch name.',
-): Promise<void> {
+): Promise<CheckedRef> {
   return validateRefFormat(git, root, `refs/heads/${branch}`, 'branch-invalid', message, signal)
 }
 

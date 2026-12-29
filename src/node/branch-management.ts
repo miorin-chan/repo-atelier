@@ -62,10 +62,10 @@ async function manageLocal(
 
   const { remote, destination, setUpstream } = request
   checkShortName(destination)
-  await validateBranchName(git, root, destination, signal)
+  const checkedRef = await validateBranchName(git, root, destination, signal)
   await checkLocal(git, root, request, signal)
   const { pushed } = await runPorcelainPush(git, root, {
-    kind: 'publish', remote, ref: `refs/heads/${destination}`, oid: expectedTip,
+    kind: 'publish', remote, checkedRef, oid: expectedTip,
     recheck: () => checkLocal(git, root, request, signal),
   }, signal)
   if (!setUpstream) return { branch, pushed, upstream: expectedUpstream }

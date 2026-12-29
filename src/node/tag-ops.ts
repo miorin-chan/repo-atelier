@@ -23,13 +23,11 @@ function signingFailed(): VcsError {
   return new VcsError('tag-sign-failed', 'Git could not sign the tag with the configured signer.')
 }
 
-async function tagRef(git: GitRunner, root: string, tag: string, signal: AbortSignal, creating = false): Promise<string> {
+function tagRef(git: GitRunner, root: string, tag: string, signal: AbortSignal, creating = false) {
   const code = creating ? 'tag-invalid' : 'bad-request'
   const message = 'That is not a valid tag name.'
   if (UNSAFE_NAME.test(tag)) throw new VcsError(code, message)
-  const ref = `refs/tags/${tag}`
-  await validateRefFormat(git, root, ref, code, message, signal)
-  return ref
+  return validateRefFormat(git, root, `refs/tags/${tag}`, code, message, signal)
 }
 
 /** A for-each-ref pattern also admits descendants. Never act on a prefix match or through a symref. */
@@ -212,11 +210,13 @@ export async function runGitTagOp(
   const { tag, expectedTip } = request
   if (!isFullSha(expectedTip) || /^0+$/u.test(expectedTip)) throw badRequest('A tag action requires a full object id.')
   const ref = await tagRef(git, root, tag, signal)
-  if (request.action === 'fetch' || request.action === 'delete-remote') {
+  if (request.action === 'fetch') {
+    await requireTagRemote(git, root, request.remote, signal)
+    return fetchTag(git, root, request, ref, signal)
+  }
+  if (request.action === 'delete-remote') {
     const { remote } = request
-    await requireTagRemote(git, root, remote, signal)
-    if (request.action === 'fetch') return fetchTag(git, root, request, ref, signal)
-    await runPorcelainPush(git, root, { kind: 'delete', remote, ref, lease: expectedTip }, signal)
+    await runPorcelainPush(git, root, { kind: 'delete', remote, checkedRef: ref, lease: expectedTip }, signal)
     return { tag, remote }
   }
   const local = await localTag(git, root, ref, signal)
@@ -231,9 +231,8 @@ export async function runGitTagOp(
       return editTag(git, root, request, ref, local, signal)
     case 'push': {
       const { remote } = request
-      await requireTagRemote(git, root, remote, signal, 'push')
       const { pushed } = await runPorcelainPush(git, root, {
-        kind: 'publish', remote, ref, oid: local.oid,
+        kind: 'publish', remote, checkedRef: ref, oid: local.oid,
         recheck: async () => {
           if ((await localTag(git, root, ref, signal))?.oid !== expectedTip) throw refStale()
         },

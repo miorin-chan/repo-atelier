@@ -72,7 +72,14 @@ test('push-to sends the confirmed commit alone, without checking out or changing
   dirty()
   const before = state()
   const request = { ...push, expectedUpstream: 'origin/main' }
-  assert.deepEqual(await invoke(request), { branch: 'topic', pushed: true, upstream: 'origin/main' })
+  const checked: string[] = []
+  const result = await invoke(request, argv => {
+    if (argv.includes('check-ref-format')) checked.push(argv.at(-1)!)
+  })
+  assert.deepEqual(result, { branch: 'topic', pushed: true, upstream: 'origin/main' })
+  assert.equal(checked.length, 2)
+  assert.ok(checked.includes('refs/heads/fix/one'))
+  assert.ok(checked.some(ref => ref.startsWith('refs/remotes/fork/')))
   assert.equal(remoteRefs(), `refs/heads/fix/one ${base}`)
   assert.equal(remoteRefs('origin'), '')
   assert.equal(upstream(), 'refs/remotes/origin/main')
