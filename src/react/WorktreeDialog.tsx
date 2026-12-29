@@ -7,6 +7,7 @@ import { StateDot } from './primitives.js'
 import { Button } from './ui.jsx'
 import type { WorktreeDialogRequest } from './useRepoActions.js'
 import { worktreeNeedsRefresh, worktreeRefLabel } from './worktrees.js'
+import { checkoutFailure, retiredWrite } from './writeProtection.js'
 
 interface WorktreeDialogProps {
   request: WorktreeDialogRequest
@@ -52,7 +53,8 @@ export function WorktreeDialog({
     ? typedBranch.trim()
     : localAvailable ? localBranch : ''
   const checkoutReady = !existing || existingName !== ''
-  const canSubmit = !busy && !blocked && error?.code !== 'ref-stale' && !worktreeNeedsRefresh(error?.code)
+  const retired = commitBased && retiredWrite(error)
+  const canSubmit = !busy && !blocked && !retired && error?.code !== 'ref-stale' && !worktreeNeedsRefresh(error?.code)
     && (!creating || (path.trim() !== '' && checkoutReady))
 
   useEffect(() => {
@@ -92,7 +94,7 @@ export function WorktreeDialog({
       title={t(titleKey)}
       busy={busy}
       blocked={blocked}
-      error={error}
+      error={retired ? null : error}
       busyLabel={t('worktree.working')}
       t={t}
       cancelAutofocus={!creating}
@@ -109,7 +111,7 @@ export function WorktreeDialog({
           <label className="vcs-dialog-label" htmlFor="vcs-worktree-path">{t('worktree.path')}</label>
           <DialogTextInput
             id="vcs-worktree-path" autoFocusTarget aria-describedby="vcs-worktree-path-hint"
-            placeholder="../topic" value={path} readOnly={busy}
+            placeholder="../topic" value={path} readOnly={busy || retired}
             onChange={event => { setPath(event.currentTarget.value) }}
           />
           <p className="vcs-dialog-text vcs-worktree-path" id="vcs-worktree-path-hint">
@@ -166,7 +168,7 @@ export function WorktreeDialog({
                     {t(commitBased ? 'worktree.workspaceName' : 'branch.newName')}
                   </label>
                   <DialogTextInput
-                    id="vcs-worktree-name" value={name} readOnly={busy}
+                    id="vcs-worktree-name" value={name} readOnly={busy || retired}
                     placeholder={t('worktree.folderNameDefault')}
                     onChange={event => { setName(event.currentTarget.value) }}
                   />
@@ -177,7 +179,7 @@ export function WorktreeDialog({
                 {t(commitBased ? 'worktree.parent' : 'worktree.base')}
               </label>
               <DialogTextInput
-                id="vcs-worktree-revision" value={revision} readOnly={busy}
+                id="vcs-worktree-revision" value={revision} readOnly={busy || retired}
                 placeholder={commitBased ? t('worktree.defaultParent') : 'HEAD'}
                 onChange={event => { setRevision(event.currentTarget.value) }}
               />
@@ -193,6 +195,7 @@ export function WorktreeDialog({
           <p className={kind === 'remove' ? 'vcs-dialog-warning' : 'vcs-dialog-text'}>{t(warningKey)}</p>
         </>
       )}
+      {retired && error && <p className="vcs-dialog-error" role="alert">{checkoutFailure(t, error)}{creating && ` ${t('change.draft')}`}</p>}
     </Dialog>
   )
 }

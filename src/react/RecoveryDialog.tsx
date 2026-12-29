@@ -7,6 +7,7 @@ import { Dialog, DialogTextInput } from './Dialog.jsx'
 import { errorMessage } from './format.js'
 import { StateDot } from './primitives.js'
 import type { Translate } from './translate.js'
+import { checkoutFailure, refusedInspection, withSnapshot } from './writeProtection.js'
 
 /** Git resolves the branch and target again from the pinned reflog record. */
 export type RecoveryRequest = { description: string } & (
@@ -23,6 +24,7 @@ interface Props {
   t: Translate
   onCancel: () => void
   onBusy?: (busy: boolean) => void
+  onReadback: () => void
   /** Close and refresh, including ambiguous outcomes. Never replay a write. */
   onFinish: (result: RecoveryResult | null, error?: string) => void
 }
@@ -30,6 +32,7 @@ interface Props {
 type Step =
   | { kind: 'edit'; error?: ApiFailure }
   | { kind: 'checking' }
+  | { kind: 'refused'; message: string }
   | { kind: 'confirm' | 'writing'; query: RecoveryQuery; impact: RecoveryImpact }
 
 function matches(request: RecoveryRequest, query: RecoveryQuery, impact: RecoveryImpact) {
@@ -58,6 +61,7 @@ function expired({ code }: ApiFailure) {
 }
 
 function previewFailure(t: Translate, action: RecoveryQuery['action'], error: ApiFailure) {
+  if (error.code === 'worktree-dirty' && action !== 'branch' && action !== 'moveBranch') return checkoutFailure(t, error)
   if (error.affectedWorkspaces?.length) return t('revision.blocked.shared', { names: error.affectedWorkspaces.join(' · ') })
   if (error.code === 'worktree-failed') return action === 'redo' ? t('recovery.noRedo') : t('recovery.unavailable')
   if (error.code === 'worktree-exists' && action === 'bookmark') return t('name.duplicate')
@@ -75,10 +79,11 @@ function writeFailure(t: Translate, error: ApiFailure) {
   }
 }
 
-export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBusy, onFinish }: Props) {
+export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBusy, onFinish, onReadback }: Props) {
   const { query, description, branch } = request
   const { action } = query
   const naming = action === 'branch' || action === 'bookmark'
+  const jj = action !== 'branch' && action !== 'moveBranch'
   const label = action === 'bookmark' ? t('name.bookmarkName')
     : action === 'branch' || action === 'moveBranch' ? t('branch.localName') : t('operations.workspace')
   const [name, setName] = useState(naming ? query.name : '')
@@ -101,6 +106,13 @@ export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBus
   const canSubmit = !blocked && (step.kind === 'confirm' || (step.kind === 'edit' && !invalid && (!naming || !!name.trim())))
   const title = t(`recovery.${action}`)
 
+  const stop = (message: string) => {
+    if (action !== 'bookmark') return onFinish(null, message)
+    pending.current = null
+    setStep({ kind: 'refused', message })
+    onReadback()
+  }
+
   const preview = async (candidate: RecoveryQuery, signal: AbortSignal) => {
     setStep({ kind: 'checking' })
     let answer: RecoveryImpact
@@ -109,13 +121,14 @@ export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBus
     } catch (cause) {
       if (signal.aborted) return
       const error = failureOf(cause)
-      if (expired(error)) return onFinish(null, t('recovery.stale'))
+      if (expired(error)) return stop(t(error.code === 'diverged' ? 'snapshot.diverged' : 'recovery.stale'))
       pending.current = null
+      if (jj && refusedInspection(error)) onReadback()
       setStep({ kind: 'edit', error })
       return
     }
     if (signal.aborted) return
-    if (!matches(request, candidate, answer)) return onFinish(null, t('recovery.stale'))
+    if (!matches(request, candidate, answer)) return stop(t('recovery.stale'))
     pending.current = null
     setStep({ kind: 'confirm', query: candidate, impact: answer })
   }
@@ -127,14 +140,17 @@ export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBus
     try {
       result = await api.recover(repo, { ...candidate, fingerprint: checked.fingerprint })
     } catch (cause) {
-      if (!signal.aborted) onFinish(null, writeFailure(t, failureOf(cause)))
-      return
+      if (signal.aborted) return
+      const error = failureOf(cause)
+      const message = jj && error.code === 'worktree-dirty' ? checkoutFailure(t, error)
+        : withSnapshot(t, error, writeFailure(t, error))
+      return stop(message)
     } finally {
       onBusy?.(false)
     }
     if (signal.aborted) return
     if (result.action !== checked.action || result.name !== checked.name || result.to !== checked.to) {
-      return onFinish(null, t('recovery.unknown'))
+      return stop(t('recovery.unknown'))
     }
     onFinish(result)
   }
@@ -164,7 +180,7 @@ export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBus
       {query.parent && <p className="vcs-dialog-text">{t('operations.parentLabel')} <code>{query.parent.slice(0, 12)}</code></p>}
       {naming && !impact && <>
         <label className="vcs-dialog-label" htmlFor="vcs-recovery-name">{label}</label>
-        <DialogTextInput id="vcs-recovery-name" autoFocusTarget value={name} aria-invalid={invalid || undefined}
+        <DialogTextInput id="vcs-recovery-name" autoFocusTarget value={name} aria-invalid={invalid || undefined} readOnly={step.kind === 'refused'}
           onChange={event => {
             invalidate()
             setName(event.currentTarget.value)
@@ -182,6 +198,7 @@ export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBus
         {' '}<code>{target}</code></p>}
       {impact?.diff && <pre className="vcs-recovery-diff" tabIndex={0}>{impact.diff}</pre>}
       {impact && <p className={naming ? 'vcs-dialog-text' : 'vcs-dialog-warning'}>{risk(t, action)}</p>}
+      {step.kind === 'refused' && <p className="vcs-dialog-error" role="alert">{step.message} {t('change.draft')}</p>}
       {step.kind === 'edit' && step.error && <p className="vcs-dialog-error" role="alert">
         {previewFailure(t, action, step.error)}
       </p>}

@@ -198,6 +198,8 @@ for (const [code, message] of [['worktree-dirty', 'snapshot.dirty'], ['worktree-
 for (const [name, write, message] of [
   ['late staging', () => reject('worktree-dirty'), 'snapshot.dirty'],
   ['stale checkout', () => reject('worktree-stale'), 'snapshot.stale'],
+  ['verified snapshot with uncertain checkout', () => Response.json({ error: { code: 'worktree-partial', snapshotRecorded: true } },
+    { status: 409 }), 'change.snapshotRecorded change.checkoutUnknown'],
   ['lost response', () => { throw new Error('offline') }, 'change.unknown'],
   ['mismatched result', () => Response.json({ ...success, changeId: 's'.repeat(32) }), 'change.unknown'],
 ]) {

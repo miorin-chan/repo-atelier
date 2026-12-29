@@ -934,11 +934,11 @@ export function RepoAtelier({
       // The existing foreground refresh already rereads both tile models. A
       // write in another repository needs those reads without resetting this timeline.
       setOverviewWriteRevision(previous => previous + 1)
-      if (requester === 'worktree' || requester === 'change' || requester === 'name' || requester === 'snapshot') advanceBackground(['repositories'])
+      if (requester === 'worktree' || requester === 'change' || requester === 'name' || requester === 'readback') advanceBackground(['repositories'])
       return
     }
     // Keep the loaded pages, immutable diffs and reading anchors. Background reads never snapshot a workspace.
-    if (requester === 'name' || requester === 'snapshot') {
+    if (requester === 'name' || requester === 'readback') {
       advanceBackground(['repositories', 'history', 'working'])
       return
     }
@@ -3548,7 +3548,7 @@ export function RepoAtelier({
           initialSearch={operations.search} refreshKey={operations.refresh}
           writable={sessionScope === true && visible && repositoryReady && repoInfo.enclosing === true
             && checkedPaths.length === 1 && operationRoot === state.repo && !actions.repoBusy}
-          onChanged={() => { refresh('change', operationRoot) }}
+          onChanged={refused => { refresh(refused && operationKind === 'jj' ? 'readback' : 'change', operationRoot) }}
           onClose={() => { setOperations(null); setFocusTick(value => value + 1) }}
           onLocate={sha => {
             setOperations(null)
@@ -3646,17 +3646,18 @@ export function RepoAtelier({
         )
       ) : actions.dialog.domain === 'name' ? (
         actions.dialog.kind === 'browse' ? null : (
-          <NameDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+          <NameDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale} onRefusal={actions.onGuardRefusal}
             onConfirm={actions.confirmName} onClearError={actions.clearDialogError} onDraft={actions.saveNameDraft} />
         )
       ) : actions.dialog.domain === 'revision' ? (
         <RevisionDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+          onRefusal={workingCopy?.colocated ? actions.onGuardRefusal : undefined}
           commits={commits} onConfirm={actions.confirmRevision} />
       ) : actions.dialog.domain === 'change' && actions.dialog.kind === 'snapshot' ? (
         <SnapshotDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
           onConfirm={actions.confirmSnapshot} />
       ) : actions.dialog.domain === 'change' && actions.dialog.kind !== 'new' ? (
-        <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale}
+        <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale} onRefusal={actions.onGuardRefusal}
           onConfirm={actions.confirmChangeTarget} />
       ) : actions.dialog.domain === 'change' ? (
         <Dialog {...dialogCommon} titleId="vcs-new-change-title" title={t('change.new')}

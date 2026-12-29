@@ -131,6 +131,16 @@ export class VcsError extends Error {
   }
 }
 
+/** A verified snapshot advanced @ before a checkout check or a follow-up command stopped. */
+export class SnapshotRecordedError extends VcsError {
+  readonly fields = { snapshotRecorded: true } as const
+
+  constructor(code: 'worktree-stale' | 'worktree-partial') {
+    super(code, code === 'worktree-stale' ? 'Jujutsu recorded the files in the original change. Review it before continuing.'
+      : 'Jujutsu recorded the files but the resulting checkout could not be verified.')
+  }
+}
+
 /** A snapshot or description rewrite could affect other workspaces. */
 export class SharedChangeError extends VcsError {
   readonly fields: { affectedWorkspaces: string[] }
@@ -277,7 +287,7 @@ export function json(value: unknown, status = 200): Response {
 function errorFields(error: unknown) {
   return error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
     || error instanceof WorktreeTrashError || error instanceof MergeBlockedError || error instanceof PullMergeError
-    || error instanceof SharedChangeError
+    || error instanceof SharedChangeError || error instanceof SnapshotRecordedError
     ? error.fields : {}
 }
 

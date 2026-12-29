@@ -2,62 +2,15 @@ import { createHash } from 'node:crypto'
 import { recordedDescription, type MergeReference } from '../core/change.js'
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import type { ChangeImpact, ChangeTargetImpact, ChangeTargetResult, ChangeWrite, NewChangeResult } from '../core/protocol.js'
+import { guardCheckout, recheckSession } from './jj-checkout.js'
+import { currentJjOperation } from './jj-operations.js'
+import { readState, staleChange, uncertain } from './jj-state.js'
 import type { JujutsuRunner } from './jujutsu.js'
 import { readAt, readProtection, recordOf, unavailable } from './jujutsu-inspect.js'
-import { discoverJjWorkspaces } from './jujutsu-worktrees.js'
+import { discoverJjWorkspaces, hasGitMarker } from './jujutsu-worktrees.js'
 import { COMMIT_FILE_MAX } from './commit.js'
-import { isFullSha, isRepositoryMetadataPath, sameRepoPath, validateRelPath } from './paths.js'
-
-// One operation, including unselected workspaces and descendants outside the
-// visible history. The normal picker intentionally drops inaccessible paths.
-const WORKSPACE_IMPACT = [
-  'json({"name" => name, "current" => current_workspace, "path" => root,',
-  '"head" => target.commit_id(), "changeId" => target.change_id(),',
-  '"conflict" => target.conflict(), "immutable" => target.immutable(),',
-  '"empty" => current_workspace && target.empty(), "subject" => if(current_workspace, target.description().first_line(), ""),',
-  '"discardable" => current_workspace && !target.description() && !target.bookmarks() && !target.tags()',
-  '&& target.contained_in("visible_heads()") && target.empty(),',
-  '"parents" => target.parents().map(|p| p.commit_id()),',
-  '"related" => target.contained_in("@::")}) ++ "\\n"',
-].join(' ')
-
-export function staleChange(): VcsError {
-  return new VcsError('worktree-stale', 'The working copy or selected revision changed. Refresh and review the new version.')
-}
-
-function currentOperation(runner: JujutsuRunner, root: string, signal: AbortSignal) {
-  return readAt(runner, root, signal, '@', ['op', 'log', '-G', '-n', '1', '-T', 'id'])
-}
-
-export async function readState(runner: JujutsuRunner, root: string, signal: AbortSignal, pin: boolean | string) {
-  // A target query also reads the graph. Pin both reads to one repository view.
-  const op = typeof pin === 'string' ? pin : pin ? await currentOperation(runner, root, signal) : '@'
-  if (pin && !/^[0-9a-f]{128}$/u.test(op)) throw unavailable()
-  const data = await readAt(runner, root, signal, op, ['workspace', 'list', '-T', WORKSPACE_IMPACT])
-
-  const heads = new Map<string, string>()
-  const affectedWorkspaces: string[] = []
-  let current: { impact: ChangeImpact, parents: string[], discardable: boolean, headEmpty: boolean, headSubject: string } | undefined
-  for (const line of data.split('\n')) {
-    const record = recordOf(line)
-    const { name, head, changeId, conflict, immutable, related, path, parents, discardable, empty, subject } = record
-    if (typeof name !== 'string' || !name || heads.has(name) || !isFullSha(head)
-      || typeof record.current !== 'boolean' || typeof related !== 'boolean') throw unavailable()
-    heads.set(name, head)
-    if (!record.current) {
-      if (related) affectedWorkspaces.push(name)
-      continue
-    }
-    if (current || !related || typeof path !== 'string' || !sameRepoPath(root, path)
-      || !Array.isArray(parents) || !parents.every(isFullSha) || typeof changeId !== 'string' || !/^[k-z]{32}$/u.test(changeId)
-      || typeof empty !== 'boolean' || typeof subject !== 'string'
-      || typeof conflict !== 'boolean' || typeof immutable !== 'boolean' || typeof discardable !== 'boolean') throw unavailable()
-    current = { impact: { workspace: name, head, changeId, conflict, immutable, affectedWorkspaces }, parents, discardable,
-      headEmpty: empty, headSubject: subject }
-  }
-  if (!current) throw unavailable()
-  return { ...current, heads, op }
-}
+import { isFullSha, isRepositoryMetadataPath, validateRelPath } from './paths.js'
+import type { WorktreeChange } from './worktree-ops.js'
 
 type State = Awaited<ReturnType<typeof readState>>
 
@@ -91,7 +44,8 @@ async function readRange(runner: JujutsuRunner, root: string, signal: AbortSigna
   return { detail, ids, descendant }
 }
 
-async function inspectTarget(runner: JujutsuRunner, root: string, signal: AbortSignal, state: State, target: string): Promise<ChangeTargetImpact> {
+async function inspectTarget(runner: JujutsuRunner, root: string, signal: AbortSignal, state: State, target: string,
+  checkout?: string): Promise<ChangeTargetImpact> {
   const { detail, ids, descendant } = await readRange(runner, root, signal, state.op, `present(commit_id("${target}"))`)
   if (detail.target !== target) throw staleChange()
   const rewriteWorkspaces = [...state.heads].filter(([name, id]) => name !== state.impact.workspace && ids.has(id))
@@ -109,22 +63,36 @@ async function inspectTarget(runner: JujutsuRunner, root: string, signal: AbortS
     ...(unchecked.size && { uncertainWorkspaces: [...unchecked].sort() }),
     headEmpty: state.headEmpty, headMerge: state.parents.length > 1, headSubject: state.headSubject,
     mayAbandon: state.discardable && !state.impact.immutable && relation !== 'same' && !state.impact.affectedWorkspaces.length }
-  // Unrelated operations don't invalidate an open form. Replacing one descendant
-  // with another at the same count must invalidate it.
-  const fingerprint = createHash('sha256').update(JSON.stringify([impact, [...ids].sort()])).digest('hex')
+  // A colocated review also binds the checkout. Equal descendant counts alone
+  // cannot distinguish a rewrite that replaced one version with another.
+  const fingerprint = createHash('sha256').update(JSON.stringify([impact, [...ids].sort(), checkout])).digest('hex')
   return { ...impact, fingerprint }
 }
 
-export async function readChangeImpact(
-  runner: JujutsuRunner, root: string, expected: string, signal: AbortSignal, target?: string,
-): Promise<ChangeImpact | ChangeTargetImpact> {
-  const state = await readState(runner, root, signal, target !== undefined)
-  if (state.impact.head !== expected) throw staleChange()
-  return target === undefined ? state.impact : inspectTarget(runner, root, signal, state, target)
+// Describing a separate line can skip both checkout and Git export. Re-test
+// the exclusion in the command so a late bookmark cannot become stranded.
+const CHECKOUT_OR_NAME = '(@ | working_copies() | bookmarks() | tags())'
+
+async function prepareChange(runner: JujutsuRunner, root: string, signal: AbortSignal, state: State, id?: string, describe = false) {
+  const { op, impact: { head } } = state
+  const range = id && `present(commit_id("${id}"))::visible_heads()`
+  const independent = range && id !== head && await hasGitMarker(runner.ctx, root, signal)
+    && !await readAt(runner, root, signal, op, ['log', '-G', '-r', `(${range}) & ${CHECKOUT_OR_NAME}`, '-n', '1', '-T', 'self.commit_id()'])
+  const guard = describe && independent ? undefined
+    : await guardCheckout(runner, root, signal, state, describe ? range : undefined)
+  // A generic preview still checks the checkout. It can also authorize an
+  // isolated description of the same graph at the same operation.
+  const target = id === undefined ? undefined : await inspectTarget(runner, root, signal, state, id, independent ? op : guard?.fingerprint)
+  if (!guard && target?.uncertainWorkspaces?.length) throw unavailable()
+  return { guard, target }
 }
 
-export function uncertain(): VcsError {
-  return new VcsError('worktree-partial', 'Could not verify the result. Check history before trying again.')
+export async function readChangeImpact(
+  runner: JujutsuRunner, root: string, expected: string, signal: AbortSignal, target?: string, action?: 'describe',
+): Promise<ChangeImpact | ChangeTargetImpact> {
+  const state = await readState(runner, root, signal)
+  if (state.impact.head !== expected) throw staleChange()
+  return (await prepareChange(runner, root, signal, state, target, action === 'describe')).target ?? state.impact
 }
 
 // Conflicts belong to the tree. A new merge can have an empty diff against
@@ -152,7 +120,7 @@ async function matchesReference(runner: JujutsuRunner, root: string, signal: Abo
 
 // jj evaluates revisions *after* snapshotting. The root of the confirmed @
 // reaches every visible revision if @ still matches, and none if it changed.
-function guardedTarget(before: State, op: ChangeWrite) {
+function guardedTarget(before: State, op: ChangeWrite, detached: boolean) {
   const current = `@ & commit_id("${before.impact.head}")`
   if (op.target === undefined) return current
   const selected = `commit_id("${op.target}")`
@@ -173,17 +141,18 @@ function guardedTarget(before: State, op: ChangeWrite) {
   // The other parent of a merge can itself be a workspace checkout. Editing
   // or describing it would expose that workspace to a subsequent rewrite.
   const unsafe = op.action === 'merge' ? '@::' : `(${range} | @::)`
-  return `${guard} | exactly(${changed} | (${unsafe} & (working_copies() ~ @)), 0)`
+  const namedOrCheckedOut = detached ? ` | (${range} & ${CHECKOUT_OR_NAME})` : ''
+  return `${guard} | exactly(${changed} | (${unsafe} & (working_copies() ~ @))${namedOrCheckedOut}, 0)`
 }
 
 export async function runChange(
-  runner: JujutsuRunner, root: string, expected: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: () => void,
+  runner: JujutsuRunner, root: string, expected: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange,
 ): Promise<NewChangeResult | ChangeTargetResult> {
-  const before = await readState(runner, root, signal, op.target !== undefined)
+  const before = await readState(runner, root, signal)
   if (before.impact.head !== expected || before.impact.workspace !== workspace) throw staleChange()
   if (before.impact.affectedWorkspaces.length) throw new SharedChangeError(before.impact.affectedWorkspaces)
 
-  const target = op.target === undefined ? undefined : await inspectTarget(runner, root, signal, before, op.target)
+  const { guard, target } = await prepareChange(runner, root, signal, before, op.target, op.action === 'describe')
   if ((op.action === 'edit' || op.action === 'merge') && op.target === expected) throw badRequest('Choose a different revision.')
   if (op.action === 'merge' && (/^0+$/u.test(op.target) || /^0+$/u.test(expected))) throw badRequest('Select two non-root parents.')
   if ((op.action === 'edit' || op.action === 'merge') && target?.uncertainWorkspaces?.length) throw unavailable()
@@ -194,28 +163,25 @@ export async function runChange(
   if (op.target !== undefined && target?.fingerprint !== op.fingerprint) throw staleChange()
   const reference = op.action === 'merge' ? op.reference : undefined
   if (reference && target && !await matchesReference(runner, root, signal, before.op, reference, target.target)) throw staleChange()
-  const revision = guardedTarget(before, op)
+  const revision = guardedTarget(before, op, !guard)
   const description = op.action === 'describe' ? recordedDescription(op.description) : undefined
   if (target && description === recordedDescription(target.description)) throw badRequest('The description has not changed.')
   const args = op.action === 'merge' ? ['new', `exactly(@ & commit_id("${expected}"), 1)`, revision]
     : op.action === 'describe' ? ['describe', '--stdin', revision] : [op.action, revision]
-  if (op.action === 'edit' || op.action === 'merge') {
-    // Record pending files on the original change before attempting a switch.
-    // Never let auto-update-stale silently repair a different checkout here.
-    if (await currentOperation(runner, root, signal) !== before.op) throw staleChange()
-    const config = ['--config', 'snapshot.auto-update-stale=false']
-    changed()
-    const snapshot = await runner.run([...config, 'log', '-G', '-r', '@', '-T', 'commit_id'], { cwd: root, signal })
-      .catch(() => { throw uncertain() })
-    if (snapshot.exitCode !== 0 || snapshot.lossy || snapshot.stdout !== expected
-      || await currentOperation(runner, root, signal) !== before.op) throw staleChange()
-    args.unshift(...config)
-  }
+  const config = guard ? ['--config', 'snapshot.auto-update-stale=false'] : ['--ignore-working-copy']
+  if (!guard) {
+    await recheckSession(changed)
+    if (await currentJjOperation(runner, root, signal) !== before.op) throw staleChange()
+  } else if (guard.colocated || op.action === 'edit' || op.action === 'merge') await guard.snapshot(changed)
+  else await guard.recheck(changed)
   changed()
-  const result = await runner.run(args, { cwd: root, signal, ...(op.action === 'describe' ? { stdin: op.description } : {}) })
-    .catch(() => { throw uncertain() })
-  const after = await readState(runner, root, signal, op.action !== 'new' || (target !== undefined && result.exitCode !== 0))
-    .catch(() => { throw uncertain() })
+  const result = await runner.run(['--at-op=@', ...config, ...args], {
+    cwd: root, signal, ...(op.action === 'describe' ? { stdin: op.description } : {}),
+  }).catch(() => { throw uncertain() })
+  if (result.lossy) throw uncertain()
+  const after = await readState(runner, root, signal).catch(() => { throw uncertain() })
+  if (guard) await guard.verify(after.op)
+  else if (after.impact.head !== expected || await currentJjOperation(runner, root, signal).catch(() => { throw uncertain() }) !== after.op) throw uncertain()
   const { head, changeId, conflict } = after.impact
   if (after.impact.workspace !== workspace || after.heads.size !== before.heads.size) throw uncertain()
   for (const [name, id] of before.heads) {
@@ -226,7 +192,7 @@ export async function runChange(
     if (head !== expected) throw staleChange()
     // A changed side branch can invalidate the revset without moving @.
     if (target && before.op !== after.op) {
-      const latest = await inspectTarget(runner, root, signal, after, target.target)
+      const latest = await inspectTarget(runner, root, signal, after, target.target, guard?.fingerprint)
       if (latest.fingerprint !== target.fingerprint) throw staleChange()
       if (reference && !await matchesReference(runner, root, signal, after.op, reference, target.target)) throw staleChange()
     }
@@ -249,7 +215,7 @@ export async function runChange(
       if (reference && !await matchesReference(runner, root, signal, after.op, reference, target.target).catch(() => false)) throw uncertain()
     }
     return { ...resultHead, target: target.target, targetChangeId: target.targetChangeId, descendants: target.descendants, parents,
-      ...conflict && await readConflictFiles(runner, root, signal, head) }
+      ...conflict && await readConflictFiles(runner, root, signal, head, after.op) }
   }
   if (changeId !== before.impact.changeId) throw uncertain()
   // A divergent change may have several visible revisions. Follow only the new

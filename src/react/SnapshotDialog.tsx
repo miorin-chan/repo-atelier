@@ -7,6 +7,7 @@ import { errorMessage, shortChangeId, shortSha } from './format.js'
 import type { Translate } from './translate.js'
 import { useRead } from './useRefReads.js'
 import type { SnapshotRequest } from './useRepoActions.js'
+import { withSnapshot } from './writeProtection.js'
 
 interface Props {
   request: SnapshotRequest
@@ -24,6 +25,7 @@ function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale
   switch (error.code) {
     case 'worktree-dirty': return t('snapshot.dirty')
     case 'worktree-stale': return t('snapshot.stale')
+    case 'worktree-partial': return t(submitted && error.snapshotRecorded === true ? 'change.checkoutUnknown' : 'change.unknown')
     case 'worktree-protected': return error.affectedWorkspaces?.length
       ? t('change.snapshotRisk', { names: new Intl.ListFormat(locale).format(error.affectedWorkspaces) }) : t('snapshot.protected')
     case 'diverged': return t('snapshot.diverged')
@@ -46,7 +48,7 @@ export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, o
       {impact && <p className="vcs-dialog-text">{t('change.current', { workspace: impact.workspace })}{' '}
         <code>{shortChangeId(impact.changeId)} · {shortSha(impact.head)}</code></p>}
       <p className="vcs-dialog-text">{t('snapshot.effect')}</p>
-      {failure ? <p className="vcs-dialog-error" role="alert">{failureText(failure, !!error, t, locale)}</p>
+      {failure ? <p className="vcs-dialog-error" role="alert">{withSnapshot(t, error, failureText(failure, !!error, t, locale))}</p>
         : result.status === 'loading' ? <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p> : null}
     </Dialog>
   )

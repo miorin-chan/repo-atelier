@@ -226,6 +226,29 @@ test('a staged Git change prevents resetting the index even with an up-to-date j
   assert.deepEqual([changes(), op(), run('git', 'show', ':story')], [0, before, 'recorded'])
 })
 
+test('recovery rechecks the entire index after the detached snapshot check', { skip: !HAS_JJ }, async t => {
+  let stage: (() => void) | undefined
+  const { root, file, jj, run, op, prepare, write, changes } = fixture(t, true, ({ argv }) => {
+    if (argv.includes('--no-integrate-operation') && argv.includes('log')) stage?.()
+  })
+  writeFileSync(file, 'original')
+  jj('new')
+  writeFileSync(file, 'recorded')
+  jj('status')
+  const before = op()
+  const { form } = await prepare({ action: 'undo', id: before })
+  stage = () => {
+    stage = undefined
+    writeFileSync(file, 'only in the index')
+    run('git', 'add', 'story')
+    writeFileSync(file, 'recorded')
+  }
+  await assert.rejects(write(form), { code: 'worktree-dirty' })
+  assert.equal(stage, undefined)
+  assert.deepEqual([changes(), op(), run('git', 'show', ':story'), readFileSync(join(root, 'story'), 'utf8')],
+    [0, before, 'only in the index', 'recorded'])
+})
+
 test('a recovered bookmark cannot collide with the Git branch that would contain it', { skip: !HAS_JJ }, async t => {
   const { jj, run, id, op, preview, changes } = fixture(t, true)
   jj('bookmark', 'create', 'saved')

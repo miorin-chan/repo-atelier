@@ -7,6 +7,7 @@ import { formatCount, shortChangeId, shortSha } from './format.js'
 import type { Translate } from './translate.js'
 import { Button } from './ui.jsx'
 import type { NameRequest } from './useRepoActions.js'
+import { refusedInspection, withSnapshot } from './writeProtection.js'
 
 interface Props {
   request: NameRequest
@@ -15,6 +16,7 @@ interface Props {
   busy: boolean
   blocked: boolean
   onCancel: () => void
+  onRefusal: (error: ApiFailure) => void
   onDraft: (value: string) => void
   onClearError: () => void
   onConfirm: (impact: NameImpact, name: string) => void
@@ -103,6 +105,8 @@ function blockReason(impact: NameImpact, t: Translate, locale?: string) {
 }
 
 function failureText(error: ApiFailure, t: Translate, locale?: string) {
+  if (error.code === 'worktree-dirty') return t('revision.blocked.gitIndex')
+  if (error.code === 'diverged') return t('snapshot.diverged')
   if (error.code === 'worktree-protected') return sharedRisk(error.affectedWorkspaces ?? [], t, locale)
   if (error.code === 'busy') return t('error.busy')
   return t('change.error')
@@ -123,11 +127,14 @@ function Effects({ impact, t, locale }: { impact: NameImpact; t: Translate; loca
   )
 }
 
-export function NameDialog({ request, api, error, busy, blocked, onCancel, onDraft, onClearError, onConfirm, t, locale }: Props) {
+export function NameDialog({ request, api, error, busy, blocked, onCancel, onDraft, onClearError, onConfirm, onRefusal, t, locale }: Props) {
   const { repo, kind, fixedName, fixedCommit, targetWorkspaces } = request
   const [draft, setDraft] = useState<Draft>({ name: fixedName ?? request.draft ?? '', commit: fixedCommit })
   const { name } = draft
   const { revision, current } = useInspection(api, request, draft)
+  useEffect(() => {
+    if (current?.failure) onRefusal(current.failure)
+  }, [current, onRefusal])
   const impact = current?.impact
   const advance = kind === 'advance'
   const title = t(advance ? 'name.advance' : kind === 'tag' ? 'name.tag' : 'name.bookmark')
@@ -135,7 +142,7 @@ export function NameDialog({ request, api, error, busy, blocked, onCancel, onDra
   const source = candidates.find(candidate => candidate.name === name)
   const changed = impact && ((draft.commit !== undefined && draft.commit !== source?.commit)
     || (fixedName !== undefined && impact.target !== impact.head))
-  const unknown = !!error && !['worktree-stale', 'worktree-protected', 'worktree-failed', 'busy'].includes(error.code ?? '')
+  const unknown = !!error && !refusedInspection(error) && error.code !== 'worktree-failed' && error.code !== 'busy'
   const failure = error ?? current?.failure
   const stale = changed || failure?.code === 'worktree-stale'
   const expiredShortcut = stale && fixedName !== undefined
@@ -203,7 +210,7 @@ export function NameDialog({ request, api, error, busy, blocked, onCancel, onDra
           {!error && !changed && <Effects impact={impact} t={t} locale={locale} />}
         </>
       )}
-      {reason && <p className="vcs-dialog-error" role="alert">{reason}{error && name && !advance && ` ${t('change.draft')}`}</p>}
+      {reason && <p className="vcs-dialog-error" role="alert">{withSnapshot(t, error, reason)}{failure && name && !advance && ` ${t('change.draft')}`}</p>}
     </Dialog>
   )
 }

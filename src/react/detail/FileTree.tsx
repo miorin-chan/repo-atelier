@@ -14,6 +14,7 @@ import { isDirPath, plainPath, topmostPaths } from '../../core/files.js'
 import type { FileMove } from '../../core/files.js'
 import type { Api } from '../api.js'
 import { errorMessage, formatPlural, statusKey } from '../format.js'
+import { checkoutFailure } from '../writeProtection.js'
 import { anchorMenuPoint, BACK, commandKeys, DOWN, FORWARD, isApple, isContextMenuKey, movement, pageStep, unmodified, UP } from '../keys.js'
 import { PointMenu } from '../PointMenu.jsx'
 import type { MenuPoint } from '../PointMenu.jsx'
@@ -393,7 +394,7 @@ export function FileTree({
       return (
         <NameField
           key={`rename:${row.path}`} label={t('file.rename')} initial={plainPath(row.path)} select={nameRange(row.path)} depth={row.depth}
-          onCommit={commitName} onCancel={cancelNaming}
+          onCommit={commitName} onCancel={cancelNaming} readOnly={organizer?.notice?.kind === 'retired'}
         />
       )
     }
@@ -455,7 +456,7 @@ export function FileTree({
   const field = creating === null ? null : (
     <NameField
       key="create" label={t(creating.folder ? 'file.newFolder' : 'file.newFile')} initial="" depth={parentRow === undefined ? 0 : parentRow.depth + 1}
-      onCommit={commitName} onCancel={cancelNaming}
+      onCommit={commitName} onCancel={cancelNaming} readOnly={organizer?.notice?.kind === 'retired'}
     />
   )
   return (
@@ -523,6 +524,7 @@ function levelStyle(depth: number): CSSProperties {
 interface NameFieldProps {
   label: string
   initial: string
+  readOnly: boolean
   /** The part of the text that typing replaces. */
   select?: { from: number, to: number }
   depth: number
@@ -532,7 +534,7 @@ interface NameFieldProps {
 }
 
 /** A name typed in the place of its row. */
-function NameField({ label, initial, select, depth, onCommit, onCancel }: NameFieldProps) {
+function NameField({ label, initial, select, depth, readOnly, onCommit, onCancel }: NameFieldProps) {
   const [text, setText] = useState(initial)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const committing = useRef(false)
@@ -544,7 +546,7 @@ function NameField({ label, initial, select, depth, onCommit, onCancel }: NameFi
     input?.scrollIntoView({ block: 'nearest' })
   }, [])
   const commit = async () => {
-    if (committing.current) return
+    if (committing.current || readOnly) return
     committing.current = true
     const done = await onCommit(text)
     committing.current = false
@@ -559,6 +561,7 @@ function NameField({ label, initial, select, depth, onCommit, onCancel }: NameFi
         className="vcs-finder-input"
         aria-label={label}
         value={text}
+        readOnly={readOnly}
         spellCheck={false}
         autoComplete="off"
         autoCapitalize="off"
@@ -607,6 +610,7 @@ function noticeText(notice: OrganizeNotice, t: Translate, locale?: string): stri
     case 'done': return stepText(notice.step.summary, t, locale)
     case 'undone': return t('file.undone')
     case 'failed': return errorMessage(t, notice.error)
+    case 'retired': return checkoutFailure(t, notice.error)
     case 'name': return t('file.nameInvalid')
     case 'draft': return t('file.undoDraft', { path: notice.path })
     case 'move-draft': return t('file.moveDraft', { path: notice.path })

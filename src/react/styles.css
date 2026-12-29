@@ -1069,6 +1069,7 @@
 }
 
 .vcs-change-dialog .vcs-dialog-error,
+.vcs-worktree-dialog .vcs-dialog-error,
 .vcs-recovery-dialog .vcs-dialog-warning {
   border-inline-start: 3px solid var(--atelier-alias-state-error-primary);
   color: var(--atelier-alias-label-primary);

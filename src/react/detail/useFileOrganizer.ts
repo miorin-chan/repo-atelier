@@ -15,6 +15,7 @@ import type { FileAction, FileMove } from '../../core/files.js'
 import type { ApiFailure } from '../api.js'
 import { draftPaths, moveDrafts, readDraft, writeDraft } from '../drafts.js'
 import type { Draft } from '../drafts.js'
+import { retiredWrite } from '../writeProtection.js'
 import { ancestorDirs, openTreeDirs } from './browse.js'
 import type { OpenFile } from './FilePane.jsx'
 import { FILE_STEPS_MAX, summarizeMove } from './organize.js'
@@ -26,7 +27,7 @@ import type { ReadingLine, ReadingLines, ReadVersion } from './reading-line.js'
 export type OrganizeNotice =
   | { kind: 'done', step: FileStep }
   | { kind: 'undone' }
-  | { kind: 'failed', error: ApiFailure }
+  | { kind: 'failed' | 'retired', error: ApiFailure }
   /** The typed name is not a path. */
   | { kind: 'name' }
   /** The created file holds an unsaved edit, which undoing would leave without its file. */
@@ -86,11 +87,14 @@ export function useFileOrganizer(context: OrganizerContext | null): { organizer:
   const [revision, setRevision] = useState(0)
 
   /** Send one action; a refusal goes to the line under the tree. */
-  const send = useCallback(async ({ onOrganize }: OrganizerContext, action: FileAction): Promise<OrganizeOutcome> => {
+  const send = useCallback(async ({ onOrganize, version }: OrganizerContext, action: FileAction): Promise<OrganizeOutcome> => {
     const outcome = await onOrganize(action)
     if (outcome.status === 'answered') {
       if (outcome.answer.outcome !== 'confirm') setRevision(value => value + 1)
-    } else setNotice({ kind: 'failed', error: outcome.status === 'busy' ? { code: 'busy' } : outcome.error })
+    } else {
+      const error = outcome.status === 'busy' ? { code: 'busy' } : outcome.error
+      setNotice({ kind: version.scope === 'commit' && retiredWrite(error) ? 'retired' : 'failed', error })
+    }
     return outcome
   }, [])
   const setSteps = useCallback(({ repo, steps }: OrganizerContext, change: (steps: readonly FileStep[]) => readonly FileStep[]) => {

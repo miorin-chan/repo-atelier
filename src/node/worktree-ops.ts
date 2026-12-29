@@ -14,7 +14,8 @@ export interface WorktreeCreate {
   revision?: string
 }
 
-export type WorktreeChange = () => void
+/** Mark a possible write. Session routes also supply the live scope and backend check between commands. */
+export type WorktreeChange = (() => void) & { recheck?: RecheckTarget }
 export type RecheckTarget = () => Promise<void>
 
 const METADATA = /^\.(?:git|jj|dsh)(?:[. ]*)$/iu

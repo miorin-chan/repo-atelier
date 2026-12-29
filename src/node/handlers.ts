@@ -72,7 +72,8 @@ import { createReadFlight } from '../core/read-flight.js'
 import { createWatchHub, watchClientId } from './watch.js'
 import type { WatchHub, WriteFinish } from './watch.js'
 import { HISTORY, REFS, REPOSITORIES, WORKING } from './watch-repository.js'
-import { newWorktreePath, worktreeInUse, worktreeSessionDirectories } from './worktree-ops.js'
+import { newWorktreePath, worktreeInUse, worktreeSessionDirectories, type RecheckTarget, type WorktreeChange } from './worktree-ops.js'
+import { hasGitMarker } from './jujutsu-worktrees.js'
 import type { Worktree } from './worktrees.js'
 
 const BRANCH_HISTORY_ACTIONS = new Set(['rename', 'merge', 'rebase', 'checkout-remote', 'merge-remote', 'pull-remote'])
@@ -834,7 +835,17 @@ export function createHandlers(ctx: AtelierHost, {
     const { fileFacts, metadataDir } = repo.backend
     if (fileFacts === undefined || metadataDir === undefined) throw badRequest('This repository has no files to organize here.')
     const backend = { fileFacts: fileFacts.bind(repo.backend), metadataDir: metadataDir.bind(repo.backend) }
-    return runWrite(repo, request, () => runFileAction(ctx, place, backend, action, request.signal), { domains: editDomains(repo) })
+    const context = await writeContext(place, repo, request.signal)
+    return runWrite(repo, request, async store => {
+      if (repo.vcs === 'jujutsu') {
+        const fresh = await requireEditPlace(query, request.signal)
+        if (!store || fresh.repo.backend !== repo.backend || (await writeTarget(fresh.repo, request.signal)).store !== store
+          || context !== await writeContext(fresh.place, fresh.repo, request.signal)) {
+          throw new VcsError('worktree-stale', 'The workspace has changed.')
+        }
+      }
+      return runFileAction(ctx, place, backend, action, request.signal)
+    }, { domains: editDomains(repo) })
   }
 
   /** Read a version a tree route names: `scope` and `rev`, or another pair of names. */
@@ -1452,7 +1463,8 @@ export function createHandlers(ctx: AtelierHost, {
     if (!match || match.path !== query.get('repo')) throw new VcsError('forbidden', 'Select the repository enclosing this session.')
     const repo = repositoryTarget(match)
     await repo.backend.require(signal)
-    return { repo, cwd, scopeId }
+    const context = await writeContext({ cwd, scopeId }, repo, signal)
+    return { repo, cwd, scopeId, context }
   }
 
   async function changeTarget(query: URLSearchParams, selected: unknown, head: unknown, signal: AbortSignal) {
@@ -1470,11 +1482,15 @@ export function createHandlers(ctx: AtelierHost, {
     const targets = query.getAll('target')
     if (targets.length > 1 || targets.some(id => !isFullSha(id))) throw badRequest('Specify one full target commit id.')
     const { repo, head } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
-    return json(await repo.backend.changeImpact!(repo.root, head, request.signal, targets[0]))
+    const action = query.get('action') ?? undefined
+    if (action !== undefined && (action !== 'describe' || !targets.length || query.getAll('action').length !== 1)) {
+      throw badRequest('Specify a single description target.')
+    }
+    return json(await repo.backend.changeImpact!(repo.root, head, request.signal, targets[0], action))
   }
 
-  async function snapshotContext(session: Awaited<ReturnType<typeof sessionTarget>>, signal: AbortSignal) {
-    const { cwd, scopeId } = session
+  async function writeContext({ cwd, scopeId }: { cwd: string, scopeId: string }, repo: RepositoryTarget, signal: AbortSignal) {
+    if (repo.vcs !== 'jujutsu' || !await hasGitMarker(ctx, repo.root, signal)) return ''
     const config = await loadRepositoriesConfig(ctx.fs, await requireCwdTarget(ctx.fs, cwd, signal), signal)
     if (config.error) throw new VcsError('worktree-protected', 'Could not verify the repository preferences.')
     return JSON.stringify([scopeId, cwd, config.revision])
@@ -1489,7 +1505,7 @@ export function createHandlers(ctx: AtelierHost, {
     const session = await changeTarget(query, query.getAll('selected'), query.get('head'), signal)
     const { repo: { root, backend }, head } = session
     if (!backend.snapshotImpact) throw badRequest('Snapshotting is unavailable.')
-    return json(await backend.snapshotImpact({ root, head, context: await snapshotContext(session, signal) }, signal))
+    return json(await backend.snapshotImpact({ root, head, context: session.context }, signal))
   }
 
   async function recordSnapshot(request: Request): Promise<Response> {
@@ -1504,16 +1520,8 @@ export function createHandlers(ctx: AtelierHost, {
     const session = await changeTarget(query, body.selected, body.head, signal)
     const { repo: { root, backend }, head } = session
     if (!backend.recordSnapshot) throw badRequest('Snapshotting is unavailable.')
-    return sessionWrite(request, query, session, async changed => {
-      const context = await snapshotContext(session, signal)
-      const recheck = async () => {
-        const current = await sessionTarget(query, signal)
-        if (current.repo.backend !== backend || await snapshotContext(current, signal) !== context) {
-          throw new VcsError('worktree-stale', 'The repository or selected backend changed.')
-        }
-      }
-      return backend.recordSnapshot!({ root, head, context, workspace, fingerprint }, signal, changed, recheck)
-    })
+    return sessionWrite(request, query, session, changed => backend.recordSnapshot!(
+      { root, head, context: session.context, workspace, fingerprint }, signal, changed, changed.recheck))
   }
 
   function changeRequest(body: Record<string, unknown>): ChangeWrite {
@@ -1625,22 +1633,26 @@ export function createHandlers(ctx: AtelierHost, {
   }
 
   async function sessionWrite(request: Request, query: URLSearchParams, session: Awaited<ReturnType<typeof sessionTarget>>,
-    execute: (changed: () => void) => Promise<unknown>, preview = false) {
+    execute: (changed: WorktreeChange & { recheck: RecheckTarget }) => Promise<unknown>, preview = false) {
     const { signal } = request
     const { repo, cwd, scopeId } = session
     let changed = false
     return runWrite(repo, request, async store => {
       if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
-      const current = await sessionTarget(query, signal)
-      if (current.cwd !== cwd || current.repo.backend !== repo.backend || (await writeTarget(current.repo, signal)).store !== store) {
-        throw new VcsError('worktree-stale', 'The session workspace has changed.')
+      const recheck = async () => {
+        const current = await sessionTarget(query, signal)
+        if (current.cwd !== cwd || current.repo.backend !== repo.backend || current.context !== session.context
+          || (await writeTarget(current.repo, signal)).store !== store) {
+          throw new VcsError('worktree-stale', 'The session workspace has changed.')
+        }
       }
+      await recheck()
       try {
-        return await execute(() => {
+        return await execute(Object.assign(() => {
           const scope = ctx.scopes.get(scopeId)
           if (scope?.kind !== 'session' || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The session workspace has changed.')
           changed = true
-        })
+        }, { recheck }))
       } finally {
         if (changed) await invalidateDiscovery(cwd, signal)
       }
@@ -1653,8 +1665,10 @@ export function createHandlers(ctx: AtelierHost, {
     const { action, path, worktree, mode, name, revision, expectedName, expectedBranch, expectedHead } = body
     if (action !== 'create' && action !== 'remove' && action !== 'forget') throw badRequest('Choose a worktree lifecycle action.')
     const signal = request.signal
-    const { cwd } = await requireScope(query)
+    const scope = await requireScope(query)
+    const { cwd } = scope
     const repo = await requireRepository(query, signal)
+    const context = await writeContext(scope, repo, signal)
     const backend = repo.backend
     await backend.require(signal)
     const capabilities = (await backend.lifecycleInfo?.(repo.root, signal))?.capabilities ?? backend.capabilities
@@ -1677,6 +1691,7 @@ export function createHandlers(ctx: AtelierHost, {
       const fresh = await requireRepository(query, signal)
       const dir = await backend.commonDir(repo.root, signal)
       if (fresh.vcs !== repo.vcs || !sameRepoPath(fresh.root, repo.root)
+        || context !== await writeContext(await requireScope(query), fresh, signal)
         || dir === null || await canonicalDirectory(ctx, dir, signal) !== common) {
         throw new VcsError('worktree-stale', 'The repository has changed. Refresh and choose the worktree again.')
       }
@@ -1747,7 +1762,7 @@ export function createHandlers(ctx: AtelierHost, {
       const tree = await readTarget()
       await backend.deleteWorktree!(repo.root, common, tree, action, signal, async () => {
         const fresh = await readTarget()
-        if (fresh.branch !== tree.branch || fresh.name !== tree.name || (fresh.branch === null && fresh.head !== tree.head)) {
+        if (fresh.branch !== tree.branch || fresh.name !== tree.name || (fresh.branch == null && fresh.head !== tree.head)) {
           throw new VcsError('worktree-stale', 'The checkout has changed. Refresh and choose it again.')
         }
       }, changed)

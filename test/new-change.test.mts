@@ -280,7 +280,7 @@ test('Shift+F10 opens a pinned description editor and saving follows the rewritt
   assert.ok(query('[data-ref-kind="change"]'))
   assert.deepEqual(calls, [], 'opening a menu does not inspect or write')
   await choose('describe')
-  assert.deepEqual(calls, [{ method: 'GET', scopeId, repo, selected: repo, head, target }])
+  assert.deepEqual(calls, [{ method: 'GET', scopeId, repo, selected: repo, head, target, action: 'describe' }])
   assert.equal(field().value, selected.description)
   assert.ok(document.activeElement === field())
   assert.match(query('.vcs-change-dialog').textContent, /change.descendants.*3/u)

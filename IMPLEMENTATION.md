@@ -128,7 +128,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.fetch` | JSON `{ scopeId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
 | `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push', publish?: { branch, remote } }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |
-| `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head`、可选完整提交 `target` | `ChangeImpact`，指定目标时为 `ChangeTargetImpact` |
+| `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head`、可选完整提交 `target`，修改描述时带 `action=describe` | `ChangeImpact`，指定目标时为 `ChangeTargetImpact` |
 | `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' \| 'describe' \| 'edit' \| 'merge', ... }` | `NewChangeResult`，指定目标时为 `ChangeTargetResult` |
 | `GET /api/vcs.snapshot` | `scopeId`、`repo`、单个 `selected`、完整提交 `head` | `SnapshotImpact { workspace, head, changeId, fingerprint }` |
 | `POST /api/vcs.snapshot` | JSON `{ scopeId, repo, selected: [repo], head, workspace, fingerprint }` | `SnapshotResult { workspace, head, changeId, changed }` |
@@ -248,6 +248,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   Git 用 `worktree add/remove`，禁止强制移除；Jujutsu 用 `workspace add/forget/remove`，按已安装后端的能力开放。
   删除前检查可能丢失的文件或提交；JJ 从现有快照只读核对文件路径，再由原生命令保存已跟踪文件的本地修改。
   使用稀疏检出的 JJ 工作区可解除关联，面板保留其磁盘文件。
+  共置源的 `add` 和 `remove` 先检查依赖并核对快照。
+  `forget` 使用 `--ignore-working-copy`，仍核对源检出。
+  对目标另查登记、当前操作、工作树自己的索引与锁、私有引用和保留文件。
+  命令前复查两侧，执行后核对源与目标登记及磁盘结果。
   同一共享存储下的面板写入共用锁。
   生命周期写入使工作区、历史与仓库发现结果失效。
 - **路径与修订号净化**：`validateRelPath` 拒绝绝对路径、反斜杠、空段、`.`、`..`、`-` 前缀与控制字符，
@@ -412,7 +416,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 `vcs.snapshot` 只允许单选会话所在的共置工作区。`GET` 固定操作读取，禁止预演快照。
 `POST` 沿用下述 `vcs.change` 的会话检查与共享存储写锁，锁内重算预检结果。
-`jj-snapshot` 检查工作区依赖、保护规则和受影响书签，复用 `checkColocatedGit` 核对存储、
+`jj-snapshot` 检查工作区依赖和保护规则，复用[检出检查](src/node/jj-checkout.ts)核对存储、
 首父、登记、完整索引、锁与 Git 操作。
 另外核对 Git 与 Jujutsu 记录的引用，避免记录前自动导入。
 `jj debug working-copy` 给出本地检出的操作 ID。
@@ -430,8 +434,23 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 最后检查和命令之间仍有外部写入窗口。
 派发后无法核实结果返回 `worktree-partial`，客户端仅重读，不重发。
 
+会改变共置检出的操作共用 `guardCheckout`。锁内重新解析会话、后端偏好和存储，按当前操作核对检出。
+通过工作树自己的 Git 目录核对 `index.lock`、Git 操作、分支占用、受影响及待导出的书签。
+`git diff --cached --quiet --ita-invisible-in-index --ignore-submodules=none` 检查全部路径，
+包括未合并项，允许意向新增占位。
+写入预演使用固定操作 ID，正式命令指定 `--at-op=@` 并关闭自动更新过期工作区。
+操作头分叉时停止。命名和版本操作在分离预演前取得磁盘摘要，快照前和正式命令前复查。
+嵌套的关联工作区按同一存储中的登记位置与提交核对。
+检出指纹绑定操作、当前版本、第一父提交、检出树、存储、Git 引用和工作树清单。
+若本地操作指针仅追上无关工作区的写入，且检出版本和树未变，接受该变化。
+快照使 `@` 前进时核对原 Change ID、父序、直接操作和其他工作区。
+若还有后续写入，停止并返回 `409 worktree-stale` 及 `error.snapshotRecorded: true`。
+客户端只对写入响应中的布尔真值说明已记录快照，保留输入并做只读回读。
+核对失败用 `worktree-partial`，不自动重放。
+若已证明快照完成，仅后续检出核对失败，仍带上 `error.snapshotRecorded: true`。
+
 `vcs.change` 要求宿主明确返回 `kind: 'session'`，按会话目录重新查找最近的仓库并采用配置的后端。
-仓库和唯一选择均须与该根目录一致。影响检查用 `jj --ignore-working-copy --at-op=@ workspace list`，
+仓库和唯一选择均须与该根目录一致。影响检查用 `jj --ignore-working-copy --at-op=<操作 ID> workspace list`，
 从同一次查询取得当前版本、保护与冲突，并用 `@::` 判断其他登记的工作区是否使用当前版本或其后代。
 这份清单不受浏览器的路径筛选、勾选和展示上限影响。
 缺失、重复或无法解析的记录不能作为安全依据。
@@ -458,8 +477,12 @@ Jujutsu 先做快照再解析修订集。
 用 `@ & commit_id(完整ID)` 约束原工作位置，快照改写 `@` 时交集为空，返回 `worktree-stale`。
 指定目标时要求交集能追溯到根提交。编辑、修改描述和合并还核对目标可见后代集合及其他工作区的占用。
 离开原本会保留的空变更时，在修订表达式中再次排除最后一个引用刚被移走的情况。
-编辑与合并先核对操作 ID，单独记录会话快照，再核对原提交和操作 ID，关闭自动更新过期工作区。
-面板锁无法约束外部命令。最后一次检查与 Jujutsu 自动快照之间，外部进程仍可能同时改动文件或增加依赖。
+编辑与合并先核对操作 ID，单独记录会话快照，再核对原提交和操作 ID。
+共置仓的新建和非独立描述也执行此检查。描述预检可通过 `action=describe` 指定只改描述。
+目标及其可见后代不含工作位置、书签或标签时，共置仓可跳过快照与导出。
+确认时按实际命令重算，修订表达式再次验证旁支范围。
+省略动作的通用预检按可能切换检出处理。面板锁无法约束外部命令。
+最后一次检查与 Jujutsu 自动快照之间，外部进程仍可能同时改动文件或增加依赖。
 完成后只读核对全部工作位置，发现其他工作区改变时报告结果不明。
 新建检查唯一父版本，修改描述按变更 ID 排除操作前已有的版本，核对新版本的正文与后代数。
 返回的 `head` 是实际工作位置，`target` 是选中版本或改描述后的提交，`descendants` 是操作前的后代数。
@@ -489,9 +512,9 @@ Jujutsu 先做快照再解析修订集。
 `POST` 复查后用 `--ignore-working-copy --no-integrate-operation` 准备本地操作。
 候选尚未进入操作日志，核对其完整操作 ID、唯一父操作、实际名称、全部工作位置和各区保护差异后才允许集成。
 若将新建会话子变更，先正常记录该区快照。快照或并发写入改变了父操作时，旧候选作废。
-`jj op integrate` 后核对实际操作 ID 和工作位置，无法确认时返回 `worktree-partial`。
-外部命令不受面板锁约束。最终核对与集成间仍可能出现并发操作，Jujutsu 可能合并操作并改变同名引用。
-实际操作 ID 若与候选不符，面板报告结果不明，只读刷新，不自动撤销或重放。
+移动共置工作位置时，用同一组约束重新执行原生命令，回读实际生成的子提交、名称和保护差异。
+其余命名以 `--ignore-working-copy --at-op=@ op integrate` 集成，核对实际操作 ID 与候选一致。
+执行后无法确认结果时返回 `worktree-partial`，面板只读刷新，不自动撤销或重放。
 
 `vcs.revision` 沿用 `vcs.change` 的会话、单选和共享存储锁。
 协议见 [revision.ts](src/core/revision.ts)。
@@ -507,18 +530,16 @@ Jujutsu 先做快照再解析修订集。
 除复制与反向应用外，还要检查快照可能改写的 `@` 后代。
 非法字段返回 `400 bad-request`，过期返回 `409 worktree-stale`，无法确认安全时返回 `409 worktree-protected`。
 
-共置仓库的 `split` 与操作恢复共用 [Git 检查](src/node/jj-colocated.ts)。
-通过工作树自己的 Git 目录和共享目录核对 Jujutsu 存储、`HEAD` 与 `@` 的第一父提交、相关分支占用及 Git 操作状态。
-`git diff --cached --quiet` 覆盖整个索引，含未合并条目。
-`--ita-invisible-in-index` 排除 Jujutsu 为新文件登记的暂存意向。
-暂存有变化、存在 `index.lock`、Git 操作未结束或检出位置不符时，预检返回 `200` 和 `blocked: "gitIndex"`。
-`POST` 在锁内重查。预演通过后，写工作副本快照前和正式拆分前各复核一次。
-发现上述情况返回 `409 worktree-dirty`。检查和命令之间仍可能有外部写入。
+会更新检出的版本操作复用 [Git 检查](src/node/jj-colocated.ts)。
+暂存有变化、存在 `index.lock`、Git 操作未结束或 Git 首父不符时，
+版本预检返回 `200` 和 `blocked: "gitIndex"`，确认返回 `409 worktree-dirty`。
 面板不自动清理或恢复索引。
 
 `jujutsu-revision.ts` 先用 `--ignore-working-copy --no-integrate-operation` 预演。
 直接集成会让磁盘检出过期，也可能漏掉共置 Git 引用的更新，因此通过核验后再用相同受约束参数执行原命令。
-复制与反向应用保留 `--ignore-working-copy`，其他操作先快照并核对操作 ID。
+复制与反向应用保留 `--ignore-working-copy`。
+共置仓中不涉及 `@` 且无需移动书签的旁支变基、压入、放弃和拆分也可走此路径。
+独立路径要核对候选中 `@` 未动，其他操作先快照并核对操作 ID。
 快照改变已确认版本时保留快照并停止。
 源参数内的 `exactly` 断言同时复查可见性、工作位置、后代、标签和书签集合，避免删除确认后新增的书签。
 
@@ -563,7 +584,8 @@ Jujutsu 先做快照再解析修订集。
 - `bookmark` 需要 `side`、历史视图中的完整 `sha` 与新 `name`。
   `undo` 和 `redo` 使用当前操作，`revert` 抵消所选的单父操作，`restore` 回到所选操作完成时的仓库状态。
   后两者限定 `--what repo`。非共置仓库新建书签可直接集成候选，保留尚未记录的工作。
-  其他操作在确认时先用分离快照检查工作副本，再执行原生命令，让 Jujutsu 一并同步磁盘、索引与本地分支。
+  其他操作在确认时先用分离快照检查工作副本，前后复核检出和索引，再执行原生命令，
+  让 Jujutsu 一并同步磁盘、索引与本地分支。
   若需要检出，核验变动路径的文件类型和内容。
   仅处理完整检出、路径不变的常规文件，最多 500 个，每侧共 8 MiB。
   无法确认其他工作区、受保护版本或共置 Git 状态时，停止恢复。
@@ -963,6 +985,9 @@ Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工
 
 `POST /api/vcs.files` 由 [file-ops.ts](src/node/file-ops.ts) 执行，
 每个完成的动作在应答里带回撤销它的步骤，Host 不保存步骤列表。
+共置仓的 `fileFacts` 固定操作读取，核对检出、整个索引和已记录文件的原始字节，枚举未记录路径后再复查。
+移动、改名、删除和撤销移动调用这项检查。
+新建和从回收站恢复沿用目标空缺检查，不启动 Jujutsu 命令更新检出。
 删除把文件移进 `<元数据目录>/repo-atelier/trash/<id>/`，保留 7 天。
 [file-trash.ts](src/node/file-trash.ts) 统一判断保留期。
 后续删除会清理过期副本，移除工作树的最终检查只读将被移除的元数据。

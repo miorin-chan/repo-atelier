@@ -103,6 +103,8 @@ export interface ApiFailure {
   /** Original relative paths of retained deletions, when available. */
   readonly paths?: string[]
   readonly affectedWorkspaces?: string[]
+  /** The host verified a completed snapshot before a later step failed. */
+  readonly snapshotRecorded?: true
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 }
@@ -130,6 +132,7 @@ export class ApiError extends Error {
   readonly path?: string
   readonly paths?: string[]
   readonly affectedWorkspaces?: string[]
+  readonly snapshotRecorded?: true
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 
@@ -138,6 +141,7 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.code = code
     this.status = status
+    if (error?.snapshotRecorded === true) this.snapshotRecorded = true
     if (code === 'worktree-protected' && Array.isArray(error?.affectedWorkspaces)) {
       this.affectedWorkspaces = error.affectedWorkspaces.filter(name => typeof name === 'string' && name !== '')
     }
@@ -611,7 +615,7 @@ export interface Api {
   writeSnapshot(repo: string, impact: SnapshotImpact): Promise<SnapshotResult>
   /** Start editing a child of the exact working copy that was inspected. */
   newChange(repo: string, target: Pick<ChangeImpact, 'head' | 'workspace'>): Promise<NewChangeResult>
-  changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal): Promise<ChangeTargetImpact>
+  changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal, action?: 'describe'): Promise<ChangeTargetImpact>
   changeTarget(repo: string, impact: ChangeTargetImpact, command: ChangeCommand): Promise<ChangeTargetResult>
   revisionImpact(repo: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
   operations(repo: string, query: OperationQuery, signal: AbortSignal): Promise<OperationPage>
@@ -792,7 +796,7 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
   )
 
   /** Decode one Host answer, turning a non-2xx status into an {@link ApiError}. */
-  async function decode(response: Response, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  async function decode(response: Response, signal?: AbortSignal, writing = false): Promise<Record<string, unknown>> {
     let body: unknown = null
     let bodyFailed = false
     try {
@@ -807,7 +811,8 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       const error = isRecord(body) ? body.error : undefined
       const code = isRecord(error) && typeof error.code === 'string' ? error.code : 'internal'
       const message = isRecord(error) && typeof error.message === 'string' ? error.message : `Request failed (${response.status}).`
-      throw new ApiError(code, message, response.status, isRecord(error) ? error : undefined)
+      const details = isRecord(error) ? { ...error, snapshotRecorded: writing && error.snapshotRecorded === true } : undefined
+      throw new ApiError(code, message, response.status, details)
     }
     if (bodyFailed || body === null || typeof body !== 'object') {
       throw new ApiError('internal', 'The version control response could not be read.', response.status)
@@ -835,7 +840,7 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
     return await decode(await rawGet(path, params, signal), signal) as T
   }
 
-  /** Only read-only POSTs (remote lookups) carry a cancellation signal. */
+  /** Only read-only POSTs (lookups and previews) carry a cancellation signal. */
   async function post<T>(path: string, values: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     let response: Response
     try {
@@ -854,7 +859,7 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       if (isAborted(error, signal)) throw toAbortError(error)
       throw new ApiError('network', 'The version control panel could not reach the Host.', 0)
     }
-    return await decode(response, signal) as T
+    return await decode(response, signal, signal === undefined) as T
   }
 
   return {
@@ -1195,8 +1200,8 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       return impact
     },
 
-    async changeTargetImpact(repo, head, target, signal) {
-      const impact = await get<ChangeTargetImpact>('/api/vcs.change', { repo, selected: repo, head, target }, signal)
+    async changeTargetImpact(repo, head, target, signal, action) {
+      const impact = await get<ChangeTargetImpact>('/api/vcs.change', { repo, selected: repo, head, target, action }, signal)
       verifyWorkingCopy(impact, head)
       if (impact.target !== target) throw new ApiError('worktree-stale', 'The target changed.', 409)
       if (!fullCommit(head) || !fullCommit(target) || typeof impact.targetChangeId !== 'string' || !impact.targetChangeId

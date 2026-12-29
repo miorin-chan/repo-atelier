@@ -7,6 +7,7 @@ import { Dialog } from './Dialog.jsx'
 import { formatCount, shortChangeId, shortSha } from './format.js'
 import type { Translate } from './translate.js'
 import type { ChangeTargetRequest } from './useRepoActions.js'
+import { uncertainWrite, withSnapshot } from './writeProtection.js'
 
 interface Props {
   request: ChangeTargetRequest
@@ -15,6 +16,7 @@ interface Props {
   busy: boolean
   blocked: boolean
   onCancel: () => void
+  onRefusal: (error: ApiFailure) => void
   onConfirm: (impact: ChangeTargetImpact, command: ChangeCommand) => void
   t: Translate
   locale?: string
@@ -25,9 +27,11 @@ function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale
     return t('change.snapshotRisk', { names: new Intl.ListFormat(locale).format(error.affectedWorkspaces) })
   }
   if (error.code === 'worktree-stale') return t('change.expired')
+  if (error.code === 'worktree-dirty') return t('revision.blocked.gitIndex')
+  if (error.code === 'diverged') return t('snapshot.diverged')
   if (error.code === 'worktree-protected') return t('change.unsafe')
   if (error.code === 'busy') return t('error.busy')
-  if (error.code === 'worktree-partial' || (submitted && ['network', 'internal', 'timeout'].includes(error.code ?? ''))) {
+  if (error.code === 'worktree-partial' || (submitted && uncertainWrite(error))) {
     return t('change.unknown')
   }
   return t('change.error')
@@ -92,7 +96,7 @@ function MergeEffects({ impact, t }: { impact: ChangeTargetImpact; t: Translate 
   )
 }
 
-export function ChangeTargetDialog({ request, api, error, busy, blocked, onCancel, onConfirm, t, locale }: Props) {
+export function ChangeTargetDialog({ request, api, error, busy, blocked, onCancel, onConfirm, onRefusal, t, locale }: Props) {
   const [impact, setImpact] = useState<ChangeTargetImpact | null>(null)
   const [failure, setFailure] = useState<ApiFailure | null>(null)
   const [draft, setDraft] = useState('')
@@ -102,15 +106,18 @@ export function ChangeTargetDialog({ request, api, error, busy, blocked, onCance
   const [title, confirm, working] = labels[kind]
   useEffect(() => {
     const controller = new AbortController()
-    void api.changeTargetImpact(repo, head, target, controller.signal).then(answer => {
+    void api.changeTargetImpact(repo, head, target, controller.signal, describe ? 'describe' : undefined).then(answer => {
       if (controller.signal.aborted) return
       setDraft(answer.description)
       setImpact(answer)
     }, reason => {
-      if (!controller.signal.aborted) setFailure(failureOf(reason))
+      if (controller.signal.aborted) return
+      const failure = failureOf(reason)
+      setFailure(failure)
+      onRefusal(failure)
     })
     return () => { controller.abort() }
-  }, [api, repo, head, target])
+  }, [api, repo, head, target, describe, onRefusal])
 
   const changed = impact !== null && describe && recordedDescription(draft) !== recordedDescription(impact.description)
   const tooLong = changed && new TextEncoder().encode(draft).byteLength > CHANGE_DESCRIPTION_BYTES
@@ -160,7 +167,7 @@ export function ChangeTargetDialog({ request, api, error, busy, blocked, onCance
           )}
         </>
       )}
-      {reason && <p className="vcs-dialog-error" role="alert">{reason}{changed && ` ${t('change.draft')}`}</p>}
+      {reason && <p className="vcs-dialog-error" role="alert">{withSnapshot(t, error, reason)}{changed && ` ${t('change.draft')}`}</p>}
     </Dialog>
   )
 }

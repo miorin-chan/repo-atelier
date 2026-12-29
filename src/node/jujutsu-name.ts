@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto'
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import type { NameCandidate, NameImpact, NameQuery, NameResult, NameWrite } from '../core/protocol.js'
+import { guardCheckout, recheckSession } from './jj-checkout.js'
+import { currentJjOperation } from './jj-operations.js'
+import { readState, staleChange, uncertain } from './jj-state.js'
 import type { JujutsuRunner } from './jujutsu.js'
 import { readAt, readProtection, recordOf, records, unavailable } from './jujutsu-inspect.js'
-import { readState, staleChange, uncertain } from './jujutsu-change.js'
 import { discoverJjWorkspaces } from './jujutsu-worktrees.js'
 import { isFullSha, sameRepoPath } from './paths.js'
 
@@ -106,7 +108,7 @@ async function protection(runner: JujutsuRunner, root: string, signal: AbortSign
 }
 
 async function inspect(runner: JujutsuRunner, root: string, input: NameQuery, signal: AbortSignal) {
-  const view = await readState(runner, root, signal, true)
+  const view = await readState(runner, root, signal)
   const { head, changeId, workspace, conflict } = view.impact
   const { action, target, name, selected } = input
   const template = 'json({"target" => commit_id, "id" => change_id, "subject" => description.first_line(), "empty" => empty, "conflict" => conflict})'
@@ -123,10 +125,12 @@ async function inspect(runner: JujutsuRunner, root: string, input: NameQuery, si
     ? (!source || refs.conflict || existing.length !== 1 ? 'ineligible' : null) : refs.conflict || existing.length ? 'duplicate' : null
   const { roots, ...policy } = await protection(runner, root, signal, view, input)
   const blocked: NameImpact['blocked'] = reason ?? policy.blocked
+  const guard = !blocked && policy.movesHead
+    ? await guardCheckout(runner, root, signal, view, action === 'tag' ? [] : [name]) : undefined
   const summary = { head, changeId, workspace, conflict, target, targetChangeId, subject, targetEmpty, targetConflict, ...policy, blocked }
-  const fingerprint = createHash('sha256').update(JSON.stringify([action, name, selected, source, summary])).digest('hex')
+  const fingerprint = createHash('sha256').update(JSON.stringify([action, name, selected, source, summary, guard?.fingerprint])).digest('hex')
   const impact: NameImpact = { ...summary, candidates, existing, fingerprint }
-  return { view, impact, source, roots }
+  return { view, impact, source, roots, guard }
 }
 
 export async function readNameImpact(runner: JujutsuRunner, root: string, input: NameQuery, signal: AbortSignal): Promise<NameImpact> {
@@ -146,7 +150,7 @@ async function verifyCandidate(runner: JujutsuRunner, root: string, signal: Abor
   const refs = await readNames(runner, root, signal, info.id, input)
   if (refs.conflict || refs.existing.length !== 1 || refs.existing[0] !== input.target || staged.impact.immutable
     || staged.impact.workspace !== impact.workspace || staged.heads.size !== view.heads.size) throw unavailable()
-  if (impact.movesHead ? staged.parents.length !== 1 || staged.parents[0] !== impact.head || staged.impact.head === impact.head
+  if (impact.movesHead ? staged.parents.length !== 1 || staged.parents[0] !== impact.head || staged.impact.head === impact.head || !staged.headEmpty
     : staged.impact.head !== impact.head) throw unavailable()
 
   const immutable = '::(immutable_heads() | root())'
@@ -169,40 +173,47 @@ export async function runName(runner: JujutsuRunner, root: string, input: NameWr
   const { action, name, head, target, workspace } = input
   if (!validName(name)) throw badRequest('Choose a valid local name.')
   const before = await inspect(runner, root, input, signal)
-  const { view, impact, source } = before
+  const { view, impact, source, guard } = before
   if (workspace !== impact.workspace || head !== impact.head) throw staleChange()
   if (impact.blocked === 'shared') throw new SharedChangeError(impact.affectedWorkspaces)
   if (impact.blocked === 'single' || impact.blocked === 'unknown') throw unavailable()
   if (impact.blocked || input.fingerprint !== impact.fingerprint) throw staleChange()
 
-  const revision = `exactly(commit_id("${target}") & ::visible_heads(), 1)`
+  // If the native command snapshots another edit, the old target must not be named.
+  const revision = `exactly(commit_id("${target}") & ::visible_heads() & (root() & ::(@ & commit_id("${head}")))::, 1)`
   const args = action === 'advance' && source
     ? ['bookmark', 'move', '--from', `commit_id("${source.commit}")`, '--to', revision, '--', `exact:${name}`]
     : [action, action === 'tag' ? 'set' : 'create', '-r', revision, '--', name]
   // No live refs, imports, snapshots or checkouts until the candidate passes.
-  const result = await runner.run(['--ignore-working-copy', '--no-integrate-operation', ...args], { cwd: root, signal })
+  await guard?.reviewDisk()
+  const result = await runner.run(['--ignore-working-copy', `--at-op=${view.op}`, '--no-integrate-operation', ...args], { cwd: root, signal })
   const prefix = /Operation left uncommitted because --no-integrate-operation was requested: ([a-f0-9]{12,128})\s*$/u.exec(result.stderr)?.[1]
-  const latest = () => readAt(runner, root, signal, '@', ['op', 'log', '-G', '-n', '1', '-T', 'id'])
-  if (result.exitCode !== 0 || !prefix) {
+  const latest = () => currentJjOperation(runner, root, signal)
+  if (result.exitCode !== 0 || result.lossy || !prefix) {
     if (await latest() !== view.op) throw staleChange()
     throw new VcsError('worktree-failed', 'Jujutsu could not prepare the local name.')
   }
   const staged = await verifyCandidate(runner, root, signal, before, input, prefix)
-  if (impact.movesHead) {
+  // Integrating a detached operation leaves the local checkout and Git HEAD
+  // behind. A colocated move needs a real checkout and a fresh child ID.
+  const write = guard?.colocated ? ['--at-op=@', '--config', 'snapshot.auto-update-stale=false', ...args]
+    : ['--ignore-working-copy', '--at-op=@', 'op', 'integrate', staged.op]
+  if (guard) await guard.snapshot(changed)
+  else {
+    await recheckSession(changed)
     if (await latest() !== view.op) throw staleChange()
-    // Only the session can move. Let jj snapshot this workspace normally,
-    // leaving a late edit on its original change and retiring the candidate.
-    changed()
-    const snapshot = await runner.run(['log', '-G', '-r', '@', '-T', 'commit_id'], { cwd: root, signal })
-    if (snapshot.exitCode !== 0 || snapshot.stdout.trim() !== head) throw staleChange()
   }
-  if (await latest() !== view.op) throw staleChange()
   changed()
-  const integrated = await runner.run(['--ignore-working-copy', 'op', 'integrate', staged.op], { cwd: root, signal })
-    .catch(() => { throw uncertain() })
-  if (integrated.exitCode !== 0) throw uncertain()
-  const after = await readState(runner, root, signal, true).catch(() => { throw uncertain() })
-  if (after.op !== staged.op || after.impact.workspace !== workspace || after.impact.head !== staged.impact.head || after.impact.immutable) throw uncertain()
-  return { name, target, targetChangeId: impact.targetChangeId, workspace, head: after.impact.head,
-    changeId: after.impact.changeId, conflict: after.impact.conflict }
+  try {
+    const integrated = await runner.run(write, { cwd: root, signal })
+    if (integrated.exitCode !== 0 || integrated.lossy) throw uncertain()
+    const actual = await latest()
+    const after = guard?.colocated ? await verifyCandidate(runner, root, signal, before, input, actual)
+      : await readState(runner, root, signal, actual)
+    if (guard?.colocated) await guard.verify(actual)
+    else if (actual !== staged.op || after.impact.workspace !== workspace || after.impact.immutable
+      || after.impact.head !== staged.impact.head || await latest() !== actual) throw uncertain()
+    return { name, target, targetChangeId: impact.targetChangeId, workspace, head: after.impact.head,
+      changeId: after.impact.changeId, conflict: after.impact.conflict }
+  } catch { throw uncertain() }
 }

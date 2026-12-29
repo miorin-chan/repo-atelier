@@ -15,11 +15,12 @@ import type { MutableRefObject, RefObject } from 'react'
 import type { Translate } from './translate.js'
 
 import {
-  failureOf, type Api, type BranchOpTarget, type ChangeCommand, type CommitNode, type CommitOpTarget, type FetchAnswer,
+  failureOf, type Api, type ApiFailure, type BranchOpTarget, type ChangeCommand, type CommitNode, type CommitOpTarget, type FetchAnswer,
   type RepositoryCapabilities, type StageRequest, type StatusData, type SyncAnswer,
   type WorktreeCreateRequest, type WorktreeInfo, type WorktreeRemovalAction, type WorktreeRequest,
 } from './api.js'
 import { worktreeActionReason, worktreeNeedsRefresh } from './worktrees.js'
+import { refusedInspection, retiredWrite, uncertainWrite, withSnapshot } from './writeProtection.js'
 import { remoteDeletionExpired, type BranchMenuAction, type BranchOpAction } from './branch.js'
 import { COMMIT_ACTION_META, commitActions, type CommitAction, type CommitDialogKind } from './commit.js'
 import {
@@ -413,6 +414,7 @@ export interface RepoActions {
   activeWrite: RepoWrite | null
   repoBusy: boolean
   dialogWriting: boolean
+  onGuardRefusal: (error: ApiFailure) => void
   newChange: (element: HTMLButtonElement) => void
   openSnapshot: (element: HTMLButtonElement) => void
   confirmSnapshot: (impact: SnapshotImpact) => void
@@ -1380,6 +1382,14 @@ export function useRepoActions({
 
   const clearDialogError = useCallback(() => { setDialogError(null) }, [])
 
+  // Preserve the actual refusal during readback. The temporary absence of a settled
+  // head must not turn a blocked index into an expired confirmation.
+  const onGuardRefusal = useCallback((error: ApiFailure) => {
+    if (!refusedInspection(error) || scopeId !== sessionRef.current) return
+    setDialogError(error)
+    refresh('readback', stateRef.current.repo, true)
+  }, [refresh, scopeId, sessionRef, stateRef])
+
   const branchFromStash = useCallback(() => {
     if (dialog?.domain !== 'stash' || dialog.kind !== 'apply' || dialogWriting) return
     setDialogError(null)
@@ -1441,7 +1451,9 @@ export function useRepoActions({
     const repo = writeRootRef.current
     if (repo === null || capabilities?.fileEdit !== true) return { status: 'busy' }
     const run = await runRepoWrite(repo, 'edit', 'save', () => api.saveFile(repo, file), result => {
-      if (result.ok && sessionRef.current === scopeId) refresh('edit', repo)
+      if (sessionRef.current !== scopeId) return
+      if (result.ok) refresh('edit', repo)
+      else if (capabilities.workingCopy === 'commit' && retiredWrite(result.error)) refresh('readback', repo, true)
     })
     if (!run.started) return { status: 'busy' }
     return run.ok ? { status: 'saved', version: run.value.version } : { status: 'failed', error: run.error }
@@ -1452,7 +1464,9 @@ export function useRepoActions({
     const repo = writeRootRef.current
     if (repo === null || capabilities?.fileEdit !== true) return { status: 'busy' }
     const run = await runRepoWrite(repo, 'edit', 'organize', () => api.organizeFiles(repo, action), result => {
-      if (result.ok && result.value.outcome !== 'confirm' && sessionRef.current === scopeId) refresh('edit', repo)
+      if (sessionRef.current !== scopeId) return
+      if (result.ok && result.value.outcome !== 'confirm') refresh('edit', repo)
+      else if (!result.ok && capabilities.workingCopy === 'commit' && retiredWrite(result.error)) refresh('readback', repo, true)
     })
     if (!run.started) return { status: 'busy' }
     return run.ok ? { status: 'answered', answer: run.value } : { status: 'failed', error: run.error }
@@ -1502,9 +1516,10 @@ export function useRepoActions({
     lookupRef.current = controller
     setDialogError(null)
     let submitted = false
-    const warnShared = (workspaces: string[]) => {
+    const warnShared = (workspaces: string[], error: ApiFailure | null = null) => {
       const names = new Intl.ListFormat(locale).format(workspaces)
-      setNotice({ domain: 'change', tone: 'error', text: t('change.shared', { names }) }, repo)
+      setNotice({ domain: 'change', tone: 'error', text: withSnapshot(t, error, t('change.shared', { names })) }, repo)
+      refresh('readback', repo, true)
     }
     void runRepoWrite(repo, 'change', 'new', async () => {
       const impact = confirmed ? source.impact : await api.changeImpact(repo, newChangeHead, controller.signal)
@@ -1526,13 +1541,14 @@ export function useRepoActions({
       }
       if (!run.ok) {
         const { code, affectedWorkspaces } = run.error
-        if (affectedWorkspaces?.length) return warnShared(affectedWorkspaces)
-        const key = code === 'worktree-stale' ? 'change.stale'
+        if (affectedWorkspaces?.length) return warnShared(affectedWorkspaces, run.error)
+        const key = code === 'worktree-dirty' ? 'revision.blocked.gitIndex'
+          : code === 'diverged' ? 'snapshot.diverged' : code === 'worktree-stale' ? 'change.stale'
           : code === 'worktree-protected' ? 'change.protected'
-          : code === 'worktree-partial' || (submitted && ['network', 'internal', 'timeout'].includes(code ?? '')) ? 'change.partial'
+          : code === 'worktree-partial' || (submitted && uncertainWrite(run.error)) ? 'change.partial'
           : code === 'busy' ? 'error.busy' : 'change.failed'
-        setNotice({ domain: 'change', tone: 'error', text: t(key) }, repo)
-        if (key === 'change.stale' || key === 'change.partial') refresh('change', repo, true)
+        setNotice({ domain: 'change', tone: 'error', text: withSnapshot(t, submitted ? run.error : null, t(key)) }, repo)
+        if (submitted || refusedInspection(run.error)) refresh('readback', repo, true)
         return
       }
       if (!run.value) return
@@ -1556,7 +1572,7 @@ export function useRepoActions({
       if (sessionRef.current !== scopeId) return
       const current = stateRef.current.repo === repo && menuReturnRef.current === opener
       // Read back even after an uncertain result. Snapshots preserve the selected workspace and reading anchors.
-      refresh(kind === 'snapshot' ? 'snapshot' : 'change', repo, true)
+      refresh(!run.ok || kind === 'snapshot' ? 'readback' : 'change', repo, true)
       if (!run.ok) {
         if (current) setDialogError(run.error)
         return
@@ -1649,7 +1665,7 @@ export function useRepoActions({
   }
 
   const confirmWorktree = useCallback((create?: WorktreeCreateRequest): void => {
-    if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo) return
+    if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo || (dialog.commitBased && retiredWrite(dialogError))) return
     const request: WorktreeRequest | undefined = dialog.kind === 'create'
       ? create
       : {
@@ -1666,7 +1682,8 @@ export function useRepoActions({
     setNotice(null, repo)
     void runRepoWrite(repo, 'worktree', request.action, () => api.worktree(repo, request), run => {
       if (sessionRef.current !== scopeId) return
-      if (run.ok || worktreeNeedsRefresh(run.error.code)) {
+      if (!run.ok && dialog.commitBased && retiredWrite(run.error)) refresh('readback', repo, true)
+      else if (run.ok || worktreeNeedsRefresh(run.error.code)) {
         onWorktreeChange(repo, run.ok && request.action === 'create' ? run.value.path : undefined)
       }
       const current = stateRef.current.repo === repo
@@ -1684,7 +1701,7 @@ export function useRepoActions({
       setNotice({ tone: 'info', text: t(key, { path: run.value.path }), domain: 'worktree' }, repo)
       if (current) restoreFocus()
     })
-  }, [abortBranches, api, clearBranches, dialog, onWorktreeChange, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
+  }, [abortBranches, api, clearBranches, dialog, dialogError, onWorktreeChange, refresh, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
 
   /** Close the open confirmation dialog unless its own write is running. */
   const cancelDialog = useCallback((): void => {
@@ -1717,6 +1734,7 @@ export function useRepoActions({
     activeWrite,
     repoBusy,
     dialogWriting,
+    onGuardRefusal,
     newChange: element => { runChange({ element }) },
     openSnapshot: element => {
       if (!repo || !snapshotHead || isRepoWriting(repo)) return

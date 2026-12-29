@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto'
 import type { RevisionImpact, RevisionPoint, RevisionQuery } from '../core/revision.js'
 import { VcsError } from '../core/errors.js'
 import { COMMIT_FILE_MAX } from './commit.js'
-import { checkColocatedGit } from './jj-colocated.js'
+import { guardCheckout } from './jj-checkout.js'
+import { readState, staleChange } from './jj-state.js'
 import type { JujutsuRunner } from './jujutsu.js'
-import { readState, staleChange } from './jujutsu-change.js'
 import { readAt, readProtection, records, unavailable } from './jujutsu-inspect.js'
-import { discoverJjWorkspaces } from './jujutsu-worktrees.js'
+import { discoverJjWorkspaces, hasGitMarker } from './jujutsu-worktrees.js'
 import { isFullSha, isRepositoryMetadataPath, validateRelPath } from './paths.js'
 
 export function commitId(id: string) {
@@ -108,7 +108,7 @@ async function workspaceOperation(runner: JujutsuRunner, root: string, signal: A
 }
 
 export async function inspectRevision(runner: JujutsuRunner, root: string, signal: AbortSignal, input: RevisionQuery) {
-  const view = await readState(runner, root, signal, true)
+  const view = await readState(runner, root, signal)
   const { op, heads, impact: checkout } = view
   if (input.head !== checkout.head) throw staleChange()
   const { action, target, destination: onto } = input
@@ -133,12 +133,15 @@ export async function inspectRevision(runner: JujutsuRunner, root: string, signa
   }
   let blocked: RevisionImpact['blocked'] = shared.size ? 'shared' : obstruction(input, source, destination, affected, files)
     ?? (unknown || roots.size !== heads.size ? 'unknown' : null)
-  const checkSplit = action === 'split'
-    ? () => checkColocatedGit(runner, root, signal, view.parents[0], affected.flatMap(row => row.bookmarks))
-    : undefined
-  if (checkSplit && !blocked) {
+  // New always switches the checkout. Other rewrites can skip the working
+  // copy only when they leave @ intact and need no Git bookmark export.
+  const changing = affected.flatMap(row => row.bookmarks)
+  const side = (action === 'abandon' || action === 'rebase' || action === 'squash' || action === 'split')
+    && !revisions.has(input.head) && !changing.length && await hasGitMarker(runner.ctx, root, signal)
+  let guard: Awaited<ReturnType<typeof guardCheckout>> | undefined
+  if (!independent(input) && !side && !blocked) {
     try {
-      await checkSplit()
+      guard = await guardCheckout(runner, root, signal, view, changing)
     } catch (error) {
       if (!(error instanceof VcsError) || error.code !== 'worktree-dirty') throw error
       blocked = 'gitIndex'
@@ -150,11 +153,12 @@ export async function inspectRevision(runner: JujutsuRunner, root: string, signa
   const summary = { workspace: checkout.workspace, head: input.head, source: point(source),
     ...(destination && { destination: point(destination) }), affected: affected.length, affectedWorkspaces: [...shared].sort(),
     bookmarks, mayAbandon, files, blocked }
-  const lastWrite = independent(input) ? await workspaceOperation(runner, root, signal, op, checkout.workspace) : undefined
-  const fingerprint = createHash('sha256').update(JSON.stringify([action, lastWrite, !!input.descendants, !!input.retainBookmarks,
+  const context = independent(input) ? await workspaceOperation(runner, root, signal, op, checkout.workspace)
+    : side ? op : guard?.fingerprint
+  const fingerprint = createHash('sha256').update(JSON.stringify([action, context, !!input.descendants, !!input.retainBookmarks,
     summary, affected.map(row => [row.sha, row.bookmarks])])).digest('hex')
   const impact: RevisionImpact = { ...summary, fingerprint }
-  return { impact, view, roots, revisions, range, checkSplit }
+  return { impact, view, roots, revisions, range, guard }
 }
 
 export type RevisionInspection = Awaited<ReturnType<typeof inspectRevision>>

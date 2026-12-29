@@ -67,6 +67,8 @@ import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from 
 import { readJjOverview } from '../jujutsu-overview.js'
 import { currentJjOperation, jjOperations, jjOperationDetail, rejectDiverged } from '../jj-operations.js'
 import { verifyFiles } from '../jj-recovery-checkout.js'
+import { guardCheckout } from '../jj-checkout.js'
+import { readState } from '../jj-state.js'
 import { previewJjRecovery, runJjRecovery } from '../jj-recovery.js'
 import { previewSnapshot, recordSnapshot } from '../jj-snapshot.js'
 import type { OperationQuery, OperationView, RecoveryQuery, RecoveryWrite } from '../../core/operations.js'
@@ -165,8 +167,8 @@ export class JujutsuBackend {
     return runJjRecovery(this.runner, root, input, signal, changed)
   }
 
-  changeImpact(root: string, head: string, signal: AbortSignal, target?: string) {
-    return readChangeImpact(this.runner, root, head, signal, target)
+  changeImpact(root: string, head: string, signal: AbortSignal, target?: string, action?: 'describe') {
+    return readChangeImpact(this.runner, root, head, signal, target, action)
   }
 
   changeOp(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange) {
@@ -697,9 +699,11 @@ export class JujutsuBackend {
    */
   async fileFacts(root: string, paths: readonly string[], signal: AbortSignal): Promise<FileFacts> {
     const colocated = await this.#observe(root, signal, 'refresh')
+    const state = colocated ? await readState(this.runner, root, signal) : undefined
+    const guard = state && await guardCheckout(this.runner, root, signal, state)
     const listed = await this.#read(
       ['file', 'list', '-r', WORKING_COPY_NODE, '-T', JJ_TREE_TEMPLATE, '--', ...paths.map(jjPrefixPattern)],
-      { cwd: root, signal, maxBytes: TREE_LIST_MAX_BYTES },
+      { cwd: root, signal, maxBytes: TREE_LIST_MAX_BYTES }, state?.op,
     )
     if (listed.lossy) throw outputTooLarge()
     if (listed.exitCode !== 0) throw new VcsError('internal', 'The working copy could not be read.')
@@ -715,6 +719,7 @@ export class JujutsuBackend {
       await verifyFiles(this.runner, root, signal, files, 'before')
     }
     const onDisk = await unrecordedOnDisk(root, paths, recorded.map(entry => entry.path), signal)
+    await guard?.recheck()
     return {
       nested: recorded.find(entry => entry.fileType === 'git-submodule')?.path ?? onDisk.nested,
       conflicted: recorded.find(entry => entry.conflict)?.path ?? null,

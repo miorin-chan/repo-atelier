@@ -9,6 +9,7 @@ import { Checkbox, Tooltip } from './primitives.js'
 import type { Translate } from './translate.js'
 import { Button } from './ui.jsx'
 import type { RevisionRequest } from './useRepoActions.js'
+import { withSnapshot } from './writeProtection.js'
 
 interface Props {
   request: RevisionRequest
@@ -18,6 +19,7 @@ interface Props {
   busy: boolean
   blocked: boolean
   onCancel: () => void
+  onRefusal?: (error: ApiFailure) => void
   onConfirm: (write: RevisionWrite, impact: RevisionImpact) => void
   t: Translate
   locale?: string
@@ -130,6 +132,7 @@ function Effects({ query, impact, t, locale }: { query: RevisionQuery; impact: R
 }
 
 function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
+  if (error.code === 'diverged') return t('snapshot.diverged')
   if (error.code === 'worktree-dirty') return t('revision.blocked.gitIndex')
   if (error.code === 'worktree-stale') return t('revision.expired')
   if (error.code === 'worktree-protected') return error.affectedWorkspaces?.length
@@ -167,7 +170,7 @@ function revisionWrite(query: RevisionQuery, impact: RevisionImpact, files: stri
   }
 }
 
-export function RevisionDialog({ request, api, commits, error, busy, blocked, onCancel, onConfirm, t, locale }: Props) {
+export function RevisionDialog({ request, api, commits, error, busy, blocked, onCancel, onConfirm, onRefusal, t, locale }: Props) {
   const { kind: action, head, target, repo } = request
   const [search, setSearch] = useState('')
   const [descendants, setDescendants] = useState(false)
@@ -180,6 +183,11 @@ export function RevisionDialog({ request, api, commits, error, busy, blocked, on
     ...(descendants && { descendants }), ...(retainBookmarks && { retainBookmarks }),
   }), [action, head, target, destination, descendants, retainBookmarks])
   const { current, previous } = useInspection(api, repo, query)
+  useEffect(() => {
+    if (current?.failure) onRefusal?.(current.failure)
+    else if (current?.impact?.blocked === 'gitIndex') onRefusal?.({ code: 'worktree-dirty' })
+    else if (current?.impact?.blocked === 'unknown') onRefusal?.({ code: 'worktree-protected' })
+  }, [current, onRefusal])
   const impact = current?.impact
   const failure = error ?? current?.failure
   const locked = busy || !!error || failure?.code === 'worktree-stale'
@@ -243,7 +251,7 @@ export function RevisionDialog({ request, api, commits, error, busy, blocked, on
       {!current && <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p>}
       {impact && <Effects query={query} impact={impact} t={t} locale={locale} />}
       {choosing ? <p className="vcs-dialog-text" role="status">{reason}</p>
-        : reason ? <p className="vcs-dialog-error" role="alert">{reason}{failure && drafts[draftKey] !== undefined && ` ${t('change.draft')}`}</p>
+        : reason ? <p className="vcs-dialog-error" role="alert">{withSnapshot(t, error, reason)}{failure && drafts[draftKey] !== undefined && ` ${t('change.draft')}`}</p>
         : tooLong ? <p className="vcs-dialog-error" role="alert">{t('change.tooLong')}</p>
         : impact && invalidSubset && <p className="vcs-dialog-text" role="status">{t('revision.subset')}</p>}
     </Dialog>

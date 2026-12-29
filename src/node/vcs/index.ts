@@ -206,7 +206,7 @@ export interface VcsBackend {
   previewRecovery?(root: string, input: RecoveryQuery, signal: AbortSignal): Promise<RecoveryImpact>
   recover?(root: string, input: RecoveryWrite, signal: AbortSignal, changed: WorktreeChange): Promise<RecoveryResult>
   /** Read the recorded working copy without taking a snapshot. */
-  changeImpact?(root: string, head: string, signal: AbortSignal, target?: string): Promise<ChangeImpact>
+  changeImpact?(root: string, head: string, signal: AbortSignal, target?: string, action?: 'describe'): Promise<ChangeImpact>
   /** Recheck the working copy and any selected revision before writing. */
   changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
   snapshotImpact?(input: SnapshotQuery, signal: AbortSignal): Promise<SnapshotImpact>

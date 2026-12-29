@@ -194,6 +194,23 @@ test('colocated file checks protect later edits and allow verified entries witho
   assert.equal(op(), before)
 })
 
+test('an unrelated staged addition or a stale checkout prevents file removal even if recorded bytes match', { skip: !HAS_JJ }, async t => {
+  const { repo, jj, op, remove, put, git } = fixture(t, 'colocated')
+  put('saved')
+  jj('describe', '-m', 'recorded')
+  writeFileSync(join(repo, 'other'), 'only staged')
+  git('add', 'other')
+  const before = op()
+  const index = git('ls-files', '--stage', '-z')
+  assert.equal((await remove('story')).body.error?.code, 'worktree-dirty')
+  assert.deepEqual([op(), git('ls-files', '--stage', '-z')], [before, index])
+  git('rm', '--cached', 'other')
+  jj('--ignore-working-copy', 'describe', '-m', 'same parent and tree')
+  const stale = op()
+  assert.equal((await remove('story')).body.error?.code, 'worktree-stale')
+  assert.deepEqual([op(), readFileSync(join(repo, 'story'), 'utf8')], [stale, 'saved'])
+})
+
 test('a malformed file record cannot turn a tracked file into an unrecorded entry', { skip: !HAS_JJ }, async t => {
   const { env, repo, jj, op, remove, put } = fixture(t, 'colocated')
   put('saved\n')

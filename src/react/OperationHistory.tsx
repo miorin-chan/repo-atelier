@@ -28,7 +28,7 @@ interface Props {
   refreshKey: number
   onClose: () => void
   onLocate: (sha: string) => void
-  onChanged: () => void
+  onChanged: (refused: boolean) => void
   t: Translate
   locale?: string
 }
@@ -325,7 +325,7 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
       {overlay?.type === 'actions' && <OperationActions focus={overlay.focus} point={overlay.point} writable={writable}
         onClose={dismiss} onView={open} onCopy={copy} onRecover={request => recover(request, overlay.anchor)} t={t} />}
       {overlay?.type === 'recovery' && <RecoveryDialog api={api} repo={repo} request={overlay.request} t={t} blocked={!writable}
-        onBusy={setWriting} onCancel={() => dismiss(true)} onFinish={(result, error) => {
+        onBusy={setWriting} onReadback={() => onChanged(true)} onCancel={() => dismiss(true)} onFinish={(result, error) => {
           // The completion callback may predate a host refresh requested during the write.
           // This read covers both requests and keeps even an uncertain outcome on screen.
           setSeenRefresh(latestRefresh.current)
@@ -335,7 +335,7 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
           }), error: false }
             : { message: error ?? t('recovery.unknown'), error: true })
           root.current?.focus()
-          onChanged()
+          onChanged(!result)
         }} />}
     </div>
   )

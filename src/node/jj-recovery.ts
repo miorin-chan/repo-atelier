@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto'
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import type { RecoveryImpact, RecoveryQuery, RecoveryResult, RecoveryWrite } from '../core/operations.js'
 import { resolveJjOperation } from './jj-operations.js'
+import { guardCheckout } from './jj-checkout.js'
 import { checkoutFiles, verifyFiles, verifyGit, verifySnapshot } from './jj-recovery-checkout.js'
 import type { JujutsuRunner } from './jujutsu.js'
-import { readState, staleChange, uncertain } from './jujutsu-change.js'
+import { readState, staleChange, uncertain } from './jj-state.js'
 import { readAt, readProtection, recordOf, records, unavailable } from './jujutsu-inspect.js'
 import { validName } from './jujutsu-name.js'
 import { commitId, VISIBLE } from './jujutsu-revision-impact.js'
@@ -142,6 +143,8 @@ async function prepare(runner: JujutsuRunner, root: string, input: RecoveryQuery
       '--config', `templates.op_summary='self.description()'`, '--config', `templates.commit_summary='self.commit_id() ++ " " ++ self.description().first_line()'`]),
   ])
   if (!colocated && before.gitRefs !== after.gitRefs) throw unavailable()
+  const guard = await guardCheckout(runner, root, signal, before.view, changing)
+  if (guard.colocated !== colocated) throw staleChange()
   await verifyFiles(runner, root, signal, files, 'before')
   if (!summary || await latest() !== op) throw staleChange()
   // Lead with actual checkout and bookmark effects, even when op diff describes
@@ -156,10 +159,10 @@ async function prepare(runner: JujutsuRunner, root: string, input: RecoveryQuery
   // The detached operation itself gets a fresh ID and time on each run. Bind
   // the confirmation to its inputs and resulting repository view instead.
   const fingerprint = createHash('sha256').update(JSON.stringify([root, op, input.id, input.parent, args, colocated,
-    before.identity, after.identity, diff])).digest('hex')
+    before.identity, after.identity, diff, guard.fingerprint])).digest('hex')
   const target = action === 'bookmark' ? { name: input.name, from: null, to: input.sha } : { name: before.view.impact.workspace, from, to }
   const impact: RecoveryImpact = { action, ...target, diff, fingerprint }
-  return { impact, before, after, files, colocated, latest, args }
+  return { impact, before, after, files, colocated, latest, args, guard }
 }
 
 export async function previewJjRecovery(
@@ -170,14 +173,18 @@ export async function previewJjRecovery(
 
 export async function runJjRecovery(runner: JujutsuRunner, root: string, input: RecoveryWrite, signal: AbortSignal,
   changed: WorktreeChange): Promise<RecoveryResult> {
-  const { impact, before, after, files, colocated, latest, args } = await prepare(runner, root, input, signal)
+  const { impact, before, after, files, colocated, latest, args, guard } = await prepare(runner, root, input, signal)
   if (input.fingerprint !== impact.fingerprint) throw staleChange()
   // Integrating a detached op alone skips checkout. Updating a stale workspace
   // afterwards may append a Git export operation, breaking native redo.
   const integrate = input.action === 'bookmark' && !colocated
-  if (!integrate) await verifySnapshot(runner, root, signal, before.view.impact.head)
-  if (await latest() !== before.view.op) throw staleChange()
-  const write = integrate ? ['--ignore-working-copy', 'op', 'integrate', after.view.op]
+  if (!integrate) {
+    await guard.recheck(changed)
+    await verifySnapshot(runner, root, signal, before.view.impact.head)
+    await verifyFiles(runner, root, signal, files, 'before')
+  }
+  await guard.recheck(changed)
+  const write = integrate ? ['--ignore-working-copy', '--at-op=@', 'op', 'integrate', after.view.op]
     : ['--at-op=@', '--config', 'snapshot.auto-update-stale=false', ...args]
   changed()
   try {
@@ -188,6 +195,7 @@ export async function runJjRecovery(runner: JujutsuRunner, root: string, input: 
     if (observed.identity !== after.identity || (!colocated && observed.gitRefs !== after.gitRefs)) throw uncertain()
     if (!integrate) {
       await verifyFiles(runner, root, signal, files, 'after')
+      await guard.verify(actual)
       await verifySnapshot(runner, root, signal, after.view.impact.head)
       if (await verifyGit(runner, root, signal, after.view.parents[0], after.local, [], after.local) !== colocated) throw uncertain()
     }

@@ -2,13 +2,16 @@
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import { recordedDescription } from '../core/change.js'
 import type { RevisionImpact, RevisionQuery, RevisionResult, RevisionWrite } from '../core/revision.js'
+import { recheckSession } from './jj-checkout.js'
 import { gitIndexDirty } from './jj-colocated.js'
+import { currentJjOperation } from './jj-operations.js'
+import { readState, staleChange, uncertain } from './jj-state.js'
 import { jjFilePattern, type JujutsuRunner } from './jujutsu.js'
-import { readState, staleChange, uncertain } from './jujutsu-change.js'
 import { readAt, recordOf, records, unavailable } from './jujutsu-inspect.js'
 import {
   commitId, independent, inspectRevision, readPoints, splitFiles, VISIBLE, type GraphPoint, type RevisionInspection,
 } from './jujutsu-revision-impact.js'
+import type { WorktreeChange } from './worktree-ops.js'
 
 export async function readRevisionImpact(runner: JujutsuRunner, root: string, input: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact> {
   return (await inspectRevision(runner, root, signal, input)).impact
@@ -219,9 +222,9 @@ async function verify(runner: JujutsuRunner, root: string, signal: AbortSignal, 
   return result
 }
 
-export async function runRevision(runner: JujutsuRunner, root: string, input: RevisionWrite, signal: AbortSignal, changed: () => void) {
+export async function runRevision(runner: JujutsuRunner, root: string, input: RevisionWrite, signal: AbortSignal, changed: WorktreeChange) {
   const before = await inspectRevision(runner, root, signal, input)
-  const { impact, view } = before
+  const { guard, impact, view } = before
   if (impact.workspace !== input.workspace) throw staleChange()
   if (impact.blocked === 'gitIndex') throw gitIndexDirty()
   if (impact.blocked === 'shared') throw new SharedChangeError(impact.affectedWorkspaces)
@@ -229,31 +232,37 @@ export async function runRevision(runner: JujutsuRunner, root: string, input: Re
   if (impact.fingerprint !== input.fingerprint) throw staleChange()
   if (impact.blocked) throw badRequest('This revision cannot be used with the selected options.')
   const args = command(before, input)
-  const latest = () => readAt(runner, root, signal, '@', ['op', 'log', '-G', '-n', '1', '-T', 'id'])
-  const candidate = await runner.run(['--ignore-working-copy', '--no-integrate-operation', ...args], { cwd: root, signal })
+  const latest = () => currentJjOperation(runner, root, signal)
+  await guard?.reviewDisk()
+  const candidate = await runner.run(['--ignore-working-copy', `--at-op=${view.op}`, '--no-integrate-operation', ...args], { cwd: root, signal })
   const prefix = /Operation left uncommitted because --no-integrate-operation was requested: ([a-f0-9]{12,128})\s*$/u.exec(candidate.stderr)?.[1]
   if (await latest() !== view.op) throw staleChange()
-  if (candidate.exitCode !== 0 || !prefix) throw new VcsError('worktree-failed', 'Could not prepare the revision operation.')
-  await verify(runner, root, signal, before, input, prefix)
+  if (candidate.exitCode !== 0 || candidate.lossy || !prefix) throw new VcsError('worktree-failed', 'Could not prepare the revision operation.')
+  const preview = await verify(runner, root, signal, before, input, prefix)
 
-  // Integrating a detached op alone leaves the checkout stale and skips Git
-  // export. Run the same constrained command normally after a final snapshot.
-  const config = independent(input) ? ['--ignore-working-copy'] : ['--config', 'snapshot.auto-update-stale=false']
-  if (await latest() !== view.op) throw staleChange()
-  if (!independent(input)) {
-    await before.checkSplit?.()
-    changed()
-    const snapshot = await runner.run([...config, 'log', '-G', '-r', '@', '-T', 'commit_id'], { cwd: root, signal })
-      .catch(() => { throw uncertain() })
-    if (snapshot.exitCode !== 0 || snapshot.lossy || snapshot.stdout !== input.head || await latest() !== view.op) throw staleChange()
+  // Re-run the constrained command. If checkout or export is necessary, take
+  // the final snapshot and recheck its result immediately before dispatch.
+  const config = guard ? ['--config', 'snapshot.auto-update-stale=false'] : ['--ignore-working-copy']
+  if (guard) {
+    await guard.snapshot(changed)
+  } else {
+    if (preview.head !== input.head) throw unavailable()
+    await recheckSession(changed)
+    if (await latest() !== view.op) throw staleChange()
   }
-  await before.checkSplit?.()
   changed()
-  const result = await runner.run([...config, ...args], { cwd: root, signal }).catch(() => { throw uncertain() })
+  const result = await runner.run(['--at-op=@', ...config, ...args], { cwd: root, signal }).catch(() => { throw uncertain() })
   const op = await latest().catch(() => { throw uncertain() })
+  if (result.lossy) throw uncertain()
   if (result.exitCode !== 0) {
-    if (op !== view.op) throw staleChange()
+    if (op !== view.op) throw guard?.colocated ? uncertain() : staleChange()
+    await guard?.verify(op)
     throw new VcsError('worktree-failed', 'Jujutsu could not complete this revision operation.')
   }
-  return verify(runner, root, signal, before, input, op).catch(() => { throw uncertain() })
+  try {
+    const verified = await verify(runner, root, signal, before, input, op)
+    if (guard) await guard.verify(op)
+    else if (await latest() !== op) throw uncertain()
+    return verified
+  } catch { throw uncertain() }
 }

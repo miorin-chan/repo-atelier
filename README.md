@@ -60,6 +60,9 @@ rebase, squash, file-level split, revert and abandon.
 Both routes require selecting only the session workspace.
 Register `GET` and `POST` on `/api/vcs.snapshot` to review and record disk changes in a colocated session checkout.
 Refreshing that checkout or ending a turn reads the recorded `@` even when the working files have changed.
+Forward the `action=describe` query and the `error.snapshotRecorded` flag to the panel.
+Writes that can replace a colocated checkout check its entire Git index.
+Independent operations such as duplicate and revert remain available with staged changes.
 Register both methods of `/api/vcs.name` so users can name a revision while viewing several workspaces
 when the impact check allows it.
 The History header starts a child of `@`. Row and detail menus act on the selected revision.

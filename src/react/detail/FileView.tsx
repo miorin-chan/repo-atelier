@@ -20,6 +20,7 @@ import { diskChange, isDraftStored, readDraft, subscribeDrafts, useDraftPaths, w
 import { createEditor } from '../editor/codemirror.js'
 import type { TextEditor } from '../editor/editor.js'
 import { errorMessage, shortSha } from '../format.js'
+import { checkoutFailure, retiredWrite } from '../writeProtection.js'
 import { languageForPath, useCodeHighlighter } from '../primitives.js'
 import type { Translate } from '../translate.js'
 import { Button } from '../ui.jsx'
@@ -370,7 +371,7 @@ export function FileView({
       if (leave) onLeave()
       return
     }
-    if (conflict !== null || saving) return
+    if (conflict !== null || saving || saveBlocked) return
     setSaving(true)
     setSaveError(null)
     const outcome = await onSave({ ...draft.file, text: draft.text })
@@ -406,7 +407,8 @@ export function FileView({
   }
 
   const canRevert = dirty && mode === 'edit' && conflict?.kind !== 'gone'
-  const canSave = dirty && conflict === null && !saving && mode === 'edit'
+  const saveBlocked = version.scope === 'commit' && retiredWrite(saveError)
+  const canSave = dirty && conflict === null && !saving && !saveBlocked && mode === 'edit'
   const hasText = mode !== null
   const readRefusal = opened?.kind === 'read' && opened.content.kind === 'text' ? opened.refusal : null
   const editable = opened === null ? null : mode === 'edit'
@@ -484,7 +486,9 @@ export function FileView({
           </span>
         </div>
       )}
-      {saveError === null ? null : <p className="vcs-file-notice" role="alert">{errorMessage(t, saveError)}</p>}
+      {saveError === null ? null : <p className="vcs-file-notice" role="alert">
+        {saveBlocked ? checkoutFailure(t, saveError) : errorMessage(t, saveError)}
+      </p>}
       {dirty && !isDraftStored(repo, path) ? <p className="vcs-file-notice" role="status">{t('file.draftMemory')}</p> : null}
       {diskText === '' && mode === 'read' ? <p className="vcs-file-status">{t('browse.empty')}</p> : null}
       <div className="vcs-editor" ref={hostRef} />
