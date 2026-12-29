@@ -32,7 +32,7 @@ import {
   requireCommit,
   runAbortableOp,
 } from './ref-utils.js'
-import type { FailureHandler, StateHead } from './ref-utils.js'
+import type { FailureHandler } from './ref-utils.js'
 
 /** The modes a commit reset may choose. */
 export type ResetMode = 'soft' | 'mixed' | 'hard'
@@ -115,7 +115,7 @@ function commitSequencerFailure(label: string, failedVerb: string): FailureHandl
 /** Run cherry-pick or revert on one commit against the checked-out branch. */
 async function runSingleCommitSequencerOp(
   git: GitRunner, root: string, rawSha: string, expected: ExpectedCheckout, signal: AbortSignal,
-  spec: { stateHead: StateHead; inProgress: string; args: (sha: string) => string[]; label: string; failedVerb: string },
+  spec: { stateHead: 'CHERRY_PICK_HEAD' | 'REVERT_HEAD'; inProgress: string; args: (sha: string) => string[]; label: string; failedVerb: string },
 ): Promise<{ sha: string; current: string }> {
   if (await commitAt(git, root, spec.stateHead, signal) !== null) {
     throw new VcsError('commit-blocked', spec.inProgress)

@@ -28,12 +28,22 @@ async function paths(
 export async function previewMergeTree(
   git: GitRunner, root: string, head: string, target: string, signal: AbortSignal,
 ): Promise<string> {
-  const result = await git.run(['merge-tree', '--write-tree', '--no-messages', head, target], { cwd: root, signal })
+  const result = await git.run(['--no-replace-objects', 'merge-tree', '--write-tree', '--no-messages', head, target], { cwd: root, signal })
   const tree = result.stdout.trim()
   if (result.exitCode !== 0 || result.lossy || !isFullSha(tree)) {
     throw new VcsError('merge-blocked', 'The merge conflicts or its result could not be checked.', redactDetail(result.stderr))
   }
   return tree
+}
+
+/** Previews and fast-forward checks must see the same ancestry as the final merge. */
+export async function mergeBase(git: GitRunner, root: string, head: string, target: string, signal: AbortSignal): Promise<string> {
+  const base = await git.run(['--no-replace-objects', 'merge-base', head, target], { cwd: root, signal })
+  const common = base.stdout.trim()
+  if (base.exitCode !== 0 || base.lossy || !isFullSha(common)) {
+    throw new VcsError('merge-blocked', 'The merge base could not be determined.')
+  }
+  return common
 }
 
 /** Check the tree that will be staged. Only a regular three-way merge still needs a preview. */
@@ -43,17 +53,13 @@ async function mergeDestinations(git: GitRunner, root: string, checkout: MergeCh
   if ('tree' in checkout) tree = checkout.tree
   else {
     const { target } = checkout
-    const base = await git.run(['merge-base', head, target], { cwd: root, signal })
-    const common = base.stdout.trim()
-    if (base.exitCode !== 0 || base.lossy || !isFullSha(common)) {
-      throw new VcsError('merge-blocked', 'The merge base could not be determined.')
-    }
+    const common = await mergeBase(git, root, head, target, signal)
     if (common === target) return []
     tree = common === head ? target : await previewMergeTree(git, root, head, target, signal)
   }
   // A rename contributes its destination. Paths deleted on our side and left deleted are harmless.
   return paths(git, root, [
-    'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--no-renames', '--diff-filter=d',
+    '--no-replace-objects', 'diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', '--no-renames', '--diff-filter=d',
     '--name-only', '-z', head, tree, '--',
   ], 'merge-blocked', signal)
 }

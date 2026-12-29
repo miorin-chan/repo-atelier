@@ -198,14 +198,24 @@ test('a current fast-forward cannot follow an early switch to another branch at 
 })
 
 test('a replacement parent cannot authorize a fast-forward of divergent history', async t => {
-  const { op, run, remote, add, tip, snapshot } = fixture(t)
+  const { op, run, remote, add, tip, snapshot, expected } = fixture(t)
   const localTip = add('other')
   run('replace', '--graft', tip, localTip)
   run('merge-base', '--is-ancestor', localTip, tip)
   const before = snapshot()
   await assert.rejects(op({ action: 'checkout-remote', ...remote, local: 'main', fastForward: true, localTip, localCurrent: true }),
     { code: 'branch-not-fast-forward' })
+  await assert.rejects(op({ action: 'merge-remote', ...remote, expected: expected(), strategy: 'ff-only' }),
+    { code: 'merge-blocked' })
   assert.deepEqual(snapshot(), before)
+})
+
+test('squash computes the original merge tree even when a replacement hides our side', async t => {
+  const { op, run, local, add, tip, expected, read } = fixture(t)
+  run('replace', '--graft', tip, add('other'))
+  await op({ action: 'merge', ...local, expected: expected(), strategy: 'squash' })
+  assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
+  assert.equal(read('other'), 'other')
 })
 
 test('a configured squash cannot leave a confirmed fast-forward staged instead of advancing the branch', async t => {
@@ -513,6 +523,26 @@ test('pausing keeps both parents even when fast-forward is possible and never st
   assert.ok(!existsSync(join(root, '.git', 'MERGE_HEAD')))
 })
 
+for (const during of ['ls-files', 'merge']) {
+  test(`a user merge started at ${during} survives a refused panel merge`, async t => {
+    const { run, op, expected, local, start, oid, add } = fixture(t)
+    run('switch', '-qc', 'other')
+    const other = add('other')
+    run('switch', '-q', 'main')
+    let started = false
+    await assert.rejects(op({ action: 'merge', ...local, expected: expected(), strategy: 'no-ff-pause' }, argv => {
+      if (during === 'ls-files' && argv.includes('merge')) assert.fail('the new operation must block the merge before launch')
+      if (!started && argv.includes(during)) {
+        started = true
+        run('merge', '--no-ff', '--no-commit', 'other')
+      }
+    }), { code: 'merge-blocked' })
+    assert.equal(oid('HEAD'), start)
+    assert.equal(oid('MERGE_HEAD'), other)
+    assert.equal(run('diff', '--cached', '--name-only'), 'other')
+  })
+}
+
 test('default reports a merge awaiting a configured manual commit without advancing HEAD', async t => {
   const { run, op, expected, local, start, tip, oid } = fixture(t)
   run('config', 'branch.main.mergeOptions', '--no-ff --no-commit')
@@ -536,6 +566,35 @@ test('ff-only overrides configured merge commits for remote branches and refuses
   assert.deepEqual(snapshot(), before)
 })
 
+test('default squash honors the fast-forward policy without constraining an explicit squash', async t => {
+  const { run, op, expected, local, add, snapshot } = fixture(t)
+  add('local')
+  run('config', 'merge.ff', 'only')
+  run('config', 'branch.main.mergeOptions', '--squash')
+  const before = snapshot()
+  const request = { action: 'merge', ...local, expected: expected() } as const
+  await assert.rejects(op(request), { code: 'merge-blocked' })
+  assert.deepEqual(snapshot(), before)
+  run('config', 'branch.main.mergeOptions', '--squash --ff')
+  assert.equal((await op(request)).result, 'squashed')
+  assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
+})
+
+test('squash refuses settings that require a signed source or an immediate commit before staging', async t => {
+  const { run, op, expected, local, snapshot } = fixture(t)
+  const request = { action: 'merge', ...local, expected: expected() } as const
+  const before = snapshot()
+  for (const option of ['--verify-signatures', '--commit']) {
+    run('config', 'branch.main.mergeOptions', `--squash ${option}`)
+    await assert.rejects(op(request), { code: 'merge-blocked' })
+    assert.deepEqual(snapshot(), before)
+  }
+  run('config', 'branch.main.mergeOptions', '--squash')
+  run('config', 'merge.verifySignatures', 'true')
+  await assert.rejects(op({ ...request, strategy: 'squash' }), { code: 'merge-blocked' })
+  assert.deepEqual(snapshot(), before)
+})
+
 test('a clean remote squash stages only the merged tree and keeps the receiving branch and ignored files', async t => {
   const { run, op, expected, remote, add, write, read, oid, root } = fixture(t)
   const head = add('local')
@@ -554,6 +613,7 @@ test('a clean remote squash stages only the merged tree and keeps the receiving 
   assert.equal(read('ignored'), 'local secrets')
   assert.equal(existsSync(join(root, '.git', 'MERGE_HEAD')), false)
   run('commit', '-qm', 'record squash')
+  assert.equal(run('show', '-s', '--format=%P', 'HEAD'), head)
   const before = oid('HEAD')
   assert.deepEqual(await op({ action: 'merge-remote', ...remote, expected: expected(), strategy: 'squash' }),
     { branch: 'origin/topic', current: 'main', result: 'up-to-date' })

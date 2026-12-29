@@ -13,7 +13,7 @@ import type { ExpectedCheckout } from '../core/protocol.js'
 import type { MergeChoice, MergeOutcome } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
-import { MERGE, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
+import { MERGE, mergeBase, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
 import { configValue, gitDirectory, hasGitOperation, redactDetail, upstreamName } from './git-utils.js'
 import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
@@ -34,14 +34,12 @@ export type StateHead = keyof typeof ABORT_COMMAND
 export type FailureHandler = (result: CommandResult, started: boolean) => void
 
 /** One abortable Git worktree operation. */
-export interface AbortableOpSpec {
-  /** Sentinel ref that marks the operation as in progress. */
-  stateHead: StateHead
+export type AbortableOpSpec = {
   /** git arguments for the operation. */
   args: string[]
   /** Classify a nonzero exit; it throws. */
   onFailure: FailureHandler
-}
+} & ({ stateHead: 'MERGE_HEAD'; targetSha: string } | { stateHead: Exclude<StateHead, 'MERGE_HEAD'> })
 
 /** One branch or commit id to merge. */
 export interface MergeTarget {
@@ -174,13 +172,15 @@ export async function requireLocalBranch(git: GitRunner, root: string, branch: s
 }
 
 /** Undo an operation this panel started, and only that one. */
-async function abortIfStarted(git: GitRunner, root: string, stateHead: StateHead, signal?: AbortSignal): Promise<void> {
+async function abortIfStarted(git: GitRunner, root: string, spec: AbortableOpSpec, signal?: AbortSignal): Promise<boolean> {
   try {
-    if (await commitAt(git, root, stateHead, signal) !== null) {
-      await git.run([ABORT_COMMAND[stateHead], '--abort'], { cwd: root, signal })
-    }
+    const head = await commitAt(git, root, spec.stateHead, signal)
+    if (head === null || (spec.stateHead === 'MERGE_HEAD' && head !== spec.targetSha)) return false
+    await git.run([ABORT_COMMAND[spec.stateHead], '--abort'], { cwd: root, signal })
+    return true
   } catch {
     // The original failure is the answer; a failed cleanup cannot improve it.
+    return false
   }
 }
 
@@ -192,47 +192,63 @@ async function abortIfStarted(git: GitRunner, root: string, stateHead: StateHead
 export async function runAbortableOp(
   git: GitRunner,
   root: string,
-  { stateHead, args, onFailure }: AbortableOpSpec,
+  spec: AbortableOpSpec,
   signal?: AbortSignal,
 ): Promise<CommandResult> {
+  const { stateHead, args, onFailure } = spec
   let result
   try {
     // A configured rebase.updateRefs also applies to drop and pull with rebase.
     const argv = stateHead === 'REBASE_HEAD' ? ['-c', 'rebase.updateRefs=false', ...args] : args
     result = await git.run(argv, { cwd: root, signal })
   } catch (error) {
-    await abortIfStarted(git, root, stateHead, signal)
+    await abortIfStarted(git, root, spec, signal)
     throw error
   }
   if (result.exitCode !== 0) {
-    const started = await commitAt(git, root, stateHead, signal) !== null
-    await abortIfStarted(git, root, stateHead, signal)
-    onFailure(result, started)
+    // A fatal refusal can be another process's pending merge, even at the same target.
+    const refused = stateHead === 'MERGE_HEAD' && result.exitCode === 128
+    onFailure(result, !refused && await abortIfStarted(git, root, spec, signal))
   }
   return result
 }
 
-/** Branch-specific merge options can request squash even when the menu uses Git's default. */
-async function configuredSquash(git: GitRunner, root: string, branch: string, signal: AbortSignal): Promise<boolean> {
-  const options = await configValue(git, root, `branch.${branch}.mergeOptions`, signal)
-  let squash = false
-  for (const option of options?.split(/\s+/u) ?? []) {
-    if (option === '--squash' || option === '--no-squash') squash = option === '--squash'
+/** Squash stages a preview with read-tree, so check the policies normally enforced by git merge. */
+async function shouldSquash(
+  git: GitRunner, root: string, branch: string, strategy: MergeChoice, head: string, target: string, signal: AbortSignal,
+): Promise<boolean> {
+  if (strategy !== 'default' && strategy !== 'squash') return false
+  const options = (await configValue(git, root, `branch.${branch}.mergeOptions`, signal))?.split(/\s+/u).reverse() ?? []
+  if (strategy === 'default' && options.find(arg => arg === '--squash' || arg === '--no-squash') !== '--squash') return false
+  const verify = options.find(arg => arg === '--verify-signatures' || arg === '--no-verify-signatures')
+    ?? (await configValue(git, root, 'merge.verifySignatures', signal))?.toLowerCase()
+  if (verify !== undefined && !['--no-verify-signatures', 'false', 'no', 'off', '0'].includes(verify)) {
+    throw new VcsError('merge-blocked', 'Use Git in a terminal to squash with signature verification.')
   }
-  return squash
+  if (strategy === 'squash') return true
+  // Branch flags override merge.ff. An explicit squash overrides both.
+  const ff = options.find(arg => arg === '--ff' || arg === '--no-ff' || arg === '--ff-only')
+    ?? (await configValue(git, root, 'merge.ff', signal))?.toLowerCase()
+  if ((ff !== undefined && ['--no-ff', 'false', 'no', 'off', '0'].includes(ff))
+    || options.find(arg => arg === '--commit' || arg === '--no-commit') === '--commit') {
+    throw new VcsError('merge-blocked', 'The configured merge options conflict with squash.')
+  }
+  if (ff === '--ff-only' || ff === 'only') {
+    const base = await mergeBase(git, root, head, target, signal)
+    if (base !== head && base !== target) {
+      throw new VcsError('merge-blocked', 'The configured squash requires a fast-forward.')
+    }
+  }
+  return true
 }
 
 /** A failed `merge --squash` leaves conflicts but no MERGE_HEAD to abort. Compute the tree off-index. */
 async function squashTree(
   git: GitRunner, root: string, head: string, target: string, signal: AbortSignal,
 ): Promise<string | null> {
-  const dir = await gitDirectory(git.ctx, git, root, signal)
-  if (dir === null || await hasGitOperation(git.ctx, dir, signal)) {
-    throw new VcsError('merge-blocked', 'Finish the current Git operation before squashing.')
-  }
   const [tree, current] = await Promise.all([
     previewMergeTree(git, root, head, target, signal),
-    git.ok(['rev-parse', '--verify', `${head}^{tree}`], { cwd: root, signal }),
+    git.ok(['--no-replace-objects', 'rev-parse', '--verify', `${head}^{tree}`], { cwd: root, signal }),
   ])
   return tree === current.stdout.trim() ? null : tree
 }
@@ -240,7 +256,7 @@ async function squashTree(
 /** Recheck after the preview: other staged changes must not be mixed into a squash result. */
 async function requireCleanSquash(git: GitRunner, root: string, signal: AbortSignal): Promise<void> {
   const state = await git.run([
-    '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
+    '--no-replace-objects', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
     'status', '--porcelain=v1', '-z', '--untracked-files=normal', '--ignore-submodules=none',
   ], { cwd: root, signal })
   if (state.exitCode !== 0 || state.lossy || state.stdout !== '' || state.stderr !== '') {
@@ -255,36 +271,37 @@ export async function mergeRevisionIntoCurrent(
   { targetRef, targetSha, expected, strategy = 'default' }: MergeTarget,
   signal: AbortSignal,
 ): Promise<{ current: string; result: MergeOutcome }> {
-  // An unfinished merge belongs to the user; never touch it.
-  if (await commitAt(git, root, 'MERGE_HEAD', signal) !== null) {
-    throw new VcsError('merge-blocked', 'A merge is already in progress in this repository.')
-  }
   const current = await requireExpectedCheckout(git, root, expected, signal)
   const before = expected.head
-  const squash = strategy === 'squash' || (strategy === 'default' && await configuredSquash(git, root, current, signal))
+  const squash = await shouldSquash(git, root, current, strategy, before, targetSha, signal)
   const tree = squash ? await squashTree(git, root, before, targetSha, signal) : null
-  if (squash) await requireCleanSquash(git, root, signal)
   const unchanged = before === targetSha || (squash && tree === null)
   if (!unchanged) {
     const destination = tree === null ? { target: targetSha } : { tree }
     await requireSafeCheckout(git, root, { kind: 'merge', head: before, ...destination }, signal)
   }
+  if (squash) await requireCleanSquash(git, root, signal)
+  const dir = await gitDirectory(git.ctx, git, root, signal)
   if (targetRef !== undefined) await readBranchRef(git, root, targetRef, signal, targetSha)
   await requireExpectedCheckout(git, root, expected, signal)
+  // A terminal can start a merge during the preview without moving HEAD.
+  if (dir === null || await hasGitOperation(git.ctx, dir, signal)) {
+    throw new VcsError('merge-blocked', 'Finish the current Git operation before merging.')
+  }
   if (unchanged) return { current, result: 'up-to-date' }
   if (tree !== null) {
     // Two-tree mode checks local files again and only updates paths changed by the clean merge.
-    const applied = await git.run(['read-tree', '-m', '-u', '--no-recurse-submodules', before, tree], { cwd: root, signal })
+    const applied = await git.run(['--no-replace-objects', 'read-tree', '-m', '-u', '--no-recurse-submodules', before, tree], { cwd: root, signal })
     if (applied.exitCode !== 0) {
       throw new VcsError('merge-blocked', 'The squash result could not be staged.', redactDetail(applied.stderr))
     }
     return { current, result: 'squashed' }
   }
   const flags = strategy === 'no-ff-pause' ? ['--no-squash', '--no-ff', '--no-commit', '--no-autostash']
-    : strategy === 'ff-only' || strategy === 'no-ff' ? ['--no-squash', '--commit', `--${strategy}`] : []
+    : strategy === 'ff-only' || strategy === 'no-ff' ? ['--no-squash', '--commit', `--${strategy}`, '--no-autostash'] : []
   await runAbortableOp(git, root, {
-    stateHead: 'MERGE_HEAD',
-    args: [...MERGE, '--no-edit', ...flags, targetSha],
+    stateHead: 'MERGE_HEAD', targetSha,
+    args: ['--no-replace-objects', ...MERGE, '--no-edit', ...flags, targetSha],
     onFailure: result => {
       throw new VcsError(
         'merge-blocked',
@@ -295,6 +312,7 @@ export async function mergeRevisionIntoCurrent(
   }, signal)
 
   const after = await commitAt(git, root, 'HEAD', signal)
+  if (after === null) throw new VcsError('internal', 'The branch could not be verified after merging.')
   if (after === before) {
     // A successful --no-commit merge sets MERGE_HEAD without advancing the branch.
     const pending = await commitAt(git, root, 'MERGE_HEAD', signal)
