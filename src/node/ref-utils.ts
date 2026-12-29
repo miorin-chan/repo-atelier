@@ -226,9 +226,13 @@ async function squashOptions(
   const squash = options.find(arg => arg.startsWith('--sq') || arg.startsWith('--no-sq'))
   if (strategy === 'default' && !squash?.startsWith('--sq')) return null
   const verify = options.find(arg => arg === '--verify-signatures' || arg === '--no-verify-signatures')
-    ?? (await configValue(git, root, 'merge.verifySignatures', signal))?.toLowerCase()
-  if (verify !== undefined && !['--no-verify-signatures', 'false', 'no', 'off', '0'].includes(verify)) {
-    throw new MergeBlockedError('verify-signatures')
+  if (verify === '--verify-signatures') throw new MergeBlockedError('verify-signatures')
+  if (!verify) {
+    const setting = await git.run(['config', '--type=bool', '--default=false', '--get', 'merge.verifySignatures'], { cwd: root, signal })
+    if (setting.exitCode === 0 && setting.stdout === 'true\n') throw new MergeBlockedError('verify-signatures')
+    if (setting.exitCode !== 0 || setting.lossy || setting.stdout !== 'false\n') {
+      throw new VcsError('merge-blocked', 'The signature verification setting could not be read.')
+    }
   }
   return raw
 }

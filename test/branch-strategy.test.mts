@@ -621,6 +621,18 @@ test('squash refuses settings that require a signed source or an immediate commi
   assert.deepEqual(snapshot(), before)
 })
 
+test('squash distinguishes an empty verification setting from a valueless switch', async t => {
+  const { run, op, expected, local, read, write, snapshot } = fixture(t)
+  const request = { action: 'merge', ...local, expected: expected(), strategy: 'squash' } as const
+  write('.git/config', `${read('.git/config')}\n[merge]\n\tverifySignatures\n`)
+  const before = snapshot()
+  await assert.rejects(op(request), { code: 'merge-blocked', fields: { mergeReason: 'verify-signatures' } })
+  assert.deepEqual(snapshot(), before)
+  run('config', 'merge.verifySignatures', '')
+  assert.equal((await op(request)).result, 'squashed')
+  assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
+})
+
 test('a clean remote squash stages only the merged tree and keeps the receiving branch and ignored files', async t => {
   const { run, op, expected, remote, add, write, read, oid, root } = fixture(t)
   const head = add('local')
