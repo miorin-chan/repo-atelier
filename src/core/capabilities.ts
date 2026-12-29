@@ -147,6 +147,23 @@ export const GIT_WORKTREE_CAPABILITIES: VcsCapabilities = Object.freeze({
   worktreeRemove: false,
 })
 
+/** A temporary checkout reader never inherits new Git operations implicitly. */
+export const GIT_VIEW_CAPABILITIES: VcsCapabilities = Object.freeze({
+  id: 'git', name: 'Git', workingCopy: 'row', workingCopyNode: null,
+  staging: true, untracked: true, contentRead: true, browse: true,
+  stageOps: false, changeId: false, aheadBehind: false, snapshots: false, sync: false,
+  branchSwitch: false, branchOps: false, tagOps: false, commitOps: false, stashOps: false,
+  fileEdit: false, ignoredFiles: false, worktreeCreate: false, worktreeRemove: false, worktreeForget: false,
+  ranges: Object.freeze([
+    { value: 'all', label: 'gitView.local', title: 'gitView.localTitle' },
+    GIT_CAPABILITIES.ranges[1],
+  ]),
+  defaultRange: 'all',
+})
+
+/** A navigation hint, never an authorization to record the checkout. */
+export type GitUpdate = 'ready' | 'staged' | 'conflict' | 'locked' | 'operation' | 'blocked' | 'unknown' | 'unavailable'
+
 /** Jujutsu: the working copy is a commit, and history is a revset. */
 export const JUJUTSU_CAPABILITIES: VcsCapabilities = Object.freeze({
   id: 'jujutsu',

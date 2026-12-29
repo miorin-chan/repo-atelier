@@ -36,6 +36,10 @@ export interface WatchStream {
   common: string | null
   /** Cancellation for this stream. */
   signal: AbortSignal
+  /** A checkout seen as colocated stays notification-only for this subscription. */
+  colocated: Set<string>
+  /** Turn processing starts after the initial checkout probes finish. */
+  readonly ready: boolean
   /** Forbid further sends and release the watches. */
   close(): void
   /** Report that one write finished, carrying its domains and origin. */
@@ -98,6 +102,8 @@ export interface WatchOpenOptions {
   client: string | undefined
   /** The streaming request, whose abort link must stay alive until close. */
   request: Request
+  /** The verified Jujutsu entry and store backing this one Git checkout. */
+  gitView?: { anchor: string; jjCommon: string; recheck(signal: AbortSignal): Promise<void> }
 }
 
 /** The callback that ends one write's bookkeeping. */
@@ -268,7 +274,8 @@ export function createWatchHub(
   async function flushTurns(state: SessionState): Promise<void> {
     if (state.cwdReady !== undefined) await state.cwdReady
     if (state.signal.aborted) return
-    const currentStreams = [...streams].filter(stream => matchesSessionScope(stream, state))
+    const currentStreams = [...streams].filter(stream => stream.ready && matchesSessionScope(stream, state))
+    if (!currentStreams.length) return
     for (const turn of state.turns.values()) {
       if (!turn.workspaceChanged && !turn.unknown && turn.paths.size === 0) continue
       loadSummary(state, turn)
@@ -289,7 +296,9 @@ export function createWatchHub(
             // Workspaces in the same store can have different Git checkouts.
             // Consume the turn even when a marker check fails: reconnecting must not replay a write.
             turn.refreshed.add(root)
-            notifyOnly = await hasGitMarker(ctx, root, state.signal)
+            notifyOnly = currentStreams.some(target => !target.signal.aborted && target.colocated.has(root))
+              || await hasGitMarker(ctx, root, state.signal)
+            if (notifyOnly) stream.colocated.add(root)
             if (!notifyOnly && !stream.signal.aborted) await streamRepo.backend.snapshot?.(root, state.signal)
           } catch (error) {
             if (!state.signal.aborted) ctx.logger?.warn?.(`changed-turn refresh: ${errorMessage(error)}`)
@@ -304,6 +313,15 @@ export function createWatchHub(
               if (target.checkOperation === undefined) target.invalidate(REFS)
               else await target.checkOperation()
             }
+          }
+        }
+      }
+      // A turn received only by a temporary view must never be replayed as a
+      // snapshot by a later Jujutsu subscription after marker replacement.
+      if (turn.ended) {
+        for (const stream of currentStreams) {
+          for (const root of stream.colocated) {
+            if (relevant(turn, stream, root)) turn.refreshed.add(root)
           }
         }
       }
@@ -412,7 +430,7 @@ export function createWatchHub(
     }
   }
 
-  async function open({ scopeId, cwd, repo, roots, common, client, request }: WatchOpenOptions): Promise<Response> {
+  async function open({ scopeId, cwd, repo, roots, common, client, request, gitView }: WatchOpenOptions): Promise<Response> {
     if (streams.size >= STREAM_MAX) throw new VcsError('busy', 'Too many panels are watching repositories.')
     const closeSignal = new AbortController()
     request.signal.throwIfAborted()
@@ -424,6 +442,7 @@ export function createWatchHub(
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined
     let timer: ReturnType<typeof setTimeout> | undefined
     let ready = false
+    let manual = false
     const domains = new Set<string>()
     let origin: string | undefined
 
@@ -441,10 +460,28 @@ export function createWatchHub(
       controller?.close()
     }
 
+    let checking = false
+    let membershipChanged = false
+    async function checkMembership(): Promise<void> {
+      if (!gitView || checking || active.aborted) return
+      checking = true
+      try {
+        do {
+          membershipChanged = false
+          await gitView.recheck(active)
+        } while (membershipChanged && !active.aborted)
+      } catch {
+        // Never keep observing a replaced or no longer authorized checkout.
+        stream.close()
+      } finally {
+        checking = false
+      }
+    }
+
     function send(): void {
       if (active.aborted || !ready || controller === undefined || controller.desiredSize === null || controller.desiredSize <= 0 || domains.size === 0
         || [...writes].some(write => storeMatch(stream, write) || write.resolving && repo?.vcs === write.repo.vcs)) return
-      const frame = sse('invalidate', { domains: [...domains], ...(origin === client && origin !== undefined ? { origin } : {}) })
+      const frame = sse('invalidate', { domains: [...domains], ...(!gitView && origin === client && origin !== undefined ? { origin } : {}) })
       domains.clear()
       origin = undefined
       controller.enqueue(frame)
@@ -452,6 +489,8 @@ export function createWatchHub(
 
     const stream: WatchStream = {
       scopeId, cwd, repo, roots, common, signal: active,
+      get ready() { return ready },
+      colocated: new Set(gitView ? roots : []),
       close: () => closeSignal.abort(),
       completeWrite(changes, writer) {
         const covered = [...domains].every(domain => changes.includes(domain))
@@ -461,7 +500,8 @@ export function createWatchHub(
         origin = covered ? writer : undefined
       },
       invalidate(changes, writer) {
-        if (repo?.vcs === 'git' && changes.includes(WORKING)) {
+        if (gitView && changes.includes(REPOSITORIES)) membershipChanged = true
+        if (!gitView && repo?.vcs === 'git' && changes.includes(WORKING)) {
           for (const root of roots) gitStatus.invalidate(root)
         }
         if (domains.size === 0) origin = writer
@@ -474,6 +514,8 @@ export function createWatchHub(
         timer = setTimeout(() => {
           timer = undefined
           send()
+          // Retire a stale observer even when its client has stopped reading.
+          if (ready && membershipChanged) void checkMembership()
         }, COALESCE_MS)
         timer.unref?.()
       },
@@ -484,9 +526,16 @@ export function createWatchHub(
       const receive: WatchReceive = changes => stream.invalidate(changes)
       const [, checkOperation] = await Promise.all([
         watchDiscovery(files, cwd, repo === null, receive, active, keep),
-        repo === null ? undefined : watchRepository(files, { repo, roots, common, receive, signal: active, keep }),
+        repo === null ? undefined : watchRepository(files, {
+          repo, roots, common, receive, signal: active, keep,
+          gitView: gitView && { ...gitView, unavailable: () => { manual = true } },
+        }),
+        repo?.vcs === 'jujutsu' && Promise.all(roots.map(async root => {
+          if (await hasGitMarker(ctx, root, active).catch(() => true)) stream.colocated.add(root)
+        })),
       ])
       stream.checkOperation = checkOperation
+      await gitView?.recheck(active)
       active.throwIfAborted()
     } catch (error) {
       stream.close()
@@ -495,8 +544,9 @@ export function createWatchHub(
     const body = new ReadableStream<Uint8Array>({
       start(target) {
         controller = target
-        controller.enqueue(sse('ready', {}))
+        controller.enqueue(sse('ready', manual ? { manual: true } : {}))
         ready = true
+        stream.schedule()
       },
       pull() { if (timer === undefined) send() },
       cancel() {

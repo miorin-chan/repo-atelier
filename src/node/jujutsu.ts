@@ -10,6 +10,7 @@
 import type { AtelierHost } from './host.js'
 
 import { CommandRunner } from './command.js'
+import type { GitRunner } from './git.js'
 import { isBinaryDiff } from '../core/diff.js'
 import { isRecord } from '../core/errors.js'
 import type { RawHit } from '../core/content-search.js'
@@ -146,15 +147,20 @@ export const JJ_SNAPSHOT_TEMPLATE = 'commit_id'
  * writes the working-copy commit.
  */
 export class JujutsuRunner extends CommandRunner {
-  constructor(ctx: AtelierHost) {
+  /** A temporary reader also restricts the Git commands used by checkout checks. */
+  declare readonly localGit?: GitRunner
+
+  constructor(ctx: AtelierHost, localGit?: GitRunner) {
     super(ctx, {
       command: 'jj',
       args: ['--color=never', '--no-pager'],
       env: {
         // No terminal prompt or pager can be triggered from a query string.
         JJ_EDITOR: 'true',
+        ...localGit && { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '', GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
       },
     })
+    this.localGit = localGit
   }
 }
 

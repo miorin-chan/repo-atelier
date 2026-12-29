@@ -52,8 +52,9 @@ import { GitRunner } from '../git.js'
 import { gitOperations, gitOperationDetail, previewGitRecovery, runGitRecovery } from '../git-operations.js'
 import type { OperationQuery, OperationView, RecoveryQuery, RecoveryWrite } from '../../core/operations.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
+import type { Ref } from '../log.js'
 import { WORKING_TREE_NODE } from '../../core/nodes.js'
-import { EMPTY_TREE, isFullSha, isGitMetadataPath, literalPathspec, validateRelPath } from '../paths.js'
+import { EMPTY_TREE, isFullSha, isGitMetadataPath, isRepositoryMetadataPath, literalPathspec, validateRelPath } from '../paths.js'
 import type { IndexHead, IndexTransactionRunner } from '../index-transaction.js'
 import type { StatusBranch } from '../../core/status.js'
 import { buildStatusGroups, parseNumstat, parsePorcelainV2 } from '../../core/status.js'
@@ -185,9 +186,9 @@ export class GitBackend {
   /** In-memory staging history for this backend's lifetime. */
   declare readonly stageHistory: StageHistory
 
-  constructor(ctx: AtelierHost) {
+  constructor(ctx: AtelierHost, git = new GitRunner(ctx)) {
     this.ctx = ctx
-    this.git = new GitRunner(ctx)
+    this.git = git
     this.stageHistory = new StageHistory(ctx, this.git)
   }
 
@@ -984,15 +985,9 @@ export class GitBackend {
       : parsed
   }
 
-  /** One commit's metadata and changed files. */
-  async commit(root: string, rawSha: unknown, signal: AbortSignal): Promise<CommitAnswer> {
-    const full = await requireCommit(this.git, root, rawSha, signal)
-
-    const [metadataResult, refsResult, headSymbolic, headCommit] = await Promise.all([
-      this.git.run(
-        ['--no-pager', 'show', '-s', '--no-color', `--format=${COMMIT_FORMAT}`, full],
-        { cwd: root, signal },
-      ),
+  /** Full Git decorations for a normal repository view. */
+  async #commitRefs(root: string, full: string, signal: AbortSignal): Promise<Ref[]> {
+    const [refsResult, headSymbolic, headCommit] = await Promise.all([
       this.git.run(
         ['for-each-ref', '--format=%(refname)%00%(HEAD)', `--points-at=${full}`],
         { cwd: root, signal },
@@ -1000,14 +995,7 @@ export class GitBackend {
       this.git.run(['symbolic-ref', '-q', '--short', 'HEAD'], { cwd: root, signal }),
       this.git.run(['rev-parse', '-q', '--verify', 'HEAD^{commit}'], { cwd: root, signal }),
     ])
-    if (metadataResult.lossy || refsResult.lossy) throw outputTooLarge()
-    if (metadataResult.exitCode !== 0) {
-      throw new VcsError('internal', 'The commit metadata could not be read.')
-    }
-    const metadata = parseCommitMetadata(metadataResult.stdout)
-    if (metadata === undefined) {
-      throw new VcsError('internal', 'The commit metadata could not be read.')
-    }
+    if (refsResult.lossy) throw outputTooLarge()
     if (refsResult.exitCode !== 0) {
       throw new VcsError('internal', 'The commit refs could not be read.')
     }
@@ -1016,7 +1004,28 @@ export class GitBackend {
     if (headSymbolic.exitCode !== 0 && headCommit.exitCode === 0 && headCommit.stdout.trim() === full) {
       refs = [{ name: 'HEAD', kind: 'head' }, ...refs]
     }
-    const hasRemoteRefs = refs.some(ref => ref.kind === 'remote')
+    return refs.some(ref => ref.kind === 'remote')
+      ? annotateRemoteRefs([{ refs }], await remoteNames(this.git, root, signal))[0].refs
+      : refs
+  }
+
+  /** One commit's metadata and changed files. */
+  async commit(root: string, rawSha: unknown, signal: AbortSignal, localRefs?: Ref[]): Promise<CommitAnswer> {
+    // A local view already verified the full id against the same tips that supplied its decorations.
+    const full = localRefs === undefined ? await requireCommit(this.git, root, rawSha, signal) : rawSha
+    if (!isFullSha(full)) throw badRequest('Select a full commit id.')
+    const [metadataResult, refs] = await Promise.all([
+      this.git.run(
+        ['--no-pager', 'show', '-s', '--no-color', `--format=${COMMIT_FORMAT}`, full, '--'],
+        { cwd: root, signal },
+      ),
+      localRefs ?? this.#commitRefs(root, full, signal),
+    ])
+    if (metadataResult.lossy) throw outputTooLarge()
+    const metadata = metadataResult.exitCode === 0 ? parseCommitMetadata(metadataResult.stdout) : undefined
+    if (metadata === undefined || metadata.sha !== full) {
+      throw new VcsError('internal', 'The commit metadata could not be read.')
+    }
 
     // A merge commit has no default diff in diff-tree; the design compares a
     // selected file against the first parent, so that comparison is explicit.
@@ -1025,13 +1034,9 @@ export class GitBackend {
     const tree = metadata.parents.length > 1
       ? [metadata.parents[0], full]
       : ['--root', full]
-    const [files, remotes] = await Promise.all([
-      readCommitFiles(this.git, root, tree, signal),
-      hasRemoteRefs ? remoteNames(this.git, root, signal) : Promise.resolve(null),
-    ])
-    if (remotes !== null) {
-      refs = annotateRemoteRefs([{ refs }], remotes)[0].refs
-    }
+    const changed = await readCommitFiles(this.git, root, tree, signal)
+    const files = localRefs === undefined ? changed : changed.filter(file => !isRepositoryMetadataPath(file.path)
+      && (file.origPath === undefined || !isRepositoryMetadataPath(file.origPath)))
 
     const truncated = files.length > COMMIT_FILE_MAX
     return {

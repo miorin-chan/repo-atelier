@@ -74,6 +74,7 @@ import type { WatchHub, WriteFinish } from './watch.js'
 import { HISTORY, REFS, REPOSITORIES, WORKING } from './watch-repository.js'
 import { newWorktreePath, worktreeInUse, worktreeSessionDirectories, type RecheckTarget, type WorktreeChange } from './worktree-ops.js'
 import { hasGitMarker } from './jujutsu-worktrees.js'
+import { createGitView, rejectGitView } from './git-view.js'
 import type { Worktree } from './worktrees.js'
 
 const BRANCH_HISTORY_ACTIONS = new Set(['rename', 'merge', 'rebase', 'checkout-remote', 'merge-remote', 'pull-remote'])
@@ -950,13 +951,7 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await backend.operationDetail(root, input, request.signal))
   }
 
-  /** Handle `GET /api/vcs.log`. */
-  async function log(request: Request): Promise<Response> {
-    const query = new URL(request.url).searchParams
-    const repo = await requireRepository(query, request.signal)
-    await repo.backend.require(request.signal)
-
-    const { ranges, defaultRange } = repo.backend.capabilities
+  function logPage(query: URLSearchParams, { ranges, defaultRange }: VcsCapabilities) {
     const ref = query.get('ref') ?? defaultRange
     if (!ranges.some(range => range.value === ref)) {
       const values = ranges.map(range => range.value).join(', ')
@@ -968,7 +963,15 @@ export function createHandlers(ctx: AtelierHost, {
     if (skipValue === undefined) throw badRequest('skip must be an integer.')
     const limit = clamp(limitValue, 1, LOG_PAGE_MAX)
     const skip = clamp(skipValue, 0, LOG_SKIP_MAX)
+    return { ref, limit, skip }
+  }
 
+  /** Handle `GET /api/vcs.log`. */
+  async function log(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const repo = await requireRepository(query, request.signal)
+    await repo.backend.require(request.signal)
+    const { ref, limit, skip } = logPage(query, repo.backend.capabilities)
     const paths = query.getAll('worktree')
     if (paths.length === 0) return json(await repo.backend.log(repo.root, { ref, limit, skip }, request.signal))
     validateWorktreeSelection(paths)
@@ -1109,6 +1112,7 @@ export function createHandlers(ctx: AtelierHost, {
     if (!isRecord(body)) {
       throw badRequest('The request body must be an object.')
     }
+    if (Object.hasOwn(body, 'view') || Object.hasOwn(body, 'viewKey')) throw rejectGitView()
     if ((!allowLifecycleTarget && Object.hasOwn(body, 'worktree')) || new URL(request.url).searchParams.has('worktree')) {
       throw new VcsError('forbidden', 'Worktree previews are read-only.')
     }
@@ -1909,12 +1913,16 @@ export function createHandlers(ctx: AtelierHost, {
    * Turn a thrown route failure into its JSON answer, except for a cancelled
    * request, which keeps its abort so the transport can drop it.
    */
-  function wrap(handler: RouteHandler, honorRequestAbort = true): RouteHandler {
+  function wrap(key: string, handler: RouteHandler): RouteHandler {
     return async function route(request: Request): Promise<Response> {
       try {
+        const query = new URL(request.url).searchParams
+        // Operation history already uses `view` for its before/after selector.
+        const operation = key === 'operationDetail' && query.getAll('view').length === 1 && query.get('view') !== 'git-readonly'
+        if (query.has('viewKey') || (query.has('view') && !operation)) return await gitView(key, request, query)
         return await handler(request)
       } catch (error) {
-        if (isAbortError(error) || honorRequestAbort && request.signal.aborted) throw error
+        if (isAbortError(error) || key !== 'fetch' && request.signal.aborted) throw error
         if (error instanceof VcsError) {
           if (error.detail !== undefined) warn(`${error.code}: ${error.detail}`)
           return errorResponse(error)
@@ -1925,6 +1933,7 @@ export function createHandlers(ctx: AtelierHost, {
     }
   }
 
+  const gitView = createGitView(ctx, watchHub, requireScope, logPage)
   const raw: VcsRouteHandlers = {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
@@ -1934,6 +1943,6 @@ export function createHandlers(ctx: AtelierHost, {
     stage, stageHistory,
   }
   return Object.fromEntries(
-    Object.entries(raw).map(([key, handler]) => [key, wrap(handler, key !== 'fetch')]),
+    Object.entries(raw).map(([key, handler]) => [key, wrap(key, handler)]),
   ) as unknown as VcsRouteHandlers
 }

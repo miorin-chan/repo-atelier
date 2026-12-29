@@ -19,7 +19,7 @@ export async function checkColocatedGit(runner: JujutsuRunner, root: string, sig
   changing: readonly string[]): Promise<GitRunner | null> {
   const { ctx } = runner
   if (!await ctx.fs.lstat(join(root, '.git'), undefined, signal)) return null
-  const git = new GitRunner(ctx)
+  const git = runner.localGit ?? new GitRunner(ctx)
   const [dir, common, store] = await Promise.all([
     gitDirectory(ctx, git, root, signal), gitCommonDirAt(git, root, signal), jjCommonDirAt(ctx, root, signal),
   ])

@@ -1,5 +1,5 @@
 import { opendir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { sameRepoPath } from './paths.js'
 import type { VcsBackend } from './vcs/index.js'
@@ -13,6 +13,7 @@ export const REFS = [WORKING, HISTORY]
 
 const METADATA_NOISE = /(?:^|\/)(?:\.fswatch[^/]*|\.cookie[^/]*|\.git-cookie[^/]*|\.watchman-cookie-[^/]*|[^/]*\.lock|tmp_[^/]*)($|\/)/u
 const INDEX_STATE = new Set(['index', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply', 'rebase-merge', 'sequencer'])
+const CHECKOUT_GUARDS = new Set(['index.lock', 'BISECT_START', 'BISECT_LOG', 'REBASE_HEAD'])
 const SHARED_REFS = new Set(['packed-refs', 'shallow', 'config', 'reftable'])
 const MAX_PENDING_PATHS = 128
 const PATH_BATCH_MS = 45
@@ -43,6 +44,8 @@ export interface RepositoryWatchTarget {
   roots: string[]
   /** The repository's common directory, when it has one. */
   common: string | null
+  /** A temporary view observes the checkout and the Jujutsu store together. */
+  gitView?: { anchor: string; jjCommon: string; unavailable(): void }
   /** Receive changed view domains. */
   receive: WatchReceive
   /** Cancellation for the subscription. */
@@ -132,6 +135,7 @@ function watchRef(
   receive: WatchReceive,
   signal: AbortSignal,
   domains: readonly string[] = REFS,
+  unavailable?: () => void,
 ): () => void {
   const parts = ref.split('/')
   if (parts.length > 32 || parts.some(part => part === '.' || part === '..' || part === '' || part.includes('\\'))) return () => {}
@@ -147,7 +151,10 @@ function watchRef(
         receive(domains)
         if (event === 'rename' && index < parts.length - 1) queueMicrotask(rebuild)
       }, false, true)
-      if (off === null) break
+      if (off === null) {
+        unavailable?.()
+        break
+      }
       stops.push(off)
       path = join(path, name)
     }
@@ -168,6 +175,7 @@ async function gitMetadata(
   receive: WatchReceive,
   signal: AbortSignal,
   keep: WatchKeep,
+  gitView: RepositoryWatchTarget['gitView'],
 ): Promise<void[]> {
   const setups: Array<Promise<void>> = []
   const exact = new Map<string, () => void>()
@@ -182,7 +190,7 @@ async function gitMetadata(
       // One failed checkout must not release the batch while siblings are still running.
       const results = await Promise.allSettled(reads)
       if (signal.aborted || read.queued || !results.every(result => result.status === 'fulfilled')) return
-      const refs = new Set(results.flatMap(result => result.value))
+      const refs = new Set(results.flatMap(result => result.value).filter(ref => !gitView || ref.startsWith('refs/heads/')))
       for (const [ref, off] of exact) {
         if (refs.has(ref)) continue
         off()
@@ -215,38 +223,47 @@ async function gitMetadata(
   })
   const onRef: FileListener = (_event, path) => {
     if (path === null) receive(REFS)
-    else if (metadataPath(path)) receive([HISTORY])
+    else if (metadataPath(path) && (!gitView || /^(?:heads|tags)(?:\/|$)/u.test(path))) receive(gitView ? REFS : [HISTORY])
   }
   const onDiscovery: FileListener = (_event, path) => {
     if (path === null || (metadataPath(path) && (/^[^/]+$/u.test(path) || /\/(?:gitdir|commondir|locked)$/u.test(path)))) {
       receive([REPOSITORIES])
+    } else if (gitView && path.endsWith('/HEAD')) {
+      // Another worktree may have occupied a branch that a snapshot would move.
+      receive([WORKING])
     }
   }
   const seen = new Set<string>()
   for (const { gitDir } of targets) {
     if (gitDir === null || seen.has(gitDir)) continue
     seen.add(gitDir)
-    keep(files.directory(gitDir, (_event, path) => {
+    const stop = files.directory(gitDir, (_event, path) => {
       if (path === null || path === 'HEAD' || path === 'config.worktree') {
         receive(REFS)
         scheduleRefs()
+      } else if (gitView && CHECKOUT_GUARDS.has(path)) {
+        receive([WORKING])
       } else if (metadataPath(path) && INDEX_STATE.has(path)) receive([WORKING])
-    }, false, true))
+    }, false, true)
+    if (stop === null) gitView?.unavailable()
+    keep(stop)
     // Private per-worktree refs (e.g. bisect and worktree namespace).
-    if (!sameRepoPath(gitDir, common)) {
+    if (!gitView && !sameRepoPath(gitDir, common)) {
       setups.push(watchChildTree(files, gitDir, 'refs', onRef, signal, { include: metadataPath }).then(keep))
     }
   }
-  keep(files.directory(common, (_event, path) => {
+  const stopCommon = files.directory(common, (_event, path) => {
     if (path === null || (metadataPath(path) && SHARED_REFS.has(path))) receive(REFS)
     if (path === null || path === 'config' || path === 'packed-refs') scheduleRefs()
-  }, false, true))
+  }, false, true)
+  if (stopCommon === null) gitView?.unavailable()
+  keep(stopCommon)
   await refreshRefs().catch(() => {})
   if (signal.aborted) return await Promise.all(setups)
   setups.push(watchChildTree(files, common, 'refs', onRef, signal, { include: metadataPath }).then(keep))
   // refs/stash is covered by the refs tree. Dropping an older entry can change
   // only its reflog; watch that path even before the first stash creates it.
-  keep(watchRef(files, common, 'logs/refs/stash', receive, signal, [HISTORY]))
+  if (!gitView) keep(watchRef(files, common, 'logs/refs/stash', receive, signal, [HISTORY]))
   setups.push(watchChildTree(files, common, 'reftable', (_event, path) => {
     if (path === null || metadataPath(path)) receive(REFS)
   }, signal, { include: metadataPath }).then(keep))
@@ -303,16 +320,47 @@ async function watchJujutsu(
   return check
 }
 
+/** A marker or registration replacement revokes the old selection even without a ref change. */
+function watchGitViewIdentity(
+  files: FileWatches,
+  root: string,
+  view: NonNullable<RepositoryWatchTarget['gitView']>,
+  receive: WatchReceive,
+  signal: AbortSignal,
+  keep: WatchKeep,
+): void {
+  const changed = () => receive([REPOSITORIES])
+  for (const path of new Set([view.anchor, root])) {
+    const stop = files.directory(path, (_event, name) => {
+      if (name === null || name === '.git' || name === '.jj') changed()
+    }, false, true)
+    if (stop === null) view.unavailable()
+    keep(stop)
+    keep(watchRef(files, dirname(path), basename(path), changed, signal))
+    keep(watchRef(files, join(path, '.jj'), 'repo', changed, signal))
+  }
+  keep(watchRef(files, view.jjCommon, 'store/git_target', receive, signal, [REPOSITORIES], view.unavailable))
+  keep(watchRef(files, join(root, '.jj'), 'working_copy/checkout', receive, signal, [WORKING]))
+}
+
 /** Arm the selected checkout paths and their shared metadata. */
 export async function watchRepository(
   files: FileWatches,
-  { repo, roots, common, receive, signal, keep }: RepositoryWatchTarget,
+  { repo, roots, common, receive, signal, keep, gitView }: RepositoryWatchTarget,
 ): Promise<(() => Promise<void>) | undefined> {
   if (repo.vcs === 'git') {
     const targets = await Promise.all(roots.map(async root => ({ root, gitDir: await repo.backend.gitDir?.(root, signal) ?? null })))
     if (signal.aborted) return
-    const metadata = common === null ? null : gitMetadata(files, common, targets, repo.backend, receive, signal, keep)
-    await Promise.all([metadata, ...targets.map(({ root }) => gitWorktree(files, root, repo.backend, receive, signal, keep).then(keep))])
+    if (gitView) {
+      if (targets[0]?.gitDir == null) gitView.unavailable()
+      watchGitViewIdentity(files, roots[0], gitView, receive, signal, keep)
+    }
+    const metadata = common === null ? null : gitMetadata(files, common, targets, repo.backend, receive, signal, keep, gitView)
+    await Promise.all([
+      metadata,
+      gitView && watchJujutsu(files, gitView.jjCommon, receive, signal, keep),
+      ...targets.map(({ root }) => gitWorktree(files, root, repo.backend, receive, signal, keep).then(keep)),
+    ])
   } else if (repo.vcs === 'jujutsu' && common !== null) {
     return await watchJujutsu(files, common, receive, signal, keep)
   }

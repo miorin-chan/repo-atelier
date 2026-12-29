@@ -9,6 +9,8 @@
 import type { AtelierHost } from './host.js'
 
 import { CommandRunner } from './command.js'
+import type { CommandResult, RunOptions } from './command.js'
+import { readGitLocally } from './git-view-runner.js'
 
 // The subprocess service inherits the Host's environment unless a variable
 // has an explicit tombstone. Ignore ambient Git repository selectors and
@@ -32,7 +34,9 @@ const CLEAR_LOCAL_GIT_ENV = Object.fromEntries([
  * git itself does; `--no-ext-diff` is added by each comparison call site.
  */
 export class GitRunner extends CommandRunner {
-  constructor(ctx: AtelierHost) {
+  readonly #local: boolean
+
+  constructor(ctx: AtelierHost, mode?: 'git-readonly') {
     super(ctx, {
       command: 'git',
       args: ['-c', 'core.quotepath=false'],
@@ -43,5 +47,11 @@ export class GitRunner extends CommandRunner {
         GIT_OPTIONAL_LOCKS: '0',
       },
     })
+    this.#local = mode === 'git-readonly'
+  }
+
+  override run(args: string[], options: RunOptions): Promise<CommandResult> {
+    if (!this.#local) return super.run(args, options)
+    return readGitLocally((argv, run) => super.run(argv, run), args, options)
   }
 }
