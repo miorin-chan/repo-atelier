@@ -80,6 +80,7 @@ export interface FileTreeProps {
   onDirs: (dirs: string[]) => void
   /** What the step did to a file, if it changed it. */
   changeOf: (path: string) => FileEntry | undefined
+  conflictFiles?: ReadonlySet<string> | undefined
   /** The files with unsaved edits. */
   drafts: ReadonlySet<string>
   onOpen: (path: string, focusText: boolean) => void
@@ -92,7 +93,7 @@ export interface FileTreeProps {
 
 /** Render the tree and the line that reports on it. */
 export function FileTree({
-  api, repo, version, freshness, ignored, hidden, path, dirs, onDirs, changeOf, drafts, onOpen, organizer, control, t, locale,
+  api, repo, version, freshness, ignored, hidden, path, dirs, onDirs, changeOf, conflictFiles, drafts, onOpen, organizer, control, t, locale,
 }: FileTreeProps) {
   const treeRef = useRef<HTMLDivElement | null>(null)
   const { listings, request } = useListings(api, repo, version, ignored, freshness)
@@ -397,7 +398,9 @@ export function FileTree({
       )
     }
     const entry = row.kind === 'file' ? changeOf(row.path) : undefined
-    const untracked = entry?.untracked === true
+    const conflicted = row.kind === 'file' && (row.conflict || conflictFiles?.has(row.path))
+    const status = conflicted ? 'U' : entry?.status
+    const untracked = !conflicted && entry?.untracked === true
     const dir = directoryAt(row.path)
     return (
       <div
@@ -409,6 +412,7 @@ export function FileTree({
         aria-description={row.ignored ? t('file.ignored') : undefined}
         className="vcs-finder-row"
         data-tree-path={row.path}
+        data-conflict={conflicted ? '' : undefined}
         data-active={row.path === path ? '' : undefined}
         data-picked={picked.has(row.path) ? '' : undefined}
         data-ignored={row.ignored ? '' : undefined}
@@ -431,12 +435,12 @@ export function FileTree({
         onDrop={event => { onDrop(event, dir) }}
       >
         <span className="vcs-finder-slot">
-          {row.kind === 'dir' ? <Chevron open={row.expanded} /> : entry === undefined ? null : (
+          {row.kind === 'dir' ? <Chevron open={row.expanded} /> : status === undefined ? null : (
             <>
-              <span className={`vcs-status ${untracked ? 'vcs-status-untracked' : `vcs-status-${entry.status}`}`} aria-hidden="true">
-                {entry.status}
+              <span className={`vcs-status ${untracked ? 'vcs-status-untracked' : `vcs-status-${status}`}`} aria-hidden="true">
+                {status}
               </span>
-              <span className="vcs-sr-only">{t(statusKey(entry.status, untracked))}</span>
+              <span className="vcs-sr-only">{t(statusKey(status, untracked))}</span>
             </>
           )}
         </span>

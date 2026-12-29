@@ -24,6 +24,7 @@ export interface FileTreeFile {
   name: string
   depth: number
   ignored: boolean
+  conflict?: true
 }
 
 /** What an open directory shows in place of children it has not listed. */
@@ -62,7 +63,7 @@ export function fileTreeRows(
     for (const entry of listing.entries) {
       const ignored = entry.ignored === true
       if (entry.type !== 'dir') {
-        rows.push({ kind: 'file', path: entry.path, name: entry.name, depth, ignored })
+        rows.push({ kind: 'file', path: entry.path, name: entry.name, depth, ignored, ...entry.conflict && { conflict: true } })
         continue
       }
       const expanded = open.has(entry.path)

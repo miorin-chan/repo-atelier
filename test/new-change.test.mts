@@ -20,8 +20,13 @@ const impact = { workspace: 'default', head, changeId: 'parent', conflict: false
 const result = { head: child, changeId: 'newchild', conflict: false }
 const target = 'd'.repeat(40)
 const rewritten = 'e'.repeat(40)
+const rootCommit = '0'.repeat(40)
+const conflictPath = 'src/a.txt'
+const conflictText = '<<<<<<< Conflict 1 of 1\nleft\n=======\nright\n>>>>>>> Conflict 1 of 1 ends\n'
 const selected = { ...impact, target, targetChangeId: 'original', description: 'Title\n\nBody\n', targetConflict: false,
+  headSubject: 'In progress', headEmpty: false, headMerge: false, relation: 'ancestor',
   targetImmutable: false, descendants: 3, rewriteWorkspaces: [], mayAbandon: false, fingerprint: 'f'.repeat(64) }
+const merge = { ...result, parents: [head, target], target, targetChangeId: selected.targetChangeId, descendants: selected.descendants }
 
 // Both working copies descend from the bookmark. Naming can leave the session on a new child.
 const revisions = {
@@ -37,20 +42,26 @@ function namedHistory(current, historical, landed) {
   return order.map(sha => {
     const refs = sha === target ? historical.refs.filter(ref => ref.kind !== landed?.kind || ref.name !== landed?.name) : []
     if (sha === landed?.sha) refs.unshift({ kind: landed.kind, name: landed.name })
-    return { ...historical, ...revisions[sha], refs, workingCopy: sha === current.head }
+    const revision = revisions[sha]
+    return { ...historical, ...revision, parents: sha === current.head ? current.parents ?? revision.parents : revision.parents,
+      refs, workingCopy: sha === current.head }
   })
 }
 
-async function panel(context, { inspect = () => impact, write, enclosing = true, newChange = true, changeTargets = false, naming } = {}) {
+async function panel(context, {
+  inspect = () => impact, write, enclosing = true, newChange = true, changeTargets = false, naming, mergeResult, initialTarget = target,
+} = {}) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { document } = window
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 1000 })
   Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get: () => 640 })
+  window.HTMLElement.prototype.scrollIntoView = () => {}
   const calls = []
   const reads = []
+  const files = []
   const unexpected = []
   let current = naming ? { ...impact, changeId: revisions[head].changeId } : impact
-  let selectedSha = target
+  let selectedSha = initialTarget
   let description = selected.description
   let landed
   const fetch = async (url, init) => {
@@ -69,14 +80,21 @@ async function panel(context, { inspect = () => impact, write, enclosing = true,
       return Response.json({ head: current.head, changeId: current.changeId, conflict: current.conflict,
         workspace: 'default', name: request.name, target: request.target, targetChangeId: revisions[request.target].changeId })
     }
-    if (pathname === '/api/vcs.change' && !naming) {
+    if (pathname === '/api/vcs.change' && (!naming || mergeResult)) {
       if (init.method === 'GET') {
-        calls.push({ method: 'GET', ...Object.fromEntries(searchParams) })
-        return Response.json(await inspect(init.signal, searchParams.get('target')))
+        const request = { method: 'GET', ...Object.fromEntries(searchParams) }
+        calls.push(request)
+        return Response.json(await inspect(request, init.signal))
       }
       calls.push({ method: init.method, ...JSON.parse(init.body) })
       if (write) return write()
       const request = calls.at(-1)
+      if (request.action === 'edit' || request.action === 'merge') {
+        current = request.action === 'edit'
+          ? { ...merge, head: target, changeId: selected.targetChangeId, parents: [rootCommit] }
+          : mergeResult ?? merge
+        return Response.json(current)
+      }
       if (request.action === 'describe') {
         description = request.description
         selectedSha = rewritten
@@ -88,10 +106,15 @@ async function panel(context, { inspect = () => impact, write, enclosing = true,
     }
     const preview = searchParams.get('worktree') === sibling
     const commit = { sha: current.head, changeId: current.changeId, author: 'Ada', authorTime: 1700000000000,
-      subject: current.changeId, parents: [selectedSha], refs: [], workingCopy: true }
+      subject: current.changeId, parents: current.parents ?? [selectedSha], refs: [], workingCopy: true, conflict: current.conflict }
     const historical = { ...commit, sha: selectedSha, subject: description.split('\n')[0], changeId: selected.targetChangeId,
-      parents: [], workingCopy: false, refs: [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', name: 'v1' }] }
-    const commits = naming ? namedHistory(current, historical, landed) : [commit, historical]
+      parents: selectedSha === rootCommit ? [] : [rootCommit], workingCopy: false, conflict: false,
+      refs: [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', name: 'v1' }] }
+    const previous = { ...commit, sha: head, changeId: impact.changeId, subject: selected.headSubject,
+      parents: [target], workingCopy: false, conflict: false }
+    const commits = naming ? namedHistory(current, historical, landed)
+      : current.head === target ? [previous, { ...historical, workingCopy: true }]
+      : current.parents?.length === 2 ? [commit, previous, historical] : [commit, historical]
     const capabilities = { ...JUJUTSU_CAPABILITIES, newChange, changeTargets, naming: !!naming }
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{
@@ -102,15 +125,33 @@ async function panel(context, { inspect = () => impact, write, enclosing = true,
         reads.push(searchParams.get('readOnly'))
         return Response.json({ defaultNode: '@', capabilities, workingCopy: {
           node: '@', commitId: preview ? review : current.head, changeId: preview ? revisions[review].changeId : current.changeId,
-          refs: [], summary: { changed: 0, added: 0, deleted: 0 },
+          refs: [], conflict: !preview && current.conflict, summary: { changed: 0, added: 0, deleted: 0 },
         } })
       case '/api/vcs.log': return Response.json({ commits })
-      case '/api/vcs.commit': return Response.json({ commit: { ...commits.find(row => row.sha === searchParams.get('sha')), files: [] } })
+      case '/api/vcs.commit': {
+        const revision = commits.find(row => row.sha === searchParams.get('sha'))
+        return Response.json({ commit: { ...revision, files: [], conflictFiles: revision?.conflict ? current.conflictFiles : undefined } })
+      }
+      case '/api/vcs.tree': {
+        const path = searchParams.get('path') ?? ''
+        const entry = path === '' ? { name: 'src', path: 'src/', type: 'dir' } : { name: 'a.txt', path: conflictPath, type: 'file' }
+        return Response.json({ kind: 'dir', path, entries: [entry], total: 1, truncated: false })
+      }
+      case '/api/vcs.file':
+        files.push(Object.fromEntries(searchParams))
+        return Response.json({ kind: 'text', path: conflictPath, text: conflictText, lines: 5, conflict: true })
     }
     unexpected.push([init.method, pathname])
     return new Response(null, { status: 404 })
   }
+  // The keyboard harness replaces only CodeMirror, whose layout jsdom cannot measure.
+  const editors = []
   const globals = { window, document, fetch, IS_REACT_ACT_ENVIRONMENT: true, sessionStorage: window.sessionStorage,
+    __TEST_EDITOR__(options) {
+      editors.push({ text: options.text, readOnly: options.readOnly })
+      return { text: () => options.text, position: () => ({ line: 1, top: 0 }), focus: () => options.parent.focus(),
+        setDisk() {}, showLine() {}, configure() {}, destroy() {} }
+    },
     HTMLElement: window.HTMLElement, Node: window.Node, Element: window.Element, requestAnimationFrame: window.requestAnimationFrame,
     cancelAnimationFrame: window.cancelAnimationFrame }
   const saved = Object.getOwnPropertyDescriptors(globalThis)
@@ -135,15 +176,20 @@ async function panel(context, { inspect = () => impact, write, enclosing = true,
   const start = () => query('.vcs-new-change')
   const click = (element = start()) => act(async () => element.click())
   const notice = () => query('.vcs-panel-result')?.textContent
-  return { calls, reads, mount, query, start, click, notice }
+  const resolveConflict = () => { current = { ...current, head: rewritten, conflict: false, conflictFiles: undefined } }
+  return { calls, reads, mount, query, start, click, notice, files, editors, resolveConflict }
 }
 
 async function targetPanel(context, changes = {}, options = {}) {
   const view = await panel(context, { changeTargets: true, inspect: () => ({ ...selected, ...changes }), ...options })
   const { query, click } = view
   const row = () => query('.vcs-timeline-row:not(.vcs-working-copy-row)')
-  const menu = () => click(row().closest('.vcs-change-row').querySelector('.vcs-change-actions'))
-  const choose = action => click(query(`[data-change-action="${action}"]`))
+  const menu = (entry = row()) => click(entry.closest('.vcs-change-row').querySelector('.vcs-change-actions'))
+  const choose = async action => {
+    const button = query(`[data-change-action="${action}"]`)
+    assert.ok(button, `expected menu action ${action}`)
+    await click(button)
+  }
   const field = () => query('#vcs-change-description')
   const submit = () => query('.vcs-change-dialog [type="submit"]')
   const input = text => act(async () => {
@@ -302,6 +348,7 @@ test('Shift+F10 opens a pinned description editor and saving follows the rewritt
 test('the current @ menu creates a child with the same direct action as the header', async context => {
   const { calls, click, query, choose } = await targetPanel(context, {}, { inspect: () => impact })
   await click(query('.vcs-working-copy-row').closest('.vcs-change-row').querySelector('.vcs-change-actions'))
+  assert.ok(!query('[data-change-action="edit"], [data-change-action="merge"]'))
   await choose('new')
   assert.deepEqual(calls, [{ method: 'GET', scopeId, repo, selected: repo, head },
     { method: 'POST', scopeId, repo, selected: [repo], head, workspace: 'default', action: 'new' }])
@@ -359,6 +406,11 @@ test('bookmark and tag actions use the attached revision and expose the same det
 })
 
 for (const [action, changes, message] of [
+  ['edit', { targetImmutable: true }, /change.editImmutable/u],
+  ['edit', { rewriteWorkspaces: ['review'] }, /change.editShared.*review/u],
+  ['merge', { affectedWorkspaces: ['review'] }, /change.snapshotRisk.*review/u],
+  ['merge', { uncertainWorkspaces: ['sibling'] }, /change.unsafe.*sibling/u],
+  ['merge', { headEmpty: undefined }, /change.unsafe/u],
   ['describe', { targetImmutable: true }, /change.immutable/u],
   ['describe', { rewriteWorkspaces: ['review'] }, /change.rewrite.*review/u],
   ['describe', { affectedWorkspaces: ['shared'] }, /change.snapshotRisk.*shared/u],
@@ -374,6 +426,178 @@ for (const [action, changes, message] of [
     assert.equal(submit().getAttribute('aria-disabled'), 'true')
     await click(submit())
     assert.deepEqual(calls.map(call => call.method), ['GET'])
+  })
+}
+
+const targetRead = { method: 'GET', scopeId, repo, selected: repo, head, target }
+const targetWrite = { method: 'POST', scopeId, repo, selected: [repo], head, target, workspace: 'default', fingerprint: selected.fingerprint }
+
+test('the root revision cannot be a second merge parent', async context => {
+  const { menu, query, calls } = await targetPanel(context, {}, { initialTarget: rootCommit })
+  await menu()
+  assert.ok(query('[data-change-action="new"]'))
+  assert.ok(!query('[data-change-action="merge"]'))
+  assert.deepEqual(calls, [])
+})
+
+test('naming alone does not enable editing or merging a selected revision', async context => {
+  const { menu, action, calls } = await namePanel(context, { changeTargets: false })
+  await menu(target)
+  assert.ok(action('bookmark') && action('tag'))
+  assert.ok(!action('edit') && !action('merge'))
+  assert.deepEqual(calls, [])
+})
+
+test('editing an original revision warns about leaving an unnamed empty merge and follows the original @', async context => {
+  const { menu, choose, submit, query, calls, reads, notice } = await targetPanel(context, {
+    headEmpty: true, headMerge: true, headSubject: '', mayAbandon: true, conflict: true,
+  })
+  await menu()
+  await choose('edit')
+  const dialog = query('.vcs-change-dialog')
+  assert.deepEqual(calls, [targetRead])
+  assert.match(dialog.textContent, /change.current.*default.*aaaaaaa.*change.target.*ddddddd.*Title/u)
+  assert.match(dialog.textContent, /change.editRisk.*3/u)
+  assert.match(dialog.textContent, /change.abandonMerge/u)
+  assert.ok(document.activeElement === dialog.querySelector('.vcs-dialog-actions [type="button"]'))
+  await act(async () => { submit().click(); submit().click() })
+  assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'edit' }])
+  assert.deepEqual(reads, ['1', '1'])
+  assert.ok(!query('.vcs-dialog'))
+  assert.match(notice(), /change.edited.*original.*ddddddd/u)
+  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /Title.*draft/u)
+})
+
+test('the detail menu merges an empty @ with a protected shared ancestor and keeps both parents', async context => {
+  const { query, click, row, choose, submit, calls, reads, notice } = await targetPanel(context, {
+    headEmpty: true, targetImmutable: true, rewriteWorkspaces: ['review'],
+  })
+  await click(row())
+  await click(query('.vcs-detail .vcs-change-actions'))
+  assert.ok(query('[data-change-action="edit"]'))
+  await choose('merge')
+  const dialog = query('.vcs-change-dialog')
+  assert.deepEqual(calls, [targetRead])
+  const summaries = [...dialog.querySelectorAll('summary')].map(node => node.textContent)
+  assert.match(summaries[0], /change.firstParent.*default.*aaaaaaa.*In progress/u)
+  assert.match(summaries[1], /change.secondParent.*ddddddd.*Title/u)
+  assert.match(dialog.textContent, /change.mergeEmpty/u)
+  assert.match(dialog.textContent, /change.mergeAncestor/u)
+  assert.match(dialog.textContent, /change.mergeConflict/u)
+  assert.doesNotMatch(dialog.textContent, /change.abandon/u)
+  assert.ok(document.activeElement === dialog.querySelector('.vcs-dialog-actions [type="button"]'))
+  await click(submit())
+  assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }])
+  assert.deepEqual(reads, ['1', '1'])
+  assert.match(notice(), /change.merged.*newchild.*bbbbbbb/u)
+  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.equal(document.querySelectorAll('.vcs-timeline-row').length, 3)
+  assert.equal(query('.vcs-timeline-row .vcs-ref-bookmark').textContent, 'draft')
+})
+
+for (const reference of [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', name: 'v1' }]) {
+  test(`a ${reference.kind} merge pins the displayed revision and sends the reference for revalidation`, async context => {
+    const changeId = revisions[head].changeId
+    const targetChangeId = revisions[target].changeId
+    const { click, row, action, choose, query, calls, posts, notice } = await namePanel(context, {
+      inspect: () => ({ ...selected, changeId, targetChangeId }),
+      mergeResult: { ...merge, changeId: revisions[child].changeId, targetChangeId },
+    })
+    if (reference.kind === 'bookmark') await openBookmark(row(target))
+    else {
+      await click(row(target))
+      await click(query('.vcs-detail .vcs-ref-tag'))
+    }
+    assert.ok(!action('edit'))
+    await choose('merge')
+    assert.deepEqual(calls.at(-1), targetRead)
+    const dialog = query('.vcs-change-dialog')
+    assert.ok(dialog.textContent.includes(t(`change.${reference.kind}Parent`, { name: reference.name })))
+    await click(dialog.querySelector('[type="submit"]'))
+    assert.deepEqual(posts(), [{ ...targetWrite, action: 'merge', reference }])
+    assert.match(notice(), /change.merged/u)
+    assert.equal(row(child).getAttribute('aria-current'), 'true')
+    assert.equal(row(target).querySelector(`.vcs-ref-${reference.kind}`).textContent, reference.name)
+  })
+}
+
+test('a zero-diff merge opens its conflict read-only at the merged SHA and clears on external resolution', async context => {
+  // The initial watcher and the later host invalidation must share a clock.
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const view = await targetPanel(context, {}, {
+    mergeResult: { ...merge, conflict: true, conflictFiles: [conflictPath] },
+    inspect: request => request.head === head ? selected : { ...selected, head: child, changeId: result.changeId,
+      headEmpty: true, headMerge: true, headSubject: '', mayAbandon: true, conflict: true },
+  })
+  const { menu, choose, click, submit, notice, query, files, editors, calls, mount, reads, resolveConflict } = view
+  await menu()
+  await choose('merge')
+  await click(submit())
+  assert.match(notice(), /change.merged.*change.conflictFiles.one.*1/u)
+  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.ok(!query('.vcs-tree-file'))
+  const path = () => query('.vcs-commit-conflicts .vcs-conflict-path')
+  assert.equal(path().textContent, conflictPath)
+  assert.deepEqual(files, [])
+  const message = notice()
+  await menu(query('.vcs-timeline-row .vcs-ref-bookmark'))
+  await choose('edit')
+  assert.match(query('.vcs-change-dialog').textContent, /change.abandonMerge/u)
+  await click(query('.vcs-change-dialog .vcs-dialog-actions [type="button"]'))
+  assert.equal(notice(), message, 'canceling the next change keeps the confirmed merge and its conflict entry')
+  // Enter immediately. A pending focus return from the canceled edit must not reclaim the keyboard.
+  await click(query('[data-change-conflicts]'))
+  assert.equal(query('.vcs-file-pane').getAttribute('aria-label'), conflictPath)
+  assert.match(query('.vcs-file-access').textContent, /file.readOnly/u)
+  assert.ok(!query('.vcs-file-save, .vcs-file-revert, .vcs-finder-create'))
+  assert.ok(query(`[data-tree-path="${conflictPath}"][data-conflict][aria-selected="true"]`))
+  assert.deepEqual(files, [{ scopeId, repo, scope: 'commit', rev: child, path: conflictPath }])
+  assert.deepEqual(editors.at(-1), { text: conflictText, readOnly: true })
+  await click(query('.vcs-file-back'))
+  await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))) })
+  assert.ok(document.activeElement === path())
+  resolveConflict()
+  await mount({ refresh: { reason: 'activity', revision: 1 } })
+  await act(async () => context.mock.timers.tick(500))
+  assert.deepEqual(reads, ['1', '1', '1'])
+  assert.ok(!query('.vcs-commit-conflicts, [data-change-conflicts]'))
+  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }, { ...targetRead, head: child }])
+})
+
+test('a merge with incomplete conflict paths offers the file tree without claiming a count or opening an arbitrary file', async context => {
+  const { menu, choose, click, submit, notice, query, files, calls } = await targetPanel(context, {}, {
+    mergeResult: { ...merge, conflict: true },
+  })
+  await menu()
+  await choose('merge')
+  await click(submit())
+  assert.match(notice(), /change.merged.*change.hasConflicts/u)
+  assert.doesNotMatch(notice(), /change.conflictFiles/u)
+  assert.ok(query('.vcs-commit-conflicts [data-conflict-tree]'))
+  await click(query('[data-change-conflicts]'))
+  assert.ok(query('.vcs-file-pane .vcs-finder'))
+  assert.ok(!query('.vcs-file-save, .vcs-finder-create'))
+  assert.deepEqual(files, [])
+  assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }])
+})
+
+for (const [action, problem, write, message] of [
+  ['edit', 'wrong working copy', () => Response.json({ ...merge, changeId: selected.targetChangeId, parents: [rootCommit] }), 'change.unknown'],
+  ['merge', 'reversed parents', () => Response.json({ ...merge, parents: [target, head] }), 'change.unknown'],
+  ['merge', 'stale confirmation', () => Response.json({ error: { code: 'worktree-stale' } }, { status: 409 }), 'change.expired'],
+]) {
+  test(`${action} after ${problem} refreshes read-only without replaying the write`, async context => {
+    const { menu, choose, click, submit, query, notice, calls, reads } = await targetPanel(context, {}, { write })
+    await menu()
+    await choose(action)
+    await click(submit())
+    assert.equal(query('.vcs-change-dialog [role="alert"]').textContent, message)
+    assert.equal(submit().getAttribute('aria-disabled'), 'true')
+    await click(submit())
+    assert.deepEqual(calls, [targetRead, { ...targetWrite, action }])
+    assert.deepEqual(reads, ['1', '1'])
+    assert.ok(!notice())
   })
 }
 
@@ -439,7 +663,7 @@ for (const [code, message] of [['worktree-stale', 'change.expired'], ['worktree-
   })
 }
 
-async function namePanel(context, { preview = () => ({}), movesHead = false, write } = {}) {
+async function namePanel(context, { preview = () => ({}), movesHead = false, write, ...options } = {}) {
   const inspect = async request => {
     const revision = revisions[request.target]
     return {
@@ -451,7 +675,7 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
       blocked: request.name ? null : 'missing', fingerprint: selected.fingerprint, ...await preview(request),
     }
   }
-  const view = await panel(context, { changeTargets: true, naming: { inspect, movesHead }, write })
+  const view = await panel(context, { changeTargets: true, naming: { inspect, movesHead }, write, ...options })
   const { click, query, calls } = view
   const row = sha => [...document.querySelectorAll('.vcs-timeline-row')]
     .find(node => node.querySelector('.vcs-timeline-sha').textContent === revisions[sha].changeId.slice(0, 8))
@@ -509,6 +733,8 @@ test('multiple workspaces allow a safe bookmark on review@ without enabling chan
   await click(row(target))
   await menu(review)
   assert.ok(!query('.vcs-new-change') && !action('new') && !action('describe') && !action('advance-head'))
+  assert.ok(!action('edit') && !action('merge'))
+  assert.match(query('[role="menu"]').textContent, /change.single.*default/u)
   assert.ok(action('advance') && action('tag'))
   await choose('bookmark')
   assert.ok(document.activeElement === field())
@@ -541,6 +767,7 @@ test('previewing only review advances a chosen bookmark to the concrete revision
   assert.ok(query('.vcs-detail .vcs-change-actions'))
   await click(query('.vcs-detail .vcs-change-actions'))
   assert.ok(!query('.vcs-new-change') && !action('new') && !action('describe') && !action('advance-head'))
+  assert.ok(!action('edit') && !action('merge'))
   assert.ok(action('bookmark') && action('tag'))
   await choose('advance')
   const request = { scopeId, repo, selected: [sibling], target: review, action: 'advance' }
@@ -649,11 +876,11 @@ test('a bookmark absent from the candidate set has no shortcut, and preview scop
   await escape(query('.vcs-ref-ops'))
   await toggleWorkspaces('review')
   await openBookmark(row(target))
-  assert.ok(!action('advance-head') && !action('new') && !action('describe'))
+  assert.ok(!action('advance-head') && !action('new') && !action('describe') && !action('merge'))
   await escape(query('.vcs-ref-ops'))
   await toggleWorkspaces('default')
   await openBookmark(row(target))
-  assert.ok(query('.vcs-ref-ops') && !action('advance-head') && !action('new') && !action('describe'))
+  assert.ok(query('.vcs-ref-ops') && !action('advance-head') && !action('new') && !action('describe') && !action('merge'))
   assert.equal(calls.length, 1)
 })
 

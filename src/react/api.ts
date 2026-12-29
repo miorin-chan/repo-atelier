@@ -361,6 +361,8 @@ export interface CommitDetail extends CommitNode {
   committerTime: number
   message: string
   files: CommitFile[]
+  /** A complete conflict listing, independent of the diff against the parents. */
+  conflictFiles?: string[]
 }
 
 /** The answer to one commit read. */
@@ -652,6 +654,34 @@ function fullCommit(id: unknown): boolean {
 
 function fullChange(id: unknown): boolean {
   return typeof id === 'string' && /^[k-z]{32}$/u.test(id)
+}
+
+function validConflictFiles(paths: unknown): boolean {
+  return Array.isArray(paths) && paths.length > 0 && new Set(paths).size === paths.length
+    && paths.every(path => typeof path === 'string' && !path.includes('\0')
+      && path.split('/').every(part => part && part !== '.' && part !== '..'))
+}
+
+function matchesChange(impact: ChangeTargetImpact, command: ChangeCommand, result: ChangeTargetResult): boolean {
+  const { head, target, changeId, targetChangeId } = impact
+  const { parents, conflictFiles } = result
+  if (!fullCommit(result.head) || !fullCommit(result.target) || typeof result.changeId !== 'string' || !result.changeId
+    || typeof result.conflict !== 'boolean' || result.targetChangeId !== targetChangeId || result.descendants !== impact.descendants
+    || (conflictFiles !== undefined && (!result.conflict || !validConflictFiles(conflictFiles)))) return false
+  switch (command.action) {
+    case 'describe':
+      return result.target !== target && result.changeId === changeId && (target !== head || result.target === result.head)
+    case 'new':
+      return result.target === target && result.head !== head && result.head !== target
+    case 'edit':
+      return result.target === target && result.head === target && result.changeId === targetChangeId
+        && result.conflict === impact.targetConflict && Array.isArray(parents) && parents.length > 0
+        && parents.every(parent => fullCommit(parent) && parent !== target) && new Set(parents).size === parents.length
+    case 'merge':
+      return result.target === target && result.head !== head && result.head !== target
+        && result.changeId !== changeId && result.changeId !== targetChangeId
+        && Array.isArray(parents) && parents.length === 2 && parents[0] === head && parents[1] === target
+  }
 }
 
 const nameBlocks: readonly NameImpact['blocked'][] = [
@@ -947,8 +977,13 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       return get('/api/vcs.activity', { until, limit }, signal)
     },
 
-    commit(repo, sha, signal) {
-      return get('/api/vcs.commit', { ...browseTarget(repo), sha }, signal)
+    async commit(repo, sha, signal) {
+      const answer = await get<CommitAnswer>('/api/vcs.commit', { ...browseTarget(repo), sha }, signal)
+      const { commit } = answer
+      if (commit?.conflictFiles !== undefined && (!commit.conflict || !validConflictFiles(commit.conflictFiles))) {
+        delete commit.conflictFiles
+      }
+      return answer
     },
 
     stash(repo, sha, signal) {
@@ -1037,7 +1072,11 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       const impact = await get<ChangeTargetImpact>('/api/vcs.change', { repo, selected: repo, head, target }, signal)
       verifyWorkingCopy(impact, head)
       if (impact.target !== target) throw new ApiError('worktree-stale', 'The target changed.', 409)
-      if (typeof impact.targetChangeId !== 'string' || !impact.targetChangeId || typeof impact.description !== 'string'
+      if (!fullCommit(head) || !fullCommit(target) || typeof impact.targetChangeId !== 'string' || !impact.targetChangeId
+        || typeof impact.headEmpty !== 'boolean' || typeof impact.headMerge !== 'boolean' || typeof impact.headSubject !== 'string'
+        || (impact.uncertainWorkspaces !== undefined && !workspaceNames(impact.uncertainWorkspaces))
+        || !['same', 'ancestor', 'descendant', 'unrelated'].includes(impact.relation) || (impact.relation === 'same') !== (head === target)
+        || typeof impact.description !== 'string'
         || typeof impact.targetConflict !== 'boolean' || typeof impact.targetImmutable !== 'boolean'
         || !Number.isSafeInteger(impact.descendants) || impact.descendants < 0 || !workspaceNames(impact.rewriteWorkspaces)
         || typeof impact.mayAbandon !== 'boolean' || typeof impact.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(impact.fingerprint)) {
@@ -1046,16 +1085,12 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       return impact
     },
 
-    async changeTarget(repo, { head, changeId, workspace, target, targetChangeId, descendants, fingerprint }, command) {
+    async changeTarget(repo, impact, command) {
+      const { head, workspace, target, fingerprint } = impact
       const result = await post<ChangeTargetResult>('/api/vcs.change', {
         repo, selected: [repo], head, workspace, target, fingerprint, ...command,
       })
-      if (typeof result.head !== 'string' || !/^[a-f0-9]{40}$/u.test(result.head) || typeof result.changeId !== 'string' || !result.changeId
-        || typeof result.conflict !== 'boolean' || typeof result.target !== 'string' || !/^[a-f0-9]{40}$/u.test(result.target)
-        || result.targetChangeId !== targetChangeId || result.descendants !== descendants
-        || (command.action === 'new'
-          ? result.target !== target || result.head === head || result.head === target
-          : result.target === target || result.changeId !== changeId || (target === head && result.target !== result.head))) {
+      if (!matchesChange(impact, command, result)) {
         throw new ApiError('worktree-partial', 'Could not verify the change.', 409)
       }
       return result

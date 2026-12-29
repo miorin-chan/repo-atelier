@@ -93,6 +93,8 @@ export interface FilePaneProps {
   /** The version's name, such as `895ed63`. */
   versionLabel: string
   access: FileAccess
+  /** Conflicts in the recorded tree, including files absent from the diff. */
+  conflictFiles?: ReadonlySet<string> | undefined
   freshness: string
   file: OpenFile
   onFile: (file: OpenFile) => void
@@ -125,7 +127,7 @@ const NO_DRAFTS: ReadonlySet<string> = new Set()
 /** Render the layer over the step's column. */
 export function FilePane({
   api, repo, version, versionLabel, access, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, onToggleWrap, ignored, lines, search,
-  onShowChange, onLeave, width, folded, layout, control, t, locale,
+  onShowChange, onLeave, width, folded, layout, control, conflictFiles, t, locale,
 }: FilePaneProps) {
   const { path } = file
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -143,7 +145,8 @@ export function FilePane({
   const viewShown = !narrow || !finderShown
 
   const entry = path === null ? undefined : changeOf(path)
-  const conflicted = entry?.conflict === true || (entry?.status === 'U' && entry.untracked !== true)
+  const conflicted = (path !== null && conflictFiles?.has(path)) || entry?.conflict === true
+    || (entry?.status === 'U' && entry.untracked !== true)
   const added = entry !== undefined && (entry.untracked === true || entry.status === 'A')
   const targets = useMemo(() => (entry === undefined || added ? NO_TARGETS : targetsOf(entry)), [added, entry, targetsOf])
   const onSave = access.kind === 'write' && !conflicted ? access.onSave : undefined
@@ -239,7 +242,7 @@ export function FilePane({
     navigator.clipboard.writeText(text).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
   }
 
-  const refusal = access.kind === 'other-worktree' ? 'worktree' : conflicted && access.kind === 'write' ? 'conflict' : null
+  const refusal = access.kind === 'other-worktree' ? 'worktree' : conflicted ? 'conflict' : null
   const parts = path === null ? null : splitPath(path)
   const editable = shown?.editable ?? null
   const reason = editable === false ? shown?.refusal ?? null : null
@@ -361,6 +364,7 @@ export function FilePane({
             dirs={dirs}
             onDirs={onDirs}
             changeOf={changeOf}
+            conflictFiles={conflictFiles}
             drafts={drafts}
             onOpen={open}
             onOpenLine={openLine}
@@ -379,7 +383,7 @@ export function FilePane({
           // The text keeps its cursor and undo steps while the finder takes its place.
           <div className="vcs-file-text" data-hidden={viewShown ? undefined : ''}>
             <FileView
-              key={path}
+              key={`${onSave === undefined ? 'read' : 'write'}:${path}`}
               api={api}
               repo={repo}
               version={version}

@@ -894,7 +894,8 @@ export function HistoryHeader({
           {onNewChange ? (
             <Tooltip label={t('change.newHint')} side="top" delayMs={250} disabled={repoBusy}>
               <button type="button" className="vcs-picker-button vcs-new-change" aria-label={t('change.newHint')}
-                aria-disabled={repoBusy || undefined} aria-busy={activeWrite?.domain === 'change' || undefined}
+                aria-disabled={repoBusy || undefined}
+                aria-busy={(activeWrite?.domain === 'change' && activeWrite.action === 'new') || undefined}
                 onClick={event => { if (!repoBusy) onNewChange(event.currentTarget) }}>
                 <PlusIcon /><span className="vcs-picker-label">{t('change.new')}</span>
               </button>

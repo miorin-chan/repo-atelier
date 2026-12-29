@@ -565,6 +565,7 @@ export function RepoAtelier({
   // Results stay with their repository when a write outlives its selection.
   const [notices, setNotices] = useState<ReadonlyMap<string | null, Notice>>(new Map())
   const notice = notices.get(state.repo) ?? null
+  const conflicts = notice?.domain === 'change' ? notice.conflicts : undefined
   const setNotice = useCallback((next: Notice | null, repo: string | null = stateRef.current.repo) => {
     setNotices(previous => {
       if (next === null && !previous.has(repo)) return previous
@@ -964,17 +965,17 @@ export function RepoAtelier({
 
   /**
    * Drop everything that described the old HEAD after a checkout: selection,
-   * folds, directory expansions, reading position, and the diff cache. Status
-   * then picks the new head's default node, exactly as after a refresh.
+   * folds, directory expansions, reading position, and the diff cache. Follow
+   * the requested workspace, or let status pick the checkout's default node.
    */
-  const resetReadingForNewHead = useCallback(() => {
+  const resetReadingForNewHead = useCallback((node: string | null = null) => {
     anchorRef.current = null
     timelineScrollRef.current = 0
     navZoneRef.current = 'timeline'
     resetDirectories()
     diffCacheRef.current.clear()
     detailCacheRef.current.clear()
-    update({ node: null, nodeChosen: false, anchor: null, folds: {}, context: {}, collapsed: {}, dirs: {} })
+    update({ node, nodeChosen: node !== null, anchor: null, folds: {}, context: {}, collapsed: {}, dirs: {} })
   }, [resetDirectories, update])
 
   const clearBranches = useCallback(() => {
@@ -998,13 +999,26 @@ export function RepoAtelier({
   const refreshMissingStash = useCallback((repo: string) => { refresh('stash-drop', repo) }, [refresh])
 
   // A workspace cache can serve both the workbench and a conversation session.
-  const workingCopyId = status.data?.workingCopy?.commitId
+  const workingCopy = status.data?.workingCopy
+  const workingCopyId = workingCopy?.commitId
   const sessionWorkspace = sessionScope === true && visible && !allScope && !tiled && repositoryReady && commitBased
     && repoInfo.enclosing === true && state.repo !== null
   const sessionHead = sessionWorkspace && checkedPaths.length === 1 && checkedPaths[0] === state.repo && status.status === 'ready'
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
   const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
+  // A failed or pending read cannot establish that the conflicts were resolved.
+  useEffect(() => {
+    if (!conflicts || !sessionHead || !workingCopy || notice?.domain !== 'change') return
+    if (workingCopy.conflict === false) setNotice(null)
+    else if (sessionHead !== conflicts.head) {
+      // A snapshot may leave fewer conflicts on the same change. Never reuse its old paths.
+      const sameChange = workingCopy.changeId && conflicts.changeId.startsWith(workingCopy.changeId)
+      setNotice(sameChange && workingCopy.conflict ? {
+        ...notice, text: '', conflicts: { head: sessionHead, changeId: conflicts.changeId },
+      } : null)
+    }
+  }, [conflicts, notice, sessionHead, setNotice, workingCopy])
   const nameRoot = sessionWorkspace && repoInfo.capabilities?.naming === true && checkedPaths.length ? state.repo : null
   const naming = useMemo(() => nameRoot ? { repo: nameRoot, selected: checkedPaths, head: sessionHead } : null,
     [nameRoot, checkedPaths, sessionHead])
@@ -1028,6 +1042,14 @@ export function RepoAtelier({
     selectChangedTarget: target => {
       selectNode(target, true)
       pendingRevealRef.current = target
+    },
+    followChangeHead: () => {
+      const repo = stateRef.current.repo
+      if (!repo) return
+      const node = worktreeNode(repo)
+      setOpened(null)
+      resetReadingForNewHead(node)
+      pendingRevealRef.current = node
     },
     repo: showCurrentHead || tileAnchorActions ? state.repo : null,
     stateRef,
@@ -1070,15 +1092,13 @@ export function RepoAtelier({
     if (reference.kind !== 'bookmark' && reference.kind !== 'tag' && reference.kind !== 'remote') return
     event.preventDefault()
     event.stopPropagation()
-    if (naming) {
-      pendingReadyFocusRef.current = false
-      actions.openChangeActions(reference.sha, event, anchor as HTMLElement | null, { ...reference, kind: reference.kind })
-      return
+    if (!naming) {
+      if (reference.kind === 'remote' || reference.remote || reference.conflict) return
+      // Before the name browser is available, a badge also locates its attached revision.
+      if (detailNode !== reference.sha) selectNode(reference.sha, true)
     }
-    if (reference.kind === 'remote' || reference.remote) return
-    // A badge locates its attached revision. The operation never resolves a movable name.
-    if (detailNode !== reference.sha) selectNode(reference.sha, true)
-    openChangeActions(reference.sha, event, anchor as unknown as HTMLElement | null)
+    pendingReadyFocusRef.current = false
+    actions.openChangeActions(reference.sha, event, anchor as HTMLElement | null, { ...reference, kind: reference.kind })
   } : capabilities?.branchOps === true || capabilities?.tagOps === true
     ? (reference, event, anchor) => { actions.onRefActions(reference, event, anchor as unknown as HTMLElement | null) } : undefined
   const timelineCommitActions: CommitActionsHandler | undefined = capabilities?.commitOps === true
@@ -1307,7 +1327,7 @@ export function RepoAtelier({
         activityDetailCache.current.clear()
         activity.refresh('reset')
       }
-    } else refresh()
+    } else refresh('refresh', state.repo, conflicts !== undefined)
   }
   const refreshPanelRef = useRef(refreshPanel)
   refreshPanelRef.current = refreshPanel
@@ -2606,6 +2626,20 @@ export function RepoAtelier({
   // The file layer covers one repository's steps; the activity of every repository keeps its own.
   const openFile = !allScope && opened?.repo === state.repo ? opened.file : null
   useEffect(() => { if (allScope) setOpened(null) }, [allScope])
+  const canShowConflicts = conflicts && sessionHead === conflicts.head && treeViews[0]?.head === conflicts.head
+    && capabilities?.browse === true && capabilities.contentRead === true && !actions.repoBusy
+  const showConflicts = () => {
+    if (!canShowConflicts || !state.repo || !conflicts || hasOpenOverlay) return
+    // A just-dismissed confirmation must not take focus back from the conflict file.
+    resetActionsUi()
+    const node = worktreeNode(state.repo)
+    const path = conflicts.files?.[0] ?? null
+    selectNode(node, true)
+    setReading('step')
+    navZoneRef.current = 'tree'
+    fileSearch.current = ''
+    setOpened({ repo: state.repo, file: { node, path, focus: path === null ? 'search' : 'text' } })
+  }
   const { repo: fileRepo, node: fileNode, treeDirs, showIgnored } = state
   const { saveFile, organizeFiles } = actions
   const canIgnore = capabilities?.ignoredFiles === true
@@ -2664,13 +2698,17 @@ export function RepoAtelier({
     }
   }, [advanceBackground, api, currentHistory, historyKey, historyWorktrees, log.commits.length, log.worktreeHeads, log.hasMore, log.loadingMore, state.repo, state.ref, t, waitingForSnapshots])
 
-  // A pointer or restored stash outside the loaded history: keep loading its base.
+  // Follow a pointer, workspace or restored stash beyond the loaded history.
   useEffect(() => {
     if (allScope) return
     const node = pendingRevealRef.current
       ?? (selectedStash !== undefined && log.hasMore && selectedRow < 0 ? state.node : null)
     if (node === null) return
+    // The first page may still show the old @ until status identifies the new, deeper ancestor.
+    const followWorkspace = worktreePath(node) !== null
+    if (followWorkspace && (!currentHistory || settledStatusKey !== statusKey)) return
     if (state.node !== node || rowIndex.has(node)) {
+      if (node === state.node && followWorkspace) timelineControl.current?.revealSelection()
       pendingRevealRef.current = null
       return
     }
@@ -2681,8 +2719,9 @@ export function RepoAtelier({
       return
     }
     pendingRevealRef.current = null
-    setNotice({ tone: 'info', text: t('overview.beyondHistory') })
-  }, [allScope, currentHistory, loadMore, log.hasMore, log.loadingMore, log.status, rowIndex, selectedRow, selectedStash, state.node, setNotice, t])
+    if (!followWorkspace) setNotice({ tone: 'info', text: t('overview.beyondHistory') })
+  }, [allScope, currentHistory, loadMore, log.hasMore, log.loadingMore, log.status, rowIndex, selectedRow, selectedStash,
+    settledStatusKey, state.node, statusKey, setNotice, t])
 
   // Open the menu or act directly once the pointer's repository is current and read.
   useEffect(() => {
@@ -2979,12 +3018,12 @@ export function RepoAtelier({
 
   const headerWrite: RepoWrite | null = actions.activeWrite
     ?? (refreshing === 'worktree' ? { domain: 'worktree', action: 'create' }
-      : refreshing === 'change' ? { domain: 'change', action: 'new' }
       : refreshing === 'sync' ? { domain: 'sync', action: 'sync' }
       : refreshing === 'stage' ? { domain: 'stage', action: 'stage' }
       : refreshing === 'edit' ? { domain: 'edit', action: 'save' }
       : null)
-  const panelRefreshing = allScope ? activity.status === 'loading' || refreshing === 'repositories' : refreshing === 'refresh'
+  const panelRefreshing = allScope ? activity.status === 'loading' || refreshing === 'repositories'
+    : refreshing === 'refresh' || refreshing === 'change'
   // Work on data already on screen shows as one thin bar under the headers,
   // whether the user asked for it (refresh, sync, switch, a branch, tag, or
   // commit action) or the panel did (a refresh on becoming visible); the
@@ -3466,6 +3505,14 @@ export function RepoAtelier({
               {t('name.locateHead')}
             </Button>
           </>}
+        </div>
+      ) : panelResult && conflicts ? (
+        <div className="vcs-notice vcs-panel-result vcs-notice-info" role="status">
+          {notice.text}{' '}{conflicts.files?.length ? formatPlural(t, 'change.conflictFiles', conflicts.files.length, locale)
+            : t('change.hasConflicts')}
+          {' '}<Button size="sm" data-change-conflicts="" aria-disabled={!canShowConflicts || undefined} onClick={showConflicts}>
+            {t('change.viewConflicts')}
+          </Button>
         </div>
       ) : panelResult ? (
         <p className={`vcs-notice vcs-panel-result${notice.tone === 'info' ? ' vcs-notice-info' : ''}`}

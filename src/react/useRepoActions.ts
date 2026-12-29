@@ -43,6 +43,7 @@ import type { StashMenuAction, StashTarget } from './stash.js'
 import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
+import type { MergeReference } from '../core/change.js'
 import type { EditableFile } from '../core/edit.js'
 import type { ChangeImpact, ChangeTargetImpact, ExpectedCheckout, NameAction, NameImpact, PublishTarget } from '../core/protocol.js'
 import { useRead } from './useRefReads.js'
@@ -67,7 +68,12 @@ export interface RepoWrite {
 export type Notice = {
   tone: 'error' | 'info'
   text: string
-  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending' | 'change'
+  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending'
+} | {
+  domain: 'change'
+  tone: 'error' | 'info'
+  text: string
+  conflicts?: { head: string; changeId: string; files?: string[] }
 } | {
   domain: 'name'
   tone: 'info'
@@ -175,7 +181,11 @@ export interface SyncMenuTarget extends RefMenuTargetBase {
 /** The open actions menu. */
 export type RefMenuTarget = BranchMenuTarget | CommitMenuTarget | WorktreeMenuTarget | StashMenuTarget | SyncMenuTarget | ChangeMenuTarget
 
-type ChangeAction = 'new' | 'describe' | NameAction | 'advance-head' | 'locate' | 'copy-name' | 'copy-id'
+type ChangeAction = ChangeCommand['action'] | NameAction | 'advance-head' | 'locate' | 'copy-name' | 'copy-id'
+
+function canMergeChange(head: string, target: string): boolean {
+  return head !== target && !/^0+$/u.test(head) && !/^0+$/u.test(target)
+}
 
 export interface ChangeReference {
   kind: 'bookmark' | 'remote' | 'tag'
@@ -191,6 +201,7 @@ interface ChangeMenuTarget extends RefMenuTargetBase {
   head: string | null
   target: string
   reference?: ChangeReference
+  singleWorkspace?: string
   actions: ChangeAction[]
 }
 
@@ -242,13 +253,12 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
   | { kind: StashMenuAction; stash: StashTarget; detail?: StashDetail }
 )
 
-export interface ChangeTargetRequest {
+export type ChangeTargetRequest = {
   domain: 'change'
-  kind: 'from' | 'describe'
   repo: string
   head: string
   target: string
-}
+} & ({ kind: 'merge'; reference?: MergeReference } | { kind: 'from' | 'describe' | 'edit'; reference?: never })
 
 /** A name always pins a commit in the session repository, even when only a sibling is checked. */
 interface NameScope {
@@ -321,6 +331,7 @@ export interface UseRepoActionsParams {
   locateName: (sha: string) => void
   pinReading: (sha: string) => void
   selectChangedTarget: (sha: string) => void
+  followChangeHead: () => void
   worktrees?: readonly WorktreeInfo[]
   /** Its backend's capabilities. */
   capabilities: RepositoryCapabilities | null
@@ -444,7 +455,7 @@ function expectedCheckout(status: StatusData | null, repo: string): ExpectedChec
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees, newChangeHead, selectChangedTarget,
-  naming, locateName, pinReading,
+  naming, locateName, pinReading, followChangeHead,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, batchConcurrency, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
@@ -472,13 +483,19 @@ export function useRepoActions({
     nameDraft.current = value ? { scopeId, repo, kind, target, value } : null
   }, [dialog, scopeId])
   const menuReturnRef = useRef<MenuReturn | null>(null)
+  const restoreFrame = useRef<number | null>(null)
+  const cancelRestore = useCallback(() => {
+    if (restoreFrame.current !== null) cancelAnimationFrame(restoreFrame.current)
+    restoreFrame.current = null
+  }, [])
   const lookupRef = useRef<AbortController | null>(null)
   const writeRootRef = useRef<string | null>(repo)
   writeRootRef.current = repo
 
   useEffect(() => () => {
+    cancelRestore()
     lookupRef.current?.abort()
-  }, [])
+  }, [cancelRestore])
 
   const reachability = useMemo<CommitReachability>(() => reachableCommits(commits, head), [commits, head])
 
@@ -493,19 +510,23 @@ export function useRepoActions({
 
   /** Clear menu/dialog UI when switching repositories or sessions without disturbing in-flight locks. */
   const resetActionsUi = useCallback((): void => {
+    cancelRestore()
     lookupRef.current?.abort()
     setMenu(null)
     setDialog(null)
     setDialogError(null)
     menuReturnRef.current = null
-  }, [])
+  }, [cancelRestore])
 
   /** Restore focus to a cancelled keyboard/badge opener or back to panel navigation. */
   const restoreFocus = useCallback((cancelled = false): void => {
+    cancelRestore()
     const entry = menuReturnRef.current
     menuReturnRef.current = null
     const domain = entry?.domain
-    requestAnimationFrame(() => {
+    restoreFrame.current = requestAnimationFrame(() => {
+      restoreFrame.current = null
+      if (menuReturnRef.current !== null) return
       if (entry?.restore !== undefined) {
         entry.restore()
         return
@@ -542,7 +563,7 @@ export function useRepoActions({
         ?? root?.querySelector<HTMLElement>('.vcs-timeline-row')
       row?.focus({ preventScroll: true })
     })
-  }, [onRestoreFocus, rootRef])
+  }, [cancelRestore, onRestoreFocus, rootRef])
 
   /**
    * Run one write operation under the repository's client-side single-flight guard.
@@ -844,17 +865,32 @@ export function useRepoActions({
     // Header badges may already have an exact SHA before their history page arrives.
     if (!reference && !commit?.changeId) return
     const actions: ChangeAction[] = []
+    const merge = canTarget && canMergeChange(newChangeHead, sha)
     if (reference) {
-      if (canTarget && reference.kind !== 'remote' && !reference.remote && !reference.conflict) actions.push('new')
-      actions.push('locate', 'copy-name', 'copy-id')
+      if (canTarget && reference.kind !== 'remote' && !reference.remote && !reference.conflict) {
+        actions.push('new')
+        if (!naming) actions.push('describe')
+        if (merge) actions.push('merge')
+      }
+      if (naming) actions.push('locate', 'copy-name', 'copy-id')
     } else {
-      if (canTarget) actions.push('new', 'describe')
+      if (canTarget) {
+        actions.push('new')
+        if (sha !== newChangeHead) actions.push('edit')
+        actions.push('describe')
+      }
       if (naming) actions.push('bookmark', 'advance', 'tag')
+      if (merge) actions.push('merge')
     }
+    if (!actions.length) return
     if (!browser) menuReturnRef.current = { element, domain: 'change' }
+    const singleWorkspace = naming && (naming.selected.length !== 1 || naming.selected[0] !== changeRoot)
+      && reference?.kind !== 'remote' && !reference?.remote && !reference?.conflict
+      ? worktrees?.find(tree => tree.path === changeRoot)?.name : undefined
     setMenu({
       domain: 'change', kind: 'change', repo: changeRoot, head: newChangeHead, target: sha, reference,
-      name: reference?.name ?? shortChangeId(commit?.changeId ?? sha),
+      ...(singleWorkspace && { singleWorkspace }),
+      name: naming && reference ? reference.name : shortChangeId(commit?.changeId ?? sha),
       detail: reference?.conflict ? `${t('overview.operation.bookmarkConflict')} · ${shortSha(sha)}`
         : commit ? commit.subject || t('commit.noDescription') : shortSha(sha),
       x: point.clientX, y: point.clientY, actions,
@@ -1209,9 +1245,9 @@ export function useRepoActions({
         }
         if (isRepoWriting(menu.repo)) return
         setMenu(null)
-        setNotice(null, menu.repo)
+        // Opening a confirmation must leave the last conflict result available after cancellation.
         setDialogError(null)
-        if (kind !== 'new' && kind !== 'describe') {
+        if (kind === 'bookmark' || kind === 'advance' || kind === 'tag' || kind === 'advance-head') {
           if (!naming) return
           const target = kind === 'advance-head' ? naming.head : menu.target
           if (!target) return
@@ -1235,7 +1271,12 @@ export function useRepoActions({
           runChange({ element: menuReturnRef.current?.element ?? null })
           return
         }
-        setDialog({ domain: 'change', kind: kind === 'new' ? 'from' : kind, repo, head: newChangeHead, target: menu.target })
+        const target = { repo, head: newChangeHead, target: menu.target }
+        if (kind === 'merge' && menu.reference) {
+          const { kind: source, name, remote, conflict } = menu.reference
+          if (source === 'remote' || remote || conflict) return
+          setDialog({ domain: 'change', kind, ...target, reference: { kind: source, name } })
+        } else setDialog({ domain: 'change', kind: kind === 'new' ? 'from' : kind, ...target })
         break
       }
       case 'refs': {
@@ -1396,7 +1437,9 @@ export function useRepoActions({
     || (dialog.fixedName !== undefined && naming.head !== dialog.target)
   )
   useEffect(() => {
-    if (menu?.domain === 'change' && (menu.head !== newChangeHead || menu.repo !== changeRoot || (menu.reference && !naming))) closeMenu(true)
+    if (menu?.domain === 'change' && (menu.head !== newChangeHead || menu.repo !== changeRoot
+      || (!canTarget && menu.actions.includes('new'))
+      || (!naming && (menu.actions.includes('locate') || menu.actions.includes('bookmark'))))) closeMenu(true)
     if (dialogWriting || dialogError) return
     if (staleName || (dialog?.domain === 'change' && dialog.kind !== 'new'
       && (!canTarget || dialog.head !== newChangeHead || dialog.repo !== repo))) {
@@ -1421,7 +1464,6 @@ export function useRepoActions({
     const controller = new AbortController()
     lookupRef.current?.abort()
     lookupRef.current = controller
-    setNotice(null, repo)
     setDialogError(null)
     let submitted = false
     const warnShared = (workspaces: string[]) => {
@@ -1468,28 +1510,38 @@ export function useRepoActions({
     if (!repo || !canTarget || dialog?.domain !== 'change' || dialog.kind === 'new' || dialogError
       || dialog.repo !== repo || repo !== writeRootRef.current || sessionRef.current !== scopeId
       || impact.target !== dialog.target || impact.head !== newChangeHead || dialog.head !== newChangeHead
-      || impact.affectedWorkspaces.length || (dialog.kind === 'describe') !== (command.action === 'describe')
-      || (command.action === 'describe' && (impact.targetImmutable || impact.rewriteWorkspaces.length))) return
+      || impact.affectedWorkspaces.length || command.action !== (dialog.kind === 'from' ? 'new' : dialog.kind)
+      || ((command.action === 'edit' || command.action === 'merge') && impact.uncertainWorkspaces?.length)
+      || ((command.action === 'describe' || command.action === 'edit') && (impact.targetImmutable || impact.rewriteWorkspaces.length))
+      || (command.action === 'edit' && impact.target === impact.head)
+      || (command.action === 'merge' && (!canMergeChange(impact.head, impact.target)
+        || command.reference?.kind !== dialog.reference?.kind || command.reference?.name !== dialog.reference?.name))) return
+    const opener = menuReturnRef.current
     void runRepoWrite(repo, 'change', dialog.kind, () => api.changeTarget(repo, impact, command), run => {
       if (sessionRef.current !== scopeId) return
-      const current = stateRef.current.repo === repo
+      const current = stateRef.current.repo === repo && menuReturnRef.current === opener
       if (!run.ok) {
         if (current) setDialogError(run.error)
         refresh('change', repo, true)
         return
       }
-      const { target, changeId, descendants } = run.value
+      const { target, changeId, descendants, head, conflict, conflictFiles } = run.value
+      const follow = command.action === 'edit' || command.action === 'merge'
+      // Invalidate the old head before following @ or publishing a conflict result.
+      refresh('change', repo, true)
       if (current) {
         setDialog(null)
         if (command.action === 'describe') selectChangedTarget(target)
+        else if (follow) followChangeHead()
         else resetReadingForNewHead()
         restoreFocus()
       }
       const text = command.action === 'describe'
         ? t('change.saved', { sha: shortSha(target), number: formatCount(descendants, locale) })
-        : t('change.created', { id: shortChangeId(changeId) })
-      setNotice({ domain: 'change', tone: 'info', text }, repo)
-      refresh('change', repo, true)
+        : command.action === 'new' ? t('change.created', { id: shortChangeId(changeId) })
+          : t(command.action === 'edit' ? 'change.edited' : 'change.merged', { id: `${shortChangeId(changeId)} · ${shortSha(head)}` })
+      const conflicts = follow && conflict ? { head, changeId, files: conflictFiles } : undefined
+      setNotice({ domain: 'change', tone: 'info', text, conflicts }, repo)
     })
   }
 

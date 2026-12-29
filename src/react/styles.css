@@ -808,6 +808,14 @@
   white-space: nowrap;
 }
 
+.vcs-change-scope {
+  margin: 4px 6px 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .vcs-ref-ops-detail {
   flex: 1;
   min-width: 0;
@@ -1044,7 +1052,7 @@
   color: var(--atelier-alias-label-primary);
 }
 
-.vcs-name-dialog > * {
+.vcs-change-dialog > * {
   flex: none;
   min-width: 0;
   overflow-wrap: anywhere;
@@ -1055,13 +1063,13 @@
   width: 100%;
 }
 
-.vcs-name-dialog .vcs-dialog-error {
+.vcs-change-dialog .vcs-dialog-error {
   border-inline-start: 3px solid var(--atelier-alias-state-error-primary);
   color: var(--atelier-alias-label-primary);
   text-wrap: pretty;
 }
 
-.vcs-name-dialog .vcs-dialog-actions .vcs-button {
+.vcs-change-dialog .vcs-dialog-actions .vcs-button {
   max-width: 100%;
   min-height: 28px;
   height: auto;
@@ -2003,6 +2011,59 @@ select.vcs-dialog-input {
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.vcs-commit-conflicts {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--atelier-alias-state-warn-primary);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 10%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.vcs-commit-conflicts > strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.vcs-commit-conflicts ul {
+  max-height: 140px;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0 -4px;
+  padding: 0;
+}
+
+.vcs-conflict-path {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.vcs-root .vcs-conflict-path:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .vcs-conflict-path:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+    text-decoration: underline;
+  }
 }
 
 .vcs-parent {

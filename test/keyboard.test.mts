@@ -6352,13 +6352,15 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     sha: 'a'.repeat(40), parents: [], refs: [], author: 'Ada',
     authorTime: 1_700_000_000_000, subject: 'Common parent',
   }
-  const base = { ...revision, changeId: 'parent', refs: [
+  const root = { ...revision, sha: '0'.repeat(40), changeId: 'zzzzzzzz', subject: 'Root', refs: [{ kind: 'tag', name: 'root' }] }
+  const base = { ...revision, changeId: 'parent', parents: [root.sha], refs: [
     { kind: 'bookmark', name: 'split', conflict: true },
     { kind: 'remote', name: 'topic@origin' },
     { kind: 'tag', name: 'v1@upstream', remote: 'upstream' },
   ] }
   const primary = { ...revision, sha: 'b'.repeat(40), changeId: 'main', parents: [base.sha], subject: 'Source work', workingCopy: true }
-  let preview = { ...revision, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work' }
+  let preview = { ...revision, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work',
+    refs: [{ kind: 'tag', name: 'v2' }] }
   const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true, naming: true }
   const historyReads = []
   const statusReads = []
@@ -6399,7 +6401,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
       const commits = []
       if (offered && (all || paths.includes(sibling))) commits.push(preview)
       if (all || paths.length === 0 || paths.includes(repo)) commits.push(primary)
-      commits.push(base)
+      commits.push(base, root)
       return json({
         commits,
         worktreeHeads: paths.length === 0 ? undefined : paths.map(path => ({ path, head: path === sibling ? preview.sha : primary.sha })),
@@ -6409,7 +6411,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     // not the base workspace's @ or a directory outside the shared store.
     assert.equal(params.has('worktree'), false)
     if (pathname === '/api/vcs.commit') {
-      const copy = [primary, preview, base].find(commit => commit.sha === params.get('sha'))
+      const copy = [primary, preview, base, root].find(commit => commit.sha === params.get('sha'))
       assert.notEqual(copy, undefined)
       return json({ commit: { ...copy, files: [{ path: 'same.txt', status: 'M', added: 2, deleted: 1 }] } })
     }
@@ -6461,6 +6463,9 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     const copies = () => body.querySelectorAll('.vcs-working-copy-row')
     const naming = ['bookmark', 'advance', 'tag']
     await checkChangeMenu(copies()[0], ['new', 'describe', ...naming])
+    const rowFor = commit => body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(commit.subject))
+    await checkChangeMenu(rowFor(base), ['new', 'edit', 'describe', ...naming, 'merge'])
+    await checkChangeMenu(rowFor(root), ['new', 'edit', 'describe', ...naming])
     assert.equal(textOf(trigger), 'default@main', 'single Jujutsu workspace folds @ and change id into the trigger')
     assert.ok(body.querySelector('.vcs-working-copy') == null, 'no extra working-copy span when there are no bookmarks or conflict')
     assert.deepEqual(statusReads, [null])
@@ -6469,13 +6474,15 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     harness.keyClick(openRefs)
     await harness.settle()
     const names = () => body.querySelectorAll('.vcs-ref-name')
-    assert.deepEqual(names().map(item => item.attributes.get('aria-label')), base.refs.map(ref => ref.name))
+    assert.deepEqual(names().map(item => item.attributes.get('aria-label')), ['split', 'topic@origin', 'root', 'v1@upstream', 'v2'])
     for (const row of names()) {
       row.focus()
       harness.keyDown(row, 'F10', { shiftKey: true })
       await harness.settle()
       const items = body.querySelectorAll('[data-change-action]')
-      assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), ['locate', 'copy-name', 'copy-id'])
+      const label = row.attributes.get('aria-label')
+      const writes = label === 'root' ? ['new'] : label === 'v2' ? ['new', 'merge'] : []
+      assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), [...writes, 'locate', 'copy-name', 'copy-id'])
       assert.equal(harness.keyDown(items[0], 'Tab').prevented, true)
       await harness.settle()
       assert.ok(harness.document.activeElement === row)
@@ -6577,6 +6584,86 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   } finally {
     releaseSnapshot?.()
   }
+  })
+})
+
+test('Jujutsu edit closes the finder and follows @ beyond the first page even when history arrives before status', async () => {
+  await withHarness({ width: 1000 }, async harness => {
+    const repo = '/jj-paged'
+    const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true }
+    const sha = index => (index + 1).toString(16).padStart(40, '0')
+    const commits = Array.from({ length: 301 }, (_, index) => ({
+      sha: sha(index), parents: [sha(index + 1)], changeId: index === 300 ? 'original' : `change-${index}`,
+      refs: [], subject: `Revision ${index}`, author: 'Ada', authorTime: 1_700_000_000_000,
+    }))
+    const [start] = commits
+    const target = commits.at(-1)
+    let current = start
+    const status = Promise.withResolvers()
+    const pages = []
+    const writes = []
+    const json = body => ({ ok: true, status: 200, async json() { return body } })
+    globalThis.fetch = async (url, init) => {
+      const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
+      if (pathname === '/api/vcs.repositories') return json({ repositories: [{
+        path: repo, name: 'jj-paged', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: current.sha }],
+      }] })
+      if (pathname === '/api/vcs.log') {
+        const skip = Number(searchParams.get('skip'))
+        pages.push(skip)
+        return json({ commits: commits.slice(skip, skip + Number(searchParams.get('limit')))
+          .map(commit => ({ ...commit, workingCopy: commit === current })) })
+      }
+      if (pathname === '/api/vcs.status') {
+        if (current === target) await status.promise
+        return json({ defaultNode: '@', capabilities, workingCopy: { node: '@', commitId: current.sha,
+          changeId: current.changeId, refs: [], conflict: false, summary: { changed: 0, added: 0, deleted: 0 } } })
+      }
+      if (pathname === '/api/vcs.commit') {
+        return json({ commit: { ...commits.find(commit => commit.sha === searchParams.get('sha')), files: [] } })
+      }
+      if (pathname === '/api/vcs.tree') return json({ entries: [], truncated: false })
+      if (pathname === '/api/vcs.change') {
+        const result = { target: target.sha, targetChangeId: target.changeId, conflict: false, descendants: 300 }
+        if (init.method === 'GET') return json({ ...result, head: start.sha, changeId: start.changeId, workspace: 'default',
+          immutable: false, affectedWorkspaces: [], headEmpty: false, headMerge: false, headSubject: start.subject, relation: 'ancestor',
+          description: target.subject, targetConflict: false, targetImmutable: false, rewriteWorkspaces: [], mayAbandon: false,
+          fingerprint: 'f'.repeat(64) })
+        writes.push(JSON.parse(init.body).action)
+        current = target
+        return json({ ...result, head: target.sha, changeId: target.changeId, parents: target.parents })
+      }
+      throw new Error(`Unexpected read ${pathname}`)
+    }
+    const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
+    harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-paged', sessionScope: true, t }))
+    await harness.settle()
+    const q = selector => harness.document.body.querySelector(selector)
+    harness.keyClick(q('.vcs-load-more'))
+    await harness.settle()
+    harness.keyDown(q('.vcs-working-copy-row'), 'End')
+    await harness.settle()
+    const active = () => q('.vcs-timeline-row[aria-current="true"]')
+    assert.match(textOf(active()), /Revision 300/u)
+    harness.keyClick(q('.vcs-files-button'))
+    await harness.settle()
+    assert.ok(q('.vcs-file-pane'))
+    active().focus()
+    harness.keyDown(active(), 'F10', { shiftKey: true })
+    await harness.settle()
+    harness.keyClick(q('[data-change-action="edit"]'))
+    await harness.settle()
+    q('.vcs-change-dialog').props.onSubmit({ preventDefault() {} })
+    await harness.settle()
+    status.resolve()
+    await harness.settle()
+    assert.deepEqual(writes, ['edit'])
+    assert.deepEqual(pages, [0, 300, 0, 300])
+    assert.ok(!q('.vcs-file-pane'))
+    assert.ok(active() === q('.vcs-working-copy-row'))
+    assert.ok(harness.document.activeElement === active())
+    assert.match(textOf(active()), /Revision 300/u)
+    assert.equal(textOf(q('.vcs-node-title')), target.subject)
   })
 })
 

@@ -46,7 +46,9 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
   if (target.kind === 'change') {
     switch (action) {
       case 'new': return t('change.fromHere')
+      case 'edit': return t('change.edit')
       case 'describe': return t('change.describe')
+      case 'merge': return t('change.merge')
       case 'bookmark': return t('name.createBookmark')
       case 'advance': return t('name.advanceHere')
       case 'advance-head': return t('name.advanceHead')
@@ -163,6 +165,9 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         {target.kind === 'branch' && target.current ? <span className="vcs-ref-ops-current">{t('branch.current')}</span> : null}
         {target.kind === 'remote' ? <span className="vcs-ref-ops-remote">{t('branch.remoteTag')}</span> : null}
       </p>
+      {target.kind === 'change' && target.singleWorkspace && (
+        <p className="vcs-change-scope">{t('change.single', { workspace: target.singleWorkspace })}</p>
+      )}
       {batch === undefined ? choices.map((choice, index) => {
         const group = actionMeta(target.kind, choice.id)?.group
         const previousGroup = index > 0 ? actionMeta(target.kind, choices[index - 1].id)?.group : group

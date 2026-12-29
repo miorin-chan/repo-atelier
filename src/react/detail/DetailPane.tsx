@@ -161,6 +161,7 @@ interface CommitHeaderProps {
   reading: RevisionState
   summary: CommitNode | null | undefined
   copyLabels: readonly string[]
+  onOpenConflict?: ((path: string | null, trigger: HTMLButtonElement) => void) | undefined
   onSelectCommit: (sha: string) => void
   isLoaded: (sha: string) => boolean
   onRetry: () => void
@@ -182,14 +183,43 @@ function ParentLink({ sha, isLoaded, onSelectCommit, t }: Pick<CommitHeaderProps
   )
 }
 
+/** An automatic merge can contain conflicts even when the step changed no files. */
+function CommitConflicts({ paths, onOpenConflict, t, locale }: Pick<CommitHeaderProps, 'onOpenConflict' | 't' | 'locale'> & {
+  paths: readonly string[] | undefined
+}) {
+  const known = paths !== undefined && paths.length > 0
+  const label = known ? formatPlural(t, 'change.conflictFiles', paths.length, locale) : t('change.hasConflicts')
+  return (
+    <section className="vcs-commit-conflicts" aria-label={label}>
+      <strong>{label}</strong>
+      {known ? (
+        <ul>
+          {paths.map(path => (
+            <li key={path}>
+              {onOpenConflict === undefined ? <bdi>{path}</bdi> : (
+                <button type="button" className="vcs-conflict-path" onClick={event => onOpenConflict(path, event.currentTarget)}>
+                  <bdi>{path}</bdi>
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : onOpenConflict && (
+        <Button size="sm" data-conflict-tree="" onClick={event => onOpenConflict(null, event.currentTarget)}>{t('change.viewTree')}</Button>
+      )}
+    </section>
+  )
+}
+
 /** The commit header block: subject, people, parents, and message body. */
-function CommitHeader({ reading, summary, copyLabels, onSelectCommit, isLoaded, onRetry, t, locale }: CommitHeaderProps) {
+function CommitHeader({ reading, summary, copyLabels, onOpenConflict, onSelectCommit, isLoaded, onRetry, t, locale }: CommitHeaderProps) {
   const detail = reading.detail?.kind === 'commit' ? reading.detail.commit : null
   const subject = detail?.subject ?? summary?.subject ?? ''
   const body = messageBody(detail?.message)
   const changeId = detail?.changeId ?? summary?.changeId
   const parents = Array.isArray(detail?.parents) ? detail.parents : []
   const files = Array.isArray(detail?.files) ? detail.files : []
+  const emptyMessage = detail?.conflict && parents.length > 1 ? 'change.noExtraChanges' : 'commit.noFiles'
   return (
     <header className="vcs-node-header">
       <div className="vcs-node-heading">
@@ -228,11 +258,13 @@ function CommitHeader({ reading, summary, copyLabels, onSelectCommit, isLoaded, 
                 : parents.map(parent => <ParentLink key={parent} sha={parent} isLoaded={isLoaded} onSelectCommit={onSelectCommit} t={t} />)}
             </dd>
           </dl>
+          {detail.conflict && <CommitConflicts paths={detail.conflictFiles} onOpenConflict={onOpenConflict} t={t} locale={locale} />}
           {body === '' ? null : <pre className="vcs-commit-message">{body}</pre>}
-          {files.length === 0 ? <p className="vcs-note">{t('commit.noFiles')}</p> : null}
+          {files.length === 0 ? <p className="vcs-note">{t(emptyMessage)}</p> : null}
           {reading.truncated ? <p className="vcs-note">{formatPlural(t, 'commit.filesTruncated', files.length, locale)}</p> : null}
         </>
       )}
+      {!detail && summary?.conflict && <CommitConflicts paths={undefined} onOpenConflict={onOpenConflict} t={t} locale={locale} />}
     </header>
   )
 }
@@ -595,7 +627,14 @@ export function DetailPane({
   const canOpenFiles = files !== undefined && capabilities?.browse === true && capabilities.contentRead === true
   const openFile = canOpenFiles ? files.open : null
   const covered = openFile !== null
-  const commitRev = commit?.sha ?? node
+  // A result can open the file before this working copy's new commit has loaded.
+  // Never use the previous commit's paths or permissions for the new version.
+  const currentCommit = commit?.sha === node ? commit : null
+  const conflict = currentCommit?.conflict ?? (summary?.sha === node ? summary.conflict : undefined)
+  const conflictFiles = useMemo(() => conflict ? new Set(currentCommit?.conflictFiles) : undefined, [conflict, currentCommit])
+  const inspectOnly = (capabilities?.workingCopy === 'commit' && !currentCommit && conflict !== false)
+    || (conflictFiles !== undefined && (conflictFiles.size === 0 || (openFile?.path != null && conflictFiles.has(openFile.path))))
+  const commitRev = capabilities?.workingCopy === 'commit' ? node : commit?.sha ?? node
   const version = useMemo<ReadVersion>(() => {
     const at: FileVersion = isWorktree ? { scope: 'worktree', rev: null }
       : selectedStash !== null ? { scope: 'stash', rev: selectedStash } : { scope: 'commit', rev: commitRev }
@@ -625,6 +664,12 @@ export function DetailPane({
   }, [canMergeStaging, mergedGroups, sourceGroups])
   const drafts = useDraftPaths(repo)
   const paneControl = useRef<FilePaneControl | null>(null)
+  const conflictTrigger = useRef<HTMLButtonElement | null>(null)
+  const focusConflict = useCallback(() => {
+    const button = rootRef.current?.querySelector<HTMLButtonElement>('.vcs-commit-conflicts button')
+    button?.focus()
+    return !!button
+  }, [])
 
   /** Open one file at a line, putting the keyboard in its text. */
   const openAt = useCallback(({ path, line }: OpenTarget) => {
@@ -675,13 +720,19 @@ export function DetailPane({
     }
     triedDirs.current.clear()
     setReturning(null)
+    const trigger = conflictTrigger.current
+    conflictTrigger.current = null
+    if (path === null && trigger?.isConnected) {
+      trigger.focus({ preventScroll: true })
+      return
+    }
     if (section === undefined) {
-      treeControl.current?.restoreFocus()
+      if (!treeControl.current?.restoreFocus()) focusConflict()
       return
     }
     if (line !== null && isFolded(section.key, folds)) onToggleFold(section.key, false)
     treeControl.current?.reveal(section.key, line)
-  }, [allSections, covered, filesKnown, folds, onToggleDir, onToggleFold, returning, rows])
+  }, [allSections, covered, filesKnown, focusConflict, folds, onToggleDir, onToggleFold, returning, rows])
 
   /** `f` opens the file under the cursor, and `/` looks for one; false leaves the key alone. */
   const runOpenKey = useRef((_event: ReactKeyboardEvent<HTMLElement>): boolean => false)
@@ -704,12 +755,12 @@ export function DetailPane({
   useLayoutEffect(() => {
     control.current = {
       focusNav() {
-        if (paneControl.current === null) return treeControl.current?.focusReading() === true
+        if (paneControl.current === null) return treeControl.current?.focusReading() || focusConflict()
         paneControl.current.focus()
         return true
       },
       restoreFocus() {
-        return paneControl.current?.restoreFocus() ?? treeControl.current?.restoreFocus() === true
+        return paneControl.current?.restoreFocus() ?? (treeControl.current?.restoreFocus() || focusConflict())
       },
       handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
         if (paneControl.current !== null) return paneControl.current.handleKeyDown(event)
@@ -720,12 +771,12 @@ export function DetailPane({
       },
     }
     return () => { control.current = null }
-  }, [control, covered, settled])
+  }, [control, covered, focusConflict, settled])
 
   useEffect(() => {
     if (!settled && !covered) return
-    onSettled?.(rows.length > 0 || covered)
-  }, [covered, onSettled, rows.length, settled])
+    onSettled?.(rows.length > 0 || covered || (canOpenFiles && conflict === true))
+  }, [canOpenFiles, conflict, covered, onSettled, rows.length, settled])
 
   const header = isWorktree
     ? <WorktreeHeader status={status} statusState={statusState} statusError={statusError} t={t} />
@@ -737,6 +788,14 @@ export function DetailPane({
         reading={reading}
         summary={summary}
         copyLabels={copyLabels}
+        onOpenConflict={canOpenFiles && commit === currentCommit ? (path, trigger) => {
+          conflictTrigger.current = trigger
+          if (path !== null) openAt({ path, line: null })
+          else {
+            files.search.current = ''
+            files.onOpen({ path: null, node: files.node, focus: 'search' })
+          }
+        } : undefined}
         onSelectCommit={onSelectCommit}
         isLoaded={isLoaded}
         onRetry={() => { setAttempt(value => value + 1) }}
@@ -998,8 +1057,9 @@ export function DetailPane({
           api={api}
           repo={repo}
           version={version}
-          versionLabel={versionLabel}
-          access={files.access}
+          versionLabel={inspectOnly ? shortSha(commitRev) : versionLabel}
+          access={inspectOnly ? { kind: 'read' } : files.access}
+          conflictFiles={conflictFiles}
           freshness={freshness}
           file={openFile}
           onFile={files.onOpen}
