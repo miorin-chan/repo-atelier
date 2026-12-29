@@ -324,12 +324,13 @@ test('every dictionary key is referenced in client or capability sources', () =>
   referenced.add('error.network')
 
   const { plain, plural } = splitKeys(DICTIONARIES.en)
-  const revisionKeys = [
+  const dynamicKeys = [
     ...REVISION_ACTIONS.flatMap(action => [`revision.${action}`, `revision.hint.${action}`, `revision.done.${action}`]),
     ...REVISION_BLOCKS.filter(reason => reason !== 'unknown').map(reason => `revision.blocked.${reason}`),
+    ...['branch', 'moveBranch', 'bookmark', 'undo', 'redo', 'revert', 'restore'].map(action => `recovery.${action}`),
   ]
-  for (const key of revisionKeys) {
-    assert.ok(plain.has(key), `Missing revision translation: ${key}`)
+  for (const key of dynamicKeys) {
+    assert.ok(plain.has(key), `Missing translation: ${key}`)
     referenced.add(key)
   }
   const unusedPlain = [...plain].filter(key => !referenced.has(key)).sort()

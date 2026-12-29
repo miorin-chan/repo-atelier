@@ -65,6 +65,12 @@ Local bookmarks and tags can also select the second parent.
 Resolve conflicts externally and refresh the panel.
 Omit the prop on shared workbenches and return `kind: 'workspace'` for their scopes.
 
+Serve `GET /api/vcs.operations` and `GET /api/vcs.operation` for Git reflogs and the Jujutsu operation log.
+Both views use `capabilities.operationHistory`.
+Register `POST /api/vcs.recovery` for preview and confirmation.
+Only a conversation with its own checkout selected can recover.
+Refreshing operation history never requests a snapshot.
+
 To share data between mounts, supply `createWorkspaceCache({ createStore })` as the `cache` prop.
 The host implements `WorkspaceCacheOptions['createStore']` and passes the known working directory as `workspaceKey`.
 When the host manages visibility, unmount hidden panels, pass `refresh={null}` initially,

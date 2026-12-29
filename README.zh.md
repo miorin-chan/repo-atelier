@@ -51,6 +51,11 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 注册 `/api/vcs.name` 的两种方法后，通过影响检查的命名操作可在多选时执行。
 全局工作台省略该属性，作用域返回 `kind: 'workspace'`。
 
+注册 `GET /api/vcs.operations` 和 `GET /api/vcs.operation` 后，
+面板根据 `capabilities.operationHistory` 读取 Git 引用日志或 Jujutsu 操作日志。
+`POST /api/vcs.recovery` 接受预演和确认，要求单选会话所在工作区。
+操作历史中的刷新只读，不要求 Jujutsu 快照。
+
 需要跨挂载复用数据时，宿主实现 `WorkspaceCacheOptions['createStore']`，
 将 `createWorkspaceCache({ createStore })` 传给 `cache`，将已知工作目录传给 `workspaceKey`。
 宿主接管可见性时，隐藏就卸载面板，初始传 `refresh={null}`，随后每次刷新递增 `{ reason, revision }` 的修订号。

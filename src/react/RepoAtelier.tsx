@@ -63,6 +63,7 @@ import { isBatchScope } from './sync.js'
 import type { BatchScope } from './sync.js'
 import { DetailPane, detailCacheKey } from './detail/DetailPane.jsx'
 import { HistoryHeader } from './HistoryHeader.jsx'
+import { OperationHistory } from './OperationHistory.jsx'
 import { ColumnHeader, ProgressLine } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
 import { RepositoryPath } from './RepositoryName.jsx'
@@ -484,6 +485,7 @@ export function RepoAtelier({
   const anchorRef = useRef<ReadingAnchor | null>(state.anchor)
   // The open file stays open as the timeline moves; each file's line outlives its closing.
   const [opened, setOpened] = useState<{ repo: string | null, file: OpenFile } | null>(null)
+  const [operations, setOperations] = useState<{ key: string; search: string; refresh: number } | null>(null)
   const [readingLines] = useState<ReadingLines>(() => new Map())
   const [fileSteps] = useState<FileSteps>(() => new Map())
   const fileSearch = useRef('')
@@ -1085,7 +1087,21 @@ export function RepoAtelier({
     abortBranches,
   })
   const { resetActionsUi } = actions
-  const hasOpenOverlay = actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
+  // HEAD belongs to one worktree. A single sibling uses its own read-only API,
+  // while a multi-selection keeps the repository entry as the log anchor.
+  const operationRoot = checkedPaths.length === 1 ? checkedPaths[0] : state.repo
+  const operationKind = !allScope && !tiled && operationRoot ? baseCapabilities?.operationHistory : undefined
+  const operationKey = JSON.stringify([scopeId, state.repo, operationRoot, operationKind, graphRevision])
+  const showingOperations = operations?.key === operationKey && !!operationKind
+  useEffect(() => {
+    if (operations && !showingOperations) setOperations(null)
+  }, [operations, showingOperations])
+  const openOperations = (search: string) => {
+    if (!repositoryReady || actions.repoBusy || !operationKind) return
+    pendingReadyFocusRef.current = false
+    setOperations({ key: operationKey, search, refresh: 0 })
+  }
+  const hasOpenOverlay = showingOperations || actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
   // The timeline hands over its structural row and anchor types; the actions
   // controller holds the same objects as the panel's rows.
   const openChangeActions = (sha: string, point: MenuPoint, element: HTMLElement | null) => {
@@ -1324,6 +1340,10 @@ export function RepoAtelier({
   const activityRepo = selectedActivity === null ? undefined : activityRepos.get(selectedActivity.entry.repo)
 
   const refreshPanel = () => {
+    if (showingOperations) {
+      setOperations(current => current && { ...current, refresh: current.refresh + 1 })
+      return
+    }
     if (allScope) {
       // Discovery and activity are both read-only. The one-repository manual
       // refresh can snapshot Jujutsu and resets its reading state.
@@ -2050,7 +2070,7 @@ export function RepoAtelier({
     api,
     visible: visible && sessionRef.current === scopeId,
     current: currentGitRepo,
-    currentBusy: actions.repoBusy || refreshing !== null,
+    currentBusy: showingOperations || actions.repoBusy || refreshing !== null,
     repositories: repositories.status === 'ready' ? repositories.list : null,
     layout: !reposShown ? null : tiled ? 'tiled' : 'overview',
     layoutReady: measured,
@@ -3276,6 +3296,9 @@ export function RepoAtelier({
         worktrees={worktrees}
         checkedPaths={checkedPaths}
         onToggleWorktree={toggleCheckedWorktree}
+        onOperations={operationKind ? () => openOperations('') : undefined}
+        onRelated={operationKind && detailNode && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(detailNode)
+          ? () => openOperations(detailNode) : undefined}
         onNewChange={newChangeHead ? element => {
           // A late pane-open focus request must not override dialog cancellation.
           pendingReadyFocusRef.current = false
@@ -3493,14 +3516,28 @@ export function RepoAtelier({
       onClick={onClick}
       onKeyDown={onKeyDown}
     >
-      <div className="vcs-columns">
+      {showingOperations && operationRoot && operationKind && (
+        <OperationHistory key={operationKey} api={operationRoot === state.repo ? api : siblingApi}
+          repo={operationRoot} kind={operationKind} t={t} locale={locale}
+          initialSearch={operations.search} refreshKey={operations.refresh}
+          writable={sessionScope === true && visible && repositoryReady && repoInfo.enclosing === true
+            && checkedPaths.length === 1 && operationRoot === state.repo && !actions.repoBusy}
+          onChanged={() => { refresh('change', operationRoot) }}
+          onClose={() => { setOperations(null); setFocusTick(value => value + 1) }}
+          onLocate={sha => {
+            setOperations(null)
+            update({ ref: 'all' })
+            locateName(sha)
+          }} />
+      )}
+      <div className="vcs-columns" hidden={showingOperations}>
         {columns.flatMap((column, index) => [
           column.id === 'repos' ? reposColumn(column.width)
             : column.id === 'history' ? historyColumn(column.width) : stepColumn(column.width),
           ...(index < columns.length - 1 ? [dividerAfter(column.id, column.width)] : []),
         ])}
       </div>
-      {panelResult && notice.domain === 'name' ? (
+      {showingOperations ? null : panelResult && notice.domain === 'name' ? (
         <div className="vcs-notice vcs-panel-result vcs-notice-info" data-name-result="" role="status">
           {notice.text}
           {notice.moved && <>

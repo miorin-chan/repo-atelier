@@ -584,6 +584,15 @@ export function BranchIcon() {
   )
 }
 
+/** A clock with a backward arrow for the repository's operation history. */
+export function HistoryIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.3">
+      <path d="M2.2 6A6 6 0 1 1 2.6 11M2 2.8V6h3.2M8 4.8V8l2.2 1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </Icon>
+  )
+}
+
 /** Refresh arrow. */
 export function RefreshIcon() {
   return (

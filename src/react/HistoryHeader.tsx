@@ -28,7 +28,7 @@ import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js
 import type { RefActionsHandler } from './history/Timeline.jsx'
 import {
   AheadBehind, AllRepositoriesIcon, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
-  IconButton, RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
+  HistoryIcon, IconButton, RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { ColumnHeader } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
@@ -190,6 +190,8 @@ export interface HistoryHeaderProps {
   onLoadBranches?: () => void
   onSwitchBranch?: (branch: string, expectedTip?: string) => void
   onBrowseRefs?: (element: HTMLElement) => void
+  onOperations?: (() => void) | undefined
+  onRelated?: (() => void) | undefined
   onWorkingCopyRef?: RefActionsHandler
   onBranchActions?: BranchActionHandler
   onRestoreFocus?: () => void
@@ -641,11 +643,13 @@ function CheckoutPicker({
   )
 }
 
-/** The History header's overflow menu: manual refresh, plus repository management when Repositories is folded. */
+/** Manual refresh, operation history and repository management when Repositories is folded. */
 function HistoryMoreMenu({
-  refreshLabel, refreshing, onRefresh, refreshShortcut, onManageRepositories, onRestoreFocus, t,
+  refreshLabel, refreshing, onRefresh, refreshShortcut, onManageRepositories, onRestoreFocus, onOperations, onRelated, t,
 }: {
   refreshLabel: string
+  onOperations?: (() => void) | undefined
+  onRelated?: (() => void) | undefined
   refreshing: boolean
   onRefresh: () => void
   refreshShortcut?: ShortcutHint | undefined
@@ -742,6 +746,20 @@ function HistoryMoreMenu({
               )}
             </button>
           </Tooltip>
+          {onOperations && (
+            <button type="button" role="menuitem" className="vcs-menu-item" tabIndex={-1} data-operations=""
+              onClick={() => { close('none'); onOperations() }}>
+              <HistoryIcon />
+              <span className="vcs-menu-item-name">{t('operations.title')}</span>
+            </button>
+          )}
+          {onRelated && (
+            <button type="button" role="menuitem" className="vcs-menu-item" tabIndex={-1} data-operation-related=""
+              onClick={() => { close('none'); onRelated() }}>
+              <HistoryIcon />
+              <span className="vcs-menu-item-name">{t('operations.related')}</span>
+            </button>
+          )}
           {onManageRepositories === undefined ? null : (
             <button
               type="button"
@@ -772,7 +790,7 @@ export function HistoryHeader({
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onNewChange, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
-  onRestoreFocus = () => {}, onBrowseRefs, onWorkingCopyRef, notice, allRepositoryCount = null, t, locale,
+  onRestoreFocus = () => {}, onBrowseRefs, onOperations, onRelated, onWorkingCopyRef, notice, allRepositoryCount = null, t, locale,
 }: HistoryHeaderProps) {
   const syncing = activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch'
   const switching = activeWrite?.domain === 'switch'
@@ -818,6 +836,8 @@ export function HistoryHeader({
       onRefresh={onRefresh}
       refreshShortcut={refreshShortcut}
       onManageRepositories={onManageRepositories}
+      onOperations={repoBusy ? undefined : onOperations}
+      onRelated={repoBusy ? undefined : onRelated}
       onRestoreFocus={onRestoreFocus}
       t={t}
     />
@@ -841,6 +861,14 @@ export function HistoryHeader({
   const subject = (
     <>
       {repositoryTitle}
+      {!all && onOperations && (
+        <Tooltip label={t('operations.title')} side="bottom" delayMs={250}>
+          <button type="button" className="vcs-icon-button" data-operation-history="" aria-label={t('operations.title')}
+            disabled={repoBusy} onClick={onOperations}>
+            <HistoryIcon />
+          </button>
+        </Tooltip>
+      )}
       {!all && onBrowseRefs ? (
         <IconButton className="vcs-open-refs" label={t(showsWorkingCopy ? 'name.refs' : 'refs.title')} onClick={event => onBrowseRefs(event.currentTarget)}>
           <BranchIcon />

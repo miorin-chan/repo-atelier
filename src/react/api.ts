@@ -14,6 +14,9 @@ import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
 import type { ChangeCommand } from '../core/change.js'
+import type {
+  OperationDetail, OperationPage, OperationQuery, OperationView, RecoveryImpact, RecoveryQuery, RecoveryResult, RecoveryWrite,
+} from '../core/operations.js'
 import type { MergeReason } from '../core/errors.js'
 import { REVISION_BLOCKS, type RevisionImpact, type RevisionPoint, type RevisionQuery, type RevisionResult, type RevisionWrite } from '../core/revision.js'
 import type {
@@ -607,6 +610,10 @@ export interface Api {
   changeTargetImpact(repo: string, head: string, target: string, signal: AbortSignal): Promise<ChangeTargetImpact>
   changeTarget(repo: string, impact: ChangeTargetImpact, command: ChangeCommand): Promise<ChangeTargetResult>
   revisionImpact(repo: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
+  operations(repo: string, query: OperationQuery, signal: AbortSignal): Promise<OperationPage>
+  operationDetail(repo: string, view: OperationView, signal: AbortSignal): Promise<OperationDetail>
+  previewRecovery(repo: string, query: RecoveryQuery, signal: AbortSignal): Promise<RecoveryImpact>
+  recover(repo: string, input: RecoveryWrite): Promise<RecoveryResult>
   writeRevision(repo: string, write: RevisionWrite, impact: RevisionImpact): Promise<RevisionResult>
   /** Inspect the exact revision and local name without taking a snapshot. */
   nameImpact(repo: string, selected: string[], target: string, action: NameAction, name: string, signal: AbortSignal): Promise<NameImpact>
@@ -653,6 +660,10 @@ function verifyWorkingCopy(impact: ChangeImpact, head: string) {
 
 function fullCommit(id: unknown): boolean {
   return typeof id === 'string' && /^[a-f0-9]{40}$/u.test(id)
+}
+
+function recoveryCommit(id: unknown): boolean {
+  return fullCommit(id) || (typeof id === 'string' && /^[a-f0-9]{64}$/u.test(id))
 }
 
 function fullChange(id: unknown): boolean {
@@ -1020,6 +1031,33 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
 
     log(repo, page = {}, signal) {
       return get('/api/vcs.log', { repo, worktree: page.worktrees, ref: page.ref, skip: page.skip, limit: page.limit }, signal)
+    },
+
+    operations(repo, query, signal) {
+      return get('/api/vcs.operations', { ...query, ...browseTarget(repo) }, signal)
+    },
+
+    operationDetail(repo, view, signal) {
+      return get('/api/vcs.operation', { ...view, ...browseTarget(repo) }, signal)
+    },
+
+    async previewRecovery(repo, query, signal) {
+      // A structurally assignable RecoveryWrite must never turn a preview into a write.
+      const impact = await post<RecoveryImpact>('/api/vcs.recovery', { ...query, repo, selected: [repo], fingerprint: undefined }, signal)
+      if (impact.action !== query.action || typeof impact.name !== 'string' || !impact.name || typeof impact.diff !== 'string'
+        || !recoveryCommit(impact.to) || (impact.from !== null && !recoveryCommit(impact.from))
+        || typeof impact.fingerprint !== 'string' || !/^[0-9a-f]{64}$/u.test(impact.fingerprint)) {
+        throw new ApiError('worktree-protected', 'Could not verify the recovery preview.', 409)
+      }
+      return impact
+    },
+
+    async recover(repo, input) {
+      const result = await post<RecoveryResult>('/api/vcs.recovery', { ...input, repo, selected: [repo] })
+      if (result.action !== input.action || typeof result.name !== 'string' || !result.name || !recoveryCommit(result.to)) {
+        throw new ApiError('worktree-partial', 'Could not verify the recovery result.', 409)
+      }
+      return result
     },
 
     activity({ until, limit } = {}, signal) {

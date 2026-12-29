@@ -1068,7 +1068,8 @@
   width: 100%;
 }
 
-.vcs-change-dialog .vcs-dialog-error {
+.vcs-change-dialog .vcs-dialog-error,
+.vcs-recovery-dialog .vcs-dialog-warning {
   border-inline-start: 3px solid var(--atelier-alias-state-error-primary);
   color: var(--atelier-alias-label-primary);
   text-wrap: pretty;
@@ -1424,6 +1425,11 @@ select.vcs-dialog-input {
   min-height: 0;
 }
 
+.vcs-columns[hidden],
+.vcs-column.vcs-operation-history[hidden] {
+  display: none;
+}
+
 .vcs-column {
   display: flex;
   flex: none;
@@ -1496,6 +1502,261 @@ select.vcs-dialog-input {
   opacity: 1;
 }
 
+
+/* Operation history. Keep the virtual list mounted under the narrow detail
+   pane so leaving a preview returns to the same row and scroll offset. */
+.vcs-operations,
+.vcs-operation-columns {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-operations {
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.vcs-operation-history {
+  width: clamp(300px, 38%, 520px);
+}
+
+.vcs-operation-history:only-child {
+  width: 100%;
+}
+
+.vcs-operation-placeholder {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  padding: 16px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-operation-list,
+.vcs-operation-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.vcs-operation-list {
+  container: vcs-operations-list / inline-size;
+}
+
+/* Keep the log ordinal readable even when a long branch name must yield. */
+.vcs-operation-list .vcs-timeline-meta > .vcs-ref.vcs-operation-selector {
+  display: inline-flex;
+  flex: none;
+  max-width: min(140px, 40%);
+}
+
+.vcs-operation-selector bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-operation-list .vcs-timeline-meta > .vcs-timeline-time:last-child {
+  flex: none;
+  max-width: 28%;
+}
+
+@container vcs-operations-list (max-width: 359px) {
+  .vcs-operation-before {
+    display: none;
+  }
+}
+
+.vcs-operations .vcs-column-tools-start {
+  flex: 1;
+  gap: 4px;
+}
+
+.vcs-operations .vcs-operation-filter {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 43%;
+}
+
+.vcs-operations .vcs-operation-filter > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-operations .vcs-operation-search {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+}
+
+.vcs-operation-search input {
+  min-width: 0;
+  outline: none;
+}
+
+.vcs-operations .vcs-operation-close {
+  max-width: 48%;
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+  line-height: 16px;
+}
+
+.vcs-operations :is(.vcs-operation-close, .vcs-operation-back) .vcs-chevron {
+  transform: rotate(180deg);
+}
+
+.vcs-operation-history > .vcs-note {
+  margin: 6px 12px;
+  line-height: 16px;
+}
+
+.vcs-operation-notice {
+  max-height: 25%;
+  padding: 4px 12px;
+  overflow: auto;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-operation-notice[role='alert'] {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-operation-detail .vcs-column-tools {
+  min-height: var(--vcs-tools-height, 36px);
+  height: auto;
+  padding-block: 3px;
+}
+
+.vcs-operation-detail .vcs-column-tools-start,
+.vcs-operation-parents,
+.vcs-operation-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcs-operation-detail .vcs-button {
+  box-sizing: border-box;
+  height: auto;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  white-space: normal;
+  line-height: 16px;
+}
+
+.vcs-operation-detail .vcs-button[aria-pressed='true'] {
+  background: var(--vcs-current-fill);
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-operation-description {
+  padding: 8px 12px;
+  user-select: text;
+}
+
+.vcs-operation-description > bdi {
+  white-space: pre-wrap;
+}
+
+.vcs-operation-parents,
+.vcs-operation-description .vcs-dim,
+.vcs-operation-range {
+  font-size: 12px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-operation-parents,
+.vcs-operation-compare {
+  margin-top: 6px;
+}
+
+.vcs-operation-range {
+  border-block: 0.5px solid var(--atelier-alias-border-l3);
+  padding: 4px 12px;
+}
+
+.vcs-operation-commits {
+  position: relative;
+}
+
+.vcs-operation-commit {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.vcs-operation-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcs-operation-detail button.vcs-timeline-sha {
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-operation-detail button.vcs-timeline-sha:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-operation-diff,
+.vcs-recovery-diff {
+  box-sizing: border-box;
+  margin: 4px 8px 10px;
+  padding: 8px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font: 12px/18px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace);
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.vcs-dialog.vcs-recovery-dialog {
+  width: min(520px, 100%);
+}
+
+.vcs-recovery-dialog .vcs-button.vcs-button-danger {
+  color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 55%, var(--atelier-alias-label-primary));
+}
+
+.vcs-recovery-diff {
+  max-height: min(280px, 36vh);
+  margin-inline: 0;
+  overflow: auto;
+}
+
+.vcs-ref-ops[data-ref-kind='operation'] {
+  width: 280px;
+}
+
+.vcs-ref-ops:is([data-ref-kind='operation'], [data-ref-kind='operation-filter']) .vcs-menu-item {
+  min-height: 28px;
+  height: auto;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-ops:is([data-ref-kind='operation'], [data-ref-kind='operation-filter']) .vcs-menu-item-name {
+  white-space: normal;
+}
 
 /* Timeline ---------------------------------------------------------------- */
 
