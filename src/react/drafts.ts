@@ -125,32 +125,48 @@ export function readDraft(repo: string, path: string): Draft | undefined {
   return all().get(keyOf(repo, path))
 }
 
-/** Keep one file's unsaved edit, or drop it once it is saved or reverted. */
-export function writeDraft(repo: string, path: string, draft: Draft | null): void {
-  const key = keyOf(repo, path)
-  const known = all().has(key)
+/** Update a single entry. Publish the new path index once the whole change is ready. */
+function setDraft(key: string, draft: Draft | null): void {
   if (draft === null) {
-    if (!known) return
     all().delete(key)
     unstored.delete(key)
   } else {
     all().set(key, draft)
   }
-  if (known !== (draft !== null)) indexPaths(all())
   clearTimeout(waiting.get(key))
   if (draft === null) store(key)
   else waiting.set(key, setTimeout(() => { store(key) }, STORE_DELAY_MS))
+}
+
+/** Keep one file's unsaved edit, or drop it once it is saved or reverted. */
+export function writeDraft(repo: string, path: string, draft: Draft | null): void {
+  const key = keyOf(repo, path)
+  const known = all().has(key)
+  if (draft === null && !known) return
+  setDraft(key, draft)
+  if (known !== (draft !== null)) indexPaths(all())
   notify()
 }
 
-/** Take the unsaved edits of files that moved to their new paths. */
-export function moveDrafts(repo: string, to: (path: string) => string): void {
-  for (const path of draftPaths(repo)) {
-    const draft = readDraft(repo, path)
-    if (draft === undefined || to(path) === path) continue
-    writeDraft(repo, path, null)
-    writeDraft(repo, to(path), { ...draft, file: { ...draft.file, path: to(path) } })
+/** Move all the edits together, or return the occupied destination and leave every edit in place. */
+export function moveDrafts(repo: string, to: (path: string) => string): string | undefined {
+  const current = draftPaths(repo)
+  const sources = new Map<string, string>()
+  for (const path of current) {
+    const target = to(path)
+    if (target === path) continue
+    if (current.has(target) || sources.has(target)) return target
+    sources.set(target, path)
   }
+  if (sources.size === 0) return undefined
+  for (const [target, path] of sources) {
+    const draft = readDraft(repo, path)!
+    setDraft(keyOf(repo, path), null)
+    setDraft(keyOf(repo, target), { ...draft, file: { ...draft.file, path: target } })
+  }
+  indexPaths(all())
+  notify()
+  return undefined
 }
 
 /** Whether a reload of the window would bring this file's draft back. */

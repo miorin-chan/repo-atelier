@@ -249,6 +249,8 @@ const dictionary: LocaleDict = Object.freeze({
   "file.undo": "取り消す",
   "file.undone": "直前の操作を取り消しました。",
   "file.undoDraft": "{path} に未保存の変更があります。保存するか元に戻すと、作成を取り消せます。",
+  "file.moveDraft": "{path} に未保存の下書きがあります。先に下書きを処理するか、別の移動先を選んでください。",
+  "file.moveDraftKept": "ディスク上のファイルは移動しました。{path} に新しい下書きが作成されたため、すべての下書きは元の場所に残っています。",
   "file.deleteTitle": "{name} を削除しますか？",
   "file.deleteTitleMany.other": "{count} 件を削除しますか？",
   "file.deleteUnrecorded": "次の内容はバージョン履歴に記録されていないため、履歴からは復元できません:",

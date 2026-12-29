@@ -31,6 +31,10 @@ export type OrganizeNotice =
   | { kind: 'name' }
   /** The created file holds an unsaved edit, which undoing would leave without its file. */
   | { kind: 'draft', path: string }
+  /** An unsaved edit already occupied the destination before the move. */
+  | { kind: 'move-draft', path: string }
+  /** The Host moved the files, but a new draft kept the edits at their original paths. */
+  | { kind: 'drafts-kept', path: string }
 
 export interface OrganizerContext {
   repo: string
@@ -68,6 +72,11 @@ export interface AskedDelete extends DeleteQuestion {
 /** Undo steps the Host will never carry out: what they would undo is gone or has changed. */
 const SPENT_CODES = new Set(['file-undo-stale', 'not-found'])
 
+/** A draft can outlive the file or folder that would have blocked the move on disk. */
+function destinationDraft(repo: string, moves: readonly FileMove[]): string | undefined {
+  return [...draftPaths(repo)].find(path => moves.some(({ to }) => isAtOrBelow(path, to)))
+}
+
 /** The commands, the question a deletion waits on, and a number that changes with every finished action. */
 export function useFileOrganizer(context: OrganizerContext | null): { organizer: FileOrganizer | null, asked: AskedDelete | null, revision: number } {
   const latest = useRef(context)
@@ -92,18 +101,28 @@ export function useFileOrganizer(context: OrganizerContext | null): { organizer:
     setNotice({ kind: 'done', step })
   }, [setSteps])
 
-  /** Take everything the panel knows about moved files along. */
-  const follow = useCallback((moves: readonly FileMove[]) => {
-    const { repo, version, file, onFile, dirs, onDirs, lines, place } = latest.current!
+  const blocked = useCallback((repo: string, moves: readonly FileMove[]) => {
+    const path = destinationDraft(repo, moves)
+    if (path === undefined) return false
+    setNotice({ kind: 'move-draft', path })
+    return true
+  }, [])
+
+  /** Check again after the Host replies: other views can edit a destination while the move runs. */
+  const follow = useCallback((repo: string, moves: readonly FileMove[]) => {
+    const at = latest.current
     const to = (path: string) => movedPath(path, moves)
-    const opened = file.path === null ? null : to(file.path)
+    const opened = at?.repo === repo && at.file.path !== null ? to(at.file.path) : null
     // The view notes its line under the old name when it closes, so the new name takes it first.
-    const read = opened === file.path ? null : place()
-    moveDrafts(repo, to)
+    const read = at === null || opened === null || opened === at.file.path ? null : at.place()
+    const conflict = destinationDraft(repo, moves) ?? moveDrafts(repo, to)
+    if (conflict !== undefined || at?.repo !== repo) return conflict
+    const { version, file, onFile, dirs, onDirs, lines } = at
     moveReadingLines(lines, repo, to)
     if (opened !== null && read !== null) lines.set(readingLineKey(repo, opened), { ...read, version })
     onDirs(openTreeDirs(dirs.map(to), ancestorDirs(moves[0]!.to)))
     if (opened !== file.path) onFile({ ...file, path: opened, focus: null })
+    return undefined
   }, [])
 
   const create = useCallback(async (path: string): Promise<string | null> => {
@@ -117,12 +136,18 @@ export function useFileOrganizer(context: OrganizerContext | null): { organizer:
   }, [finish, send])
 
   const move = useCallback(async (moves: readonly FileMove[]): Promise<string | null> => {
-    const outcome = await send(latest.current!, { action: 'move', moves: [...moves] })
+    const before = latest.current!
+    if (blocked(before.repo, moves)) return null
+    const outcome = await send(before, { action: 'move', moves: [...moves] })
     if (outcome.status !== 'answered' || outcome.answer.outcome !== 'done') return null
-    finish(latest.current!, { undo: outcome.answer.undo, summary: summarizeMove(moves), drafts: [], closed: null })
-    follow(moves)
+    const conflict = follow(before.repo, moves)
+    finish(before, {
+      undo: outcome.answer.undo, summary: summarizeMove(moves), drafts: [], closed: null,
+      ...(conflict === undefined ? {} : { draftsStayed: true }),
+    })
+    if (conflict !== undefined) setNotice({ kind: 'drafts-kept', path: conflict })
     return moves[0]!.to
-  }, [finish, follow, send])
+  }, [blocked, finish, follow, send])
 
   const remove = useCallback(async (paths: readonly string[]): Promise<boolean> => {
     const { repo } = latest.current!
@@ -157,6 +182,7 @@ export function useFileOrganizer(context: OrganizerContext | null): { organizer:
     const step = steps.get(repo)?.at(-1)
     if (step === undefined) return null
     const { summary } = step
+    if (step.undo.kind === 'move' && !step.draftsStayed && blocked(repo, step.undo.moves)) return null
     if (summary.kind === 'created') {
       const path = [...draftPaths(repo)].find(draft => isAtOrBelow(draft, summary.path))
       if (path !== undefined) {
@@ -169,13 +195,14 @@ export function useFileOrganizer(context: OrganizerContext | null): { organizer:
       if (outcome.status === 'failed' && SPENT_CODES.has(outcome.error.code ?? '')) setSteps(before, all => all.filter(other => other !== step))
       return null
     }
-    const at = latest.current!
-    setSteps(at, all => all.filter(other => other !== step))
+    setSteps(before, all => all.filter(other => other !== step))
     setNotice({ kind: 'undone' })
     if (step.undo.kind === 'move') {
-      follow(step.undo.moves)
+      const conflict = step.draftsStayed ? undefined : follow(repo, step.undo.moves)
+      if (conflict !== undefined) setNotice({ kind: 'drafts-kept', path: conflict })
       return step.undo.moves[0]!.to
     }
+    const at = latest.current!
     if (summary.kind === 'created') {
       if (at.file.path !== null && isAtOrBelow(at.file.path, summary.path)) at.onFile({ ...at.file, path: null, focus: null })
       return summary.path
@@ -183,7 +210,7 @@ export function useFileOrganizer(context: OrganizerContext | null): { organizer:
     for (const [path, draft] of step.drafts) if (readDraft(repo, path) === undefined) writeDraft(repo, path, draft)
     if (at.file.path === null && step.closed !== null) at.onFile({ ...at.file, path: step.closed, focus: null })
     return summary.kind === 'deleted' ? summary.path : null
-  }, [follow, send, setSteps])
+  }, [blocked, follow, send, setSteps])
 
   if (context === null) return { organizer: null, asked: null, revision }
   const canUndo = (context.steps.get(context.repo)?.length ?? 0) > 0

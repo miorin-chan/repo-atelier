@@ -271,6 +271,8 @@ const dictionary: LocaleDict = Object.freeze({
   "file.undo": "Desfazer",
   "file.undone": "A última etapa foi desfeita.",
   "file.undoDraft": "{path} tem alterações não salvas. Salve ou restaure antes de desfazer a criação.",
+  "file.moveDraft": "Já existe um rascunho não salvo em {path}. Revise-o primeiro ou escolha outro destino.",
+  "file.moveDraftKept": "Os arquivos foram movidos no disco. Surgiu um novo rascunho em {path} e todos os rascunhos permaneceram nos caminhos originais.",
   "file.deleteTitle": "Excluir {name}?",
   "file.deleteTitleMany.one": "Excluir {count} item?",
   "file.deleteTitleMany.other": "Excluir {count} itens?",

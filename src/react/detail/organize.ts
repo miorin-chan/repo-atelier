@@ -29,6 +29,8 @@ export interface FileStep {
   summary: FileStepSummary
   /** The unsaved edits a deletion took along, by path. */
   drafts: readonly (readonly [string, Draft])[]
+  /** A draft appeared during a move, so undo must leave the drafts at their original paths too. */
+  draftsStayed?: true
   /** The opened file a deletion closed. */
   closed: string | null
 }

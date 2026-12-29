@@ -9,9 +9,17 @@ import assert from 'node:assert/strict'
 
 import { JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import { fakeHost, withPanel } from './.helpers/file-layer.mts'
-import { textOf } from './.helpers/keyboard-harness.mts'
+import { fakeStorage, textOf } from './.helpers/keyboard-harness.mts'
 
 const UNDO = { metaKey: true }
+
+function storedDraft(path: string) {
+  const storage = fakeStorage()
+  const key = `vcs-draft:${JSON.stringify(['/repo', path])}`
+  const draft = { file: { path, text: '', version: 'v1', lineEnding: 'lf' }, text: 'destination draft' }
+  storage.setItem(key, JSON.stringify(draft))
+  return { storage, key, draft }
+}
 
 test('a new file is typed where the cursor is, opens in its text, and undo takes it back unless it holds edits', async () => {
   const host = fakeHost()
@@ -102,6 +110,87 @@ test('a rename takes the opened file, its draft, and its line along, and undo br
   })
 })
 
+test('a draft anywhere under the new directory blocks a rename before the Host sees it, even without a source draft', async () => {
+  const host = fakeHost()
+  const { storage, key, draft } = storedDraft('lib/code/other.js')
+  await withPanel(host, { scopeId: 'organize-draft-tree', storage }, async ({ harness, treeRow, press, type, step, openCard }) => {
+    await openCard('merged|src/a.js')
+    harness.document.activeElement = treeRow('src/')
+    await press('Home')
+    await press('F2')
+    await type('lib/code')
+    await press('Enter')
+    assert.deepEqual(host.actions, [])
+    assert.ok('src/a.js' in host.state.disk)
+    assert.equal(textOf(step()), 'file.moveDraft:{"path":"lib/code/other.js"}')
+    await type('lib/code-2')
+    await press('Enter')
+    assert.ok('lib/code-2/a.js' in host.state.disk)
+    assert.deepEqual(JSON.parse(storage.getItem(key)), draft)
+  })
+})
+
+test('a draft at the old path blocks undo without spending the step or overwriting either draft', async () => {
+  const host = fakeHost()
+  await withPanel(host, { scopeId: 'organize-draft-undo' }, async ({ harness, treeRow, current, click, press, type, step, button, openCard, touched }) => {
+    await openCard('merged|src/a.js')
+    current().replace('source draft')
+    harness.document.activeElement = treeRow('src/a.js')
+    await press('F2')
+    await type('src/moved.js')
+    await press('Enter')
+    host.state.disk['src/a.js'] = ['another file', 2]
+    await touched()
+    await click(treeRow('src/a.js'))
+    current().replace('another draft')
+    delete host.state.disk['src/a.js']
+    harness.document.activeElement = treeRow('src/a.js')
+    await press('z', UNDO)
+    assert.equal(host.actions.length, 1)
+    assert.ok('src/moved.js' in host.state.disk && !('src/a.js' in host.state.disk))
+    assert.equal(textOf(step()), 'file.moveDraft:{"path":"src/a.js"}')
+    assert.equal(current().text(), 'another draft')
+    await click(button('file.revert'))
+    await click(treeRow('src/moved.js'))
+    harness.document.activeElement = treeRow('src/moved.js')
+    await press('z', UNDO)
+    assert.equal(host.actions.at(-1).action, 'undo')
+    assert.equal(current().text(), 'source draft')
+  })
+})
+
+test('a new destination draft while the Host moves a file leaves both drafts at their original paths', async () => {
+  const host = fakeHost()
+  const { fetchImpl } = host
+  let editDestination: () => void
+  host.fetchImpl = async (url, init) => {
+    const answer = await fetchImpl(url, init)
+    if (url.includes('/api/vcs.files') && JSON.parse(init.body).action === 'move') editDestination()
+    return answer
+  }
+  await withPanel(host, { scopeId: 'organize-draft-race' }, async ({ harness, treeRow, current, click, press, type, step, openCard }) => {
+    await openCard('merged|src/a.js')
+    current().replace('source draft')
+    await click(treeRow('src/b.js'))
+    delete host.state.disk['src/b.js']
+    editDestination = () => current().replace('new destination draft')
+    harness.document.activeElement = treeRow('src/b.js')
+    await press('ArrowUp')
+    await press('F2')
+    await type('src/b.js')
+    await press('Enter')
+    assert.ok('src/b.js' in host.state.disk && !('src/a.js' in host.state.disk))
+    assert.equal(current().text(), 'new destination draft')
+    assert.match(textOf(step()), /^file\.moveDraftKept:\{"path":"src\/b\.js"\}file\.undo/u)
+    harness.document.activeElement = treeRow('src/b.js')
+    await press('z', UNDO)
+    assert.ok('src/a.js' in host.state.disk && !('src/b.js' in host.state.disk))
+    assert.equal(current().text(), 'new destination draft')
+    await click(treeRow('src/a.js'))
+    assert.equal(current().text(), 'source draft')
+  })
+})
+
 test('a deletion asks about unsaved and unrecorded content, and undo restores the draft and the opened file', async () => {
   const host = fakeHost({ unrecorded: ['src/deep/x.js'] })
   const { actions, state } = host
@@ -140,18 +229,37 @@ test('a deletion asks about unsaved and unrecorded content, and undo restores th
   })
 })
 
+function drag(element, name, dataTransfer) {
+  let prevented = false
+  const event = { dataTransfer, target: element, currentTarget: element, relatedTarget: null, preventDefault() { prevented = true }, stopPropagation() {} }
+  element.props[name](event)
+  return prevented
+}
+
+const transfer = types => ({ types, setData(type) { types.push(type) } })
+
+test('a draft at the second drop destination blocks the entire batch', async () => {
+  const host = fakeHost()
+  const { storage } = storedDraft('src/deep/b.js')
+  await withPanel(host, { scopeId: 'organize-draft-drag', storage }, async ({ harness, treeRow, openCard, arrive, step }) => {
+    await openCard('merged|src/a.js')
+    harness.mouseClick(treeRow('src/b.js'), { metaKey: true })
+    await arrive()
+    const data = transfer([])
+    drag(treeRow('src/b.js'), 'onDragStart', data)
+    drag(treeRow('src/deep/'), 'onDrop', data)
+    await arrive()
+    assert.equal(textOf(step()), 'file.moveDraft:{"path":"src/deep/b.js"}')
+    assert.deepEqual(host.actions, [])
+    assert.ok('src/a.js' in host.state.disk && 'src/b.js' in host.state.disk)
+  })
+})
+
 test('chosen rows are dragged onto a folder together, and a closed folder opens under a resting drag', async () => {
   const host = fakeHost()
   const { actions } = host
   await withPanel(host, { scopeId: 'organize-drag' }, async ({ harness, body, pane, treeRow, click, press, openCard, arrive, step }) => {
     await openCard('merged|src/a.js')
-    const drag = (element, name, dataTransfer) => {
-      let prevented = false
-      const event = { dataTransfer, target: element, currentTarget: element, relatedTarget: null, preventDefault() { prevented = true }, stopPropagation() {} }
-      element.props[name](event)
-      return prevented
-    }
-    const transfer = types => ({ types, setData(type) { types.push(type) } })
     harness.mouseClick(treeRow('src/b.js'), { metaKey: true })
     await arrive()
     assert.deepEqual(pane().querySelectorAll('[data-picked]').map(row => row.dataset.treePath), ['src/a.js', 'src/b.js'])

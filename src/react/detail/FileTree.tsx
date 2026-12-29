@@ -589,19 +589,27 @@ function stepText(summary: FileStepSummary, t: Translate, locale?: string): stri
   }
 }
 
+function noticeText(notice: OrganizeNotice, t: Translate, locale?: string): string {
+  switch (notice.kind) {
+    case 'done': return stepText(notice.step.summary, t, locale)
+    case 'undone': return t('file.undone')
+    case 'failed': return errorMessage(t, notice.error)
+    case 'name': return t('file.nameInvalid')
+    case 'draft': return t('file.undoDraft', { path: notice.path })
+    case 'move-draft': return t('file.moveDraft', { path: notice.path })
+    case 'drafts-kept': return t('file.moveDraftKept', { path: notice.path })
+  }
+}
+
 /** The line under the tree: what was done, with a way back, or why nothing was. */
 function StepLine({ notice, canUndo, onUndo, t, locale }: {
   notice: OrganizeNotice | null, canUndo: boolean, onUndo: () => void, t: Translate, locale?: string | undefined,
 }) {
   if (notice === null) return null
-  const refused = notice.kind !== 'done' && notice.kind !== 'undone'
-  const text = notice.kind === 'done' ? stepText(notice.step.summary, t, locale)
-    : notice.kind === 'undone' ? t('file.undone')
-      : notice.kind === 'failed' ? errorMessage(t, notice.error)
-        : notice.kind === 'name' ? t('file.nameInvalid') : t('file.undoDraft', { path: notice.path })
+  const refused = notice.kind !== 'done' && notice.kind !== 'undone' && notice.kind !== 'drafts-kept'
   return (
     <div className="vcs-finder-step" role={refused ? 'alert' : 'status'} data-refused={refused ? '' : undefined}>
-      <span>{text}</span>
+      <span>{noticeText(notice, t, locale)}</span>
       {refused || !canUndo ? null : (
         <Button variant="ghost" size="sm" className="vcs-finder-undo" onClick={onUndo}>
           {t('file.undo')}<kbd className="vcs-key" aria-hidden="true">{commandKeys('Z').join('')}</kbd>

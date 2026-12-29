@@ -271,6 +271,8 @@ const dictionary: LocaleDict = Object.freeze({
   "file.undo": "Annuler",
   "file.undone": "La dernière étape a été annulée.",
   "file.undoDraft": "{path} contient des modifications non enregistrées. Enregistrez-les ou rétablissez le fichier avant d’annuler sa création.",
+  "file.moveDraft": "Un brouillon non enregistré existe déjà dans {path}. Vérifiez-le ou choisissez une autre destination.",
+  "file.moveDraftKept": "Les fichiers ont été déplacés sur le disque. Un nouveau brouillon est apparu dans {path}. Tous les brouillons ont conservé leur chemin d’origine.",
   "file.deleteTitle": "Supprimer {name} ?",
   "file.deleteTitleMany.one": "Supprimer {count} élément ?",
   "file.deleteTitleMany.other": "Supprimer {count} éléments ?",

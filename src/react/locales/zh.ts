@@ -249,6 +249,8 @@ const dictionary: LocaleDict = Object.freeze({
   "file.undo": "撤销",
   "file.undone": "已撤销上一步。",
   "file.undoDraft": "{path} 有未保存的修改，先保存或还原，才能撤销新建。",
+  "file.moveDraft": "{path} 已有未保存的草稿。请先处理该草稿或换一个目标位置。",
+  "file.moveDraftKept": "文件已在磁盘上移动。{path} 出现了新草稿，所有草稿仍保留在原路径。",
   "file.deleteTitle": "删除 {name}？",
   "file.deleteTitleMany.other": "删除 {count} 项？",
   "file.deleteUnrecorded": "版本历史里没有以下内容，删除后无法从那里找回：",

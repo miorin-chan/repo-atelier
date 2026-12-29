@@ -315,6 +315,8 @@ const dictionary: LocaleDict = Object.freeze({
   "file.undo": "Отменить",
   "file.undone": "Последнее действие отменено.",
   "file.undoDraft": "В {path} есть несохранённые изменения. Сохраните или верните их, прежде чем отменять создание.",
+  "file.moveDraft": "По пути {path} уже есть несохранённый черновик. Проверьте его или выберите другое место.",
+  "file.moveDraftKept": "Файлы перемещены на диске. По пути {path} появился новый черновик, поэтому все черновики остались на прежних местах.",
   "file.deleteTitle": "Удалить {name}?",
   "file.deleteTitleMany.one": "Удалить {count} элемент?",
   "file.deleteTitleMany.few": "Удалить {count} элемента?",

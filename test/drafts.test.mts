@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { diskChange, flushDrafts, isDraftStored, readDraft, resetDrafts, writeDraft } from '../dist/react/drafts.js'
+import { diskChange, flushDrafts, isDraftStored, moveDrafts, readDraft, resetDrafts, writeDraft } from '../dist/react/drafts.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
 
 const file = (text: string, version: string, lineEnding: 'lf' | 'crlf' = 'lf') => ({ path: 'a.txt', text, lineEnding, version })
@@ -33,6 +33,22 @@ test('a draft survives a reload until it is saved or reverted, each file and rep
     assert.deepEqual(readDraft('/repo', 'a.txt'), draft)
     assert.equal(readDraft('/repo', 'b.txt'), undefined)
     assert.equal(readDraft('/other', 'a.txt'), undefined)
+  })
+})
+
+test('neither a rename nor its inverse overwrites an orphaned draft or moves part of a batch', () => {
+  withStorage(() => {
+    const paths = ['other', 'a', 'b']
+    for (const path of paths) writeDraft('/repo', path, { file: { ...file('', 'v1'), path }, text: `draft-${path}` })
+    const texts = () => paths.map(path => readDraft('/repo', path)?.text)
+    const before = texts()
+    moveDrafts('/repo', path => path === 'other' ? 'new' : path === 'a' ? 'b' : path)
+    assert.deepEqual(texts(), before)
+    assert.equal(readDraft('/repo', 'new'), undefined)
+    moveDrafts('/repo', path => path === 'b' ? 'a' : path)
+    flushDrafts()
+    resetDrafts()
+    assert.deepEqual(texts(), before)
   })
 })
 
