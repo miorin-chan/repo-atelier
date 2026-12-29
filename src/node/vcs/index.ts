@@ -22,6 +22,10 @@ import type {
   ContentTarget,
   FetchMode,
   FileContent,
+  NameImpact,
+  NameQuery,
+  NameResult,
+  NameWrite,
   NewChangeResult,
   OverviewRepository,
   PublishTarget,
@@ -191,6 +195,8 @@ export interface VcsBackend {
   changeImpact?(root: string, head: string, signal: AbortSignal, target?: string): Promise<ChangeImpact>
   /** Recheck the working copy and any selected revision before writing. */
   changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
+  nameImpact?(root: string, query: NameQuery, signal: AbortSignal): Promise<NameImpact>
+  nameOp?(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NameResult>
   /** Working state and the file groups. */
   status(root: string, signal: AbortSignal, options?: { snapshot?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */

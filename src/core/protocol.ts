@@ -55,6 +55,52 @@ export type ChangeWrite =
   | { action: 'new'; target?: never }
   | ({ target: string; fingerprint: string } & ChangeCommand)
 
+export type NameAction = 'bookmark' | 'advance' | 'tag'
+
+export interface NameQuery {
+  action: NameAction
+  target: string
+  selected: string[]
+  name: string
+}
+
+export interface NameWrite extends NameQuery {
+  workspace: string
+  head: string
+  fingerprint: string
+}
+
+export interface NameCandidate {
+  name: string
+  commit: string
+  changeId: string
+  subject: string
+}
+
+/** A preview with no name lists eligible bookmarks but never permits submission. */
+export interface NameImpact extends NewChangeResult {
+  workspace: string
+  target: string
+  targetChangeId: string
+  subject: string
+  targetEmpty: boolean
+  targetConflict: boolean
+  candidates: NameCandidate[]
+  existing: string[]
+  protectedCommits: string[]
+  affectedWorkspaces: string[]
+  movesHead: boolean
+  blocked: 'missing' | 'invalid' | 'duplicate' | 'ineligible' | 'shared' | 'single' | 'unknown' | null
+  fingerprint: string
+}
+
+export interface NameResult extends NewChangeResult {
+  name: string
+  target: string
+  targetChangeId: string
+  workspace: string
+}
+
 /** One ref a commit row or ref list shows, shared by the backends and client. */
 export interface VcsRef {
   name: string

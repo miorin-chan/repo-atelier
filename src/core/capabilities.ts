@@ -59,6 +59,8 @@ export interface VcsCapabilities {
   newChange?: boolean
   /** Whether a concrete history revision can be described or used as a parent. */
   changeTargets?: boolean
+  /** Local names on exact Jujutsu revisions, including shared read views. */
+  naming?: boolean
   /** Whether the repository has stash rows, detail and actions. */
   stashOps: boolean
   /** Whether a comparison's new side can be read in full, to fill the gaps between hunks. */

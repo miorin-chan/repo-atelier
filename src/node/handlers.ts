@@ -25,7 +25,7 @@ import type { AtelierHost } from './host.js'
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
 import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
-import type { ChangeWrite, PublishTarget } from '../core/protocol.js'
+import type { ChangeWrite, NameQuery, PublishTarget } from '../core/protocol.js'
 import { branchRequest, expectedCheckout, isRefName, mergeChoice, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
@@ -128,6 +128,8 @@ export interface VcsRouteHandlers {
   commitOp: RouteHandler
   changeImpact: RouteHandler
   changeOp: RouteHandler
+  nameImpact: RouteHandler
+  nameOp: RouteHandler
   worktreeOp: RouteHandler
   stage: RouteHandler
   stageHistory: RouteHandler
@@ -1408,22 +1410,27 @@ export function createHandlers(ctx: AtelierHost, {
     }, { domains: action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: () => changed })
   }
 
-  async function changeTarget(query: URLSearchParams, selected: unknown, head: unknown, signal: AbortSignal) {
+  async function sessionTarget(query: URLSearchParams, signal: AbortSignal) {
     if (query.has('worktree')) throw new VcsError('forbidden', 'Worktree previews are read-only.')
-    if (!isFullSha(head) || !Array.isArray(selected) || selected.length !== 1 || typeof selected[0] !== 'string'
-      || !isAbsolute(selected[0]) || query.getAll('repo').length !== 1 || query.getAll('scopeId').length !== 1) {
-      throw badRequest('Select one working copy and its full commit id.')
+    if (query.getAll('repo').length !== 1 || query.getAll('scopeId').length !== 1) {
+      throw badRequest('Specify one session and its repository.')
     }
     const { cwd, kind, scopeId } = await requireScope(query)
-    if (kind !== 'session' || selected[0] !== query.get('repo')) {
-      throw new VcsError('forbidden', 'Select only the current session workspace.')
-    }
+    if (kind !== 'session') throw new VcsError('forbidden', 'Choose a conversation session.')
     const match = await findEnclosingRepository(ctx, cwd, signal)
-    if (!match || match.path !== selected[0]) throw new VcsError('forbidden', 'Select the repository enclosing this session.')
+    if (!match || match.path !== query.get('repo')) throw new VcsError('forbidden', 'Select the repository enclosing this session.')
     const repo = repositoryTarget(match)
-    if (!repo.backend.changeImpact) throw badRequest('This repository does not have working-copy changes.')
     await repo.backend.require(signal)
-    return { repo, head, cwd, scopeId }
+    return { repo, cwd, scopeId }
+  }
+
+  async function changeTarget(query: URLSearchParams, selected: unknown, head: unknown, signal: AbortSignal) {
+    if (!isFullSha(head) || !Array.isArray(selected) || selected.length !== 1 || typeof selected[0] !== 'string'
+      || !isAbsolute(selected[0])) throw badRequest('Select one working copy and its full commit id.')
+    if (selected[0] !== query.get('repo')) throw new VcsError('forbidden', 'Select only the current session workspace.')
+    const session = await sessionTarget(query, signal)
+    if (!session.repo.backend.changeImpact) throw badRequest('This repository does not have working-copy changes.')
+    return { ...session, head }
   }
 
   async function changeImpact(request: Request): Promise<Response> {
@@ -1459,17 +1466,58 @@ export function createHandlers(ctx: AtelierHost, {
     if (typeof workspace !== 'string' || !workspace || new URL(request.url).search) throw badRequest('Choose one workspace.')
     const op = changeRequest(body)
     const { signal } = request
-    const { repo, head, cwd, scopeId } = await changeTarget(query, selected, body.head, signal)
+    const session = await changeTarget(query, selected, body.head, signal)
+    const { repo, head } = session
     if (!repo.backend.changeOp) throw badRequest('This repository cannot modify changes.')
+    return sessionWrite(request, query, session, changed => repo.backend.changeOp!(repo.root, head, workspace, op, signal, changed))
+  }
+
+  function nameQuery(action: unknown, target: unknown, selected: unknown, name: unknown): NameQuery {
+    if ((action !== 'bookmark' && action !== 'advance' && action !== 'tag') || !isFullSha(target)
+      || !Array.isArray(selected) || !selected.length || !selected.every(path => typeof path === 'string')
+      || typeof name !== 'string' || name.length > 1024) throw badRequest('Specify a name action, target and workspace selection.')
+    validateWorktreeSelection(selected)
+    return { action, target, selected, name }
+  }
+
+  async function nameImpact(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    if (['target', 'action', 'name'].some(key => query.getAll(key).length > 1)) throw badRequest('Specify one name and target.')
+    const input = nameQuery(query.get('action'), query.get('target'), query.getAll('selected'), query.get('name') ?? '')
+    const { repo } = await sessionTarget(query, request.signal)
+    if (!repo.backend.nameImpact) throw badRequest('This repository cannot name changes.')
+    return json(await repo.backend.nameImpact(repo.root, input, request.signal))
+  }
+
+  async function nameOp(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Naming a change')
+    const { workspace, head, fingerprint } = body
+    const fields = ['scopeId', 'repo', 'selected', 'action', 'name', 'target', 'workspace', 'head', 'fingerprint']
+    if (new URL(request.url).search || Object.keys(body).some(key => !fields.includes(key)) || !isFullSha(head)
+      || typeof workspace !== 'string' || !workspace || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) {
+      throw badRequest('Review the name and target before submitting.')
+    }
+    const input = nameQuery(body.action, body.target, body.selected, body.name)
+    const session = await sessionTarget(query, request.signal)
+    const { repo } = session
+    if (!repo.backend.nameOp) throw badRequest('This repository cannot name changes.')
+    return sessionWrite(request, query, session, changed => repo.backend.nameOp!(repo.root,
+      { ...input, workspace, head, fingerprint }, request.signal, changed))
+  }
+
+  async function sessionWrite(request: Request, query: URLSearchParams, session: Awaited<ReturnType<typeof sessionTarget>>,
+    execute: (changed: () => void) => Promise<unknown>) {
+    const { signal } = request
+    const { repo, cwd, scopeId } = session
     let changed = false
     return runWrite(repo, request, async store => {
       if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
-      const current = await changeTarget(query, selected, head, signal)
+      const current = await sessionTarget(query, signal)
       if (current.cwd !== cwd || current.repo.backend !== repo.backend || (await writeTarget(current.repo, signal)).store !== store) {
         throw new VcsError('worktree-stale', 'The session workspace has changed.')
       }
       try {
-        return await repo.backend.changeOp!(repo.root, head, workspace, op, signal, () => {
+        return await execute(() => {
           const scope = ctx.scopes.get(scopeId)
           if (scope?.kind !== 'session' || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The session workspace has changed.')
           changed = true
@@ -1743,7 +1791,7 @@ export function createHandlers(ctx: AtelierHost, {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
-    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, worktreeOp,
+    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, nameImpact, nameOp, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(

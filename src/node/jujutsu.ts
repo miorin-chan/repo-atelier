@@ -194,7 +194,8 @@ export function parseJjRefs(record: JjRecord): JjRef[] {
       if (typeof entry.name !== 'string' || entry.name === '') continue
       const name = includeRemote && typeof entry.remote === 'string' && entry.remote !== ''
         ? `${entry.name}@${entry.remote}` : entry.name
-      refs.push({ name, kind, ...(includeConflict && entry.conflict === true ? { conflict: true } : {}) })
+      refs.push({ name, kind, ...(kind === 'tag' && typeof entry.remote === 'string' && entry.remote ? { remote: entry.remote } : {}),
+        ...(includeConflict && entry.conflict === true ? { conflict: true } : {}) })
     }
   }
   pushRefs(record.localBookmarks, 'bookmark', false, true)

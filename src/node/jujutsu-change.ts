@@ -17,31 +17,31 @@ const WORKSPACE_IMPACT = [
   '"related" => target.contained_in("@::")}) ++ "\\n"',
 ].join(' ')
 
-function unavailable(): VcsError {
+export function unavailable(): VcsError {
   return new VcsError('worktree-protected', 'Could not verify the complete workspace history.')
 }
 
-function staleChange(): VcsError {
+export function staleChange(): VcsError {
   return new VcsError('worktree-stale', 'The working copy or selected revision changed. Refresh and review the new version.')
 }
 
-async function readAt(runner: JujutsuRunner, root: string, signal: AbortSignal, op: string, args: string[]) {
+export async function readAt(runner: JujutsuRunner, root: string, signal: AbortSignal, op: string, args: string[]) {
   const result = await runner.run(['--ignore-working-copy', `--at-op=${op}`, ...args], { cwd: root, signal })
   if (result.lossy) throw outputTooLarge()
   if (result.exitCode !== 0) throw unavailable()
   return result.stdout.trimEnd()
 }
 
-function recordOf(line: string) {
+export function recordOf(line: string) {
   let value: unknown
   try { value = JSON.parse(line) } catch { throw unavailable() }
   if (!isRecord(value)) throw unavailable()
   return value
 }
 
-async function readState(runner: JujutsuRunner, root: string, signal: AbortSignal, pin: boolean) {
+export async function readState(runner: JujutsuRunner, root: string, signal: AbortSignal, pin: boolean | string) {
   // A target query also reads the graph. Pin both reads to one repository view.
-  const op = pin ? await readAt(runner, root, signal, '@', ['op', 'log', '-G', '-n', '1', '-T', 'id']) : '@'
+  const op = typeof pin === 'string' ? pin : pin ? await readAt(runner, root, signal, '@', ['op', 'log', '-G', '-n', '1', '-T', 'id']) : '@'
   if (pin && !/^[0-9a-f]{128}$/u.test(op)) throw unavailable()
   const data = await readAt(runner, root, signal, op, ['workspace', 'list', '-T', WORKSPACE_IMPACT])
 
@@ -117,7 +117,7 @@ export async function readChangeImpact(
   return target === undefined ? state.impact : inspectTarget(runner, root, signal, state, target)
 }
 
-function uncertain(): VcsError {
+export function uncertain(): VcsError {
   return new VcsError('worktree-partial', 'Could not verify the result. Check history before trying again.')
 }
 

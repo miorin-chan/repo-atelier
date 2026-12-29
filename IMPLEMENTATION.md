@@ -126,6 +126,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |
 | `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head`、可选完整提交 `target` | `ChangeImpact`，指定目标时为 `ChangeTargetImpact` |
 | `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' \| 'describe', ... }` | `NewChangeResult`，指定目标时为 `ChangeTargetResult` |
+| `GET /api/vcs.name` | `scopeId`、`repo`、可重复的 `selected`、完整提交 `target`、`action`、可选 `name` | `NameImpact`，含严格祖先候选、原落点、影响、拒绝原因和指纹 |
+| `POST /api/vcs.name` | JSON `{ scopeId, repo, selected, target, action: 'bookmark' \| 'advance' \| 'tag', name, head, workspace, fingerprint }` | `NameResult`，返回名称、目标与实际工作副本 |
 | `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision?, source? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
 | `POST /api/vcs.branch` | JSON `{ scopeId, repo, action, branch, ... }`，按下文分支动作补字段 | `{ branch, ... }`，按动作返回旧名、接收分支、上游或执行结果（`capabilities.branchOps`） |
 | `POST /api/vcs.tag` | JSON `{ scopeId, repo, action, tag, expectedTip, remote?, name?, sha?, resign? }` | `{ tag, oid?, remote?, pushed? }`（`capabilities.tagOps`） |
@@ -252,8 +254,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   精查标签另含 `detail`，列出类型、直接目标及其类型、打标签的人、毫秒时间和完整说明。
   `vcs.remote-tags` 复用写请求的同源 JSON 校验，按所选配置名执行 `ls-remote --tags --refs --symref`，不占写锁。
   快照只有原始对象 ID，读取失败、截断或发现符号别名都不能据此断言远端缺少某个标签。
-- **写请求栅栏**。`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、`vcs.commit-op`、
-  `vcs.change`、`vcs.worktree`、`vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
+- **写请求栅栏**。`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、`vcs.commit-op`、`vcs.change`、
+  `vcs.name`、`vcs.worktree`、`vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
   请求体中的 `scopeId` 与 `repo` 再走与读取相同的会话与仓库白名单。
@@ -422,6 +424,27 @@ Jujutsu 先做快照再解析修订集。
 结果无法确认时返回 `worktree-partial`，可能写入后均使仓库列表、历史与工作副本失效。
 面板重读不再触发快照。
 
+`vcs.name` 复用上述会话身份、仓库根和共享存储锁。
+`selected` 是已登记的工作区绝对路径数组，写入始终从会话根执行。
+`GET` 固定操作 ID，只读核对所有登记、各工作区配置、目标可见性和本地引用。
+`advance` 的候选由完整历史判定。确认指纹绑定名称、原落点、目标、会话位置、勾选与保护差异，忽略无关分叉的进展。
+创建只接受安全的本地名称，最长 255 个 UTF-8 字节。
+推进同时限定原提交和精确名称，不接受任意修订表达式。
+
+保护检查支持默认规则、`none()`、`root()`、默认 `trunk()`、`tags()`、
+`bookmarks()` 及这些保护头的并集，包括双引号包围的精确名称和简单前缀模式。
+严格推进保留原位置的祖先，所以这些规则只可能新增保护。
+新增范围由 Jujutsu 计算目标祖先与原不可变集合的差集。
+其他工作区依赖其中任一版本时返回 `shared`。可能撤销保护或改变其他分叉的表达式返回 `unknown`。
+操作要求各命令使用一致的保护规则。
+
+`POST` 复查后用 `--ignore-working-copy --no-integrate-operation` 准备本地操作。
+候选尚未进入操作日志，核对其完整操作 ID、唯一父操作、实际名称、全部工作位置和各区保护差异后才允许集成。
+若将新建会话子变更，先正常记录该区快照。快照或并发写入改变了父操作时，旧候选作废。
+`jj op integrate` 后核对实际操作 ID 和工作位置，无法确认时返回 `worktree-partial`。
+外部命令不受面板锁约束。最终核对与集成间仍可能出现并发操作，Jujutsu 可能合并操作并改变同名引用。
+实际操作 ID 若与候选不符，面板报告结果不明，只读刷新，不自动撤销或重放。
+
 每个后端实现 `require`、`head`、`status`、`log`、`commit`、`diff`（可选 `file`、`untracked`、`worktrees`、`sync`、
 `branches` / `switchBranch`、`branchOp`、`remotes` / `tagOp`、`commitOp`、`stash` / `stashCheck` / `stashOp`、
 `stage`）并声明 `capabilities`；Client 仅按能力对象驱动布局，不按后端名称分支：
@@ -432,6 +455,7 @@ Jujutsu 先做快照再解析修订集。
 | `staging` / `untracked` / `aheadBehind` / `sync` / `branchSwitch` / `branchOps` / `tagOps` / `commitOps` / `stashOps` / `stageOps` | `true` | `false` |
 | `changeId` / `snapshots` | `false` | `true` |
 | `newChange` / `changeTargets` | 无 | 分别用于当前工作副本新建与指定版本操作，工作区身份可核对时由仓库列表声明，客户端还须核对会话和单选范围 |
+| `naming` | 无 | 会话所在仓库的本地书签与标签，按实际影响核对工作区选择 |
 | `contentRead` | `true` | `true` |
 | `browse` | `true` | `true` |
 | `fileEdit` | `true` | `true` |
