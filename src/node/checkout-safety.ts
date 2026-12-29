@@ -1,7 +1,7 @@
 /** Protect files outside the index when Git can replace ignored content. */
 
 import { isAbsolute, join } from 'node:path'
-import { FileActionError, VcsError } from '../core/errors.js'
+import { FileActionError, MergeBlockedError, VcsError } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 import { redactDetail } from './git-utils.js'
 import { isFullSha, isGitMetadataPath } from './paths.js'
@@ -29,6 +29,7 @@ export async function previewMergeTree(
   git: GitRunner, root: string, head: string, target: string, signal: AbortSignal,
 ): Promise<string> {
   const result = await git.run(['--no-replace-objects', 'merge-tree', '--write-tree', '--no-messages', head, target], { cwd: root, signal })
+  if (result.exitCode === 1) throw new MergeBlockedError('conflict', redactDetail(result.stderr))
   const tree = result.stdout.trim()
   if (result.exitCode !== 0 || result.lossy || !isFullSha(tree)) {
     throw new VcsError('merge-blocked', 'The merge conflicts or its result could not be checked.', redactDetail(result.stderr))

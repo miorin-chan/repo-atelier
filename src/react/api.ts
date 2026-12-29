@@ -13,6 +13,7 @@ import type { UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
+import type { MergeReason } from '../core/errors.js'
 import type {
   BranchManagementRequest, BranchManagementResult, MergeChoice, MergeOutcome, RefIdentity, RefListing, RefQuery,
   RemoteTagListing, TagRequest, TagResult, TagType,
@@ -78,7 +79,8 @@ export interface ApiFailure {
   readonly status?: number
   readonly currentRef?: string | null
   readonly currentHead?: string | null
-  /** Present when a targeted pull fetched the branch but could not merge it. */
+  readonly mergeReason?: MergeReason
+  /** Present when a targeted pull fetched the branch but did not confirm a successful merge. */
   readonly fetched?: string | null
   /** The file or directory the Host names as the reason. */
   readonly path?: string
@@ -106,6 +108,7 @@ export class ApiError extends Error {
   readonly status: number
   readonly currentRef?: string | null
   readonly currentHead?: string | null
+  readonly mergeReason?: MergeReason
   readonly fetched?: string | null
   readonly path?: string
   readonly paths?: string[]
@@ -123,6 +126,8 @@ export class ApiError extends Error {
     }
     if (typeof error?.currentRef === 'string' || error?.currentRef === null) this.currentRef = error.currentRef
     if (typeof error?.currentHead === 'string' || error?.currentHead === null) this.currentHead = error.currentHead
+    const reason = error?.mergeReason
+    if (reason === 'conflict' || reason === 'ff-only' || reason === 'verify-signatures') this.mergeReason = reason
     if (typeof error?.fetched === 'string' || error?.fetched === null) this.fetched = error.fetched
     Object.assign(this, stashFailureFields(error))
   }

@@ -273,7 +273,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   成功返回 `current` 与 `result`（`fast-forward`、`merged`、`up-to-date`、`squashed` 或 `merge-pending`）。
   指定拉取成功另带 `fetched`（实际抓取的完整提交 ID）。
   若抓取成功后合入失败，保留原错误码与诊断字段，增加 `error.fetched`，无法核对抓取输出时取 `null`。
-  抓取本身失败没有此字段。
+  抓取本身失败没有此字段。`merge-blocked` 能确定原因时带 `error.mergeReason`，
+  区分 `conflict`（预演发现或已中止的冲突）、`ff-only`（分叉无法快进）和 `verify-signatures`（压缩须验证签名）。
+  无法确认时保留通用提示。
 - **分支管理**。
   `push-to` 指定 `remote`、`destination`、`setUpstream`，`set-upstream` 指定跟踪分支 `upstream` 或用 `null` 取消。
   两者均要带 `expectedUpstream`（原名称或 `null`）。单次推送不改变上游时返回原上游，

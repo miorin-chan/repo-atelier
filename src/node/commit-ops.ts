@@ -100,8 +100,8 @@ function workTreeFailure(stderr: string, fallback: string): VcsError {
 
 /** Classify a failed cherry-pick, revert, or drop after any started op was aborted. */
 function commitSequencerFailure(label: string, failedVerb: string): FailureHandler {
-  return (result, started) => {
-    if (started) {
+  return (result, aborted) => {
+    if (aborted) {
       throw new VcsError(
         'commit-conflict',
         `The ${label} hit a conflict and was aborted; the branch was left unchanged.`,

@@ -340,10 +340,14 @@ test('worktree trash messages distinguish retained paths from unverified recover
 })
 
 test('merge errors distinguish a local obstruction from a merge conflict', () => {
-  const t = (key, params) => params ? `${key} ${params.path ?? params.sha}` : key
+  const t = (key, params) => [key, params?.path, params?.sha, params?.reason].filter(Boolean).join(' ')
   const notice = fields => errorMessage(t, new ApiError('merge-blocked', 'raw', 409, fields))
   assert.equal(notice({ path: 'cache/config' }), 'error.mergeObstructed cache/config')
   assert.equal(notice({}), 'error.mergeBlocked')
+  assert.equal(notice({ mergeReason: 'conflict', fetched: 'a'.repeat(40) }), 'error.pullPartial aaaaaaa error.commitConflict')
+  assert.equal(notice({ mergeReason: 'ff-only' }), 'error.mergeDiverged')
+  assert.equal(notice({ mergeReason: 'verify-signatures' }), 'error.squashVerify')
+  assert.equal(notice({ mergeReason: 'other' }), 'error.mergeBlocked')
   assert.equal(errorMessage(t, new ApiError('timeout', 'raw', 503, { fetched: 'f'.repeat(40) })),
     'error.pullUnverified fffffff error.timeout')
 })

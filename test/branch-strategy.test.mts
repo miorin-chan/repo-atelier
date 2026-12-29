@@ -573,7 +573,7 @@ test('default squash honors the fast-forward policy without constraining an expl
   run('config', 'branch.main.mergeOptions', '--squash')
   const before = snapshot()
   const request = { action: 'merge', ...local, expected: expected() } as const
-  await assert.rejects(op(request), { code: 'merge-blocked' })
+  await assert.rejects(op(request), { code: 'merge-blocked', fields: { mergeReason: 'ff-only' } })
   assert.deepEqual(snapshot(), before)
   run('config', 'branch.main.mergeOptions', '--squash --ff')
   assert.equal((await op(request)).result, 'squashed')
@@ -591,7 +591,7 @@ test('squash refuses settings that require a signed source or an immediate commi
   }
   run('config', 'branch.main.mergeOptions', '--squash')
   run('config', 'merge.verifySignatures', 'true')
-  await assert.rejects(op({ ...request, strategy: 'squash' }), { code: 'merge-blocked' })
+  await assert.rejects(op({ ...request, strategy: 'squash' }), { code: 'merge-blocked', fields: { mergeReason: 'verify-signatures' } })
   assert.deepEqual(snapshot(), before)
 })
 
@@ -645,7 +645,8 @@ for (const strategy of ['squash', 'default'] as const) {
     add('shared', 'main work')
     if (strategy === 'default') run('config', 'branch.main.mergeOptions', '--squash')
     const before = snapshot()
-    await assert.rejects(op({ action: 'merge', ...local, expectedTip, expected: expected(), strategy }), { code: 'merge-blocked' })
+    await assert.rejects(op({ action: 'merge', ...local, expectedTip, expected: expected(), strategy }),
+      { code: 'merge-blocked', fields: { mergeReason: 'conflict' } })
     assert.deepEqual(snapshot(), before)
     assert.equal(read('shared'), 'main work')
     assert.equal(existsSync(join(root, 'incoming')), false)

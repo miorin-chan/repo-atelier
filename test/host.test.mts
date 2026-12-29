@@ -4645,7 +4645,9 @@ test('commit merge and targeted pull validate the same strategy before writing a
     assert.equal(refused.body.error.code, 'bad-request')
   }
   assert.equal(git(repo, ['rev-parse', 'refs/remotes/origin/remote-tracking']), mainSha)
-  assert.equal((await merge('ff-only', topicSha)).body.error.code, 'merge-blocked')
+  const diverged = await merge('ff-only', topicSha)
+  assert.equal(diverged.body.error.code, 'merge-blocked')
+  assert.equal(diverged.body.error.mergeReason, 'ff-only')
   assert.equal((await merge('no-ff-pause')).body.result, 'merge-pending')
   assert.equal(git(repo, ['rev-parse', 'MERGE_HEAD']), trackingSha)
   git(repo, ['merge', '--abort'])
@@ -4690,6 +4692,7 @@ test('remote branch pull fetches the tracking ref and merges it', async () => {
   })
   assert.equal(conflict.status, 409)
   assert.equal(conflict.body.error.code, 'merge-blocked')
+  assert.equal(conflict.body.error.mergeReason, 'conflict')
   assert.equal(conflict.body.error.fetched, incoming)
   assert.equal(git(action.repo, ['rev-parse', 'refs/remotes/origin/remote-conflict']), incoming)
   assert.ok(!existsSync(join(action.repo, '.git', 'MERGE_HEAD')))

@@ -185,6 +185,22 @@ export class FileActionError extends VcsError {
   }
 }
 
+/** Only state a specific cause when Git or the preview established it. */
+export type MergeReason = 'conflict' | 'ff-only' | 'verify-signatures'
+
+export class MergeBlockedError extends VcsError {
+  readonly fields: { mergeReason: MergeReason }
+
+  constructor(mergeReason: MergeReason, detail?: string) {
+    super('merge-blocked', {
+      conflict: 'The merge would cause conflicts. The branch is unchanged.',
+      'ff-only': 'The histories have diverged and cannot be fast-forwarded.',
+      'verify-signatures': 'Use Git in a terminal to squash with signature verification.',
+    }[mergeReason], detail)
+    this.fields = { mergeReason }
+  }
+}
+
 /** A fetch succeeded. Keep the merge refusal and its actionable details intact. */
 export class PullMergeError extends VcsError {
   readonly fields: { fetched: string | null }
@@ -192,8 +208,7 @@ export class PullMergeError extends VcsError {
   constructor(fetched: string | null, error: unknown) {
     const failure = error instanceof VcsError ? error : new VcsError('internal', 'The fetched commit could not be merged.')
     super(failure.code, failure.message, failure.detail)
-    const reason = error instanceof CheckoutStaleError || error instanceof FileActionError ? error.fields : {}
-    this.fields = { ...reason, fetched }
+    this.fields = { ...errorFields(failure), fetched }
   }
 }
 
@@ -248,6 +263,13 @@ export function json(value: unknown, status = 200): Response {
   return Response.json(value, { status, headers: NO_STORE })
 }
 
+/** Only fields intended for the client may survive wrapping or serialization. */
+function errorFields(error: unknown) {
+  return error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
+    || error instanceof WorktreeTrashError || error instanceof MergeBlockedError || error instanceof PullMergeError
+    ? error.fields : {}
+}
+
 /**
  * Translate one failure into the stable `{ error: { code, message } }` shape.
  * Unknown failures collapse to `internal`; their own text stays in the log.
@@ -257,8 +279,5 @@ export function errorResponse(error: unknown): Response {
   const message = error instanceof VcsError
     ? error.message
     : 'The version control request could not be completed.'
-  const fields = error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
-    || error instanceof WorktreeTrashError || error instanceof PullMergeError
-    ? error.fields : {}
-  return json({ error: { code, message, ...fields } }, ERROR_STATUS[code])
+  return json({ error: { code, message, ...errorFields(error) } }, ERROR_STATUS[code])
 }

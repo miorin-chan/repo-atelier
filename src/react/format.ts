@@ -329,11 +329,16 @@ export function errorMessage(t: Translate, error: ApiFailure | null | undefined)
   const reason = failureReason(t, error)
   if (error?.fetched === undefined) return reason
   const key = error.code === 'timeout' || error.code === 'internal' ? 'error.pullUnverified' : 'error.pullPartial'
-  return `${t(key, { sha: error.fetched ? shortSha(error.fetched) : '—' })} ${reason}`
+  return t(key, { sha: error.fetched ? shortSha(error.fetched) : '—', reason })
 }
 
 function failureReason(t: Translate, error: ApiFailure | null | undefined): string {
-  if (error?.code === 'merge-blocked' && error.path) return t('error.mergeObstructed', { path: error.path })
+  if (error?.code === 'merge-blocked') {
+    if (error.path) return t('error.mergeObstructed', { path: error.path })
+    if (error.mergeReason === 'conflict') return t('error.commitConflict')
+    if (error.mergeReason === 'ff-only') return t('error.mergeDiverged')
+    if (error.mergeReason === 'verify-signatures') return t('error.squashVerify')
+  }
   if (error?.code === 'worktree-trash') {
     return error.paths?.length ? t('error.worktreeTrash', { paths: error.paths.join(' · ') }) : t('error.worktreeTrashUnknown')
   }

@@ -8,7 +8,7 @@
  */
 
 import type { CommandResult } from './command.js'
-import { badRequest, CheckoutStaleError, notFound, outputTooLarge, VcsError } from '../core/errors.js'
+import { badRequest, CheckoutStaleError, MergeBlockedError, notFound, outputTooLarge, VcsError } from '../core/errors.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { MergeChoice, MergeOutcome } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
@@ -31,7 +31,7 @@ const ABORT_COMMAND = {
 export type StateHead = keyof typeof ABORT_COMMAND
 
 /** Classify one failed operation; it throws its own error. */
-export type FailureHandler = (result: CommandResult, started: boolean) => void
+export type FailureHandler = (result: CommandResult, aborted: boolean) => void
 
 /** One abortable Git worktree operation. */
 export type AbortableOpSpec = {
@@ -176,8 +176,8 @@ async function abortIfStarted(git: GitRunner, root: string, spec: AbortableOpSpe
   try {
     const head = await commitAt(git, root, spec.stateHead, signal)
     if (head === null || (spec.stateHead === 'MERGE_HEAD' && head !== spec.targetSha)) return false
-    await git.run([ABORT_COMMAND[spec.stateHead], '--abort'], { cwd: root, signal })
-    return true
+    const aborted = await git.run([ABORT_COMMAND[spec.stateHead], '--abort'], { cwd: root, signal })
+    return aborted.exitCode === 0
   } catch {
     // The original failure is the answer; a failed cleanup cannot improve it.
     return false
@@ -223,7 +223,7 @@ async function shouldSquash(
   const verify = options.find(arg => arg === '--verify-signatures' || arg === '--no-verify-signatures')
     ?? (await configValue(git, root, 'merge.verifySignatures', signal))?.toLowerCase()
   if (verify !== undefined && !['--no-verify-signatures', 'false', 'no', 'off', '0'].includes(verify)) {
-    throw new VcsError('merge-blocked', 'Use Git in a terminal to squash with signature verification.')
+    throw new MergeBlockedError('verify-signatures')
   }
   if (strategy === 'squash') return true
   // Branch flags override merge.ff. An explicit squash overrides both.
@@ -235,9 +235,7 @@ async function shouldSquash(
   }
   if (ff === '--ff-only' || ff === 'only') {
     const base = await mergeBase(git, root, head, target, signal)
-    if (base !== head && base !== target) {
-      throw new VcsError('merge-blocked', 'The configured squash requires a fast-forward.')
-    }
+    if (base !== head && base !== target) throw new MergeBlockedError('ff-only')
   }
   return true
 }
@@ -302,11 +300,14 @@ export async function mergeRevisionIntoCurrent(
   await runAbortableOp(git, root, {
     stateHead: 'MERGE_HEAD', targetSha,
     args: ['--no-replace-objects', ...MERGE, '--no-edit', ...flags, targetSha],
-    onFailure: result => {
+    onFailure: (result, aborted) => {
+      const detail = redactDetail(result.stderr)
+      if (aborted && /^CONFLICT\b/mu.test(result.stdout)) throw new MergeBlockedError('conflict', detail)
+      if (/^fatal: Not possible to fast-forward/mu.test(result.stderr)) throw new MergeBlockedError('ff-only', detail)
       throw new VcsError(
         'merge-blocked',
         'The merge was stopped and the branch was left unchanged. Resolve the conflict or local changes in a terminal.',
-        redactDetail(result.stderr),
+        detail,
       )
     },
   }, signal)
