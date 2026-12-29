@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
@@ -15,8 +16,20 @@ function filesUnder(dir: string): string[] {
 
 /** The module specifiers one source imports or re-exports. */
 function specifiersOf(source: string): string[] {
-  return [...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"])([^'"]+)\1/gu)].map(match => match[2])
+  return ts.preProcessFile(source, true, true).importedFiles.map(entry => entry.fileName)
 }
+
+test('module discovery distinguishes a quoted action from imports and re-exports', () => {
+  assert.deepEqual(specifiersOf(`
+    const action = ready ? 'from' : 'describe'
+    import { a } from"one"
+    export * from 'two'
+    require('three')
+    import('four')
+    import 'five'
+    type T = import('six').T
+  `), ['one', 'two', 'three', 'four', 'five', 'six'])
+})
 
 /** Every file reachable from `entry` through relative specifiers, with the bare specifiers they name. */
 function graphOf(entry: string): { files: string[], bare: Set<string> } {
