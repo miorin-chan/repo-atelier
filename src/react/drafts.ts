@@ -143,6 +143,16 @@ export function writeDraft(repo: string, path: string, draft: Draft | null): voi
   notify()
 }
 
+/** Take the unsaved edits of files that moved to their new paths. */
+export function moveDrafts(repo: string, to: (path: string) => string): void {
+  for (const path of draftPaths(repo)) {
+    const draft = readDraft(repo, path)
+    if (draft === undefined || to(path) === path) continue
+    writeDraft(repo, path, null)
+    writeDraft(repo, to(path), { ...draft, file: { ...draft.file, path: to(path) } })
+  }
+}
+
 /** Whether a reload of the window would bring this file's draft back. */
 export function isDraftStored(repo: string, path: string): boolean {
   return !unstored.has(keyOf(repo, path))
@@ -164,11 +174,14 @@ export function resetDrafts(): void {
 }
 
 /** The paths of one repository that hold unsaved edits. */
+export function draftPaths(repo: string): ReadonlySet<string> {
+  all()
+  return paths.get(repo) ?? NO_PATHS
+}
+
+/** {@link draftPaths}, followed as drafts come and go. */
 export function useDraftPaths(repo: string | null): ReadonlySet<string> {
-  const read = useCallback(() => {
-    all()
-    return (repo === null ? undefined : paths.get(repo)) ?? NO_PATHS
-  }, [repo])
+  const read = useCallback(() => (repo === null ? NO_PATHS : draftPaths(repo)), [repo])
   return useSyncExternalStore(subscribeDrafts, read, read)
 }
 

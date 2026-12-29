@@ -35,6 +35,8 @@ import type {
 } from '../core/tree.js'
 import type { DiffHunk } from '../core/diff.js'
 import type { EditableFile, SavedFile } from '../core/edit.js'
+import type { FileAction, FileAnswer } from '../core/files.js'
+import type { ContentSearchAnswer } from '../core/content-search.js'
 import type { FetchAnswer } from '../core/fetch-schedule.js'
 import type { OverviewRepository } from './overview/model.js'
 import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
@@ -67,6 +69,8 @@ export interface ApiFailure {
   readonly code?: string
   readonly message?: string
   readonly status?: number
+  /** The file or directory the Host names as the reason. */
+  readonly path?: string
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 }
@@ -87,6 +91,7 @@ export class ApiError extends Error {
   readonly code: string
   /** HTTP status. */
   readonly status: number
+  readonly path?: string
   readonly stashBlock?: StashBlockInfo
   readonly stashPaths?: StashPaths
 
@@ -95,6 +100,7 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.code = code
     this.status = status
+    if (typeof error?.path === 'string') this.path = error.path
     Object.assign(this, stashFailureFields(error))
   }
 }
@@ -502,10 +508,14 @@ export interface Api {
   editableFile(repo: string, path: string, signal?: AbortSignal): Promise<EditableFile>
   /** Write one edit back, unless the file changed since it was opened. */
   saveFile(repo: string, file: EditableFile): Promise<SavedFile>
+  /** Create, move, or delete working-tree files, or take one such step back. */
+  organizeFiles(repo: string, action: FileAction): Promise<FileAnswer>
   /** One directory's direct children at one version. */
   tree(repo: string, target: TreeTarget, signal?: AbortSignal): Promise<TreeListing>
   /** The paths of one version that match a query. */
-  treeSearch(repo: string, target: Omit<TreeTarget, 'path'>, query: string, signal?: AbortSignal): Promise<TreeSearchAnswer>
+  treeSearch(repo: string, target: TreeVersion, query: string, signal?: AbortSignal): Promise<TreeSearchAnswer>
+  /** The lines of one version's files that contain a query. */
+  contentSearch(repo: string, target: TreeVersion, query: string, signal?: AbortSignal): Promise<ContentSearchAnswer>
   /** One file's changes from the `base` version to `version`, enough to carry a line number across. */
   compare(repo: string, target: { path: string, base: TreeVersion, version: TreeVersion }, signal?: AbortSignal): Promise<VersionComparison>
   /** One page of commits. */
@@ -779,17 +789,31 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       return post('/api/vcs.edit', { repo, path, text, lineEnding, version })
     },
 
+    organizeFiles(repo, action) {
+      return post('/api/vcs.files', { repo, ...action })
+    },
+
     tree(repo, target, signal) {
       return get('/api/vcs.tree', {
         ...browseTarget(repo),
         scope: target.scope,
         path: target.path,
         rev: target.scope === 'worktree' ? undefined : target.rev,
+        ignored: target.ignored === true ? 1 : undefined,
       }, signal)
     },
 
     treeSearch(repo, target, query, signal) {
       return get('/api/vcs.tree-search', {
+        ...browseTarget(repo),
+        scope: target.scope,
+        rev: target.scope === 'worktree' ? undefined : target.rev,
+        query,
+      }, signal)
+    },
+
+    contentSearch(repo, target, query, signal) {
+      return get('/api/vcs.content-search', {
         ...browseTarget(repo),
         scope: target.scope,
         rev: target.scope === 'worktree' ? undefined : target.rev,

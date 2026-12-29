@@ -831,6 +831,36 @@ export function WrapLinesIcon() {
   )
 }
 
+/** An eye for showing what is hidden, drawn by the host as its `eye-outline` icon. */
+export function ShowHiddenIcon() {
+  return (
+    <HostGlyph name="IconEyeOutlineRegular">
+      <g stroke="currentColor" strokeLinejoin="round">
+        <path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z" />
+        <circle cx="8" cy="8" r="2" />
+      </g>
+    </HostGlyph>
+  )
+}
+
+/** A page with a plus: create a file. */
+export function NewFileIcon() {
+  return (
+    <Icon stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9 1.5H4A1.5 1.5 0 0 0 2.5 3v10A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5V6L9 1.5ZM9 1.5V6h4.5M8 8v4M6 10h4" />
+    </Icon>
+  )
+}
+
+/** A folder with a plus: create a folder. */
+export function NewFolderIcon() {
+  return (
+    <Icon stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M1.5 12V4A1.5 1.5 0 0 1 3 2.5h3L7.5 4.5H13A1.5 1.5 0 0 1 14.5 6v6a1.5 1.5 0 0 1-1.5 1.5H3A1.5 1.5 0 0 1 1.5 12ZM8 7v4M6 9h4" />
+    </Icon>
+  )
+}
+
 /** A rewritten line: two full lines, one line with the change inside it, or one of each. */
 export function RewrittenLinesIcon({ style }: { style: DiffStyle }) {
   const inline = (y: number) => (

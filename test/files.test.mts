@@ -151,19 +151,21 @@ test('a deletion asks only about content Git has not recorded, and undo restores
     writeFiles(root, { 'src/b.ts': 'changed\n', 'src/new.bin': Buffer.from([0, 255, 1]), 'src/cache/x/y': 'cached\n', 'staged.txt': 'staged\n' })
     git(root, ['add', 'staged.txt'])
   })
+  const always = await organize({ action: 'delete', paths: ['clean.txt'], ask: 'always' })
+  assert.deepEqual(always.body, { outcome: 'confirm', unrecorded: { paths: [], total: 0, more: false } })
   // The index holds these in full, so nothing is asked.
   for (const path of ['clean.txt', 'staged.txt']) {
-    assert.equal((await organize({ action: 'delete', paths: [path] })).body.outcome, 'done', path)
+    assert.equal((await organize({ action: 'delete', paths: [path], ask: 'unrecorded' })).body.outcome, 'done', path)
   }
   const before = snapshot(root)
   const bytes = readFileSync(join(root, 'src/new.bin'))
-  const asked = await organize({ action: 'delete', paths: ['src/', 'src/a.ts'] })
+  const asked = await organize({ action: 'delete', paths: ['src/', 'src/a.ts'], ask: 'unrecorded' })
   assert.deepEqual([asked.status, asked.body.outcome, asked.body.unrecorded.total], [200, 'confirm', 5])
   assert.deepEqual(asked.body.unrecorded.paths.toSorted(), ['src/b.ts', 'src/cache/', 'src/link', 'src/new.bin', 'src/run'])
   assert.deepEqual(snapshot(root), before)
 
   const index = git(root, ['ls-files', '-s'])
-  const deleted = await organize({ action: 'delete', paths: ['src/', 'src/a.ts'], confirmed: true })
+  const deleted = await organize({ action: 'delete', paths: ['src/', 'src/a.ts'], ask: 'never' })
   assert.deepEqual([deleted.body.outcome, existsSync(join(root, 'src'))], ['done', false])
   assert.equal(git(root, ['ls-files', '-s']), index)
   assert.equal((await organize({ action: 'undo', undo: deleted.body.undo })).status, 200)
@@ -175,12 +177,12 @@ test('a deletion asks only about content Git has not recorded, and undo restores
 
 test('undoing a deletion recreates a missing parent, and never replaces a new file', async t => {
   const { root, organize } = serve(t, repository({ 'dir/a.txt': 'a\n', 'b.txt': 'b\n' }))
-  const nested = (await organize({ action: 'delete', paths: ['dir/a.txt'] })).body.undo
+  const nested = (await organize({ action: 'delete', paths: ['dir/a.txt'], ask: 'unrecorded' })).body.undo
   rmSync(join(root, 'dir'), { recursive: true })
   assert.equal((await organize({ action: 'undo', undo: nested })).status, 200)
   assert.equal(readFileSync(join(root, 'dir/a.txt'), 'utf8'), 'a\n')
 
-  const taken = (await organize({ action: 'delete', paths: ['b.txt'] })).body.undo
+  const taken = (await organize({ action: 'delete', paths: ['b.txt'], ask: 'unrecorded' })).body.undo
   writeFileSync(join(root, 'b.txt'), 'new\n')
   assert.deepEqual(refusal(await organize({ action: 'undo', undo: taken })), [409, 'file-exists', 'b.txt'])
   assert.equal(readFileSync(join(root, 'b.txt'), 'utf8'), 'new\n')
@@ -192,7 +194,7 @@ test('undoing a deletion recreates a missing parent, and never replaces a new fi
 test('deleted files are dropped after a week, and only they', async t => {
   const { root, organize } = serve(t, repository({ 'a.txt': 'a\n', 'b.txt': 'b\n', 'c.txt': 'c\n' }))
   const ids = []
-  for (const paths of [['a.txt'], ['b.txt']]) ids.push((await organize({ action: 'delete', paths })).body.undo.id)
+  for (const paths of [['a.txt'], ['b.txt']]) ids.push((await organize({ action: 'delete', paths, ask: 'unrecorded' })).body.undo.id)
   const age = (id: string, days: number) => {
     const old = `${(Date.now() - days * 86_400_000).toString(36)}-${id.split('-')[1]}`
     renameSync(join(trashOf(root), id), join(trashOf(root), old))
@@ -200,7 +202,7 @@ test('deleted files are dropped after a week, and only they', async t => {
   }
   const [expired, kept] = [age(ids[0], 8), age(ids[1], 6)]
   mkdirSync(join(trashOf(root), 'notes'))
-  const latest = (await organize({ action: 'delete', paths: ['c.txt'] })).body.undo.id
+  const latest = (await organize({ action: 'delete', paths: ['c.txt'], ask: 'unrecorded' })).body.undo.id
   assert.deepEqual(readdirSync(trashOf(root)).sort(), [kept, latest, 'notes'].sort())
   assert.equal((await organize({ action: 'undo', undo: { kind: 'delete', id: expired } })).body.error.code, 'not-found')
   assert.equal((await organize({ action: 'undo', undo: { kind: 'delete', id: kept } })).status, 200)
@@ -231,7 +233,7 @@ test('nested repositories, conflicts, and a directory another session works in s
   for (const [path, code, named] of cases) {
     const to = path.endsWith('/') ? 'elsewhere/' : 'elsewhere'
     assert.deepEqual(refusal(await organize({ action: 'move', moves: [{ from: path, to }] })), [409, code, named], path)
-    assert.deepEqual(refusal(await organize({ action: 'delete', paths: [path], confirmed: true })), [409, code, named], path)
+    assert.deepEqual(refusal(await organize({ action: 'delete', paths: [path], ask: 'never' })), [409, code, named], path)
   }
   assert.deepEqual(snapshot(root), before)
 })
@@ -247,10 +249,10 @@ test('files are organized inside the scope directory of the entry checkout, outs
     [{ action: 'create', path: 'pkg/up/new.txt' }, 'file-outside-scope'],
     [{ action: 'move', moves: [{ from: 'pkg/in.txt', to: 'in.txt' }] }, 'file-outside-scope'],
     [{ action: 'move', moves: [{ from: 'outside.txt', to: 'pkg/x' }] }, 'file-outside-scope'],
-    [{ action: 'delete', paths: ['outside.txt'], confirmed: true }, 'file-outside-scope'],
-    [{ action: 'delete', paths: ['pkg/'], confirmed: true }, 'file-outside-scope'],
+    [{ action: 'delete', paths: ['outside.txt'], ask: 'never' }, 'file-outside-scope'],
+    [{ action: 'delete', paths: ['pkg/'], ask: 'never' }, 'file-outside-scope'],
     ...['../x', '/x', '.git/x', 'pkg/.jj/x', ''].map(path => [{ action: 'create', path }, 'bad-request'] as [object, string]),
-    [{ action: 'delete', paths: ['.git/'], confirmed: true }, 'bad-request'],
+    [{ action: 'delete', paths: ['.git/'], ask: 'never' }, 'bad-request'],
     [{ action: 'undo', undo: { kind: 'delete', id: '../../x' } }, 'bad-request'],
     [{ action: 'undo', undo: { kind: 'create', path: 'pkg/in.txt', version: null, dirs: [] } }, 'bad-request'],
     [{ action: 'copy', path: 'pkg/in.txt' }, 'bad-request'],
@@ -259,7 +261,7 @@ test('files are organized inside the scope directory of the entry checkout, outs
   assert.equal((await organize({ action: 'create', path: 'pkg/x' }, { worktree: root })).body.error.code, 'forbidden')
   assert.deepEqual(snapshot(root), before)
   // Deleting a link removes the link alone.
-  assert.equal((await organize({ action: 'delete', paths: ['pkg/up'], confirmed: true })).body.outcome, 'done')
+  assert.equal((await organize({ action: 'delete', paths: ['pkg/up'], ask: 'never' })).body.outcome, 'done')
   assert.ok(existsSync(join(root, 'outside.txt')))
 })
 
@@ -272,13 +274,13 @@ test('Jujutsu records what it tracks before a deletion, and asks about the rest'
   assert.deepEqual([inner.kind, inner.entries.map((entry: any) => entry.path)], ['dir', ['empty/inner/']])
 
   writeFileSync(join(root, 'b.txt'), 'edited just now\n')
-  assert.equal((await organize({ action: 'delete', paths: ['b.txt'] })).body.outcome, 'done')
+  assert.equal((await organize({ action: 'delete', paths: ['b.txt'], ask: 'unrecorded' })).body.outcome, 'done')
   assert.equal(execFileSync('jj', ['--ignore-working-copy', 'file', 'show', '-r', '@', 'b.txt'], { cwd: root, encoding: 'utf8' }), 'edited just now\n')
   const before = snapshot(root)
-  assert.deepEqual((await organize({ action: 'delete', paths: ['src/'] })).body, {
+  assert.deepEqual((await organize({ action: 'delete', paths: ['src/'], ask: 'unrecorded' })).body, {
     outcome: 'confirm', unrecorded: { paths: ['src/cache/'], total: 1, more: false },
   })
-  const { undo } = (await organize({ action: 'delete', paths: ['src/'], confirmed: true })).body
+  const { undo } = (await organize({ action: 'delete', paths: ['src/'], ask: 'never' })).body
   assert.ok(!existsSync(join(root, 'src')))
   assert.equal((await organize({ action: 'undo', undo })).status, 200)
   assert.deepEqual(snapshot(root), before)

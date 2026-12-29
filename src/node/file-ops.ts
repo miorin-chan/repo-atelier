@@ -19,7 +19,7 @@ import type { AtelierHost } from './host.js'
 
 import { badRequest, errorCode, FileActionError, isAbortError, notFound, VcsError } from '../core/errors.js'
 import { isDirPath, plainPath, topmostPaths, TRASH_DAYS, TRASH_ID } from '../core/files.js'
-import type { FileAction, FileAnswer, FileMove, FileUndo, UnrecordedContent } from '../core/files.js'
+import type { DeleteAsk, FileAction, FileAnswer, FileMove, FileUndo, UnrecordedContent } from '../core/files.js'
 import { entryAt } from './worktree-files.js'
 import { placeEntry } from './worktree-place.js'
 import type { EditPlace, PlacedEntry } from './worktree-place.js'
@@ -246,12 +246,12 @@ async function pruneTrash(trash: string, now: number): Promise<void> {
   }
 }
 
-/** Put entries away, asking first when the backend has not recorded all of their content. */
-async function remove(work: Work, paths: readonly string[], confirmed: boolean): Promise<FileAnswer> {
+/** Put entries away, or answer with what the user has to know first. */
+async function remove(work: Work, paths: readonly string[], ask: DeleteAsk): Promise<FileAnswer> {
   const entries: PresentEntry[] = []
   for (const path of topmostPaths(paths)) entries.push(await present(work, path))
   const { unrecorded } = await requireMovable(work, entries)
-  if (!confirmed && unrecorded.total > 0) return { outcome: 'confirm', unrecorded }
+  if (ask === 'always' || (ask === 'unrecorded' && unrecorded.total > 0)) return { outcome: 'confirm', unrecorded }
   const now = Date.now()
   const trash = await trashDir(work)
   await pruneTrash(trash, now)
@@ -336,7 +336,7 @@ export async function runFileAction(
     switch (request.action) {
       case 'create': return { outcome: 'done', undo: await create(work, request.path) }
       case 'move': return { outcome: 'done', undo: await move(work, request.moves) }
-      case 'delete': return await remove(work, request.paths, request.confirmed)
+      case 'delete': return await remove(work, request.paths, request.ask)
       case 'undo':
         await undoAction(work, request.undo)
         return { outcome: 'undone' }

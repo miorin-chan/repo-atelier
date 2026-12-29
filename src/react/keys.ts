@@ -329,7 +329,7 @@ export function canClaimFocusFrom(active: unknown, root: unknown): boolean {
 }
 
 /** Whether the command key of shortcuts is ⌘. */
-function isApple(): boolean {
+export function isApple(): boolean {
   return typeof navigator !== 'undefined' && /Mac|iPhone|iPad/u.test(navigator.platform ?? '')
 }
 

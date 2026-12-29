@@ -13,6 +13,8 @@ export interface FileTreeDir {
   name: string
   depth: number
   expanded: boolean
+  /** The backend ignores it. */
+  ignored: boolean
 }
 
 /** A file, a symbolic link, or a submodule. */
@@ -21,6 +23,7 @@ export interface FileTreeFile {
   path: string
   name: string
   depth: number
+  ignored: boolean
 }
 
 /** What an open directory shows in place of children it has not listed. */
@@ -57,16 +60,31 @@ export function fileTreeRows(
     const { listing } = state
     if (listing.kind !== 'dir') return
     for (const entry of listing.entries) {
+      const ignored = entry.ignored === true
       if (entry.type !== 'dir') {
-        rows.push({ kind: 'file', path: entry.path, name: entry.name, depth })
+        rows.push({ kind: 'file', path: entry.path, name: entry.name, depth, ignored })
         continue
       }
       const expanded = open.has(entry.path)
-      rows.push({ kind: 'dir', path: entry.path, name: entry.name, depth, expanded })
+      rows.push({ kind: 'dir', path: entry.path, name: entry.name, depth, expanded, ignored })
       if (expanded) walk(entry.path, depth + 1)
     }
     if (listing.truncated) rows.push({ kind: 'more', path, depth, count: listing.total - listing.entries.length })
   }
   walk('', 0)
   return { rows, needed }
+}
+
+/**
+ * Where the cursor stands for a path: on its row, or on the closest row when
+ * the path has none, as a closed or folded directory, a deletion, or a listing
+ * still under way leaves it.
+ */
+export function stopIndex(stops: readonly FileTreeStop[], path: string | null): number {
+  if (path === null) return 0
+  const exact = stops.findIndex(stop => stop.path === path)
+  if (exact >= 0) return exact
+  const above = stops.map(stop => stop.kind === 'dir' && path.startsWith(stop.path)).lastIndexOf(true)
+  if (above >= 0) return above
+  return Math.max(0, path.endsWith('/') ? stops.findIndex(stop => stop.path.startsWith(path)) : -1)
 }

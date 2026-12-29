@@ -112,6 +112,7 @@ export type HostIconName =
   | 'IconLayersOutlineRegular'
   | 'IconCompareSplitOutlineRegular'
   | 'IconWrapLinesOutlineRegular'
+  | 'IconEyeOutlineRegular'
 
 /** The primitives a host may provide; each member is optional and checked before use. */
 export interface AtelierPrimitives extends Partial<Record<HostIconName, unknown>> {

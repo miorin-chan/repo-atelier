@@ -1,217 +1,15 @@
 /**
  * The file layer in the fake DOM: it opens over the step's changes at the line
  * being read, finds any file of the version, stays open along the timeline,
- * and edits the working tree in place. A plain object stands in for the
- * editor, which needs a real layout.
+ * and edits the working tree in place.
  */
 
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
-import { fakeStorage, loadClientModule, t, textOf, withHarness } from './.helpers/keyboard-harness.mts'
-
-const HEAD = 'b'.repeat(40)
-const ROOT = 'a'.repeat(40)
-
-const entry = (path, name = path) => ({ name, path, type: path.endsWith('/') ? 'dir' : 'file' })
-const LISTINGS = {
-  '': [entry('src/', 'src'), entry('README.md')],
-  'src/': [entry('src/deep/', 'deep'), entry('src/a.js', 'a.js'), entry('src/b.js', 'b.js')],
-  'src/deep/': [entry('src/deep/x.js', 'x.js')],
-}
-
-/** A repository with a dirty working tree and two commits, served by a fake Host that records its reads and saves. */
-function fakeHost(overrides = {}) {
-  const reads = { tree: [], file: [], edit: [], search: [], compare: [] }
-  const saves = []
-  const state = {
-    capabilities: GIT_CAPABILITIES,
-    unstaged: [
-      { path: 'README.md', status: 'M', added: 1, deleted: 1 }, { path: 'src/a.js', status: 'M', added: 1, deleted: 1 },
-      { path: 'src/gone.js', status: 'D', added: 0, deleted: 2 },
-    ],
-    /** The files on disk: their text and version. */
-    disk: { 'README.md': ['one\ntwo\n', 1], 'src/a.js': ['one\ntwo\nthree\n', 1], 'src/b.js': ['b\n', 1], 'src/deep/x.js': ['x\n', 1] },
-    /** An error code the next reads or saves of a file for editing answer with. */
-    refuseEdit: null,
-    refuseSave: null,
-    compare: { kind: 'text', path: '', hunks: [] },
-    ...overrides,
-  }
-  const json = (body, status = 200) => ({ ok: status < 400, status, async json() { return body } })
-  const refuse = code => json({ error: { code, message: 'refused' } }, 409)
-  const fetchImpl = async (url, init) => {
-    const query = new URL(url, 'http://127.0.0.1')
-    const param = name => query.searchParams.get(name)
-    const path = param('path')
-    switch (query.pathname) {
-      case '/api/vcs.repositories':
-        return json({ cwd: '/repo', truncated: false, repositories: [{ path: '/repo', name: 'repo', enclosing: true, vcs: 'git', capabilities: state.capabilities }] })
-      case '/api/vcs.status':
-        return json({
-          repo: { path: '/repo', name: 'repo' }, vcs: 'git', capabilities: state.capabilities, defaultNode: 'worktree',
-          branch: { name: 'main', oid: HEAD, detached: false, unborn: false, upstream: null, ahead: 0, behind: 0 },
-          groups: { staged: [], unstaged: state.unstaged, untracked: [] }, total: state.unstaged.length, truncated: false,
-        })
-      case '/api/vcs.log':
-        return json({ truncated: false, nextSkip: null, commits: [HEAD, ROOT].map((sha, at) => ({
-          sha, parents: at === 0 ? [ROOT] : [], refs: at === 0 ? [{ name: 'main', kind: 'branch', current: true }] : [],
-          author: 'Ada', authorTime: 1_700_000_000_000 - at, subject: at === 0 ? 'second' : 'first',
-        })) })
-      case '/api/vcs.commit':
-        return json({ truncated: false, commit: {
-          sha: param('sha'), parents: [], refs: [], author: 'Ada', authorTime: 0, committer: 'Ada', committerTime: 0, subject: 's', message: '',
-          files: [{ path: 'src/a.js', status: 'M', added: 1, deleted: 1 }],
-        } })
-      case '/api/vcs.tree': {
-        reads.tree.push([param('scope'), path ?? ''])
-        const entries = LISTINGS[path ?? '']
-        return json({ kind: 'dir', path: path ?? '', total: entries.length, truncated: false, entries })
-      }
-      case '/api/vcs.tree-search':
-        reads.search.push(param('query'))
-        return json({ matches: ['src/deep/x.js', 'src/a.js'], scanned: 6, truncated: false })
-      case '/api/vcs.file':
-        reads.file.push([param('scope'), path])
-        return json({ kind: 'text', path, text: 'old one\nold two\n', lines: 2, oid: 'f'.repeat(40) })
-      case '/api/vcs.compare':
-        reads.compare.push([param('baseScope'), param('scope'), path])
-        return json({ ...state.compare, path })
-      case '/api/vcs.edit': {
-        if (init?.method !== 'POST') {
-          reads.edit.push(path)
-          if (state.refuseEdit !== null) return refuse(state.refuseEdit)
-          const file = state.disk[path]
-          return file === undefined ? json({ error: { code: 'not-found', message: 'gone' } }, 404)
-            : json({ path, text: file[0], lineEnding: 'crlf', version: `v${file[1]}` })
-        }
-        const { scopeId, repo, ...body } = JSON.parse(init.body)
-        saves.push(body)
-        if (state.refuseSave !== null) return refuse(state.refuseSave)
-        state.disk[body.path] = [body.text, (state.disk[body.path]?.[1] ?? 0) + 1]
-        return json({ path: body.path, version: `v${state.disk[body.path][1]}` })
-      }
-      default:
-        return json({
-          kind: 'text', path, before: true, after: true,
-          hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 2, lines: [' one', '-zwei', '-drei', '+two'] }],
-        })
-    }
-  }
-  return { reads, saves, state, fetchImpl }
-}
-
-/** An editor without a layout: it holds the text and records what it was told. */
-function fakeEditors(harness) {
-  const editors = []
-  globalThis.__TEST_EDITOR__ = options => {
-    let text = options.text
-    const editor = {
-      options, disk: options.text, comparing: null, at: 1, finding: false, destroyed: false,
-      text: () => text,
-      setDisk(disk) { editor.disk = disk },
-      replace(next) {
-        text = next
-        options.onChange()
-      },
-      configure(settings) { Object.assign(options, settings) },
-      compare(other) { editor.comparing = other },
-      position: () => ({ line: editor.at, top: 40 }),
-      showLine(line) { editor.at = line },
-      focus() { harness.document.activeElement = options.parent },
-      closeSearch() {
-        const open = editor.finding
-        editor.finding = false
-        return open
-      },
-      destroy() { editor.destroyed = true },
-    }
-    editors.push(editor)
-    return editor
-  }
-  return { editors, current: () => editors.filter(editor => !editor.destroyed).at(-1) }
-}
-
-/** Mount the panel, and hand out what the tests act on. */
-async function withPanel(host, options, run) {
-  const { scopeId, width = 1000, column = 0, storage = fakeStorage() } = options
-  await withHarness({ width }, async harness => {
-    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
-    const sources = []
-    globalThis.EventSource = class extends EventTarget {
-      constructor() {
-        super()
-        sources.push(this)
-      }
-      close() {}
-    }
-    globalThis.fetch = host.fetchImpl
-    const editors = fakeEditors(harness)
-    try {
-      harness.react.Component = class {}
-      const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
-      harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', focusRequest: 1 }))
-      const arrive = async () => {
-        for (let round = 0; round < 3; round += 1) {
-          await harness.settle()
-          for (const observer of harness.intersections) observer.trigger(() => true)
-        }
-        await harness.settle()
-      }
-      await arrive()
-      const body = harness.document.body
-      if (column > 0) {
-        body.querySelector('.vcs-detail').clientWidth = column
-        for (const observer of harness.resizes) observer.callback()
-        await arrive()
-      }
-      const pane = () => body.querySelector('.vcs-file-pane')
-      await run({
-        harness, body, arrive, pane, ...editors,
-        active: () => harness.document.activeElement,
-        head: key => body.querySelectorAll('.vcs-tree-row').find(row => row.dataset?.rowKey === key),
-        card: key => body.querySelector(`[data-file-key="${key}"]`),
-        treeRow: path => pane().querySelector(`[data-tree-path="${path}"]`),
-        button: name => pane().querySelectorAll('.vcs-button').find(element => textOf(element).startsWith(name)),
-        notice: () => pane().querySelector('.vcs-file-notice'),
-        /** Press a key on the element that has the keyboard. */
-        async press(key, extra = {}) {
-          const result = harness.keyDown(harness.document.activeElement, key, extra)
-          await arrive()
-          return result
-        },
-        async click(element) {
-          harness.mouseClick(element)
-          await arrive()
-        },
-        /** Expand one card and press its button to open the file. */
-        async openCard(key) {
-          const card = () => body.querySelector(`[data-file-key="${key}"]`)
-          if (!card().querySelector('.vcs-card-open')) {
-            harness.mouseClick(body.querySelectorAll('.vcs-tree-row').find(row => row.dataset?.rowKey === key))
-            await arrive()
-          }
-          harness.mouseClick(card().querySelector('.vcs-card-open'))
-          await arrive()
-        },
-        /** The timeline moves to its row for a node. */
-        async select(text) {
-          harness.mouseClick(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(text)))
-          await arrive()
-        },
-        /** The Host reports that the working tree changed. */
-        async touched() {
-          sources.at(-1).dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'] }) }))
-          await new Promise(resolve => { setTimeout(resolve, 180) })
-          await arrive()
-        },
-      })
-    } finally {
-      delete globalThis.__TEST_EDITOR__
-    }
-  })
-}
+import { fakeHost, withPanel } from './.helpers/file-layer.mts'
+import { textOf } from './.helpers/keyboard-harness.mts'
 
 test('f opens the file at the line being read, and Esc returns to that line', async () => {
   const host = fakeHost()
@@ -265,7 +63,8 @@ test('a card opens its file, a deleted line opens the line above it, and a delet
 test('/ opens the finder beside the cursor’s file: directories open one at a time, and a search opens a match', async () => {
   const host = fakeHost()
   const { reads } = host
-  await withPanel(host, { scopeId: 'layer-find' }, async ({ head, pane, treeRow, active, current, press, click, arrive }) => {
+  await withPanel(host, { scopeId: 'layer-find' }, async ({ head, pane, treeRow, active, current, press, click, type }) => {
+    const search = value => type(value, 200)
     assert.deepEqual(reads.tree, [], 'the changes list no tree')
     await click(head('merged|README.md'))
     await press('/')
@@ -284,11 +83,6 @@ test('/ opens the finder beside the cursor’s file: directories open one at a t
     assert.equal(pane().getAttribute('aria-label'), 'src/b.js')
     assert.ok(active() !== current().options.parent, 'a click leaves the keyboard in the tree')
 
-    const search = async value => {
-      active().props.onChange({ currentTarget: { value } })
-      await new Promise(resolve => { setTimeout(resolve, 200) })
-      await arrive()
-    }
     // Rejected: spaces ask nothing.
     await press('/')
     await search('   ')
@@ -302,6 +96,54 @@ test('/ opens the finder beside the cursor’s file: directories open one at a t
     await press('Enter')
     assert.equal(pane().getAttribute('aria-label'), 'src/deep/x.js')
     assert.ok(treeRow('src/deep/x.js'), 'the directories above the match opened')
+  })
+})
+
+test('a search lists names and lines, and a line opens its file there while the results stay', async () => {
+  const names = Array.from({ length: 10 }, (_, at) => `src/one-${at}.js`)
+  const host = fakeHost({ matches: names })
+  const { reads, state } = host
+  await withPanel(host, { scopeId: 'layer-content' }, async ({ harness, pane, active, current, press, click, type, select, openCard, arrive }) => {
+    const lines = () => pane().querySelectorAll('[data-line]')
+    const matches = () => pane().querySelectorAll('[data-match]')
+    await openCard('merged|src/a.js')
+    await click(pane().querySelector('.vcs-finder-name'))
+    harness.document.activeElement = pane()
+    await press('/')
+    // Rejected: one letter is in almost every line, so only names are searched.
+    await type('o', 350)
+    assert.deepEqual([reads.search, reads.content], [['o'], []])
+    assert.deepEqual([matches().length, lines().length], [10, 0])
+    await type('one', 350)
+    assert.deepEqual(reads.content, [['worktree', 'one']])
+    assert.deepEqual([matches().length, lines().map(line => line.dataset.line)], [8, ['src/a.js:1', 'src/a.js:3', 'src/b.js:7']])
+    assert.deepEqual(lines().map(line => line.querySelectorAll('.vcs-finder-text')[0].children.filter(child => child.tagName === 'MARK').map(textOf)),
+      [['one'], ['one'], ['ONE']])
+
+    await click(lines()[1])
+    assert.deepEqual([pane().getAttribute('aria-label'), current().at], ['src/a.js', 3])
+    const editor = current()
+    await click(lines()[0])
+    assert.ok(current() === editor && editor.at === 1, 'the open file moves to the line')
+    assert.equal(active().tagName, 'INPUT', 'the keyboard stays in the search')
+    await press('ArrowDown')
+    await press('ArrowDown')
+    await press('Enter')
+    assert.deepEqual([pane().getAttribute('aria-label'), current().at], ['src/b.js', 7])
+    assert.ok(active() === current().options.parent)
+    assert.equal(lines().length, 3)
+
+    // The rest of the names is one step away.
+    await click(pane().querySelector('[data-more]'))
+    assert.equal(matches().length, 10)
+
+    // Along the timeline the words stay, and the other version is searched.
+    state.lines = []
+    await select('second')
+    await new Promise(resolve => { setTimeout(resolve, 350) })
+    await arrive()
+    assert.deepEqual(reads.content.at(-1), ['commit', 'one'])
+    assert.equal(lines().length, 0)
   })
 })
 

@@ -113,6 +113,8 @@ export interface PanelState {
   wholeFile: boolean
   /** The open directories of the file tree, kept across nodes of the repository. */
   treeDirs: string[]
+  /** Whether the file tree lists ignored files. */
+  showIgnored: boolean
   /** Whether staged and unstaged rows merge into one tree. */
   mergeStaging: boolean
   /** Whether the user folded the History column. */
@@ -171,6 +173,7 @@ export function defaultState(): PanelState {
     cursorInView: true,
     wholeFile: false,
     treeDirs: [],
+    showIgnored: false,
     mergeStaging: true,
     historyFolded: false,
     sidebarWidth: 320,
@@ -285,6 +288,7 @@ export function sanitizeState(raw: unknown): PanelState {
   state.split = stored.split === true
   state.wholeFile = stored.wholeFile === true
   state.treeDirs = sanitizeTreeDirs(stored.treeDirs)
+  state.showIgnored = stored.showIgnored === true
   // Line wrap, the cursor kept in view, and merged staging are the defaults;
   // only an explicit `false` turns them off.
   state.wrap = stored.wrap !== false

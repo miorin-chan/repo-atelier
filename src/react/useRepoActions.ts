@@ -42,7 +42,9 @@ import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { runBatchFetch, runBatchSync, type BatchSyncResult } from './overview/batchSync.js'
 import { writeReason } from './overview/directActions.js'
 import type { EditableFile } from '../core/edit.js'
+import type { FileAction } from '../core/files.js'
 import type { SaveOutcome } from './detail/FileView.jsx'
+import type { OrganizeOutcome } from './detail/organize.js'
 
 /** One write domain under the per-repository lock. */
 export type RepoWriteDomain = 'sync' | 'switch' | 'branch' | 'tag' | 'commit' | 'stage' | 'worktree' | 'stash' | 'fetch' | 'edit'
@@ -355,6 +357,8 @@ export interface RepoActions {
   branchFromStash: () => void
   /** Save one edited file of the current repository's checkout, and read the repository again. */
   saveFile: (file: EditableFile) => Promise<SaveOutcome>
+  /** Create, move, delete, or put back files of the current repository's checkout, and read the repository again. */
+  organizeFiles: (action: FileAction) => Promise<OrganizeOutcome>
   clearDialogError: () => void
   onRefActions: (reference: RefEntry, event: RefActionEvent, returnElement?: HTMLElement | null) => void
   closeMenu: (restoreFocus: boolean) => void
@@ -1170,6 +1174,17 @@ export function useRepoActions({
     return run.ok ? { status: 'saved', version: run.value.version } : { status: 'failed', error: run.error }
   }, [api, capabilities, refresh, runRepoWrite, scopeId, sessionRef])
 
+  /** Organize working-tree files. The file layer reports what was done, and what was refused. */
+  const organizeFiles = useCallback(async (action: FileAction): Promise<OrganizeOutcome> => {
+    const repo = writeRootRef.current
+    if (repo === null || capabilities?.fileEdit !== true) return { status: 'busy' }
+    const run = await runRepoWrite(repo, 'edit', 'organize', () => api.organizeFiles(repo, action), result => {
+      if (result.ok && result.value.outcome !== 'confirm' && sessionRef.current === scopeId) refresh('edit', repo)
+    })
+    if (!run.started) return { status: 'busy' }
+    return run.ok ? { status: 'answered', answer: run.value } : { status: 'failed', error: run.error }
+  }, [api, capabilities, refresh, runRepoWrite, scopeId, sessionRef])
+
   const confirmWorktree = useCallback((create?: WorktreeCreateRequest): void => {
     if (dialog?.domain !== 'worktree' || stateRef.current.repo !== dialog.repo) return
     const request: WorktreeRequest | undefined = dialog.kind === 'create'
@@ -1255,6 +1270,7 @@ export function useRepoActions({
     confirmStash,
     branchFromStash,
     saveFile,
+    organizeFiles,
     clearDialogError,
     onRefActions,
     closeMenu,

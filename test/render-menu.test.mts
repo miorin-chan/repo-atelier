@@ -30,15 +30,12 @@ function hostIcon(react, name) {
 }
 
 /** Mount the Render menu with every option, `wrap` checked, and open it. */
-async function openMenu(harness, props = {}) {
+async function openMenu(harness, rewritten = {}) {
   const { RenderMenu } = await loadClientModule('src/react/detail/RenderMenu.tsx', harness)
   harness.mount(harness.react.createElement(RenderMenu, {
     t,
     options: OPTION_IDS.map(id => ({ id, label: id, checked: id === 'wrap', onToggle: () => {} })),
-    diffStyle: 'auto',
-    sideBySide: false,
-    onDiffStyle: () => {},
-    ...props,
+    rewritten: rewritten === null ? undefined : { diffStyle: 'auto', sideBySide: false, onDiffStyle: () => {}, ...rewritten },
   }))
   harness.document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]').props.onClick()
   await harness.settle()
@@ -124,5 +121,10 @@ test('the Render menu offers the style of rewritten lines as one choice of three
     harness.unmount()
     assert.deepEqual(read(await open({ sideBySide: true }), 'aria-description'),
       ['diff.rewrittenAutoHint\ndiff.rewrittenSplit', 'diff.rewrittenSplit', 'diff.rewrittenSplit'])
+
+    // The file layer shows no diff, so it offers no such choice.
+    harness.unmount()
+    assert.ok((await openMenu(harness, null))('wrap'))
+    assert.equal(harness.document.body.querySelectorAll('[role="menuitemradio"]').length, 0)
   })
 })

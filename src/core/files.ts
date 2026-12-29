@@ -31,13 +31,18 @@ export type FileUndo =
   /** The deleted entries, by the name the Host put them away under. */
   | { kind: 'delete', id: string }
 
+/** When a deletion asks before it runs: for content only the disk holds, in any case, or no more. */
+export type DeleteAsk = 'unrecorded' | 'always' | 'never'
+
 /** One request to organize files. `dirs` are the directories an action created on its way, outermost first. */
 export type FileAction =
   /** A trailing slash creates a directory. */
   | { action: 'create', path: string }
   | { action: 'move', moves: FileMove[] }
-  | { action: 'delete', paths: string[], confirmed: boolean }
+  | { action: 'delete', paths: string[], ask: DeleteAsk }
   | { action: 'undo', undo: FileUndo }
+
+const DELETE_ASKS: readonly DeleteAsk[] = ['unrecorded', 'always', 'never']
 
 /** Content a deletion would take that the backend has not recorded. */
 export interface UnrecordedContent {
@@ -122,7 +127,8 @@ export function parseFileAction(value: unknown, validate: (path: unknown) => str
     }
     case 'delete': {
       const paths = parseList(body.paths, path)
-      return paths === undefined ? undefined : { action: 'delete', paths, confirmed: body.confirmed === true }
+      const ask = DELETE_ASKS.find(known => known === body.ask)
+      return paths === undefined || ask === undefined ? undefined : { action: 'delete', paths, ask }
     }
     case 'undo': {
       const undo = record(body.undo)

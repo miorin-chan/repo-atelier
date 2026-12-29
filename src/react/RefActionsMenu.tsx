@@ -4,12 +4,11 @@
  * toolbar, and the commit rows in the timeline.
  *
  * The caller names the target, its kind, its actionable entries, optional
- * per-action disable reasons, and where it opened; this component places,
- * measures, paints, and keys the menu, and reports how it closed so focus can
+ * per-action disable reasons, and where it opened; this component paints the
+ * items inside a {@link PointMenu}, which reports how it closed so focus can
  * return to the control that opened it.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Translate } from './translate.js'
 
 import { branchActionMeta } from './branch.js'
@@ -22,15 +21,14 @@ import { stashActionMeta } from './stash.js'
 import { BATCH_MODE_KEYS, isBatchSyncMode, syncActionMeta } from './sync.js'
 import type { SyncActionMeta } from './sync.js'
 import type { RefMenuTarget } from './useRepoActions.js'
+import { PointMenu } from './PointMenu.jsx'
 import { Tooltip } from './primitives.js'
-import { useFloatingMenu } from './useFloatingMenu.js'
 import { BatchModeIcon, CheckIcon, RefBadge } from './ui.jsx'
 
 /** Fallback menu dimensions before DOM measurement (used in headless harnesses). */
 const MENU_WIDTH = 252
 const ITEM_HEIGHT = 28
 const EXTRA_HEIGHT = 72
-const MARGIN = 8
 
 /** Descriptor metadata of any one action of any one target kind. */
 type AnyActionMeta = CommitActionMeta | TagActionMeta | BranchActionMeta | SyncActionMeta | NonNullable<ReturnType<typeof stashActionMeta>>
@@ -42,33 +40,6 @@ function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta 
   if (kind === 'stash') return stashActionMeta(action)
   if (kind === 'sync') return syncActionMeta(action)
   return branchActionMeta(action)
-}
-
-/** The fixed position the menu opens at. */
-interface MenuPosition {
-  left: number
-  top: number
-}
-
-/** The measured or estimated menu box. */
-interface MenuSize {
-  width: number
-  height: number
-}
-
-/** The pointer origin the menu opens from. */
-interface MenuPoint {
-  x: number
-  y: number
-}
-
-/** Keep one menu inside the viewport. */
-function menuPosition(point: MenuPoint, size: MenuSize): MenuPosition {
-  if (typeof window === 'undefined') return { left: point.x, top: point.y }
-  return {
-    left: Math.max(MARGIN, Math.min(point.x, window.innerWidth - size.width - MARGIN)),
-    top: Math.max(MARGIN, Math.min(point.y, window.innerHeight - size.height - MARGIN)),
-  }
 }
 
 /** The localized row label for one action of one target kind. */
@@ -103,54 +74,10 @@ export interface RefActionsMenuProps {
   onClose: (restoreFocus: boolean) => void
 }
 
-/** One measured menu box, tagged with the target it was measured for. */
-interface MeasuredMenu {
-  target: RefMenuTarget
-  width: number
-  height: number
-}
-
 /** Render the open ref or commit actions menu. */
 export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefActionsMenuProps) {
-  const menuRef = useRef<HTMLDivElement | null>(null)
-  const [measured, setMeasured] = useState<MeasuredMenu | null>(null)
-
-  const { onKeyDown, onBlur } = useFloatingMenu({
-    open: target !== null,
-    menuRef,
-    itemSelector: '[data-ops-item]',
-    onClose,
-  })
-
-  // Measure actual rendered size so clamping stays exact across font sizes and separators.
-  useLayoutEffect(() => {
-    if (target === null) {
-      setMeasured(null)
-      return
-    }
-    const element = menuRef.current
-    if (element === null) return
-    const width = element.offsetWidth ?? 0
-    const height = element.offsetHeight ?? 0
-    if (width > 0 && height > 0) setMeasured({ target, width, height })
-  }, [target])
-
-  // Move focus into the menu once it appears.
-  useEffect(() => {
-    if (target === null) return undefined
-    const frame = requestAnimationFrame(() => {
-      const menu = menuRef.current
-      ;(menu?.querySelector<HTMLElement>('[data-ops-item][aria-checked="true"]') ?? menu?.querySelector<HTMLElement>('[data-ops-item]'))?.focus()
-    })
-    return () => { cancelAnimationFrame(frame) }
-  }, [target])
-
   if (target === null) return null
 
-  const size = measured?.target === target
-    ? measured
-    : { width: MENU_WIDTH, height: target.actions.length * ITEM_HEIGHT + EXTRA_HEIGHT }
-  const position = menuPosition(target, size)
   const menuLabel = target.kind === 'worktree'
     ? t('worktree.actions', { name: target.name })
     : target.kind === 'sync'
@@ -203,22 +130,12 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   }
 
   return (
-    <div
-      ref={menuRef}
-      className="vcs-ref-ops"
-      role="menu"
-      aria-label={menuLabel}
-      data-ref-kind={target.kind}
-      tabIndex={-1}
-      style={{ left: `${position.left}px`, top: `${position.top}px` }}
-      onKeyDown={onKeyDown}
-      onBlur={onBlur}
-      onMouseDown={event => {
-        // A pointer event's target is an Element; the DOM typings only promise
-        // an EventTarget. A non-element target also has no button ancestor.
-        const source = event.target as Element | null
-        if (!source?.closest?.('button')) event.preventDefault()
-      }}
+    <PointMenu
+      point={target}
+      estimate={{ width: MENU_WIDTH, height: target.actions.length * ITEM_HEIGHT + EXTRA_HEIGHT }}
+      label={menuLabel}
+      kind={target.kind}
+      onClose={onClose}
     >
       <p className="vcs-ref-ops-title">
         {target.kind === 'stash'
@@ -256,6 +173,6 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           {target.actions.filter(action => !isBatchSyncMode(action)).map(action => <div key={action}>{item(action)}</div>)}
         </>
       )}
-    </div>
+    </PointMenu>
   )
 }

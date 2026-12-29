@@ -39,15 +39,15 @@ function listingKey(repo: string, version: FileVersion, path: string): string {
 
 /**
  * Read the listings the tree asks for, each directory once, a few at a time.
- * `freshness` names the working tree's state: when it moves, every listing
- * is read again.
+ * `freshness` names the working tree's state: when it moves, or `ignored`
+ * entries come and go, every listing is read again.
  */
 export function useListings(
-  api: Api, repo: string, version: FileVersion, freshness: string,
+  api: Api, repo: string, version: FileVersion, ignored: boolean, freshness: string,
 ): { listings: ReadonlyMap<string, ListingState>, request: (needed: readonly string[]) => void } {
   const [listings, setListings] = useState<Map<string, ListingState>>(() => new Map())
   const targetKey = JSON.stringify([repo, version.scope, version.rev])
-  const versionKey = JSON.stringify([targetKey, freshness])
+  const versionKey = JSON.stringify([targetKey, ignored, freshness])
   const inflight = useRef(new Map<string, AbortController>())
   const waiting = useRef<string[]>([])
   // The directories asked for at this version, so each is read once.
@@ -67,15 +67,15 @@ export function useListings(
     }
   }, [versionKey])
 
-  const readerRef = useRef({ api, repo, version })
-  readerRef.current = { api, repo, version }
+  const readerRef = useRef({ api, repo, version, ignored })
+  readerRef.current = { api, repo, version, ignored }
   const pump = useCallback(() => {
     while (inflight.current.size < LISTING_CONCURRENCY && waiting.current.length > 0) {
       const path = waiting.current.shift()!
-      const { api: reader, repo: root, version: at } = readerRef.current
+      const { api: reader, repo: root, version: at, ignored: all } = readerRef.current
       const controller = new AbortController()
       inflight.current.set(path, controller)
-      reader.tree(root, { scope: at.scope, rev: at.rev, path }, controller.signal).then(
+      reader.tree(root, { scope: at.scope, rev: at.rev, path, ignored: all }, controller.signal).then(
         (listing): ListingState => {
           if (at.scope !== 'worktree') rememberLru(listingCache, listingKey(root, at, path), listing, LISTING_CACHE_MAX)
           return { status: 'ready', listing }

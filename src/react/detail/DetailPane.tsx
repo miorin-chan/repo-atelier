@@ -40,9 +40,9 @@ import {
 } from './detail.js'
 import { ChangeTree } from './ChangeTree.jsx'
 import type { FileVersion } from './browse.js'
-import { DraftDot } from './FileFinder.jsx'
+import { DraftDot } from './FileTree.jsx'
 import { FilePane } from './FilePane.jsx'
-import type { FileAccess, FilePaneControl, OpenFile } from './FilePane.jsx'
+import type { FileAccess, FilePaneControl, IgnoredFiles, OpenFile } from './FilePane.jsx'
 import { readingLineKey } from './reading-line.js'
 import type { ReadingLines, ReadVersion } from './reading-line.js'
 import { useDraftPaths } from '../drafts.js'
@@ -342,7 +342,11 @@ export interface FileLayer {
   onDirs: (dirs: string[]) => void
   /** Where each file was being read. */
   lines: ReadingLines
+  /** What the finder looks for, kept while the timeline moves. */
+  search: MutableRefObject<string>
   access: FileAccess
+  /** Absent where nobody can tell which files are ignored. */
+  ignored?: IgnoredFiles | undefined
 }
 
 /** Props of the detail pane of one node. */
@@ -625,6 +629,7 @@ export function DetailPane({
   /** Open one file at a line, putting the keyboard in its text. */
   const openAt = useCallback(({ path, line }: OpenTarget) => {
     if (files === undefined) return
+    files.search.current = ''
     if (line !== null) files.lines.set(readingLineKey(repo, path), { line, version })
     files.onOpen({ path, node: files.node, focus: 'text' })
   }, [files, repo, version])
@@ -632,6 +637,7 @@ export function DetailPane({
   const openFinder = () => {
     if (files === undefined) return
     const target = treeControl.current?.openTarget() ?? null
+    files.search.current = ''
     if (target !== null && target.line !== null) files.lines.set(readingLineKey(repo, target.path), { line: target.line, version })
     files.onOpen({ path: target?.path ?? null, node: files.node, focus: 'search' })
   }
@@ -938,9 +944,7 @@ export function DetailPane({
                     onToggle: () => { onToggleCursorInView(!cursorInView) },
                   },
                 ]}
-                diffStyle={diffStyle}
-                sideBySide={showSplit}
-                onDiffStyle={chooseDiffStyle}
+                rewritten={{ diffStyle, sideBySide: showSplit, onDiffStyle: chooseDiffStyle }}
               />
             </>
           ),
@@ -1002,7 +1006,10 @@ export function DetailPane({
           targetsOf={targetsOf}
           changeSource={changeSource}
           wrap={wrap}
+          onToggleWrap={onToggleWrap}
+          ignored={isWorktree || writable ? files.ignored : undefined}
           lines={files.lines}
+          search={files.search}
           onShowChange={showChange}
           onLeave={leaveFile}
           width={width}

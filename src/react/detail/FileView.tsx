@@ -59,6 +59,10 @@ export interface FileViewControl {
   revert(): void
   /** Put the keyboard in the text, now or once it is there. */
   focus(): void
+  /** Where the text is being read, or null before it shows. */
+  place(): { line: number, top?: number | undefined } | null
+  /** Show one line, now or once the text is there. */
+  showLine(line: number): void
   /** Close the find bar; false when it was not open. */
   closeSearch(): boolean
 }
@@ -416,6 +420,12 @@ export function FileView({
     focus() {
       wantsFocus.current = editorRef.current === null
       editorRef.current?.focus()
+    },
+    place: () => (placed.current ? editorRef.current?.position() ?? null : null),
+    showLine(line) {
+      place.current = { line }
+      placed.current = false
+      showPlace()
     },
     closeSearch: () => editorRef.current?.closeSearch() === true,
   }))

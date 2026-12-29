@@ -1,24 +1,24 @@
 /**
- * The finding half of the file layer: a file-name search above the version's
- * file tree. A query replaces the tree with its matches; opening one shows the
- * tree again, open at that file. A click opens a file and leaves the keyboard
- * in the tree, for the next one; Enter moves on into the text.
+ * The finding half of the file layer: one search field above the version's
+ * file tree. A query looks in the names and in the text of the files, and its
+ * results take the tree's place. Opening a file by its name shows the tree
+ * again, open at that file; opening a line keeps the results for the next one.
  */
 
-import { useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, Ref } from 'react'
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent, Ref } from 'react'
+import { CONTENT_QUERY_MIN, matchRanges } from '../../core/content-search.js'
+import type { ContentSearchAnswer } from '../../core/content-search.js'
+import type { TreeSearchAnswer } from '../../core/tree.js'
 import type { Api } from '../api.js'
-import { formatPlural, statusKey } from '../format.js'
-import { BACK, DOWN, FORWARD, movement, pageStep, UP } from '../keys.js'
-import { Input, SearchIcon, Tooltip } from '../primitives.js'
-import type { Translate } from '../translate.js'
-import { Chevron } from '../ui.jsx'
-import { ancestorDirs, openTreeDirs, parentDir } from './browse.js'
+import { formatPlural } from '../format.js'
+import { Input, SearchIcon } from '../primitives.js'
+import { IconButton, NewFileIcon, NewFolderIcon } from '../ui.jsx'
+import { parentDir } from './browse.js'
 import type { FileVersion } from './browse.js'
-import { fileTreeRows, isTreeStop } from './file-tree.js'
-import type { FileTreeStop } from './file-tree.js'
-import { useListings } from './listings.js'
-import type { FileEntry } from './tree.js'
+import { FileTree } from './FileTree.jsx'
+import type { FileTreeControl, FileTreeProps } from './FileTree.jsx'
+import { baseName } from './organize.js'
 
 /** What the layer asks of the finder. */
 export interface FileFinderControl {
@@ -26,121 +26,93 @@ export interface FileFinderControl {
   focusTree(): void
 }
 
-/** How long typing settles before a search runs. */
-const SEARCH_DELAY_MS = 150
+/** How long typing settles before a search runs. Reading every file costs more than reading their names. */
+const NAME_DELAY_MS = 150
+const CONTENT_DELAY_MS = 300
 
-/** Height of one tree row, in CSS pixels. */
-const ROW_HEIGHT = 26
+/** Name matches listed before the lines, so both groups are in view. */
+const NAMES_FIRST = 8
 
-type SearchState =
+/** One half of a search, with the query its answer belongs to. */
+type SearchState<T> =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'ready', matches: string[], truncated: boolean, scanned: number }
+  | { status: 'ready', query: string, answer: T }
 
-export interface FileFinderProps {
-  api: Api
-  repo: string
-  version: FileVersion
-  /** Changes when a working tree changes, so its directories are listed again. */
-  freshness: string
-  /** The opened file. */
-  path: string | null
-  /** Open directories, each with its trailing slash. */
-  dirs: readonly string[]
-  onDirs: (dirs: string[]) => void
-  /** What the step did to a file, if it changed it. */
-  changeOf: (path: string) => FileEntry | undefined
-  /** The files with unsaved edits. */
-  drafts: ReadonlySet<string>
-  onOpen: (path: string, focusText: boolean) => void
-  control: Ref<FileFinderControl>
-  t: Translate
-  locale?: string | undefined
-}
+/** One result the arrow keys stop at. */
+type SearchOption =
+  | { kind: 'name', path: string }
+  | { kind: 'more' }
+  | { kind: 'line', path: string, line: number, text: string }
 
-/** Render the search field and, below it, the matches or the tree. */
-export function FileFinder({ api, repo, version, freshness, path, dirs, onDirs, changeOf, drafts, onOpen, control, t, locale }: FileFinderProps) {
-  const [query, setQuery] = useState('')
-  const [found, setFound] = useState<SearchState>({ status: 'idle' })
-  const [match, setMatch] = useState(0)
-  const inputRef = useRef<HTMLInputElement | null>(null)
-  const treeRef = useRef<HTMLDivElement | null>(null)
-  const searching = query.trim() !== ''
-
+/** Run one search as the query settles. An older answer stays until the new one is there. */
+function useSearch<T>(
+  query: string, delay: number, read: (query: string, signal: AbortSignal) => Promise<T>, onAnswer?: () => void,
+): SearchState<T> {
+  const [state, setState] = useState<SearchState<T>>({ status: 'idle' })
+  const answered = useRef(onAnswer)
+  answered.current = onAnswer
   useEffect(() => {
-    const text = query.trim()
-    if (text === '') {
-      setFound({ status: 'idle' })
+    if (query === '') {
+      setState({ status: 'idle' })
       return undefined
     }
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      setFound(previous => (previous.status === 'ready' ? previous : { status: 'loading' }))
-      api.treeSearch(repo, { scope: version.scope, rev: version.rev }, text, controller.signal).then(answer => {
+      setState(previous => (previous.status === 'ready' ? previous : { status: 'loading' }))
+      read(query, controller.signal).then(answer => {
         if (controller.signal.aborted) return
-        setMatch(0)
-        setFound({ status: 'ready', matches: answer.matches, truncated: answer.truncated, scanned: answer.scanned })
+        answered.current?.()
+        setState({ status: 'ready', query, answer })
       }).catch(() => {
-        if (!controller.signal.aborted) setFound({ status: 'error' })
+        if (!controller.signal.aborted) setState({ status: 'error' })
       })
-    }, SEARCH_DELAY_MS)
+    }, delay)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [api, query, repo, version.rev, version.scope])
+  }, [delay, query, read])
+  return state
+}
 
-  const { listings, request } = useListings(api, repo, version, freshness)
-  const { rows, needed } = useMemo(() => fileTreeRows(listings, new Set(dirs)), [dirs, listings])
-  const neededKey = JSON.stringify(needed)
-  useEffect(() => { request(JSON.parse(neededKey) as string[]) }, [neededKey, request])
+export interface FileFinderProps extends Omit<FileTreeProps, 'hidden' | 'control'> {
+  version: FileVersion
+  query: string
+  onQuery: (query: string) => void
+  /** Open a file at one of its lines. */
+  onOpenLine: (path: string, line: number, focusText: boolean) => void
+  control: Ref<FileFinderControl>
+}
 
-  const reveal = (file: string) => {
-    const closed = ancestorDirs(file).filter(dir => !dirs.includes(dir))
-    if (closed.length > 0) onDirs(openTreeDirs(dirs, closed))
-  }
-  const revealRef = useRef(reveal)
-  revealRef.current = reveal
-  // The tree shows the opened file, and the cursor stands on it until the reader moves it.
-  const [cursor, setCursor] = useState(path)
-  useLayoutEffect(() => {
-    if (path === null) return
-    setCursor(path)
-    revealRef.current(path)
-  }, [path])
-  const stops = useMemo(() => rows.filter(isTreeStop), [rows])
-  const at = Math.max(0, stops.findIndex(stop => stop.path === cursor))
-  const rowElement = (stop: FileTreeStop) => (
-    [...treeRef.current?.querySelectorAll<HTMLElement>('[data-tree-path]') ?? []].find(row => row.dataset.treePath === stop.path))
-  const moveTo = (index: number) => {
-    const stop = stops[Math.max(0, Math.min(index, stops.length - 1))]
-    if (stop === undefined) return
-    setCursor(stop.path)
-    const row = rowElement(stop)
-    row?.focus({ preventScroll: true })
-    row?.scrollIntoView({ block: 'nearest' })
-  }
+/** Render the search field and, below it, the results or the tree. */
+export function FileFinder({ query, onQuery, onOpenLine, control, ...tree }: FileFinderProps) {
+  const { api, repo, version, path, onOpen, organizer, t, locale } = tree
+  const text = query.trim()
+  const searching = text !== ''
+  const [active, setActive] = useState(0)
+  const [allNames, setAllNames] = useState(false)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const treeRef = useRef<FileTreeControl | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
 
-  // Bring the opened file's row into view once its directory is listed.
-  const revealed = useRef<string | null>(null)
-  useLayoutEffect(() => {
-    if (searching || path === null || revealed.current === path) return
-    const stop = stops.find(candidate => candidate.path === path)
-    if (stop === undefined) return
-    revealed.current = path
-    const row = rowElement(stop)
-    row?.scrollIntoView({ block: 'nearest' })
-    // The keyboard waited on the tree for this row.
-    const tree = treeRef.current
-    if (tree !== null && tree.ownerDocument.activeElement === tree) row?.focus({ preventScroll: true })
-  }, [path, searching, stops])
+  const readers = useSearchReaders(api, repo, version)
+  const names = useSearch(text, NAME_DELAY_MS, readers.names, () => {
+    setActive(0)
+    setAllNames(false)
+  })
+  const content = useSearch(text.length < CONTENT_QUERY_MIN ? '' : text, CONTENT_DELAY_MS, readers.content)
 
-  const focusTree = () => {
-    const listing = rows.some(row => row.kind === 'loading') && !stops.some(stop => stop.path === cursor)
-    if (listing) treeRef.current?.focus({ preventScroll: true })
-    else moveTo(at)
-  }
+  const matches = names.status === 'ready' ? names.answer.matches : []
+  const files = content.status === 'ready' ? content.answer.files : []
+  const listed = allNames || files.length === 0 || matches.length <= NAMES_FIRST ? matches : matches.slice(0, NAMES_FIRST)
+  const nameOptions: SearchOption[] = [
+    ...listed.map(match => ({ kind: 'name' as const, path: match })), ...listed.length < matches.length ? [{ kind: 'more' as const }] : [],
+  ]
+  const options: SearchOption[] = [...nameOptions, ...files.flatMap(file => file.hits.map(hit => ({ kind: 'line' as const, path: file.path, ...hit })))]
+  const at = Math.min(active, options.length - 1)
+
   useImperativeHandle(control, () => ({
     focusSearch() {
       inputRef.current?.focus({ preventScroll: true })
@@ -148,65 +120,59 @@ export function FileFinder({ api, repo, version, freshness, path, dirs, onDirs, 
     },
     focusTree() {
       if (searching) inputRef.current?.focus({ preventScroll: true })
-      else focusTree()
+      else treeRef.current?.focus()
     },
   }))
 
-  const setExpanded = (dir: string, expanded: boolean) => {
-    onDirs(expanded ? openTreeDirs(dirs, [dir]) : dirs.filter(open => open !== dir))
+  const choose = (index: number, focusText: boolean) => {
+    const option = options[index]
+    if (option === undefined) return
+    setActive(index)
+    if (option.kind === 'more') setAllNames(true)
+    else if (option.kind === 'line') onOpenLine(option.path, option.line, focusText)
+    else {
+      onQuery('')
+      // Choosing the opened file again shows it in the tree as well.
+      treeRef.current?.reveal(option.path)
+      onOpen(option.path, focusText)
+    }
   }
-  const choose = (chosen: string, focusText: boolean) => {
-    setQuery('')
-    // Choosing the opened file again shows it in the tree as well.
-    reveal(chosen)
-    onOpen(chosen, focusText)
+  const step = (by: number) => {
+    if (options.length === 0) return
+    const next = (at + by + options.length) % options.length
+    setActive(next)
+    listRef.current?.querySelector(`[data-option="${next}"]`)?.scrollIntoView({ block: 'nearest' })
   }
-
-  const matches = found.status === 'ready' ? found.matches : []
   const onSearchKey = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent?.isComposing === true) return
-    if (event.key === 'Escape' && query !== '') {
-      setQuery('')
-    } else if (event.key === 'ArrowDown' && !searching) {
-      focusTree()
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (matches.length > 0) setMatch(value => (value + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
-    } else if (event.key === 'Enter') {
-      const chosen = searching ? matches[match] : path
-      if (chosen !== undefined && chosen !== null) choose(chosen, true)
+    if (event.key === 'Escape' && query !== '') onQuery('')
+    else if (event.key === 'ArrowDown' && !searching) treeRef.current?.focus()
+    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') step(event.key === 'ArrowDown' ? 1 : -1)
+    else if (event.key === 'Enter') {
+      if (searching) choose(at, true)
+      else if (path !== null) onOpen(path, true)
     } else return
     event.preventDefault()
     event.stopPropagation()
   }
-
-  const onTreeKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const stop = stops[at]
-    if (stop === undefined) return
-    const page = pageStep(event)
-    const direction = movement(event)
-    if (page !== 0) {
-      moveTo(at + page * Math.max(1, Math.floor((treeRef.current?.clientHeight ?? 0) / ROW_HEIGHT) - 2))
-    } else if (direction === UP || direction === DOWN) {
-      moveTo(at + (direction === DOWN ? 1 : -1))
-    } else if (direction === FORWARD) {
-      if (stop.kind === 'dir' && !stop.expanded) setExpanded(stop.path, true)
-      else if (stop.kind === 'dir' && (stops[at + 1]?.depth ?? 0) > stop.depth) moveTo(at + 1)
-    } else if (direction === BACK) {
-      if (stop.kind === 'dir' && stop.expanded) setExpanded(stop.path, false)
-      else {
-        const parent = stops.slice(0, at).map(candidate => candidate.depth < stop.depth).lastIndexOf(true)
-        if (parent >= 0) moveTo(parent)
-      }
-    } else if (event.key === 'Home' || event.key === 'End') {
-      moveTo(event.key === 'Home' ? 0 : stops.length - 1)
-    } else if (event.key === 'Enter' || event.key === ' ') {
-      if (stop.kind === 'dir') setExpanded(stop.path, !stop.expanded)
-      else choose(stop.path, event.key === 'Enter')
-    } else return
-    event.preventDefault()
-    event.stopPropagation()
+  const create = (folder: boolean) => {
+    onQuery('')
+    treeRef.current?.startCreate(folder)
   }
 
+  /** One result row; a press on it leaves the keyboard in the search field. */
+  const optionProps = (index: number) => ({
+    id: `vcs-finder-option-${index}`,
+    role: 'option',
+    'aria-selected': index === at,
+    'data-option': index,
+    'data-active': index === at ? '' : undefined,
+    onMouseDown: (event: { preventDefault(): void }) => { event.preventDefault() },
+    onClick: () => { choose(index, false) },
+  })
+  let lineAt = nameOptions.length
+  const pending = names.status === 'loading' || content.status === 'loading'
+  const settled = names.status === 'ready' && (content.status === 'ready' || text.length < CONTENT_QUERY_MIN)
   const label = t('file.search')
   return (
     <div className="vcs-finder">
@@ -219,96 +185,87 @@ export function FileFinder({ api, repo, version, freshness, path, dirs, onDirs, 
           placeholder={label}
           aria-label={label}
           aria-controls="vcs-finder-results"
-          aria-activedescendant={matches.length > 0 ? `vcs-finder-match-${match}` : undefined}
-          onChange={event => { setQuery(event.currentTarget.value) }}
+          aria-activedescendant={options.length > 0 ? `vcs-finder-option-${at}` : undefined}
+          onChange={event => { onQuery(event.currentTarget.value) }}
           onKeyDown={onSearchKey}
         />
+        {organizer === null ? null : (
+          <>
+            <IconButton className="vcs-finder-create" label={t('file.newFile')} onClick={() => { create(false) }}><NewFileIcon /></IconButton>
+            <IconButton className="vcs-finder-create" label={t('file.newFolder')} tooltipAlign="end" onClick={() => { create(true) }}><NewFolderIcon /></IconButton>
+          </>
+        )}
       </div>
-      {searching ? (
-        <div className="vcs-finder-list" id="vcs-finder-results" role="listbox" aria-label={t('browse.results')}>
-          {found.status === 'loading' ? <p className="vcs-note">{t('browse.searching')}</p> : null}
-          {found.status === 'error' ? <p className="vcs-note">{t('browse.searchError')}</p> : null}
-          {found.status === 'ready' && matches.length === 0 ? <p className="vcs-note">{t('browse.noMatches')}</p> : null}
-          {matches.map((candidate, index) => (
-            <div
-              key={candidate}
-              id={`vcs-finder-match-${index}`}
-              role="option"
-              aria-selected={index === match}
-              className="vcs-finder-row vcs-finder-match"
-              data-active={index === match ? '' : undefined}
-              data-match={candidate}
-              onMouseDown={event => { event.preventDefault() }}
-              onClick={() => { choose(candidate, false) }}
-            >
-              <span className="vcs-finder-name">{candidate.slice(candidate.lastIndexOf('/') + 1)}</span>
-              <span className="vcs-finder-dir vcs-dim">{parentDir(candidate)}</span>
+      {!searching ? null : (
+        <div ref={listRef} className="vcs-finder-list" id="vcs-finder-results" role="listbox" aria-label={t('browse.results')}>
+          {nameOptions.length === 0 && names.status !== 'error' ? null : (
+            <div role="group" aria-label={t('browse.names')}>
+              <p className="vcs-finder-heading" aria-hidden="true">{t('browse.names')}</p>
+              {names.status === 'error' ? <p className="vcs-note">{t('browse.searchError')}</p> : null}
+              {nameOptions.map((option, index) => (option.kind === 'name' ? (
+                <div key={option.path} className="vcs-finder-row vcs-finder-match" data-match={option.path} {...optionProps(index)}>
+                  <span className="vcs-finder-name">{baseName(option.path)}</span>
+                  <span className="vcs-finder-dir vcs-dim">{parentDir(option.path)}</span>
+                </div>
+              ) : (
+                <div key="more" className="vcs-finder-row vcs-finder-match vcs-dim" data-more="" {...optionProps(index)}>
+                  {formatPlural(t, 'browse.moreNames', matches.length - listed.length, locale)}
+                </div>
+              )))}
+              {names.status === 'ready' && names.answer.truncated
+                ? <p className="vcs-note">{formatPlural(t, 'browse.searchTruncated', names.answer.scanned, locale)}</p> : null}
             </div>
-          ))}
-          {found.status === 'ready' && found.truncated
-            ? <p className="vcs-note">{formatPlural(t, 'browse.searchTruncated', found.scanned, locale)}</p> : null}
-        </div>
-      ) : (
-        <div className="vcs-finder-list" ref={treeRef} role="tree" tabIndex={-1} aria-label={t('file.tree')} onKeyDown={onTreeKey}>
-          {rows.map(row => {
-            const style = { '--vcs-level': row.depth } as CSSProperties
-            if (!isTreeStop(row)) {
-              return (
-                <p key={`${row.kind}:${row.path}`} className="vcs-finder-note vcs-dim" style={style} aria-busy={row.kind === 'loading' || undefined}>
-                  {row.kind === 'more' ? formatPlural(t, 'file.more', row.count, locale)
-                    : t(row.kind === 'loading' ? 'changes.loadingDirectory' : 'file.listError')}
-                </p>
-              )
-            }
-            const entry = row.kind === 'file' ? changeOf(row.path) : undefined
-            const untracked = entry?.untracked === true
-            return (
-              <div
-                key={row.path}
-                role="treeitem"
-                aria-level={row.depth + 1}
-                aria-expanded={row.kind === 'dir' ? row.expanded : undefined}
-                aria-selected={row.path === path}
-                className="vcs-finder-row"
-                data-tree-path={row.path}
-                data-active={row.path === path ? '' : undefined}
-                tabIndex={row === stops[at] ? 0 : -1}
-                style={style}
-                onClick={() => {
-                  setCursor(row.path)
-                  if (row.kind === 'dir') setExpanded(row.path, !row.expanded)
-                  else choose(row.path, false)
-                }}
-              >
-                <span className="vcs-finder-slot">
-                  {row.kind === 'dir' ? <Chevron open={row.expanded} /> : entry === undefined ? null : (
-                    <>
-                      <span className={`vcs-status ${untracked ? 'vcs-status-untracked' : `vcs-status-${entry.status}`}`} aria-hidden="true">
-                        {entry.status}
-                      </span>
-                      <span className="vcs-sr-only">{t(statusKey(entry.status, untracked))}</span>
-                    </>
-                  )}
-                </span>
-                <span className="vcs-finder-name">{row.name}</span>
-                {row.kind === 'file' && drafts.has(row.path) ? <DraftDot t={t} /> : null}
-              </div>
-            )
-          })}
+          )}
+          {files.length === 0 && content.status !== 'error' ? null : (
+            <div role="group" aria-label={t('browse.content')}>
+              <p className="vcs-finder-heading" aria-hidden="true">{t('browse.content')}</p>
+              {content.status === 'error' ? <p className="vcs-note">{t('browse.searchError')}</p> : null}
+              {files.map(file => (
+                <div key={file.path} role="presentation">
+                  <p className="vcs-finder-file">
+                    <span className="vcs-finder-name">{baseName(file.path)}</span>
+                    <span className="vcs-finder-dir vcs-dim">{parentDir(file.path)}</span>
+                  </p>
+                  {file.hits.map(hit => (
+                    <div key={hit.line} className="vcs-finder-row vcs-finder-line" data-line={`${file.path}:${hit.line}`} {...optionProps(lineAt++)}>
+                      <span className="vcs-finder-number vcs-dim">{hit.line}</span>
+                      <Highlighted text={hit.text} query={content.status === 'ready' ? content.query : ''} />
+                    </div>
+                  ))}
+                </div>
+              ))}
+              {content.status === 'ready' && content.answer.truncated
+                ? <p className="vcs-note">{formatPlural(t, 'browse.linesTruncated', options.length - nameOptions.length, locale)}</p> : null}
+            </div>
+          )}
+          {pending ? <p className="vcs-note" role="status">{t('browse.searching')}</p>
+            : settled && options.length === 0 ? <p className="vcs-note">{t('browse.noMatches')}</p> : null}
         </div>
       )}
+      <FileTree {...tree} hidden={searching} control={treeRef} />
     </div>
   )
 }
 
-/** The mark of a file with unsaved edits. */
-export function DraftDot({ t }: { t: Translate }) {
+/** The two reads of a search over one version, each the same function while the version stays. */
+function useSearchReaders(api: Api, repo: string, version: FileVersion): {
+  names: (query: string, signal: AbortSignal) => Promise<TreeSearchAnswer>,
+  content: (query: string, signal: AbortSignal) => Promise<ContentSearchAnswer>,
+} {
+  const { scope, rev } = version
+  return useMemo(() => ({
+    names: (query, signal) => api.treeSearch(repo, { scope, rev }, query, signal),
+    content: (query, signal) => api.contentSearch(repo, { scope, rev }, query, signal),
+  }), [api, repo, rev, scope])
+}
+
+/** A line with every match of the query marked. */
+function Highlighted({ text, query }: { text: string, query: string }) {
+  const ranges = matchRanges(text, query)
   return (
-    <Tooltip label={t('file.draft')} side="bottom" delayMs={250}>
-      <span className="vcs-draft-dot">
-        <span aria-hidden="true">●</span>
-        <span className="vcs-sr-only">{t('file.draft')}</span>
-      </span>
-    </Tooltip>
+    <span className="vcs-finder-text">
+      {ranges.map(({ from, to }, index) => [text.slice(ranges[index - 1]?.to ?? 0, from), <mark key={from}>{text.slice(from, to)}</mark>])}
+      {text.slice(ranges.at(-1)?.to ?? 0)}
+    </span>
   )
 }

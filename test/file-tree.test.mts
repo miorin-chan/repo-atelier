@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { fileTreeRows } from '../dist/react/detail/file-tree.js'
+import { fileTreeRows, stopIndex } from '../dist/react/detail/file-tree.js'
 
 const ready = (path: string, entries: [string, string][], total = entries.length) => ({
   status: 'ready' as const,
@@ -32,4 +32,11 @@ test('open directories list their children in place, and only the ones in view a
   // A listing that failed says so in its own place.
   assert.deepEqual(fileTreeRows(new Map([...listings, ['src/', { status: 'error' as const }]]), new Set(['src/'])).rows[2],
     { kind: 'error', path: 'src/', depth: 1 })
+})
+
+test('a cursor whose row is gone stands on the closest row', () => {
+  const dir = (path: string) => ({ kind: 'dir' as const, path, name: path, depth: 0, expanded: false, ignored: false })
+  const file = (path: string) => ({ kind: 'file' as const, path, name: path, depth: 0, ignored: false })
+  const stops = [dir('docs/guide/'), dir('src/'), dir('src/deep/'), file('src/a.js'), file('README.md')]
+  assert.deepEqual(['src/a.js', 'src/deep/gone.js', 'src/gone.js', 'docs/', 'gone.js', null].map(path => stopIndex(stops, path)), [3, 2, 1, 0, 0, 0])
 })

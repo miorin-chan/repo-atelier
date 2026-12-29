@@ -31,6 +31,16 @@ export function readingLineKey(repo: string, path: string): string {
   return JSON.stringify([repo, path])
 }
 
+/** Take the lines of files that moved to their new paths. */
+export function moveReadingLines(lines: ReadingLines, repo: string, to: (path: string) => string): void {
+  for (const [key, line] of [...lines]) {
+    const [root, path] = JSON.parse(key) as [string, string]
+    if (root !== repo || to(path) === path) continue
+    lines.delete(key)
+    lines.set(readingLineKey(repo, to(path)), line)
+  }
+}
+
 /** Whether two versions hold the same files: a commit or stash is the same from any checkout. */
 export function sameVersion(a: ReadVersion, b: ReadVersion): boolean {
   return a.scope === b.scope && a.rev === b.rev && (a.scope !== 'worktree' || a.root === b.root)

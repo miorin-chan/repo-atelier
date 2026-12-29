@@ -25,6 +25,7 @@ import {
 } from './state.js'
 import type { PanelState, ReadingAnchor } from './state.js'
 import type { FileAccess, OpenFile } from './detail/FilePane.jsx'
+import type { FileSteps } from './detail/organize.js'
 import type { ReadingLines } from './detail/reading-line.js'
 import { withContext } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
@@ -475,6 +476,8 @@ export function RepoAtelier({
   // The open file stays open as the timeline moves; each file's line outlives its closing.
   const [opened, setOpened] = useState<{ repo: string | null, file: OpenFile } | null>(null)
   const [readingLines] = useState<ReadingLines>(() => new Map())
+  const [fileSteps] = useState<FileSteps>(() => new Map())
+  const fileSearch = useRef('')
   const handoff = useRef(0)
   const timelineScrollRef = useRef(state.timelineScroll)
   const overviewScrollRef = useRef(state.overviewScroll)
@@ -2524,12 +2527,13 @@ export function RepoAtelier({
   // The file layer covers one repository's steps; the activity of every repository keeps its own.
   const openFile = !allScope && opened?.repo === state.repo ? opened.file : null
   useEffect(() => { if (allScope) setOpened(null) }, [allScope])
-  const { repo: fileRepo, node: fileNode, treeDirs } = state
-  const { saveFile } = actions
+  const { repo: fileRepo, node: fileNode, treeDirs, showIgnored } = state
+  const { saveFile, organizeFiles } = actions
+  const canIgnore = capabilities?.ignoredFiles === true
   const previewed = selectedTree !== null && selectedTree.path !== state.repo
   const fileAccess = useMemo<FileAccess>(() => (
-    canEdit ? { kind: 'write', onSave: saveFile } : { kind: previewed ? 'other-worktree' : 'read' }
-  ), [canEdit, previewed, saveFile])
+    canEdit ? { kind: 'write', onSave: saveFile, onOrganize: organizeFiles, steps: fileSteps } : { kind: previewed ? 'other-worktree' : 'read' }
+  ), [canEdit, fileSteps, organizeFiles, previewed, saveFile])
   const files = useMemo<FileLayer>(() => ({
     open: openFile,
     onOpen: file => {
@@ -2541,8 +2545,10 @@ export function RepoAtelier({
     dirs: treeDirs,
     onDirs: dirs => { update({ treeDirs: dirs }) },
     lines: readingLines,
+    search: fileSearch,
     access: fileAccess,
-  }), [fileAccess, fileNode, fileRepo, openFile, readingLines, treeDirs, update])
+    ignored: canIgnore ? { shown: showIgnored, onToggle: shown => { update({ showIgnored: shown }) } } : undefined,
+  }), [canIgnore, fileAccess, fileNode, fileRepo, openFile, readingLines, showIgnored, treeDirs, update])
 
   /** Load the next history page. */
   const loadMore = useCallback(async () => {

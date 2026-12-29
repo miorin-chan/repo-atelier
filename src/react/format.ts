@@ -248,6 +248,12 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'file-outside-scope': 'error.fileOutsideScope',
   'file-too-large': 'error.fileTooLarge',
   'file-write-failed': 'error.fileWriteFailed',
+  'file-exists': 'error.fileExists',
+  'file-nested-repository': 'error.fileNestedRepository',
+  'file-conflicted': 'error.fileConflicted',
+  'file-in-use': 'error.fileInUse',
+  'file-undo-stale': 'error.fileUndoStale',
+  'file-action-failed': 'error.fileActionFailed',
   'staging-unsupported': 'error.stagingUnsupported',
   'staging-failed': 'error.stagingFailed',
   'stage-history-stale': 'error.stageHistoryStale',
@@ -306,9 +312,9 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 }
 
 /** Localized text for one API failure, falling back to the Host message. */
-export function errorMessage(t: Translate, error: { code?: string; message?: string } | null | undefined): string {
+export function errorMessage(t: Translate, error: { code?: string; message?: string; path?: string } | null | undefined): string {
   const key = error?.code === undefined ? undefined : ERROR_KEYS[error.code]
-  if (key !== undefined) return t(key)
+  if (key !== undefined) return error?.path === undefined ? t(key) : t(key, { path: error.path })
   return error?.message ?? t('error.internal')
 }
 

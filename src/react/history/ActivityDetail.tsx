@@ -52,8 +52,9 @@ export function ActivityDetail({ row, repository, memory, onReveal, ...props }: 
   // Activity rows belong to different repositories, so an open file stays with its row.
   const [open, setOpen] = useState<OpenFile | null>(null)
   const [lines] = useState<ReadingLines>(() => new Map())
+  const search = useRef('')
   const files = useMemo<FileLayer>(() => ({
-    open, onOpen: setOpen, node: row.key, dirs: reading.treeDirs, onDirs: treeDirs => { remember({ treeDirs }) }, lines,
+    open, onOpen: setOpen, node: row.key, dirs: reading.treeDirs, onDirs: treeDirs => { remember({ treeDirs }) }, lines, search,
     access: { kind: 'read' },
   }), [lines, open, reading.treeDirs, remember, row.key])
   const { entry } = row

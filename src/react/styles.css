@@ -918,6 +918,18 @@
   overflow-wrap: anywhere;
 }
 
+.vcs-file-dialog-list {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
 .vcs-dialog-commit {
   display: flex;
   align-items: baseline;
@@ -2445,12 +2457,18 @@ select.vcs-dialog-input {
 .vcs-finder-search {
   display: flex;
   flex: none;
+  align-items: center;
+  gap: 2px;
   padding: 8px 8px 4px;
 }
 
-.vcs-finder-search > * {
+.vcs-finder-search > :first-child {
   flex: 1;
   min-width: 0;
+}
+
+.vcs-finder-list[hidden] {
+  display: none;
 }
 
 .vcs-finder-list {
@@ -2507,6 +2525,72 @@ select.vcs-dialog-input {
   box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
 }
 
+/* Rows chosen together, and the directory a drag would drop into. */
+.vcs-finder-row[data-picked] {
+  background: var(--vcs-cursor-fill);
+}
+
+:is(.vcs-finder-row, .vcs-finder-list)[data-drop] {
+  background: var(--vcs-cursor-fill);
+  box-shadow: inset 0 0 0 1px var(--atelier-alias-state-business-primary);
+}
+
+.vcs-finder-row[data-ignored] {
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-finder-naming {
+  cursor: default;
+}
+
+.vcs-finder-input {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 22px;
+  margin: 0 -4px 0 -5px;
+  padding: 0 4px;
+  border: 1px solid var(--atelier-alias-state-business-primary);
+  border-radius: 5px;
+  background: var(--atelier-alias-bg-base);
+  color: var(--atelier-alias-label-primary);
+  font: inherit;
+}
+
+.vcs-finder-input:focus {
+  outline: none;
+}
+
+/* What the last step did, under the tree that shows it. */
+.vcs-finder-step {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 4px 6px 4px 12px;
+  border-top: 0.5px solid var(--atelier-alias-border-l3);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-finder-step > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-finder-step[data-refused] {
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 10%, transparent);
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-finder-undo {
+  flex: none;
+}
+
 .vcs-finder-slot {
   display: inline-flex;
   flex: none;
@@ -2527,7 +2611,53 @@ select.vcs-dialog-input {
   padding-inline-start: 8px;
 }
 
-.vcs-finder-match > .vcs-finder-dir {
+.vcs-finder-heading {
+  margin: 0;
+  padding: 8px 8px 4px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* The file a run of matching lines belongs to. */
+.vcs-finder-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: 0;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.vcs-finder-line {
+  gap: 8px;
+  padding-inline-start: 8px;
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.vcs-finder-number {
+  flex: none;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.vcs-finder-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.vcs-finder-text mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 32%, transparent);
+  color: inherit;
+}
+
+:is(.vcs-finder-match, .vcs-finder-file) > .vcs-finder-dir {
   flex: 0 1000 auto;
   min-width: 0;
   overflow: hidden;

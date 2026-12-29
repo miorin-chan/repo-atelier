@@ -19,12 +19,19 @@ import { BACK, commandKeys, isEditableTarget, movement, unmodified } from '../ke
 import { Tooltip } from '../primitives.js'
 import type { Translate } from '../translate.js'
 import { Button, CheckIcon, Chevron, CopyIcon, IconButton } from '../ui.jsx'
-import { DraftDot, FileFinder } from './FileFinder.jsx'
+import type { FileAction } from '../../core/files.js'
+import { DeleteFilesDialog } from './DeleteFilesDialog.jsx'
+import { FileFinder } from './FileFinder.jsx'
 import type { FileFinderControl } from './FileFinder.jsx'
+import { DraftDot } from './FileTree.jsx'
 import { FileView } from './FileView.jsx'
 import type { FileFacts, FileViewControl, FileViewProps } from './FileView.jsx'
+import type { FileSteps, OrganizeOutcome } from './organize.js'
+import { readingLineKey } from './reading-line.js'
 import type { ReadingLines, ReadVersion } from './reading-line.js'
+import { RenderMenu } from './RenderMenu.jsx'
 import type { FileEntry } from './tree.js'
+import { useFileOrganizer } from './useFileOrganizer.js'
 import type { ChangeSource, EditRefusal } from './version-file.js'
 
 /** The open file layer. */
@@ -39,10 +46,23 @@ export interface OpenFile {
 
 /** Whether the files on show can be written. */
 export type FileAccess =
-  | { kind: 'write', onSave: FileViewProps['onSave'] }
+  | {
+    kind: 'write'
+    onSave: FileViewProps['onSave']
+    /** Create, move, delete, or put back files. */
+    onOrganize: (action: FileAction) => Promise<OrganizeOutcome>
+    /** What the reader did so far, for undo. */
+    steps: FileSteps
+  }
   /** Files on disk in a checkout the panel only previews, which the layer says. */
   | { kind: 'other-worktree' }
   | { kind: 'read' }
+
+/** Whether the tree of a working tree lists ignored files, and the switch for it. */
+export interface IgnoredFiles {
+  shown: boolean
+  onToggle: (shown: boolean) => void
+}
 
 /** The width below which the finder and the text take turns, in CSS pixels. */
 export const FILE_PANE_SPLIT = 640
@@ -83,7 +103,10 @@ export interface FilePaneProps {
   targetsOf: (entry: FileEntry) => readonly DiffTarget[]
   changeSource: ChangeSource
   wrap: boolean
+  onToggleWrap: (wrap: boolean) => void
+  ignored: IgnoredFiles | undefined
   lines: ReadingLines
+  search: MutableRefObject<string>
   /** Show the change at one line of a file in the change tree. */
   onShowChange: (path: string, line: number) => void
   onLeave: () => void
@@ -101,7 +124,7 @@ const NO_DRAFTS: ReadonlySet<string> = new Set()
 
 /** Render the layer over the step's column. */
 export function FilePane({
-  api, repo, version, versionLabel, access, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, lines,
+  api, repo, version, versionLabel, access, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, onToggleWrap, ignored, lines, search,
   onShowChange, onLeave, width, folded, layout, control, t, locale,
 }: FilePaneProps) {
   const { path } = file
@@ -152,6 +175,17 @@ export function FilePane({
       if (focusText) requestAnimationFrame(() => { view.current?.focus() })
     } else onFile({ path: chosen, node: file.node, focus: focusText ? 'text' : null })
   }
+
+  const openLine = (chosen: string, line: number, focusText: boolean) => {
+    if (chosen === path) view.current?.showLine(line)
+    else lines.set(readingLineKey(repo, chosen), { line, version })
+    open(chosen, focusText)
+  }
+  const [query, setQuery] = useState(search.current)
+  const { organizer, asked, revision } = useFileOrganizer(access.kind !== 'write' ? null : {
+    repo, version, onOrganize: access.onOrganize, steps: access.steps, file, onFile, onCreated: created => { open(created, true) },
+    dirs, onDirs, lines, place: () => view.current?.place() ?? null,
+  })
 
   // Take the keyboard where the opening asked for it, once.
   useLayoutEffect(() => {
@@ -271,7 +305,7 @@ export function FilePane({
               {t('file.back')}<kbd className="vcs-key" aria-hidden="true">Esc</kbd>
             </Button>
           ),
-          end: path === null ? null : (
+          end: (
             <>
               {shown?.hasText !== true ? null : (
                 <IconButton
@@ -284,6 +318,14 @@ export function FilePane({
                   {copied ? <CheckIcon /> : <CopyIcon />}
                 </IconButton>
               )}
+              <RenderMenu
+                t={t}
+                options={[
+                  { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
+                  ...ignored === undefined ? []
+                    : [{ id: 'ignored' as const, label: t('file.showIgnored'), checked: ignored.shown, onToggle: () => { ignored.onToggle(!ignored.shown) } }],
+                ]}
+              />
               {dirty && editable === true ? (
                 <Tooltip label={t('file.revertHint')} side="bottom" align="end" delayMs={250} maxWidth={320}>
                   <Button variant="ghost" size="sm" className="vcs-file-revert" onClick={() => { view.current?.revert() }}>{t('file.revert')}</Button>
@@ -312,13 +354,22 @@ export function FilePane({
             api={api}
             repo={repo}
             version={version}
-            freshness={freshness}
+            // Its own steps can leave the list of changes as it was: a new folder is none.
+            freshness={`${freshness}|${revision}`}
+            ignored={ignored?.shown === true}
             path={path}
             dirs={dirs}
             onDirs={onDirs}
             changeOf={changeOf}
             drafts={drafts}
             onOpen={open}
+            onOpenLine={openLine}
+            query={query}
+            onQuery={next => {
+              search.current = next
+              setQuery(next)
+            }}
+            organizer={organizer}
             control={finder}
             t={t}
             locale={locale}
@@ -350,6 +401,7 @@ export function FilePane({
           </div>
         )}
       </div>
+      {asked === null ? null : <DeleteFilesDialog asked={asked} t={t} locale={locale} />}
     </div>
   )
 }
