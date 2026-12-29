@@ -470,7 +470,6 @@ const dictionary: LocaleDict = Object.freeze({
   "refForm.track": "Suivre {branch}",
   "refForm.fastForward": "Avancer rapidement une branche locale",
   "refForm.fastForwardHint": "L’avance rapide est réservée aux branches qui ne sont extraites dans aucun arbre de travail. La branche amont, l’arbre de travail et l’index restent inchangés.",
-  "refForm.occupied": "Extraite dans {path}",
   "refForm.noBranches": "Aucune branche ne correspond.",
   "refForm.filterBranches": "Filtrer les branches par nom",
   "refForm.base": "Branche principale à vérifier avant la suppression",

@@ -27,7 +27,7 @@ import {
   type BatchScope, type BatchSyncAction, type BatchSyncMode, type SyncMode,
 } from './sync.js'
 import { executeRefCommand, refChoices } from './ref-management.js'
-import type { BrowseRefs, RefAction, RefBadgeTarget, RefChoice, RefCommand, RefDialog, RefTarget } from './ref-management.js'
+import type { BrowseRefs, RefAction, RefBadgeTarget, RefChoice, RefCommand, RefDialog, RefOutcome, RefTarget } from './ref-management.js'
 import type { RefIdentity } from '../core/refs.js'
 import { commitBranchRelation, reachableCommits } from './history/commits.js'
 import {
@@ -89,17 +89,8 @@ export interface RefActionEvent extends MenuPoint {
   stopPropagation(): void
 }
 
-/** One reference as the menus classify it. */
-export interface RefEntry {
-  kind: string
-  name: string
-  sha?: string
-  checkout?: string | null
-  upstream?: string | null
-  current?: boolean
-  remote?: string
-  branch?: string
-}
+/** Timeline badges can also name non-Git refs. Narrow the kind before opening a menu. */
+export type RefEntry = Omit<RefBadgeTarget, 'kind'> & { kind: string }
 
 /** The target the shared ref and commit actions menu paints. */
 export interface RefMenuTargetBase {
@@ -116,8 +107,7 @@ export interface BranchMenuTarget extends RefMenuTargetBase {
   domain: 'refs'
   kind: RefBadgeTarget['kind']
   target: RefBadgeTarget
-  choices: RefChoice[]
-  actions: (RefAction | 'details')[]
+  choices: RefChoice<RefAction | 'details'>[]
 }
 
 /** One commit menu. */
@@ -236,14 +226,9 @@ export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBa
   | { kind: WorktreeRemovalAction; tree: WorktreeInfo }
 )
 
-/** The extra fields one branch action takes. */
-export type BranchActionOptions = Omit<BranchOpTarget, 'branch'>
-
-/** The extra fields one commit action takes. */
-export type CommitActionOptions = Omit<CommitOpTarget, 'sha'>
-
-/** What one confirmation dialog reports on submit. */
-export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions, 'expected' | 'expectedTip'>
+/** Only editable fields come back from the branch and commit dialogs. */
+export type DialogConfirmValues = Pick<BranchOpTarget, 'name' | 'local' | 'fastForward' | 'localTip' | 'localCurrent'>
+  & Pick<CommitOpTarget, 'checkout' | 'mode'>
 
 /** Where focus returns after a menu closes. */
 interface MenuReturn {
@@ -376,6 +361,13 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
     && info.detached !== true && info.unborn !== true && typeof info.name === 'string'
     ? info.name
     : null
+}
+
+function expectedCheckout(status: StatusData | null, repo: string): ExpectedCheckout | undefined {
+  const current = checkedOutBranch(status)
+  if (current !== null && status?.repo?.path === repo && status.branch?.oid) {
+    return { worktree: repo, ref: `refs/heads/${current}`, head: status.branch.oid }
+  }
 }
 
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
@@ -711,7 +703,7 @@ export function useRepoActions({
     capabilities?.worktreeCreate === true, t), [capabilities, statusData, t])
 
   /** Open the local, remote-tracking branch or tag menu from a badge. */
-  const openBranchActions = useCallback((entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null): void => {
+  const openBranchActions = useCallback((entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null) => {
     const kind = entry.kind
     if (kind !== 'branch' && kind !== 'remote' && kind !== 'tag') return
     if (kind === 'tag' ? !capabilities?.tagOps : !capabilities?.branchOps) return
@@ -724,13 +716,13 @@ export function useRepoActions({
     const rows = choices(target)
     menuReturnRef.current = { element: returnElement ?? null, domain: 'refs' }
     setMenu({
-      domain: 'refs', kind, target, current, name: entry.name, choices: rows,
-      actions: kind === 'tag' ? ['details', ...rows.map(row => row.id)] : rows.map(row => row.id),
-      disabledActions: Object.fromEntries(rows.flatMap(row => row.disabled ? [[row.id, row.disabled]] : [])),
+      domain: 'refs', kind, target, current, name: entry.name,
+      choices: kind === 'tag' ? [{ id: 'details', label: t('refs.tagDetails') }, ...rows] : rows,
       x: point.clientX,
       y: point.clientY,
     })
-  }, [capabilities, choices, statusData, worktrees])
+    return true
+  }, [capabilities, choices, statusData, t, worktrees])
 
   /** Open the commit actions menu for one timeline commit. */
   const openCommitActions = useCallback((commit: CommitNode, point: MenuPoint, returnElement?: HTMLElement | null): void => {
@@ -800,23 +792,13 @@ export function useRepoActions({
     })
   }, [capabilities, t])
 
-  /** Dispatch a right-click or activated branch/remote/tag badge. */
+  /** Leave the native context menu alone when the badge has no actions. */
   const onRefActions = useCallback((reference: RefEntry, event: RefActionEvent, returnElement?: HTMLElement | null): void => {
-    if (reference.kind === 'branch' && capabilities?.branchOps === true) {
+    if (openBranchActions(reference, event, returnElement)) {
       event.preventDefault()
       event.stopPropagation()
-      openBranchActions(reference, event, returnElement)
-    } else if (reference.kind === 'remote' && capabilities?.branchOps === true) {
-      if (typeof reference.remote !== 'string' || typeof reference.branch !== 'string') return
-      event.preventDefault()
-      event.stopPropagation()
-      openBranchActions(reference, event, returnElement)
-    } else if (reference.kind === 'tag' && capabilities?.tagOps === true) {
-      event.preventDefault()
-      event.stopPropagation()
-      openBranchActions(reference, event, returnElement)
     }
-  }, [capabilities, openBranchActions])
+  }, [openBranchActions])
 
   /** Close the open actions menu. */
   const closeMenu = useCallback((restore: boolean): void => {
@@ -825,79 +807,33 @@ export function useRepoActions({
     else menuReturnRef.current = null
   }, [restoreFocus])
 
-  /** Run one dialog-backed branch, tag, or commit write under the single-flight lock. */
-  const runDialogWrite = useCallback(async <T,>(
-    allowed: boolean,
-    domain: 'branch' | 'tag' | 'commit',
-    action: string,
-    execute: (repo: string) => Promise<T>,
-    onSuccess: (repo: string, value: T, current: boolean) => void,
-    onFailure?: (repo: string, error: ReturnType<typeof failureOf>, current: boolean) => void,
+  /** Settle badge, browser and commit writes before releasing the repository lock. */
+  const runDialogWrite = useCallback(async (
+    domain: RefCommand['domain'],
+    source: BranchOpAction | CommitDialogRequest['kind'] | Extract<RefDialog, { kind: 'form' }>,
+    execute: (repo: string) => Promise<RefOutcome>,
   ): Promise<void> => {
     const repo = writeRootRef.current
-    if (!allowed || repo === null || inFlightRef.current.has(repo)) return
+    if (repo === null || inFlightRef.current.has(repo)) return
+    const action = typeof source === 'string' ? source : `refs:${source.action}`
+    const direct = action === 'push'
     setDialogError(null)
     setNotice(null, repo)
-    const run = await runRepoWrite(repo, domain, action, () => execute(repo))
-    if (!run.started || sessionRef.current !== scopeId) return
-    const current = stateRef.current.repo === repo
-    if (!run.ok) {
-      if (run.error.code === 'checkout-stale' || remoteDeletionExpired(action, run.error.code)) refresh(domain, repo)
-      if (onFailure !== undefined) onFailure(repo, run.error, current)
-      else if (current) setDialogError(run.error)
-      return
-    }
-    onSuccess(repo, run.value, current)
-  }, [refresh, runRepoWrite, scopeId, sessionRef, setNotice, stateRef])
-
-  /** Execute one branch action (`rename`, `delete`, `merge`, `rebase`, `push`, or remote actions). */
-  const runBranchAction = useCallback(async (action: BranchOpAction, branch: string, options: BranchActionOptions = {}): Promise<void> => (
-    runDialogWrite(
-      capabilities?.branchOps === true,
-      'branch',
-      action,
-      repo => api.branchOp(repo, action, { branch, ...options }),
-      (repo, value, current) => {
-        if (current) {
-          setDialog(null)
-          setDialogError(null)
-          clearBranches()
-          if (
-            action === 'checkout-remote'
-            && writeRootRef.current === repo
-            && !(value?.result === 'up-to-date' && value?.switched === false)
-          ) resetReadingForNewHead()
-        }
-        refresh('branch', repo)
-        setNotice({ tone: 'info', text: branchOpMessage(t, action, branch, value) }, repo)
-        if (current && action !== 'push') restoreFocus(false)
-      },
-      action === 'push' ? (repo, error) => {
-        refresh('branch', repo)
-        setNotice({ tone: 'error', text: errorMessage(t, error) }, repo)
-      } : undefined,
-    )
-  ), [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runDialogWrite, setNotice, t])
-
-  const confirmRef = useCallback((command: RefCommand) => {
-    if (dialog?.domain !== 'refs' || dialog.kind !== 'form' || dialog.repo !== writeRootRef.current) return
-    const { repo } = dialog
-    if (inFlightRef.current.has(repo)) return
-    setDialogError(null)
-    setNotice(null, repo)
-    void runRepoWrite(repo, command.domain, `refs:${dialog.action}`, () => executeRefCommand(api, repo, command, t), run => {
+    await runRepoWrite(repo, domain, action, () => execute(repo), run => {
       if (sessionRef.current !== scopeId) return
       const current = stateRef.current.repo === repo
       if (!run.ok) {
-        if (current) setDialogError(run.error)
-        if (run.error.code === 'ref-stale' || run.error.code === 'checkout-stale') refresh(command.domain, repo)
+        const { code } = run.error
+        if (direct || code === 'checkout-stale' || code === 'ref-stale' || remoteDeletionExpired(action, code)) refresh(domain, repo)
+        if (direct) setNotice({ tone: 'error', text: errorMessage(t, run.error) }, repo)
+        else if (current) setDialogError(run.error)
         return
       }
-      refresh(command.domain, repo)
+      refresh(domain, repo)
       const outcome = run.value
       if ('created' in outcome) {
-        if (current) {
-          setDialog({ ...dialog, created: outcome.created })
+        if (current && typeof source !== 'string') {
+          setDialog({ ...source, created: outcome.created })
           setDialogError(outcome.error)
         } else setNotice({ tone: 'error', text: t('refForm.created', { remote: outcome.created.remote }) }, repo)
         return
@@ -906,35 +842,24 @@ export function useRepoActions({
         abortBranches()
         clearBranches()
         setDialog(null)
-        if (outcome.switched) resetReadingForNewHead()
-        restoreFocus(false)
+        if (outcome.switched && writeRootRef.current === repo) resetReadingForNewHead()
+        if (!direct) restoreFocus(false)
       }
       setNotice({ tone: outcome.partial ? 'error' : 'info', text: outcome.text }, repo)
     })
-  }, [abortBranches, api, clearBranches, dialog, refresh, resetReadingForNewHead, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
+  }, [abortBranches, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runRepoWrite, scopeId, sessionRef, setDialog, setNotice, stateRef, t])
 
-  /** Execute one commit action (`tag`, `branch`, `checkout`, `cherry-pick`, `revert`, `drop`, `merge`, `rebase`, `reset`). */
-  const runCommitAction = useCallback(async (action: CommitDialogKind, target: { sha: string }, values: CommitActionOptions = {}): Promise<void> => (
-    runDialogWrite(
-      capabilities?.commitOps === true,
-      'commit',
-      action,
-      repo => api.commitOp(repo, action, { sha: target.sha, ...values }),
-      (repo, value, current) => {
-        if (current) {
-          setDialog(null)
-          setDialogError(null)
-          clearBranches()
-          if (writeRootRef.current === repo && (
-            action === 'checkout' || (action === 'reset' && values.mode === 'hard') || (action === 'branch' && values.checkout === true)
-          )) resetReadingForNewHead()
-        }
-        refresh('commit', repo)
-        setNotice({ tone: 'info', text: commitOpMessage(t, action, target, value) }, repo)
-        if (current) restoreFocus(false)
-      },
-    )
-  ), [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runDialogWrite, setNotice, t])
+  const confirmRef = useCallback((command: RefCommand) => {
+    if (dialog?.domain !== 'refs' || dialog.kind !== 'form' || dialog.repo !== writeRootRef.current) return
+    void runDialogWrite(command.domain, dialog, repo => executeRefCommand(api, repo, command, t))
+  }, [api, dialog, runDialogWrite, t])
+
+  const runBranchAction = useCallback((action: BranchDialogRequest['kind'] | 'push', target: BranchOpTarget) =>
+    runDialogWrite('branch', action, async repo => {
+      const result = await api.branchOp(repo, action, target)
+      const switched = action === 'checkout-remote' && !(result?.result === 'up-to-date' && result.switched === false)
+      return { text: branchOpMessage(t, action, target.branch, result), switched }
+    }), [api, runDialogWrite, t])
 
   /** Run any index action under the same guard and refresh both staging groups. */
   const runStageWrite = useCallback(async (
@@ -995,8 +920,7 @@ export function useRepoActions({
     if (repo === null || capabilities === null
       || (action.domain !== 'worktree' && writeRootRef.current !== repo)) return false
     const current = checkedOutBranch(statusData)
-    const expected: ExpectedCheckout | undefined = current !== null && statusData?.repo?.path === repo && statusData.branch?.oid
-      ? { worktree: repo, ref: `refs/heads/${current}`, head: statusData.branch.oid } : undefined
+    const expected = expectedCheckout(statusData, repo)
     const missingCheckout = (domain: 'commit' | 'branch') => {
       setMenu(null)
       restoreFocus(true)
@@ -1019,7 +943,7 @@ export function useRepoActions({
           run = () => switchBranch(branch, action.expectedTip)
         } else if (kind === 'push') {
           if (!action.expectedUpstream || !action.expectedTip) return false
-          run = () => runBranchAction(kind, branch, { expectedTip: action.expectedTip, expectedUpstream: action.expectedUpstream })
+          run = () => runBranchAction(kind, { branch, expectedTip: action.expectedTip, expectedUpstream: action.expectedUpstream })
         } else if (kind === 'merge' || kind === 'merge-remote' || kind === 'delete') {
           if (kind !== 'delete' && !expected) return missingCheckout('branch')
           if (restore !== undefined) menuReturnRef.current = { element: null, domain: 'refs', restore }
@@ -1027,8 +951,7 @@ export function useRepoActions({
             setDialog({ domain: 'refs', kind: 'form', action: kind, target, expected, repo })
           })
           return true
-        }
-        else {
+        } else {
           const integrates = kind === 'rebase' || kind === 'pull-remote'
           if (integrates && expected === undefined) return missingCheckout('branch')
           request = { domain: 'branch', repo, kind, branch, current, remote, local,
@@ -1095,16 +1018,34 @@ export function useRepoActions({
     else void navigator.clipboard.writeText(text).then(() => report(true), () => report(false))
   }, [restoreFocus, scopeId, sessionRef, setNotice, stateRef, t])
 
-  const chooseRef = useCallback((action: RefAction, target: RefTarget): void => {
+  const chooseRef = useCallback(function choose(action: RefAction, target: RefTarget | RefBadgeTarget): void {
+    const badge = target.kind !== 'commit' && !('oid' in target)
     if (action === 'copy-name' || action === 'copy-id') {
       const text = action === 'copy-name' ? target.name : target.kind === 'remote-tag' ? target.oid : target.sha
       if (text) copyRef(text)
+      else if (badge) resolveRef(target, entry => choose(action, entry))
       return
     }
     const root = writeRootRef.current
     if (!root || stateRef.current.repo !== root) return
     setMenu(null)
     setDialogError(null)
+    if (action === 'checkout' || action === 'rename' || action === 'push' || action === 'rebase'
+      || action === 'pull-remote' || action === 'checkout-remote' || action === 'delete-remote') {
+      if (target.kind !== 'branch' && target.kind !== 'remote') return
+      if (action === 'push' && (target.kind !== 'branch' || !target.upstream)) {
+        if (badge) browseRefs({ kind: 'branch', initialName: target.name, initialSha: target.sha ?? undefined, openMenu: true })
+        else setDialogError({ code: 'no-upstream' })
+        return
+      }
+      if (badge && !target.sha) return resolveRef(target, entry => choose(action, entry))
+      const expectedTip = badge ? target.sha ?? undefined : target.oid
+      openAction({ domain: 'branch', kind: action, branch: target.name, expectedTip,
+        expectedUpstream: target.kind === 'branch' ? target.upstream ?? undefined : undefined,
+        ...(target.kind === 'remote' ? { remote: target.remote, local: target.branch } : {}) })
+      return
+    }
+    if (badge) return resolveRef(target, entry => choose(action, entry))
     if (action === 'create-branch' || action === 'worktree' || action === 'detach') {
       if (target.kind === 'remote-tag' || !target.sha) return
       const source = target.kind === 'commit' ? undefined : { ref: target.ref, oid: target.oid }
@@ -1112,23 +1053,8 @@ export function useRepoActions({
         sha: target.sha, subject: target.name, source })
       return
     }
-    if (action === 'checkout' || action === 'rename' || action === 'push' || action === 'rebase'
-      || action === 'pull-remote' || action === 'checkout-remote' || action === 'delete-remote') {
-      if (target.kind !== 'branch' && target.kind !== 'remote') return
-      if (action === 'push' && (target.kind !== 'branch' || !target.upstream)) {
-        setDialogError({ code: 'no-upstream' })
-        return
-      }
-      openAction({ domain: 'branch', kind: action, branch: target.name, expectedTip: target.oid,
-        expectedUpstream: target.kind === 'branch' ? target.upstream ?? undefined : undefined,
-        ...(target.kind === 'remote' ? { remote: target.remote, local: target.branch } : {}) })
-      return
-    }
-    const current = checkedOutBranch(statusData)
-    const expected: ExpectedCheckout | undefined = current && statusData?.repo?.path === root && statusData.branch?.oid
-      ? { worktree: root, ref: `refs/heads/${current}`, head: statusData.branch.oid } : undefined
-    setDialog({ domain: 'refs', kind: 'form', action, repo: root, target, expected })
-  }, [copyRef, openAction, stateRef, statusData])
+    setDialog({ domain: 'refs', kind: 'form', action, repo: root, target, expected: expectedCheckout(statusData, root) })
+  }, [browseRefs, copyRef, openAction, resolveRef, stateRef, statusData])
 
   /** Translate one enabled menu item into the same explicit target used by direct buttons. */
   const chooseMenuAction = useCallback((action: string): void => {
@@ -1136,18 +1062,11 @@ export function useRepoActions({
     const chosen = <T extends string,>(kinds: readonly T[]) => kinds.find(kind => kind === action)
     switch (menu.domain) {
       case 'refs': {
-        const kind = chosen(menu.actions)
+        const choice = menu.choices.find(row => row.id === action)
+        if (!choice || choice.disabled) return
         const target = menu.target
-        if (kind === 'details') browseRefs({ kind: 'tag', initialName: target.name, initialSha: target.sha ?? undefined })
-        else if (kind === 'copy-name') copyRef(target.name)
-        else if (kind === 'copy-id' && target.sha) copyRef(target.sha)
-        else if (kind === 'push' && !target.upstream) {
-          browseRefs({ kind: 'branch', initialName: target.name, initialSha: target.sha ?? undefined, openMenu: true })
-        } else if (kind !== undefined && target.kind !== 'tag' && target.sha && (kind === 'checkout' || kind === 'push'
-          || kind === 'rename' || kind === 'rebase' || kind === 'checkout-remote' || kind === 'delete-remote' || kind === 'pull-remote')) {
-          openAction({ domain: 'branch', kind, branch: target.name, remote: target.remote, local: target.branch,
-            expectedTip: target.sha, expectedUpstream: target.upstream ?? undefined })
-        } else if (kind !== undefined) resolveRef(target, entry => chooseRef(kind, entry))
+        if (choice.id === 'details') browseRefs({ kind: 'tag', initialName: target.name, initialSha: target.sha ?? undefined })
+        else chooseRef(choice.id, target)
         break
       }
       case 'commit': {
@@ -1189,19 +1108,23 @@ export function useRepoActions({
         break
       }
     }
-  }, [browseRefs, chooseRef, copyRef, fetchRepository, menu, onBatchMode, openAction, resolveRef, restoreFocus, syncRepositories, syncRepository])
+  }, [browseRefs, chooseRef, fetchRepository, menu, onBatchMode, openAction, restoreFocus, syncRepositories, syncRepository])
 
   /** Submit the open confirmation dialog. */
   const confirmDialog = useCallback((values: DialogConfirmValues): void => {
-    if (dialog === null) return
-    if ((dialog.domain === 'branch' || dialog.domain === 'commit') && dialog.repo !== writeRootRef.current) return
-    if (dialog.domain === 'branch') {
-      void runBranchAction(dialog.kind, dialog.branch, dialog.kind === 'delete-remote'
-        ? { remote: dialog.remote, expectedTip: dialog.expectedTip } : { ...values, expected: dialog.expected, expectedTip: dialog.expectedTip })
-    } else if (dialog.domain === 'commit') {
-      void runCommitAction(dialog.kind, dialog, { ...values, expected: dialog.expected, source: dialog.source })
+    if (!dialog || dialog.repo !== writeRootRef.current) return
+    if (dialog.domain === 'branch' && capabilities?.branchOps) {
+      const { kind, branch, expectedTip, expected, remote } = dialog
+      void runBranchAction(kind, kind === 'delete-remote' ? { branch, expectedTip, remote } : { ...values, branch, expectedTip, expected })
+    } else if (dialog.domain === 'commit' && capabilities?.commitOps) {
+      const { kind, sha, expected, source } = dialog
+      void runDialogWrite('commit', kind, async repo => {
+        const result = await api.commitOp(repo, kind, { ...values, sha, expected, source })
+        const switched = kind === 'checkout' || (kind === 'reset' && values.mode === 'hard') || (kind === 'branch' && values.checkout)
+        return { text: commitOpMessage(t, kind, dialog, result), switched }
+      })
     }
-  }, [dialog, runBranchAction, runCommitAction])
+  }, [api, capabilities, dialog, runBranchAction, runDialogWrite, t])
 
   const clearDialogError = useCallback(() => { setDialogError(null) }, [])
 

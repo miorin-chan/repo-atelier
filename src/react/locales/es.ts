@@ -470,7 +470,6 @@ const dictionary: LocaleDict = Object.freeze({
   "refForm.track": "Seguir a {branch}",
   "refForm.fastForward": "Avanzar rápidamente una rama local",
   "refForm.fastForwardHint": "Solo se puede avanzar una rama que no esté en uso en ningún árbol de trabajo. El upstream, el árbol de trabajo y el índice se mantienen sin cambios.",
-  "refForm.occupied": "En uso en {path}",
   "refForm.noBranches": "Ninguna rama coincide.",
   "refForm.filterBranches": "Filtrar ramas por nombre",
   "refForm.base": "Rama principal para la comprobación previa al borrado",

@@ -440,7 +440,6 @@ const dictionary: LocaleDict = Object.freeze({
   "refForm.track": "{branch} を追跡",
   "refForm.fastForward": "ローカルブランチを早送り",
   "refForm.fastForwardHint": "どのワークツリーでもチェックアウトされていないブランチだけを早送りできます。上流設定、ワークツリー、インデックスは変更しません。",
-  "refForm.occupied": "{path} でチェックアウト済み",
   "refForm.noBranches": "一致するブランチがありません。",
   "refForm.filterBranches": "ブランチ名で絞り込む",
   "refForm.base": "削除前に確認するメインライン",

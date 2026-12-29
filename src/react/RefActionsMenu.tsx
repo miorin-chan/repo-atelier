@@ -19,6 +19,7 @@ import { stashActionMeta } from './stash.js'
 import { BATCH_MODE_KEYS, isBatchSyncMode, syncActionMeta } from './sync.js'
 import type { SyncActionMeta } from './sync.js'
 import type { RefMenuTarget } from './useRepoActions.js'
+import type { RefChoice } from './ref-management.js'
 import { PointMenu } from './PointMenu.jsx'
 import { Tooltip } from './primitives.js'
 import { BatchModeIcon, CheckIcon, RefBadge } from './ui.jsx'
@@ -52,9 +53,6 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
     const meta = syncActionMeta(action)
     return meta === undefined ? action : t(meta.labelKey)
   }
-  if (target.domain === 'refs') {
-    return action === 'details' ? t('refs.tagDetails') : target.choices.find(row => row.id === action)?.label ?? action
-  }
   const key = actionMeta(target.kind, action)?.labelKey
   return key === undefined ? action : t(key)
 }
@@ -85,16 +83,16 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
       : t('branch.menuLabel', { branch: target.name })
 
   const batch = target.kind === 'sync' ? target.batch : undefined
-  const item = (action: string) => {
-    const label = actionLabel(target, action, t)
-    const meta = actionMeta(target.kind, action)
-    const destructive = target.kind === 'worktree' ? action === 'remove' : target.domain === 'refs'
-      ? target.choices.find(row => row.id === action)?.danger : meta?.destructive === true
+  const choices: RefChoice<string>[] = target.domain === 'refs' ? target.choices : target.actions.map(id => ({
+    id, label: actionLabel(target, id, t), disabled: target.disabledActions?.[id],
+    danger: target.kind === 'worktree' ? id === 'remove' : actionMeta(target.kind, id)?.destructive,
+  }))
+  const item = ({ id: action, label, danger, disabled: reason }: RefChoice<string>) => {
     // Keep display and clipboard actions available during a write.
     const mode = batch !== undefined && isBatchSyncMode(action) ? action : null
     const readOnly = target.domain === 'refs' && (action === 'details' || action === 'copy-name' || action === 'copy-id')
     const disabledReason = mode !== null ? undefined
-      : target.disabledActions?.[action] ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
+      : reason ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
     const disabled = mode === null && ((busy && !readOnly) || disabledReason !== undefined)
     return (
       <Tooltip
@@ -107,7 +105,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         <button
           type="button"
           role={mode === null ? 'menuitem' : 'menuitemradio'}
-          className={`vcs-menu-item vcs-ref-ops-item${destructive ? ' vcs-ref-ops-danger' : ''}`}
+          className={`vcs-menu-item vcs-ref-ops-item${danger ? ' vcs-ref-ops-danger' : ''}`}
           data-ops-item=""
           aria-checked={mode === null ? undefined : mode === batch?.mode}
           aria-disabled={disabled ? 'true' : undefined}
@@ -128,7 +126,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   return (
     <PointMenu
       point={target}
-      estimate={{ width: MENU_WIDTH, height: target.actions.length * ITEM_HEIGHT + EXTRA_HEIGHT }}
+      estimate={{ width: MENU_WIDTH, height: choices.length * ITEM_HEIGHT + EXTRA_HEIGHT }}
       label={menuLabel}
       kind={target.kind}
       onClose={onClose}
@@ -149,13 +147,13 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         {target.kind === 'branch' && target.current ? <span className="vcs-ref-ops-current">{t('branch.current')}</span> : null}
         {target.kind === 'remote' ? <span className="vcs-ref-ops-remote">{t('branch.remoteTag')}</span> : null}
       </p>
-      {batch === undefined ? target.actions.map((action, index) => {
-        const group = actionMeta(target.kind, action)?.group
-        const previousGroup = index > 0 ? actionMeta(target.kind, target.actions[index - 1])?.group : group
+      {batch === undefined ? choices.map((choice, index) => {
+        const group = actionMeta(target.kind, choice.id)?.group
+        const previousGroup = index > 0 ? actionMeta(target.kind, choices[index - 1].id)?.group : group
         return (
-          <div key={action}>
+          <div key={choice.id}>
             {index > 0 && group !== previousGroup ? <div className="vcs-ref-ops-sep" role="separator" /> : null}
-            {item(action)}
+            {item(choice)}
           </div>
         )
       }) : (
@@ -163,10 +161,10 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           {/* The modes pick the next left click; the one-off commands below run now. The group is named
               for assistive tech only: a visible heading would stack under the menu's own title. */}
           <div role="group" aria-label={t('all.modeHeading')}>
-            {target.actions.filter(isBatchSyncMode).map(action => <div key={action}>{item(action)}</div>)}
+            {choices.filter(row => isBatchSyncMode(row.id)).map(row => <div key={row.id}>{item(row)}</div>)}
           </div>
           <div className="vcs-ref-ops-sep" role="separator" />
-          {target.actions.filter(action => !isBatchSyncMode(action)).map(action => <div key={action}>{item(action)}</div>)}
+          {choices.filter(row => !isBatchSyncMode(row.id)).map(row => <div key={row.id}>{item(row)}</div>)}
         </>
       )}
     </PointMenu>

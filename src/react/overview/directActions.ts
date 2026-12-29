@@ -8,6 +8,7 @@ import type { RepositoryCapabilities, WorktreeInfo } from '../api.js'
 import { BRANCH_BUSY_KEYS, branchActions, remoteBranchActions } from '../branch.js'
 import type { BranchMenuAction } from '../branch.js'
 import { COMMIT_BUSY_KEYS } from '../commit.js'
+import { refBusyKey } from '../ref-management.js'
 import { SYNC_BUSY_KEYS } from '../sync.js'
 import type { RepoAction, RepoWrite } from '../useRepoActions.js'
 import { worktreeActionReason } from '../worktrees.js'
@@ -119,13 +120,13 @@ export function repositorySyncTargets(
 
 /** The step currently holding one repository's client write lock. */
 export function writeReason(write: RepoWrite): string {
+  if (write.action.startsWith('refs:')) return refBusyKey(write.action.slice('refs:'.length), write.domain === 'tag')
   switch (write.domain) {
     case 'sync': return SYNC_BUSY_KEYS[write.action] ?? 'top.syncing'
     case 'fetch': return 'fetch.working'
     case 'switch': return 'top.switching'
     case 'branch': return BRANCH_BUSY_KEYS[write.action] ?? 'branch.working'
-    case 'tag': return write.action === 'refs:push-tag' ? 'tag.pushing'
-      : write.action === 'refs:delete-tag' || write.action === 'refs:delete-remote-tag' ? 'tag.deleting' : 'branch.working'
+    case 'tag': return 'branch.working'
     case 'commit': return COMMIT_BUSY_KEYS[write.action] ?? 'branch.working'
     case 'stage': return 'stage.updatingIndex'
     case 'worktree': return write.action === 'remove' ? 'worktree.removing' : 'worktree.working'

@@ -470,7 +470,6 @@ const dictionary: LocaleDict = Object.freeze({
   "refForm.track": "Track {branch}",
   "refForm.fastForward": "Fast-forward a local branch",
   "refForm.fastForwardHint": "Only an unused branch can advance. Its upstream, working tree and index stay unchanged.",
-  "refForm.occupied": "Checked out in {path}",
   "refForm.noBranches": "No matching branches.",
   "refForm.filterBranches": "Filter branches by name",
   "refForm.base": "Mainline to check before deletion",

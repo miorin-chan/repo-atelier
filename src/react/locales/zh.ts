@@ -440,7 +440,6 @@ const dictionary: LocaleDict = Object.freeze({
   "refForm.track": "跟踪 {branch}",
   "refForm.fastForward": "快进本地分支",
   "refForm.fastForwardHint": "只能快进未检出的分支，保留原有上游，工作树和暂存区保持不变。",
-  "refForm.occupied": "已在 {path} 检出",
   "refForm.noBranches": "没有匹配的分支。",
   "refForm.filterBranches": "按名称筛选分支",
   "refForm.base": "删除前要核对的主线",

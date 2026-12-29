@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { RefEntry, RefKind, RefListing, TagDetail } from '../core/refs.js'
 import type { Api, ApiFailure } from './api.js'
-import { ApiError, failureOf } from './api.js'
+import { ApiError } from './api.js'
 import { Dialog, DialogSelect } from './Dialog.jsx'
 import { errorMessage, formatDateTime, shortSha } from './format.js'
 import { anchorMenuPoint, isContextMenuKey, unmodified } from './keys.js'
@@ -14,6 +14,7 @@ import { Input, SearchIcon, SegmentedControl, StateDot, Tooltip } from './primit
 import type { RefBrowserProps, RefChoice, RefTarget } from './ref-management.js'
 import type { Translate } from './translate.js'
 import { Button, CheckIcon, CopyIcon, IconButton, MoreIcon, PlusIcon, RemoveIcon } from './ui.jsx'
+import { EXACT_BATCH, useRead, useRefPages, type ExactNames, type ReadResult } from './useRefReads.js'
 
 type RemoteTag = Extract<RefTarget, { kind: 'remote-tag' }>
 type LocalTag = Extract<RefEntry, { kind: 'tag' }>
@@ -25,67 +26,11 @@ type Overlay = { anchor: HTMLElement } & (
   | { kind: 'details'; tag: DetailedTag }
 )
 
-type ReadResult<T> = { status: 'loading' } | { status: 'error'; error: ApiFailure } | { status: 'ready'; data: T }
-
-/** Hide old data during render, including the interval before the previous effect is cleaned up. */
-function useRead<T>(read: ((signal: AbortSignal) => Promise<T>) | null) {
-  const [attempt, setAttempt] = useState(0)
-  const [answer, setAnswer] = useState<{ read: typeof read; attempt: number; result: ReadResult<T> }>()
-  useEffect(() => {
-    if (read === null) return
-    const controller = new AbortController()
-    const finish = (result: ReadResult<T>) => {
-      if (!controller.signal.aborted) setAnswer({ read, attempt, result })
-    }
-    read(controller.signal).then(data => finish({ status: 'ready', data }), error => finish({ status: 'error', error: failureOf(error) }))
-    return () => { controller.abort() }
-  }, [read, attempt])
-  const result = answer?.read === read && answer.attempt === attempt ? answer.result : { status: 'loading' as const }
-  return { ...result, retry: () => { setAttempt(n => n + 1) } }
-}
-
 interface Filter {
   kind: RefKind
   search: string
   /** A direct entry point or a folded group of tags, before the user starts searching. */
-  names?: ReadonlyMap<string, string | null | undefined>
-}
-
-// Each exact name asks Git for a separate annotation, so bound both tile and remote lookups.
-const EXACT_BATCH = 8
-
-interface Page extends RefListing {
-  offset: number
-  changed?: boolean
-}
-
-async function readPage(api: Api, repo: string, filter: Filter, previous: Page | null, signal: AbortSignal): Promise<Page> {
-  const { kind, names, search } = filter
-  const offset = previous?.offset ?? 0
-  const before = previous?.entries ?? []
-  if (names?.size) {
-    const batch = [...names.keys()].slice(offset, offset + EXACT_BATCH)
-    const results = await Promise.all(batch.map(name => api.refs(repo, { kind, name }, signal)))
-    const found = results.flatMap((page, i) => page.entries.filter(entry => {
-      const sha = names.get(batch[i])
-      return entry.kind === kind && entry.name === batch[i] && (sha === undefined || entry.sha === sha)
-    }))
-    const next = offset + batch.length
-    return { ...results[0], entries: [...before, ...found], offset: next, more: next < names.size,
-      changed: previous?.changed || found.length !== batch.length }
-  }
-  const page = await api.refs(repo, { kind, search: search.trim(), offset }, signal)
-  const entries = new Map([...before, ...page.entries].map(entry => [entry.ref, entry]))
-  return { ...page, entries: [...entries.values()], offset: offset + page.entries.length }
-}
-
-function useListing(api: Api, repo: string, filter: Filter) {
-  const [cursor, setCursor] = useState<{ filter: Filter; page: Page }>()
-  const previous = cursor?.filter === filter ? cursor.page : null
-  const read = useCallback((signal: AbortSignal) => readPage(api, repo, filter, previous, signal), [api, repo, filter, previous])
-  const result = useRead(read)
-  const page = result.status === 'ready' ? result.data : previous
-  return { page, result, more: () => { if (page?.more) setCursor({ filter, page }) } }
+  names?: ExactNames
 }
 
 /** Keep focus inside the dialog when a retry or next-page button is replaced by a spinner. */
@@ -374,7 +319,7 @@ function Actions({ menu, close, refresh, details, api, repo, t, choices, busy, o
   )
 }
 
-function emptyMessage(t: Translate, filter: Filter, page: Page) {
+function emptyMessage(t: Translate, filter: Filter, page: RefListing) {
   if (filter.kind === 'remote' && !page.remotes.length) return t('error.noRemote')
   if (filter.names || filter.search.trim()) return t('refs.noMatches')
   if (filter.kind === 'remote') return t('refs.noTracking')
@@ -410,7 +355,8 @@ function Browser(props: RefBrowserProps) {
   }, [props.suspended])
   const entered = useRef(false)
   const { kind, search, names } = filter
-  const { page, result, more } = useListing(api, repo, filter)
+  const query = useMemo(() => ({ kind: filter.kind, search: filter.search.trim(), offset: 0 }), [filter])
+  const { page, result, more } = useRefPages(api, repo, query, names)
   const { root: list, hold } = useReadFocus(result.status)
   const head = page?.head
   const tags = kind === 'tag'

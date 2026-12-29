@@ -530,7 +530,6 @@ const dictionary: LocaleDict = Object.freeze({
   "refForm.track": "Отслеживать {branch}",
   "refForm.fastForward": "Перемотать локальную ветку вперёд",
   "refForm.fastForwardHint": "Перемотать вперёд можно только ветку, которая не используется ни в одном рабочем дереве. Upstream, рабочее дерево и индекс останутся без изменений.",
-  "refForm.occupied": "Используется в {path}",
   "refForm.noBranches": "Подходящих веток нет.",
   "refForm.filterBranches": "Фильтровать ветки по имени",
   "refForm.base": "Основная ветка для проверки перед удалением",

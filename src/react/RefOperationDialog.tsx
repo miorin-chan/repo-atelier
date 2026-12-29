@@ -1,14 +1,15 @@
 /** Confirm a single reference operation. The owner serializes writes and retains partial successes. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { MergeStrategy, RefListing, RefQuery, TagType } from '../core/refs.js'
-import { failureOf, type ApiFailure } from './api.js'
+import type { MergeStrategy, RefQuery, TagType } from '../core/refs.js'
+import type { ApiFailure } from './api.js'
 import { validNewBranchName } from './branch.js'
 import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { errorMessage, shortSha } from './format.js'
 import { Checkbox, StateDot } from './primitives.js'
-import type { RefCommand, RefOperationProps, RefTarget } from './ref-management.js'
+import { refBusyKey, type RefCommand, type RefOperationProps, type RefTarget } from './ref-management.js'
 import { Button } from './ui.jsx'
+import { useRefPages } from './useRefReads.js'
 
 type Target<K extends RefTarget['kind']> = Extract<RefTarget, { kind: K }>
 type Fields<K extends RefTarget['kind']> = { form: RefOperationProps; target: Target<K> }
@@ -43,13 +44,12 @@ interface ConfirmationProps {
   command: RefCommand | null
   danger?: boolean
   focusCancel?: boolean
-  busyLabel?: string
   onConfirm?: RefOperationProps['onConfirm']
   children: ReactNode
 }
 
 function Confirmation({
-  form, title, confirm, command, danger, focusCancel = true, busyLabel, onConfirm = form.onConfirm, children,
+  form, title, confirm, command, danger, focusCancel = true, onConfirm = form.onConfirm, children,
 }: ConfirmationProps) {
   const { repo, busy, blocked, error, t, onCancel } = form
   const cancel = useRef<HTMLButtonElement>(null)
@@ -62,7 +62,7 @@ function Confirmation({
   return (
     <Dialog
       className="vcs-ref-operation" titleId="vcs-ref-operation-title" title={title} repo={showsWorktree ? undefined : repo} t={t}
-      busy={busy} blocked={blocked} error={error} busyLabel={busyLabel ?? t('branch.working')}
+      busy={busy} blocked={blocked} error={error} busyLabel={t(refBusyKey(form.action, !!form.created))}
       cancelRef={cancel} cancelAutofocus={focusCancel} canSubmit={canSubmit} danger={danger}
       confirmLabel={confirm} onCancel={onCancel} onSubmit={() => { if (canSubmit) onConfirm(command) }}
     >
@@ -79,33 +79,12 @@ function Value({ label, value, oid }: { label: string; value: string; oid?: stri
   )
 }
 
-/** A new query immediately invalidates the old result, even when its transport ignores abort. */
+/** Form inputs recreate inline queries on every render. Only changed fields start a new read. */
 function useRefs({ api, repo }: RefOperationProps, query: Omit<RefQuery, 'offset'> | null) {
-  const scope = useMemo(() => ({ api, repo, query }), [api, repo, query?.kind, query?.search, query?.name, query?.base])
-  const [page, setPage] = useState<{ scope: typeof scope; previous?: RefListing }>()
-  const previous = page?.scope === scope ? page.previous : undefined
-  type Answer = { result: RefListing; error?: never } | { result?: never; error: ApiFailure }
-  const [answer, setAnswer] = useState<Answer & { scope: typeof scope; page: typeof page }>()
-  const current = answer?.scope === scope && answer.page === page ? answer : undefined
-
-  useEffect(() => {
-    if (!scope.query) return
-    const controller = new AbortController()
-    const next = previous ? { ...scope.query, offset: previous.entries.length } : scope.query
-    scope.api.refs(scope.repo, next, controller.signal).then(result => {
-      if (controller.signal.aborted) return
-      setAnswer({ scope, page, result: previous ? { ...result, entries: [...previous.entries, ...result.entries] } : result })
-    }).catch(reason => {
-      if (!controller.signal.aborted) setAnswer({ scope, page, error: failureOf(reason) })
-    })
-    return () => controller.abort()
-  }, [scope, page, previous])
-
-  const data = current?.result ?? previous
-  return {
-    data, loading: query !== null && !current, error: current?.error,
-    load: () => setPage({ scope, previous: data }),
-  }
+  const stable = useMemo(() => query, [query?.kind, query?.search, query?.name, query?.base])
+  const { page: data, result, more } = useRefPages(api, repo, stable)
+  const error = result.status === 'error' ? result.error : undefined
+  return { data, loading: !!query && result.status === 'loading', error, load: error ? result.retry : more }
 }
 
 function ReadStatus({ form: { busy, t }, read, loading, group }: {
@@ -189,7 +168,7 @@ function BranchPicker({ form, label, value, onChoose }: {
           return (
             <option key={entry.ref} value={entry.ref} disabled={occupied}>
               {action === 'delete' ? entry.ref : entry.name}
-              {occupied && entry.kind === 'branch' ? ` · ${t('refForm.occupied', { path: entry.checkout ?? form.repo })}` : ''}
+              {occupied && entry.kind === 'branch' ? ` · ${t('refs.checkedOut', { path: entry.checkout ?? form.repo })}` : ''}
             </option>
           )
         })}
@@ -215,7 +194,7 @@ function PushBranch({ form, target }: Fields<'branch'>) {
   const valid = validNewBranchName(destination)
   const upstream = track ? remote && valid ? `${remote}/${destination}` : '—' : target.upstream
   return (
-    <Confirmation form={form} title={t('refForm.pushTo')} confirm={t('branch.push')} busyLabel={t('branch.pushing')}
+    <Confirmation form={form} title={t('refForm.pushTo')} confirm={t('branch.push')}
       focusCancel={false} command={remote && valid ? { domain: 'branch', request: {
         action: 'push-to', branch: target.name, expectedTip: target.oid, expectedUpstream: target.upstream,
         remote, destination, setUpstream: track,
@@ -263,7 +242,7 @@ function CreateLocal({ form, target }: Fields<'remote'>) {
   const valid = validNewBranchName(local)
   return (
     <Confirmation form={form} title={t('commit.createBranchTitle')} confirm={t('commit.createBranchAction')}
-      focusCancel={false} busyLabel={t('commit.creatingBranch')} command={valid ? { domain: 'branch', request: {
+      focusCancel={false} command={valid ? { domain: 'branch', request: {
         action: 'create-local', branch: target.name, expectedTip: target.oid, local, track, checkout,
       } } : null}>
       <Value label={t('refForm.source')} value={target.ref} oid={target.oid} />
@@ -310,7 +289,7 @@ function DeleteBranch({ form, target }: Fields<'branch'>) {
   return (
     <Confirmation form={form} onConfirm={command => { setSubmitted(comparison); form.onConfirm(command) }}
       title={t('branch.deleteTitle')} confirm={force ? t('branch.deleteAnyway') : t('branch.deleteAction')}
-      busyLabel={t('branch.deleting')} danger command={matches && !occupied ? { domain: 'branch', request: {
+      danger command={matches && !occupied ? { domain: 'branch', request: {
         action: 'delete', branch: target.name, expectedTip: target.oid, base: { ref: comparison.ref, oid: comparison.oid }, force,
       } } : null}>
       <p className="vcs-dialog-text">{t('branch.deleteText', { branch: target.name })}</p>
@@ -318,7 +297,7 @@ function DeleteBranch({ form, target }: Fields<'branch'>) {
       <BranchPicker form={form} value={base} onChoose={choose} label={t('refForm.base')} />
       <ReadStatus form={form} read={read} loading={t('diff.loading')} />
       {read.data && !matches && <p className="vcs-dialog-warning" role="alert">{t('refForm.changed')}</p>}
-      {occupied && <p className="vcs-dialog-warning" role="alert">{t('refForm.occupied', { path: occupied })}</p>}
+      {occupied && <p className="vcs-dialog-warning" role="alert">{t('refs.checkedOut', { path: occupied })}</p>}
       {matches && <>
         <Value label={t('refForm.base')} value={comparison.ref} oid={comparison.oid} />
         <p className={comparison.unique ? 'vcs-dialog-warning' : 'vcs-dialog-text'} role="status">
@@ -336,7 +315,7 @@ function MergeBranch({ form, target }: Fields<'branch' | 'remote'>) {
     default: t('refForm.defaultMerge'), 'ff-only': t('refForm.ffOnly'), 'no-ff': t('refForm.noFf'), squash: t('refForm.squash'),
   }
   return (
-    <Confirmation form={form} title={t('branch.mergeTitle')} busyLabel={t('branch.merging')}
+    <Confirmation form={form} title={t('branch.mergeTitle')}
       confirm={strategy === 'squash' ? t('refForm.squash') : t('branch.mergeAction')}
       command={expected && (action === 'merge' || action === 'merge-remote') ? { domain: 'branch', request: {
         action, branch: target.name, expectedTip: target.oid, strategy, expected,
@@ -370,7 +349,7 @@ function CreateTag({ form, target }: Fields<'commit' | 'branch' | 'remote' | 'ta
   const valid = validTagName(name)
   const { sha } = target
   return (
-    <Confirmation form={form} title={t('commit.addTagTitle')} focusCancel={false} busyLabel={t('commit.tagging')}
+    <Confirmation form={form} title={t('commit.addTagTitle')} focusCancel={false}
       confirm={publish ? t('refForm.createAndPush') : t('commit.addTagAction')}
       command={sha && valid && (!publish || remote) ? { domain: 'commit', request: {
         action: 'tag', sha, name, tagType,
@@ -450,7 +429,7 @@ function LocalTag({ form, target }: Fields<'tag'>) {
   const tag = { tag: target.name, expectedTip: target.oid }
   return (
     <Confirmation form={form} title={pushing ? t('tag.pushTitle') : t('tag.deleteTitle')} danger={!pushing}
-      confirm={pushing ? t('tag.pushAction') : t('branch.deleteAction')} busyLabel={pushing ? t('tag.pushing') : t('tag.deleting')}
+      confirm={pushing ? t('tag.pushAction') : t('branch.deleteAction')}
       command={pushing && !remote ? null : { domain: 'tag', request: pushing
         ? { ...tag, action: 'push', remote } : { ...tag, action: 'delete' } }}>
       <TagIdentity form={form} name={target.name} oid={target.oid} />
@@ -486,7 +465,7 @@ function RetryPush({ form, created }: { form: RefOperationProps; created: NonNul
   const { name, remote, oid } = created
   const { t } = form
   return (
-    <Confirmation form={form} title={t('tag.pushTitle')} confirm={t('refForm.retryPush')} busyLabel={t('tag.pushing')}
+    <Confirmation form={form} title={t('tag.pushTitle')} confirm={t('refForm.retryPush')}
       command={{ domain: 'tag', request: { action: 'push', tag: name, expectedTip: oid, remote } }}>
       <TagIdentity form={form} name={name} oid={oid} />
       <Value label={t('tag.remote')} value={remote} />

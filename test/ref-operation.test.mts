@@ -81,16 +81,21 @@ test('a one-off push has an explicit destination and preserves the previous upst
 
 test('upstream selection can reach a later page or clear tracking without a push', async () => {
   const queries = []
+  const first = { ...remote, ref: 'refs/remotes/upstream/release', name: topic.upstream }
   const api = { async refs(_repo, query) {
     queries.push(query)
-    return query.offset ? list([remote]) : list([{ ...remote, ref: 'refs/remotes/upstream/release', name: topic.upstream }], { more: true })
+    // A moving list can repeat the last row. The cursor still counts both pages.
+    return query.offset === 2 ? list([remote]) : list([first], { more: true })
   } }
   await withForm('set-upstream', topic, async ({ harness, body, change, blocked, check, submit, sent }) => {
     change('vcs-ref-branch', 'refs/remotes/upstream/release')
     blocked()
-    harness.mouseClick(body.querySelectorAll('.vcs-button').find(button => textOf(button) === 'history.loadMore'))
-    await harness.settle()
-    assert.deepEqual(queries, [{ kind: 'remote' }, { kind: 'remote', offset: 1 }])
+    for (let i = 0; i < 2; i++) {
+      harness.mouseClick(body.querySelectorAll('.vcs-button').find(button => textOf(button) === 'history.loadMore'))
+      await harness.settle()
+    }
+    assert.deepEqual(queries, [{ kind: 'remote' }, { kind: 'remote', offset: 1 }, { kind: 'remote', offset: 2 }])
+    assert.deepEqual(body.querySelector('[id="vcs-ref-branch"]').children.map(option => option.props.value), ['', first.ref, remote.ref])
     change('vcs-ref-branch', remote.ref)
     assert.ok(textOf(body).includes(remote.name))
     submit()

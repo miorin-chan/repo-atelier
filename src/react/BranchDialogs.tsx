@@ -17,17 +17,8 @@ import type { BranchDialogRequest, DialogConfirmValues } from './useRepoActions.
 import { Dialog, DialogTextInput } from './Dialog.jsx'
 import { shortSha } from './format.js'
 
-/** The copy and confirmation label for one dialog kind. */
-interface DialogCopy {
-  title: string
-  action: string
-}
-
-/** Branch operations that confirm through this dialog; `push` runs from the menu. */
-type BranchDialogKind = BranchDialogRequest['kind']
-
 /** The copy and confirmation label for each branch dialog kind. */
-const DIALOG_COPY: Readonly<Record<BranchDialogKind, DialogCopy>> = {
+const DIALOG_COPY: Record<BranchDialogRequest['kind'], { title: string; action: string }> = {
   rename: { title: 'branch.renameTitle', action: 'branch.renameAction' },
   rebase: { title: 'branch.rebaseTitle', action: 'branch.rebaseAction' },
   'checkout-remote': { title: 'branch.checkoutRemoteTitle', action: 'branch.checkoutRemoteAction' },
@@ -73,12 +64,8 @@ export function BranchDialog({
     : undefined
   const errorBranchExists = checkoutRemote && error?.code === 'branch-exists' && trimmed !== ''
     && (submittedLocal === null ? trimmed === (request?.local ?? '').trim() : submittedLocal === trimmed)
-  const localExists = existingBranch !== undefined
-    || errorBranchExists
-    || (checkoutRemote && trimmed !== '' && knownExisting === trimmed)
-  const occupiedElsewhere = existingBranch !== undefined
-    && existingBranch.occupied === true
-    && !existingBranch.current
+  const localExists = existingBranch !== undefined || errorBranchExists || knownExisting === trimmed
+  const occupiedElsewhere = existingBranch?.occupied === true && !existingBranch.current
   const isCurrentLocal = existingBranch?.current === true
   const canFastForward = existingBranch?.sha !== undefined && !occupiedElsewhere
   const fastForward = canFastForward && confirmed?.name === trimmed && confirmed.sha === existingBranch.sha
@@ -88,18 +75,11 @@ export function BranchDialog({
     if (checkoutRemote) loadBranches?.()
   }, [checkoutRemote, loadBranches])
 
+  const conflict = errorBranchExists ? trimmed : undefined
   useEffect(() => {
-    if (errorBranchExists) {
-      setKnownExisting(trimmed)
-      loadBranches?.()
-    }
-  }, [errorBranchExists, loadBranches, trimmed])
-
-  useEffect(() => {
-    if (checkoutRemote && error?.code === 'branch-in-use') {
-      loadBranches?.()
-    }
-  }, [checkoutRemote, error?.code, loadBranches])
+    if (conflict) setKnownExisting(conflict)
+    if (checkoutRemote && (conflict || error?.code === 'branch-in-use')) loadBranches?.()
+  }, [checkoutRemote, conflict, error?.code, loadBranches])
 
   useEffect(() => {
     if (!checkoutRemote || existingBranch || !errorBranchExists || !request.repo) return
@@ -121,18 +101,16 @@ export function BranchDialog({
   const remoteRef = request.kind === 'delete-remote' && request.remote && request.branch.startsWith(`${request.remote}/`)
     && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(request.expectedTip ?? '')
     ? `refs/heads/${request.branch.slice(request.remote.length + 1)}` : null
-  const canSubmit = !busy && !blocked && error?.code !== 'ref-stale' && error?.code !== 'checkout-stale' && !remoteDeletionExpired(request.kind, error?.code)
-    && (request.kind !== 'delete-remote' || remoteRef !== null) && (
-    !naming
-    || (
-      trimmed !== ''
-      && (request.kind !== 'rename' || trimmed !== request.branch)
-      && (!checkoutRemote || !localExists || (fastForward && !occupiedElsewhere))
-    )
-  )
-  const confirmLabel = checkoutRemote && fastForward && canFastForward
+  const stale = error?.code === 'ref-stale' || error?.code === 'checkout-stale' || remoteDeletionExpired(request.kind, error?.code)
+  const canSubmit = !busy && !blocked && !stale && (!destructive || remoteRef !== null)
+    && (!naming || (trimmed !== '' && (checkoutRemote ? !localExists || fastForward : trimmed !== request.branch)))
+  const confirmLabel = fastForward
     ? t(isCurrentLocal ? 'branch.fastForwardAction' : 'branch.fastForwardCheckoutAction')
     : t(copy.action)
+  const confirmLocal = (branch?: Local) => {
+    setConfirmed(branch)
+    if (error && !stale) onClearError?.()
+  }
 
   const submit = () => {
     if (!canSubmit) return
@@ -161,23 +139,10 @@ export function BranchDialog({
       onCancel={onCancel}
       onSubmit={submit}
     >
-      {request.kind === 'rename' ? (
-        <>
-          <p className="vcs-dialog-text">{t('branch.renameText', { branch: request.branch })}</p>
-          <label className="vcs-dialog-label" htmlFor="vcs-branch-name">{t('branch.newName')}</label>
-          <DialogTextInput
-            id="vcs-branch-name"
-            value={name}
-            disabled={busy}
-            autoFocusTarget
-            onChange={event => { setName(event.currentTarget.value) }}
-          />
-        </>
-      ) : null}
-      {request.kind === 'checkout-remote' ? (
+      {naming && (
         <>
           <p className="vcs-dialog-text">
-            {t(
+            {!checkoutRemote ? t('branch.renameText', { branch: request.branch }) : t(
               !localExists ? 'branch.checkoutRemoteText'
                 : occupiedElsewhere ? 'branch.checkoutRemoteOccupiedHint'
                 : fastForward ? (isCurrentLocal ? 'branch.checkoutRemoteFastForwardCurrentHint' : 'branch.checkoutRemoteFastForwardHint')
@@ -189,7 +154,7 @@ export function BranchDialog({
                   : { branch: request.branch, local: trimmed },
             )}
           </p>
-          <label className="vcs-dialog-label" htmlFor="vcs-branch-name">{t('branch.localName')}</label>
+          <label className="vcs-dialog-label" htmlFor="vcs-branch-name">{t(checkoutRemote ? 'branch.localName' : 'branch.newName')}</label>
           <DialogTextInput
             id="vcs-branch-name"
             value={name}
@@ -197,8 +162,7 @@ export function BranchDialog({
             autoFocusTarget
             onChange={event => {
               setName(event.currentTarget.value)
-              setConfirmed(undefined)
-              if (error && error.code !== 'ref-stale' && error.code !== 'checkout-stale') onClearError?.()
+              if (checkoutRemote) confirmLocal()
             }}
           />
           {existingBranch?.sha && <p className="vcs-dialog-text"><code>refs/heads/{trimmed} · {existingBranch.sha}</code></p>}
@@ -210,10 +174,7 @@ export function BranchDialog({
                 type="checkbox"
                 checked={fastForward}
                 disabled={busy}
-                onChange={event => {
-                  setConfirmed(event.currentTarget.checked ? existingBranch : undefined)
-                  if (error && error.code !== 'ref-stale' && error.code !== 'checkout-stale') onClearError?.()
-                }}
+                onChange={event => confirmLocal(event.currentTarget.checked ? existingBranch : undefined)}
               />
               <span>
                 {t(
@@ -224,8 +185,8 @@ export function BranchDialog({
             </label>
           ) : null}
         </>
-      ) : null}
-      {request.kind === 'delete-remote' ? (
+      )}
+      {destructive ? (
         <>
           <p className="vcs-dialog-text">{t('branch.deleteRemoteText', { branch: request.branch })}</p>
           {remoteRef === null ? <p className="vcs-dialog-error" role="alert">{t('error.remoteBranchStale')}</p> : (

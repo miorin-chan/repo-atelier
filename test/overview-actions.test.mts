@@ -281,6 +281,9 @@ test('another write on the repository blocks its row sync, while a running sync 
   assert.equal(writeReason({ domain: 'sync', action: 'pull-rebase' }), 'sync.rebasing')
   assert.equal(writeReason({ domain: 'sync', action: 'push' }), 'sync.pushing')
   assert.equal(writeReason({ domain: 'fetch', action: 'fetch' }), 'fetch.working')
+  assert.equal(writeReason({ domain: 'branch', action: 'refs:merge-remote' }), 'branch.merging')
+  assert.equal(writeReason({ domain: 'commit', action: 'refs:create-tag' }), 'commit.tagging')
+  assert.equal(writeReason({ domain: 'tag', action: 'refs:create-tag' }), 'tag.pushing')
 })
 
 test('the clean rule keeps repositories whose row sync only pushes or only pulls, active or not', () => {

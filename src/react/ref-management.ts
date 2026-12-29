@@ -1,7 +1,7 @@
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { BranchManagementRequest, MergeStrategy, RefEntry, RefIdentity, RefKind, TagRequest, TagType } from '../core/refs.js'
 import { ApiError, failureOf, type Api, type ApiFailure } from './api.js'
-import { branchActionMeta, branchActions, remoteBranchActions } from './branch.js'
+import { BRANCH_ACTION_META, BRANCH_BUSY_KEYS, branchActions, remoteBranchActions, type BranchMenuAction } from './branch.js'
 import { branchOpMessage, commitOpMessage, shortSha, tagOpMessage } from './format.js'
 import type { Translate } from './translate.js'
 
@@ -11,11 +11,22 @@ export type RefTarget = RefEntry | { kind: 'commit'; name: string; sha: string }
 export type RefFormAction = 'push-to' | 'set-upstream' | 'create-local' | 'fast-forward' | 'create-tag'
   | 'rename-tag' | 'move-tag' | 'delete-tag' | 'push-tag' | 'fetch-tag' | 'delete-remote-tag'
   | 'delete' | 'merge' | 'merge-remote'
-export type RefAction = RefFormAction | 'copy-name' | 'copy-id' | 'create-branch' | 'detach' | 'worktree'
-  | 'checkout' | 'rename' | 'push' | 'rebase' | 'pull-remote' | 'checkout-remote' | 'delete-remote'
+export type RefAction = RefFormAction | BranchMenuAction | 'copy-name' | 'copy-id' | 'create-branch' | 'detach' | 'worktree'
 
-export interface RefChoice {
-  id: RefAction
+/** The dialog and progress line describe the same write, including a push-only retry. */
+export function refBusyKey(action: string, retry: boolean): string {
+  switch (action) {
+    case 'create-tag': return retry ? 'tag.pushing' : 'commit.tagging'
+    case 'push-tag': return 'tag.pushing'
+    case 'delete-tag': case 'delete-remote-tag': return 'tag.deleting'
+    case 'push-to': return 'branch.pushing'
+    case 'create-local': return 'commit.creatingBranch'
+    default: return BRANCH_BUSY_KEYS[action] ?? 'branch.working'
+  }
+}
+
+export interface RefChoice<Action extends string = RefAction> {
+  id: Action
   label: string
   disabled?: string
   danger?: boolean
@@ -104,7 +115,7 @@ export function refChoices(
     const occupied = !current && target.kind === 'branch' && target.checkout ? t('refs.checkedOut', { path: target.checkout }) : undefined
     const actions = remote ? remoteBranchActions({ currentBranch }) : branchActions({ current, currentBranch })
     for (const id of actions) {
-      const meta = branchActionMeta(id)!
+      const meta = BRANCH_ACTION_META[id]
       const disabled = id === 'checkout' || id === 'delete' || id === 'rename' ? occupied
         : id === 'push' && target.kind === 'branch' && target.upstream === null ? t('top.syncNoUpstream') : undefined
       const label = t(meta.labelKey, id === 'merge' || id === 'rebase' ? { branch: target.name } : undefined)
