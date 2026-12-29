@@ -4416,6 +4416,8 @@ test('remote branch checkout creates a tracking branch and refuses bad targets',
 test('remote branch checkout fast-forwards an existing local branch and refuses non-FF, dirty, or occupied targets', async () => {
   const action = buildActionFixture('remote-checkout-ff')
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
+  const fastForward = (branch: string, local: string, localTip: string, localCurrent: boolean) =>
+    postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch, local, fastForward: true, localTip, localCurrent })
 
   // A sibling or child-prefixed branch must not confuse exact local branch inspection.
   git(action.repo, ['branch', 'plain-extra', action.unmergedSha])
@@ -4423,25 +4425,13 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   git(action.repo, ['config', 'branch.plain.remote', 'origin'])
   git(action.repo, ['config', 'branch.plain.merge', 'refs/heads/plain'])
 
-  const prefixOnly = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'team',
-    fastForward: true, localTip: action.baseSha, localCurrent: false,
-  })
+  const prefixOnly = await fastForward('origin/remote-tracking', 'team', action.baseSha, false)
   assert.equal(prefixOnly.status, 409)
   assert.equal(prefixOnly.body.error.code, 'ref-stale')
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/team/sub']), action.baseSha)
 
   // 1. Fast-forward a non-current local branch behind the remote, preserving its upstream config.
-  const ffSwitched = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'plain',
-    fastForward: true, localTip: action.mainSha, localCurrent: false,
-  })
+  const ffSwitched = await fastForward('origin/remote-tracking', 'plain', action.mainSha, false)
   assert.equal(ffSwitched.status, 200)
   assert.deepEqual(ffSwitched.body, {
     branch: 'origin/remote-tracking',
@@ -4457,13 +4447,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
 
   // 2. Up-to-date non-current branch switches cleanly without changing its commit.
   git(action.repo, ['switch', '-q', 'main'])
-  const upToDateSwitched = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'plain',
-    fastForward: true, localTip: action.trackingSha, localCurrent: false,
-  })
+  const upToDateSwitched = await fastForward('origin/remote-tracking', 'plain', action.trackingSha, false)
   assert.equal(upToDateSwitched.status, 200)
   assert.deepEqual(upToDateSwitched.body, {
     branch: 'origin/remote-tracking',
@@ -4474,13 +4458,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'plain')
 
   // 3. Up-to-date current branch reports switched: false.
-  const upToDateCurrent = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'plain',
-    fastForward: true, localTip: action.trackingSha, localCurrent: true,
-  })
+  const upToDateCurrent = await fastForward('origin/remote-tracking', 'plain', action.trackingSha, true)
   assert.equal(upToDateCurrent.status, 200)
   assert.deepEqual(upToDateCurrent.body, {
     branch: 'origin/remote-tracking',
@@ -4491,13 +4469,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
 
   // 4. Fast-forward the currently checked-out branch in place, preserving upstream config.
   git(action.repo, ['switch', '-q', 'main'])
-  const ffCurrent = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'main',
-    fastForward: true, localTip: action.mainSha, localCurrent: true,
-  })
+  const ffCurrent = await fastForward('origin/remote-tracking', 'main', action.mainSha, true)
   assert.equal(ffCurrent.status, 200)
   assert.deepEqual(ffCurrent.body, {
     branch: 'origin/remote-tracking',
@@ -4511,10 +4483,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   assert.equal(git(action.repo, ['config', '--get', 'branch.main.merge']), 'refs/heads/main')
 
   // 5. A missing receiver is never turned into a new tracking branch without a new request.
-  const missingReceiver = await postBranchOp(action.handlers.branchOp, {
-    ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'brand-new',
-    fastForward: true, localTip: action.baseSha, localCurrent: false,
-  })
+  const missingReceiver = await fastForward('origin/remote-topic', 'brand-new', action.baseSha, false)
   assert.equal(missingReceiver.body.error.code, 'ref-stale')
   assert.equal(git(action.repo, ['branch', '--list', 'brand-new']), '')
   const brandNew = await postBranchOp(action.handlers.branchOp, {
@@ -4530,26 +4499,14 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   assert.equal(git(action.repo, ['config', '--get', 'branch.brand-new.merge']), 'refs/heads/remote-topic')
 
   // 6. Ahead local branch is refused with branch-not-fast-forward and leaves refs untouched.
-  const ahead = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/main',
-    local: 'tracking',
-    fastForward: true, localTip: action.trackingSha, localCurrent: false,
-  })
+  const ahead = await fastForward('origin/main', 'tracking', action.trackingSha, false)
   assert.equal(ahead.status, 409)
   assert.equal(ahead.body.error.code, 'branch-not-fast-forward')
   assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'brand-new')
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/tracking']), action.trackingSha)
 
   // 7. Diverged local branch is refused with branch-not-fast-forward and leaves refs untouched.
-  const diverged = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-topic',
-    local: 'unmerged',
-    fastForward: true, localTip: action.unmergedSha, localCurrent: false,
-  })
+  const diverged = await fastForward('origin/remote-topic', 'unmerged', action.unmergedSha, false)
   assert.equal(diverged.status, 409)
   assert.equal(diverged.body.error.code, 'branch-not-fast-forward')
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/unmerged']), action.unmergedSha)
@@ -4558,13 +4515,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   git(action.repo, ['branch', 'plain2', action.baseSha])
   git(action.repo, ['switch', '-q', 'merged'])
   writeFileSync(join(action.repo, 'base.txt'), 'dirty\n')
-  const dirtyNonCurrent = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'plain2',
-    fastForward: true, localTip: action.baseSha, localCurrent: false,
-  })
+  const dirtyNonCurrent = await fastForward('origin/remote-tracking', 'plain2', action.baseSha, false)
   assert.equal(dirtyNonCurrent.status, 409)
   assert.equal(dirtyNonCurrent.body.error.code, 'switch-blocked')
   assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'merged')
@@ -4575,13 +4526,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   git(action.repo, ['checkout', '--', 'base.txt'])
   git(action.repo, ['switch', '-q', 'plain2'])
   writeFileSync(join(action.repo, 'base.txt'), 'dirty-current\n')
-  const dirtyCurrent = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'plain2',
-    fastForward: true, localTip: action.baseSha, localCurrent: true,
-  })
+  const dirtyCurrent = await fastForward('origin/remote-tracking', 'plain2', action.baseSha, true)
   assert.equal(dirtyCurrent.status, 409)
   assert.equal(dirtyCurrent.body.error.code, 'switch-blocked')
   assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'plain2')
@@ -4594,13 +4539,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   const wtDir = join(dirname(action.repo), 'wt-plain2')
   git(action.repo, ['worktree', 'add', '-q', wtDir, 'plain2'])
   try {
-    const occupied = await postBranchOp(action.handlers.branchOp, {
-      ...body,
-      action: 'checkout-remote',
-      branch: 'origin/remote-tracking',
-      local: 'plain2',
-      fastForward: true, localTip: action.baseSha, localCurrent: false,
-    })
+    const occupied = await fastForward('origin/remote-tracking', 'plain2', action.baseSha, false)
     assert.equal(occupied.status, 409)
     assert.equal(occupied.body.error.code, 'branch-in-use')
     assert.equal(git(action.repo, ['rev-parse', 'refs/heads/plain2']), action.baseSha)
@@ -4616,13 +4555,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     // Conflict sets up MERGE_HEAD.
   }
   const mergeHead = git(action.repo, ['rev-parse', 'MERGE_HEAD'])
-  const duringMerge = await postBranchOp(action.handlers.branchOp, {
-    ...body,
-    action: 'checkout-remote',
-    branch: 'origin/remote-tracking',
-    local: 'plain3',
-    fastForward: true, localTip: action.baseSha, localCurrent: false,
-  })
+  const duringMerge = await fastForward('origin/remote-tracking', 'plain3', action.baseSha, false)
   assert.equal(duringMerge.status, 409)
   assert.equal(duringMerge.body.error.code, 'switch-blocked')
   assert.equal(git(action.repo, ['rev-parse', 'MERGE_HEAD']), mergeHead)

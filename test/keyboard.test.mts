@@ -2498,6 +2498,7 @@ test('a tiled repository with no tags can create the first and retry just its fa
     assert.deepEqual(writes, [['/api/vcs.commit-op', { scopeId, repo: tileAlpha, action: 'tag', name: 'v1',
       sha: tileMain, tagType: 'annotated', message: 'release' }], push, push])
     assert.ok(dialog() == null)
+    assert.match(textOf(body), /tag\.pushed/u)
   })
 })
 
@@ -6519,24 +6520,11 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
 
     // Reactive fallback: when branches list missed an existing branch, branch-exists reveals the option and retains it after clearing error.
     let reactiveSubmitted = null
-    harness.mount(harness.react.createElement(BranchDialog, {
-      key: 'remote-reactive-test',
-      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
-      error: null,
-      busy: false,
-      branches: existingBranches,
-      onClearError: () => { clearedErrors += 1 },
-      onCancel: () => {},
-      onConfirm: values => { reactiveSubmitted = values },
-      t,
-    }))
-    await harness.settle()
-    assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
-    harness.mount(harness.react.createElement(BranchDialog, {
+    const renderCheckout = error => harness.mount(harness.react.createElement(BranchDialog, {
       key: 'remote-reactive-test',
       request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra', repo: tileAlpha },
       api: { refs: async () => ({ entries: [{ kind: 'branch', name: 'extra', sha: tileLoose, current: false, checkout: null }] }) },
-      error: { code: 'branch-exists', message: 'exists' },
+      error,
       busy: false,
       branches: existingBranches,
       onClearError: () => { clearedErrors += 1 },
@@ -6544,21 +6532,15 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
       onConfirm: values => { reactiveSubmitted = values },
       t,
     }))
+    renderCheckout(null)
+    await harness.settle()
+    assert.ok(body.querySelector('[id="vcs-branch-fast-forward"]') == null)
+    renderCheckout({ code: 'branch-exists', message: 'exists' })
     await harness.settle()
     assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) != null)
     body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
     assert.ok(clearedErrors >= 1)
-    harness.mount(harness.react.createElement(BranchDialog, {
-      key: 'remote-reactive-test',
-      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
-      error: null,
-      busy: false,
-      branches: existingBranches,
-      onClearError: () => { clearedErrors += 1 },
-      onCancel: () => {},
-      onConfirm: values => { reactiveSubmitted = values },
-      t,
-    }))
+    renderCheckout(null)
     await harness.settle()
     assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')?.props.checked, true)
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })

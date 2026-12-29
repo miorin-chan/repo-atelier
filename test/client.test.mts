@@ -1042,24 +1042,21 @@ test('tag and branch menus keep legal operations available for non-commits and o
   for (const id of ['push-to', 'set-upstream', 'create-tag', 'merge']) assert.equal(branch.get(id).disabled, undefined)
 })
 
-test('tag publication binds the creation result and returns a push-only retry on failure', async () => {
+test('tag publication binds the exact creation result and refuses to guess a missing or mismatched object', async () => {
   const sha = '1'.repeat(40), oid = '2'.repeat(40), tag = 'release'
   const writes = []
-  const api = {
-    commitOp: async () => { writes.push('created'); return { tag, oid, sha } },
-    tagOp: async (repo, request) => {
-      writes.push({ repo, request })
-      if (writes.length === 2) throw { code: 'tag-push-failed' }
-      return { tag, remote: request.remote, pushed: true }
-    },
-  }
-  const result = await executeRefCommand(api, '/repo', { domain: 'commit', publishTo: 'fork', request: {
+  const publish = created => executeRefCommand({
+    commitOp: async () => created,
+    tagOp: async (repo, request) => { writes.push({ repo, request }); throw { code: 'tag-push-failed' } },
+  }, '/repo', { domain: 'commit', publishTo: 'fork', request: {
     action: 'tag', name: tag, sha, tagType: 'annotated', message: 'release',
   } }, key => key)
+  await assert.rejects(publish({ tag, sha }), { code: 'ref-stale' })
+  await assert.rejects(publish({ tag: 'other', sha, oid }), { code: 'ref-stale' })
+  assert.deepEqual(writes, [])
+  const result = await publish({ tag, oid, sha })
   assert.deepEqual(result, { created: { name: tag, oid, remote: 'fork' }, error: { code: 'tag-push-failed' } })
-  const request = { action: 'push', tag, expectedTip: oid, remote: 'fork' }
-  assert.deepEqual(await executeRefCommand(api, '/repo', { domain: 'tag', request }, key => key), { text: 'tag.pushed' })
-  assert.deepEqual(writes, ['created', { repo: '/repo', request }, { repo: '/repo', request }])
+  assert.deepEqual(writes, [{ repo: '/repo', request: { action: 'push', tag, expectedTip: oid, remote: 'fork' } }])
 })
 
 test('tagOpMessage names the tag and the remote it reached', () => {
