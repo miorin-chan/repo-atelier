@@ -1032,6 +1032,8 @@
 .vcs-change-dialog details > code {
   user-select: text;
   white-space: normal;
+  /* Keep the full 40-character revision together in the narrow sidebar. */
+  letter-spacing: -0.015em;
 }
 
 .vcs-change-subject {
