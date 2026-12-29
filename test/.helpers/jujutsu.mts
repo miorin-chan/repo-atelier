@@ -9,7 +9,7 @@ import { createAtelierRoutes } from '../../dist/node/index.js'
 import { createFakeFs, createFakeSubprocess, GIT_TEST_ENV, initRepo, type FakeSubprocessOptions } from './host-harness.mts'
 
 /** A private home, repository and route host. Assertions read recorded revisions without snapshotting. */
-export function jujutsuFixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu', beforeSpawn?: FakeSubprocessOptions['beforeSpawn']) {
+export function jujutsuFixture(t: TestContext, vcs: 'jujutsu' | 'git' | 'colocated' | 'linked' = 'jujutsu', beforeSpawn?: FakeSubprocessOptions['beforeSpawn']) {
   const tmp = realpathSync(tmpdir())
   const home = mkdtempSync(join(tmp, 'atelier-jj-'))
   const repo = join(home, 'source')
@@ -34,9 +34,16 @@ export function jujutsuFixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu
   const parents = (rev = '@'): string[] => JSON.parse(field('json(parents.map(|p| p.commit_id()))', rev))
   const op = () => read('op', 'log', '-G', '-n', '1', '-T', 'id')
   const add = (name: string, rev: string) => jj('workspace', 'add', '--name', name, '-r', rev, join(home, name))
-  mkdirSync(repo)
-  if (vcs === 'git') initRepo(repo, { env })
-  else jj('git', 'init', '--no-colocate')
+  if (vcs === 'linked') {
+    const primary = join(home, 'primary')
+    mkdirSync(primary)
+    run(primary, 'git', 'init', '--colocate')
+    run(primary, 'workspace', 'add', '--colocate', '-r', 'root()', repo)
+  } else {
+    mkdirSync(repo)
+    if (vcs === 'git') initRepo(repo, { env })
+    else jj('git', 'init', vcs === 'colocated' ? '--colocate' : '--no-colocate')
+  }
   const routes = createAtelierRoutes({
     fs: createFakeFs(), subprocess: createFakeSubprocess({ env, beforeSpawn }),
     scopes: {

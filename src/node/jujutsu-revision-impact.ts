@@ -1,7 +1,9 @@
 /** Inspect a pinned graph without snapshotting any working copy. */
 import { createHash } from 'node:crypto'
 import type { RevisionImpact, RevisionPoint, RevisionQuery } from '../core/revision.js'
+import { VcsError } from '../core/errors.js'
 import { COMMIT_FILE_MAX } from './commit.js'
+import { checkColocatedGit } from './jj-colocated.js'
 import type { JujutsuRunner } from './jujutsu.js'
 import { readState, staleChange } from './jujutsu-change.js'
 import { readAt, readProtection, records, unavailable } from './jujutsu-inspect.js'
@@ -129,8 +131,19 @@ export async function inspectRevision(runner: JujutsuRunner, root: string, signa
     roots.set(tree.name, tree.path)
     if (await readProtection(runner, tree.path, signal, op) === undefined) unknown = true
   }
-  const blocked = shared.size ? 'shared' : obstruction(input, source, destination, affected, files)
+  let blocked: RevisionImpact['blocked'] = shared.size ? 'shared' : obstruction(input, source, destination, affected, files)
     ?? (unknown || roots.size !== heads.size ? 'unknown' : null)
+  const checkSplit = action === 'split'
+    ? () => checkColocatedGit(runner, root, signal, view.parents[0], affected.flatMap(row => row.bookmarks))
+    : undefined
+  if (checkSplit && !blocked) {
+    try {
+      await checkSplit()
+    } catch (error) {
+      if (!(error instanceof VcsError) || error.code !== 'worktree-dirty') throw error
+      blocked = 'gitIndex'
+    }
+  }
   const mayAbandon = view.discardable && !checkout.immutable && (action === 'insertBefore'
     || (action === 'insertAfter' && target !== input.head))
   const bookmarks = [...new Set(affected.filter(row => row.sha !== target).flatMap(row => row.bookmarks))].sort()
@@ -141,7 +154,7 @@ export async function inspectRevision(runner: JujutsuRunner, root: string, signa
   const fingerprint = createHash('sha256').update(JSON.stringify([action, lastWrite, !!input.descendants, !!input.retainBookmarks,
     summary, affected.map(row => [row.sha, row.bookmarks])])).digest('hex')
   const impact: RevisionImpact = { ...summary, fingerprint }
-  return { impact, view, roots, revisions, range }
+  return { impact, view, roots, revisions, range, checkSplit }
 }
 
 export type RevisionInspection = Awaited<ReturnType<typeof inspectRevision>>

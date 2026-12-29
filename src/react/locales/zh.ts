@@ -102,6 +102,7 @@ const dictionary: LocaleDict = Object.freeze({
   "revision.blocked.cycle": "目标位置会造成循环，请选择其他版本。",
   "revision.blocked.unchanged": "此操作不会改变历史。",
   "revision.blocked.files": "此变更需要至少两个可拆分的文件。",
+  "revision.blocked.gitIndex": "拆分可能覆盖 Git 暂存区。请先保存已暂存的改动，完成正在进行的 Git 操作后再试。",
   "revision.hint.duplicate": "在相同的父提交上创建副本。原变更、书签和 @ 均保持不变。",
   "revision.hint.insertBefore": "在所选变更和它的父提交之间插入空变更，并开始编辑它。",
   "revision.hint.insertAfter": "在所选变更和它的子变更之间插入空变更，并开始编辑它。",

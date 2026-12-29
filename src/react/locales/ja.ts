@@ -102,6 +102,7 @@ const dictionary: LocaleDict = Object.freeze({
   "revision.blocked.cycle": "この移動先を選ぶと履歴に循環が生じます。別のリビジョンを選択してください。",
   "revision.blocked.unchanged": "この操作を行っても履歴は変わりません。",
   "revision.blocked.files": "変更を分割するには、少なくとも 2 つのファイルが必要です。",
+  "revision.blocked.gitIndex": "分割すると Git のインデックスが上書きされる可能性があります。ステージした変更を保存し、進行中の Git 操作を完了してから再試行してください。",
   "revision.hint.duplicate": "同じ親コミットを持つコピーを作成します。元の変更、ブックマーク、@ の位置は変わりません。",
   "revision.hint.insertBefore": "選択した変更とその親コミットの間に空の変更を挿入し、編集を開始します。",
   "revision.hint.insertAfter": "選択した変更とその子変更の間に空の変更を挿入し、編集を開始します。",

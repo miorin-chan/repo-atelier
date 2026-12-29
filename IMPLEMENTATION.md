@@ -480,6 +480,15 @@ Jujutsu 先做快照再解析修订集。
 除复制与反向应用外，还要检查快照可能改写的 `@` 后代。
 非法字段返回 `400 bad-request`，过期返回 `409 worktree-stale`，无法确认安全时返回 `409 worktree-protected`。
 
+共置仓库的 `split` 与操作恢复共用 [Git 检查](src/node/jj-colocated.ts)。
+通过工作树自己的 Git 目录和共享目录核对 Jujutsu 存储、`HEAD` 与 `@` 的第一父提交、相关分支占用及 Git 操作状态。
+`git diff --cached --quiet` 覆盖整个索引，含未合并条目。
+`--ita-invisible-in-index` 排除 Jujutsu 为新文件登记的暂存意向。
+暂存有变化、存在 `index.lock`、Git 操作未结束或检出位置不符时，预检返回 `200` 和 `blocked: "gitIndex"`。
+`POST` 在锁内重查。预演通过后，写工作副本快照前和正式拆分前各复核一次。
+发现上述情况返回 `409 worktree-dirty`。检查和命令之间仍可能有外部写入。
+面板不自动清理或恢复索引。
+
 `jujutsu-revision.ts` 先用 `--ignore-working-copy --no-integrate-operation` 预演。
 直接集成会让磁盘检出过期，也可能漏掉共置 Git 引用的更新，因此通过核验后再用相同受约束参数执行原命令。
 复制与反向应用保留 `--ignore-working-copy`，其他操作先快照并核对操作 ID。

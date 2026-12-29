@@ -6,7 +6,7 @@ export const REVISION_ACTIONS = [
 export type RevisionAction = typeof REVISION_ACTIONS[number]
 
 export const REVISION_BLOCKS = [
-  'immutable', 'shared', 'unknown', 'destination', 'cycle', 'unchanged', 'empty', 'files', 'conflict',
+  'immutable', 'shared', 'unknown', 'destination', 'cycle', 'unchanged', 'empty', 'files', 'conflict', 'gitIndex',
 ] as const
 
 export interface RevisionPoint {

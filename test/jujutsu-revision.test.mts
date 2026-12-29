@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
 import type { RevisionAction, RevisionImpact, RevisionQuery, RevisionResult } from '../dist/core/revision.js'
-import { callJson, postJson, route } from './.helpers/host-harness.mts'
+import { callJson, gitRaw, postJson, route } from './.helpers/host-harness.mts'
 import { jujutsuFixture } from './.helpers/jujutsu.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'
 
@@ -35,7 +36,7 @@ function fixture(...args: Parameters<typeof jujutsuFixture>) {
     assert.equal(status, 200, JSON.stringify(body))
     const info: RevisionImpact = body
     assert.equal(info.head, params.head)
-    assert.equal(info.workspace, 'default')
+    assert.equal(info.workspace, args[1] === 'linked' ? 'source' : 'default')
     assert.equal(info.source.sha, params.target)
     assert.equal(info.blocked, blocked, JSON.stringify(info))
     assert.ok(typeof info.fingerprint === 'string' && info.fingerprint.length > 0)
@@ -422,6 +423,98 @@ test('a tag on a mutable source blocks a rewrite when its fate is unknown', { sk
   refused(await post(form), 409, 'worktree-protected')
   assert.equal(op(), before)
   assert.equal(id('tags(exact:"saved")'), target)
+})
+
+for (const when of ['before preview', 'after preview', 'during rehearsal', 'after snapshot'] as const) {
+  test(`split preserves index-only content staged ${when} in a colocated checkout`, { skip: !HAS_JJ }, async t => {
+    let staged = false
+    let snapshot = false
+    let rehearsal = false
+    let split = false
+    const { repo, env, record, jj, op, id, query, preview, post } = fixture(t, 'colocated', ({ argv }) => {
+      if (argv.includes('split')) {
+        if (!argv.includes('--no-integrate-operation')) split = true
+        else {
+          rehearsal = true
+          if (when === 'during rehearsal') stage()
+        }
+      }
+      if (argv.includes('log') && argv.includes('snapshot.auto-update-stale=false')) snapshot = true
+      if (when === 'after snapshot' && snapshot && !staged && argv.includes('op') && argv.includes('log')) stage()
+    })
+    const git = (...args: string[]) => gitRaw(repo, args, env)
+    const path = join(repo, 'f')
+    function stage() {
+      writeFileSync(path, 'index-only\n')
+      git('add', '--', 'f')
+      writeFileSync(path, 'working\n')
+      staged = true
+    }
+    record('base', { f: 'base\n' })
+    jj('new')
+    const target = record('both', { f: 'working\n', g: 'second\n' })
+    const before = op()
+    const head = git('rev-parse', 'HEAD')
+    if (when === 'before preview') stage()
+    const { form } = await preview(query('split', target), when === 'before preview' ? 'gitIndex' : null)
+    if (when === 'after preview') stage()
+    const reply = await post({ ...form, files: ['f'], description: 'part' })
+    assert.ok(staged)
+    assert.equal(git('show', ':f'), 'index-only\n')
+    assert.equal(readFileSync(path, 'utf8'), 'working\n')
+    assert.equal(git('rev-parse', 'HEAD'), head)
+    assert.equal(op(), before)
+    assert.equal(id(), target)
+    assert.equal(rehearsal, when === 'during rehearsal' || when === 'after snapshot')
+    assert.equal(snapshot, when === 'after snapshot')
+    assert.equal(split, false)
+    refused(reply, 409, 'worktree-dirty')
+  })
+}
+
+test('split checks unmerged entries outside the selected revision even without a merge marker', { skip: !HAS_JJ }, async t => {
+  const { repo, env, record, jj, op, query, preview, post } = fixture(t, 'colocated')
+  record('base', { a: 'one\n', b: 'two\n' })
+  jj('new')
+  const target = record('both', { f: 'first\n', g: 'second\n' })
+  const before = op()
+  const git = (...args: string[]) => gitRaw(repo, args, env)
+  const [a, b] = git('rev-parse', ':a', ':b').trim().split('\n')
+  execFileSync('git', ['update-index', '--index-info'], { cwd: repo, env,
+    input: `0 ${'0'.repeat(a.length)}\ta\n100644 ${a} 2\ta\n100644 ${b} 3\ta\n` })
+  const entries = git('ls-files', '-u')
+  assert.ok(entries.includes(a) && entries.includes(b))
+  const { form } = await preview(query('split', target), 'gitIndex')
+  refused(await post({ ...form, files: ['f'], description: 'part' }), 409, 'worktree-dirty')
+  assert.equal(op(), before)
+  assert.equal(git('ls-files', '-u'), entries)
+})
+
+test('split checks an index lock in the linked checkout instead of the primary worktree', { skip: !HAS_JJ }, async t => {
+  const { repo, env, record, op, query, preview } = fixture(t, 'linked')
+  const target = record('both', { a: 'updated\n', b: 'added\n' })
+  const dir = gitRaw(repo, ['rev-parse', '--absolute-git-dir'], env).trim()
+  assert.notEqual(dir, join(repo, '.git'))
+  const before = op()
+  await preview(query('split', target))
+  writeFileSync(join(dir, 'index.lock'), 'busy', { flag: 'wx' })
+  await preview(query('split', target), 'gitIndex')
+  assert.equal(op(), before)
+  assert.equal(readFileSync(join(dir, 'index.lock'), 'utf8'), 'busy')
+})
+
+test('a colocated split accepts recorded edits outside the index and updates Git HEAD', { skip: !HAS_JJ }, async t => {
+  const { repo, env, record, jj, query, preview, apply, id } = fixture(t, 'colocated')
+  record('base', { f: 'base\n' })
+  jj('new')
+  const target = record('both', { f: 'working\n', g: 'second\n' })
+  const { form } = await preview(query('split', target))
+  const result = await apply({ ...form, files: ['f'], description: 'part' })
+  assert.equal(result.remainder, id())
+  assert.equal(gitRaw(repo, ['rev-parse', 'HEAD'], env).trim(), result.focus)
+  assert.equal(gitRaw(repo, ['show', ':f'], env), 'working\n')
+  assert.equal(gitRaw(repo, ['diff', '--cached', '--name-only'], env), '')
+  assert.equal(readFileSync(join(repo, 'g'), 'utf8'), 'second\n')
 })
 
 test('a late snapshot retires the split without separating or discarding any file', { skip: !HAS_JJ }, async t => {

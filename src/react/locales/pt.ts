@@ -104,6 +104,7 @@ const dictionary: LocaleDict = Object.freeze({
   "revision.blocked.cycle": "Este destino criaria um ciclo. Escolha outra revisão.",
   "revision.blocked.unchanged": "Esta operação não modificaria o histórico.",
   "revision.blocked.files": "A alteração precisa incluir pelo menos dois arquivos para ser dividida.",
+  "revision.blocked.gitIndex": "A divisão pode sobrescrever o índice do Git. Salve as alterações preparadas e conclua as operações do Git em andamento antes de tentar novamente.",
   "revision.hint.duplicate": "Cria uma cópia com os mesmos commits pais. A alteração original, os marcadores e @ permanecem no lugar.",
   "revision.hint.insertBefore": "Insere uma alteração vazia entre a alteração selecionada e seus commits pais e abre a nova alteração para edição.",
   "revision.hint.insertAfter": "Insere uma alteração vazia entre a alteração selecionada e suas alterações filhas e abre a nova alteração para edição.",

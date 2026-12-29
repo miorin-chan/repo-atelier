@@ -331,6 +331,7 @@ test('abandoning @ warns about replacement and follows the new empty checkout', 
 for (const [action, blocked, message] of [
   ['abandon', 'shared', /revision.blocked.shared.*review/u],
   ['split', 'immutable', /revision.blocked.immutable/u],
+  ['split', 'gitIndex', /revision.blocked.gitIndex/u],
   ['insertAfter', 'conflict', /revision.blocked.conflict/u],
   ['revert', 'empty', /revision.blocked.empty/u],
   ['duplicate', 'unknown', /change.unsafe/u],
@@ -379,6 +380,7 @@ test('canceling a pending abandon aborts its preview and ignores a late answer',
 
 for (const [reason, fail, message] of [
   ['an expired confirmation', () => Response.json({ error: { code: 'worktree-stale' } }, { status: 409 }), /revision.expired/u],
+  ['a late Git index change', () => Response.json({ error: { code: 'worktree-dirty' } }, { status: 409 }), /revision.blocked.gitIndex/u],
   ['a missing remainder', () => Response.json({ action: 'split', target, head, changeId: working.changeId,
     focus: 'e'.repeat(40), focusChangeId: source.changeId, conflicts: [] }), /change.unknown/u],
   ['a lost reply', () => { throw new TypeError('network') }, /change.unknown/u],

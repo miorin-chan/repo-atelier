@@ -5,15 +5,11 @@ import { outputTooLarge, VcsError } from '../core/errors.js'
 import { COMMIT_FILE_MAX } from './commit.js'
 import { OUTPUT_MAX_BYTES } from './command.js'
 import { containPath } from './contain.js'
-import { GitRunner } from './git.js'
-import { gitDirectory } from './git-utils.js'
-import { gitWorktreeRegistrations, requireIdleGitWorktree } from './git-worktree-ops.js'
+import { checkColocatedGit } from './jj-colocated.js'
 import { jjFilePattern, type JujutsuRunner } from './jujutsu.js'
 import { readAt, records, unavailable } from './jujutsu-inspect.js'
 import { commitId } from './jujutsu-revision-impact.js'
-import { jjCommonDirAt, readJjPointerTarget } from './jujutsu-worktrees.js'
-import { isFullSha, isRepositoryMetadataPath, sameRepoPath, validateRelPath } from './paths.js'
-import { gitCommonDirAt } from './worktrees.js'
+import { isFullSha, isRepositoryMetadataPath, validateRelPath } from './paths.js'
 
 const FILES = [
   'json({"path" => self.source().path(), "to" => self.target().path(),',
@@ -87,24 +83,9 @@ export async function verifySnapshot(runner: JujutsuRunner, root: string, signal
 /** Native checkout exports local bookmarks to Git and resets the colocated index. */
 export async function verifyGit(runner: JujutsuRunner, root: string, signal: AbortSignal, parent: string,
   bookmarks: ReadonlyMap<string, string>, changing: string[], intended: ReadonlyMap<string, string>) {
-  if (!await runner.ctx.fs.lstat(join(root, '.git'), undefined, signal)) return false
-  const git = new GitRunner(runner.ctx)
-  const [dir, common, store] = await Promise.all([
-    gitDirectory(runner.ctx, git, root, signal), gitCommonDirAt(git, root, signal), jjCommonDirAt(runner.ctx, root, signal),
-  ])
-  if (!dir || !common || !store) throw unavailable()
-  const backing = await readJjPointerTarget(runner.ctx, join(store, 'store'), 'git_target', signal)
-  if (!backing || !sameRepoPath(backing, common)) throw unavailable()
-  await requireIdleGitWorktree(runner.ctx, dir, signal)
-  const opts = { cwd: root, signal }
-  const [trees, staged, refs] = await Promise.all([
-    gitWorktreeRegistrations(git, root, signal),
-    git.run(['diff', '--cached', '--quiet', '--no-ext-diff', '--ignore-submodules=none', '--'], opts),
-    git.run(['for-each-ref', '--format=%(objectname) %(refname:strip=2)', 'refs/heads'], opts),
-  ])
-  const here = trees.find(tree => sameRepoPath(tree.path, root))
-  if (!here || (here.head ?? '0'.repeat(parent.length)) !== parent || staged.exitCode !== 0) throw dirty()
-  if (trees.some(tree => tree.branch && changing.includes(tree.branch))) throw unavailable()
+  const git = await checkColocatedGit(runner, root, signal, parent, changing)
+  if (!git) return false
+  const refs = await git.run(['for-each-ref', '--format=%(objectname) %(refname:strip=2)', 'refs/heads'], { cwd: root, signal })
   // jj accepts both a name and its child. A Git files ref store cannot
   // export both, and silently completing just the jj half would be unsafe.
   for (const name of intended.keys()) {

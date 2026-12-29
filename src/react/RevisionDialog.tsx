@@ -130,6 +130,7 @@ function Effects({ query, impact, t, locale }: { query: RevisionQuery; impact: R
 }
 
 function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
+  if (error.code === 'worktree-dirty') return t('revision.blocked.gitIndex')
   if (error.code === 'worktree-stale') return t('revision.expired')
   if (error.code === 'worktree-protected') return error.affectedWorkspaces?.length
     ? t('revision.blocked.shared', { names: new Intl.ListFormat(locale).format(error.affectedWorkspaces) }) : t('change.unsafe')

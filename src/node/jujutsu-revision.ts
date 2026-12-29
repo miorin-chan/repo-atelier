@@ -2,6 +2,7 @@
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import { recordedDescription } from '../core/change.js'
 import type { RevisionImpact, RevisionQuery, RevisionResult, RevisionWrite } from '../core/revision.js'
+import { gitIndexDirty } from './jj-colocated.js'
 import { jjFilePattern, type JujutsuRunner } from './jujutsu.js'
 import { readState, staleChange, uncertain } from './jujutsu-change.js'
 import { readAt, recordOf, records, unavailable } from './jujutsu-inspect.js'
@@ -222,6 +223,7 @@ export async function runRevision(runner: JujutsuRunner, root: string, input: Re
   const before = await inspectRevision(runner, root, signal, input)
   const { impact, view } = before
   if (impact.workspace !== input.workspace) throw staleChange()
+  if (impact.blocked === 'gitIndex') throw gitIndexDirty()
   if (impact.blocked === 'shared') throw new SharedChangeError(impact.affectedWorkspaces)
   if (impact.blocked === 'unknown' || impact.blocked === 'immutable' || impact.blocked === 'conflict') throw unavailable()
   if (impact.fingerprint !== input.fingerprint) throw staleChange()
@@ -239,11 +241,13 @@ export async function runRevision(runner: JujutsuRunner, root: string, input: Re
   const config = independent(input) ? ['--ignore-working-copy'] : ['--config', 'snapshot.auto-update-stale=false']
   if (await latest() !== view.op) throw staleChange()
   if (!independent(input)) {
+    await before.checkSplit?.()
     changed()
     const snapshot = await runner.run([...config, 'log', '-G', '-r', '@', '-T', 'commit_id'], { cwd: root, signal })
       .catch(() => { throw uncertain() })
     if (snapshot.exitCode !== 0 || snapshot.lossy || snapshot.stdout !== input.head || await latest() !== view.op) throw staleChange()
   }
+  await before.checkSplit?.()
   changed()
   const result = await runner.run([...config, ...args], { cwd: root, signal }).catch(() => { throw uncertain() })
   const op = await latest().catch(() => { throw uncertain() })
