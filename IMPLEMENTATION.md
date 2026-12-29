@@ -447,7 +447,8 @@ Git 工作树预览保留 Git 的读取能力。
   不跳过钩子，抓取与推送使用远程命令超时。
 - **Git 分支切换**。`branches` 用 `for-each-ref --sort=-committerdate --count 501` 读取本地分支。
   从全名去掉 `refs/heads/`，排除符号引用，读取 `%(HEAD)`、检出路径、对象和上游。
-  第 501 行用于标记截断。`switchBranch` 先用 `requireLocalBranch` 确认目标，再执行 `SWITCH --no-guess <branch>`。
+  第 501 行用于标记截断。`requireLocalBranch` 一次读取分支全名、对象、检出状态和上游，只接受直接指向提交的分支。
+  普通切换、创建后检出与快进后检出共用 `--no-replace-objects SWITCH --no-guess <branch>`。
   Git 拒绝会覆盖本地改动、未跟踪或忽略文件的切换，面板返回 `switch-blocked`，不强制切换或自动贮藏。
   目标已是当前分支时直接返回，不执行命令。
 - **Git 分支检出**。`node/branch-ops.js` 按最长远端名切分 `remote/branch`，用 `for-each-ref` 精确匹配全名，

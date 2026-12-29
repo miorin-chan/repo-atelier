@@ -3838,6 +3838,12 @@ test('switch accepts only an existing local branch and nothing that reads as an 
   assert.equal(git(fixtureSwitch.repo, ['rev-parse', 'HEAD']), head)
   assert.equal(git(fixtureSwitch.repo, ['symbolic-ref', '--short', 'HEAD']), 'main')
   assert.equal(git(fixtureSwitch.repo, ['for-each-ref', '--format=%(refname)', 'refs/heads']), 'refs/heads/main\nrefs/heads/topic')
+  git(fixtureSwitch.repo, ['symbolic-ref', 'refs/heads/alias', 'refs/heads/topic'])
+  const alias = await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'alias' })
+  assert.equal(alias.status, 400)
+  assert.equal(alias.body.error.code, 'branch-invalid')
+  assert.equal(git(fixtureSwitch.repo, ['symbolic-ref', 'HEAD']), 'refs/heads/main')
+  assert.equal(git(fixtureSwitch.repo, ['rev-parse', 'HEAD']), head)
 })
 
 test('switch accepts only same-origin JSON POSTs for a switchable repository', async () => {

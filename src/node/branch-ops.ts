@@ -23,7 +23,7 @@ import { MERGE, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { MergeOutcome, MergeStrategy, RefIdentity } from '../core/refs.js'
 import { badRequest, VcsError } from '../core/errors.js'
-import { configValue, readBranchUpstream, redactDetail, remoteNames, runPorcelainPush, upstreamName } from './git-utils.js'
+import { configValue, readBranchUpstream, redactDetail, remoteNames, runPorcelainPush } from './git-utils.js'
 import { isFullSha, sameRepoPath } from './paths.js'
 import { gitCommonDirAt, parseGitWorktrees } from './worktrees.js'
 import {
@@ -34,6 +34,7 @@ import {
   refExists,
   refStale,
   requireExpectedCheckout,
+  requireLocalBranch,
   validateBranchName,
 } from './ref-utils.js'
 
@@ -120,8 +121,8 @@ function branchFailure(stderr: string, fallback: string): VcsError {
   return new VcsError('branch-failed', fallback, redactDetail(stderr))
 }
 
-function branchInUse(): VcsError {
-  return new VcsError('branch-in-use', 'This branch is already checked out in a worktree.')
+export function branchInUse(detail?: string): VcsError {
+  return new VcsError('branch-in-use', 'This branch is already checked out in a worktree.', detail)
 }
 
 /** %(worktreepath) reports only one checkout, even when a second worktree was added with --force. */
@@ -148,8 +149,7 @@ export async function requireNewBranchName(git: GitRunner, root: string, name: s
   if (exists || link.exitCode !== 1 || remote !== null || merge !== null) {
     throw new VcsError('branch-exists', 'This branch name already has a ref or upstream configuration.')
   }
-  await requireNoBranchOperation(git, root, name, signal)
-  if (from !== undefined) await requireNoBranchOperation(git, root, from, signal)
+  await requireNoBranchOperation(git, root, name, signal, from)
   await checkWorktrees(git, root, from ?? name, signal, name)
 }
 
@@ -159,7 +159,7 @@ async function renameGitBranch(
 ): Promise<{ from: string; branch: string }> {
   const { branch, name } = request
   if (branch !== name) await requireNewBranchName(git, root, name, signal, branch)
-  const target = await requireLocalTarget(git, root, request, signal)
+  const target = await requireLocalBranch(git, root, branch, signal, request.expectedTip)
   if (branch === name) return { from: branch, branch }
   if (!target.current && target.worktreePath !== '') throw branchInUse()
   const result = await git.run(['branch', '-m', '--', branch, name], { cwd: root, signal })
@@ -170,7 +170,8 @@ async function renameGitBranch(
 }
 
 /** A rebase or bisect detaches HEAD, so %(worktreepath) alone misses the branch it owns. */
-export async function requireNoBranchOperation(git: GitRunner, root: string, branch: string, signal: AbortSignal): Promise<void> {
+export async function requireNoBranchOperation(git: GitRunner, root: string, branch: string, signal: AbortSignal, from?: string): Promise<void> {
+  const names = from === undefined ? [branch] : [branch, from]
   const common = await gitCommonDirAt(git, root, signal)
   const unavailable = () => new VcsError('branch-failed', 'Branch usage in the worktrees could not be verified.')
   if (common === null) throw unavailable()
@@ -193,7 +194,7 @@ export async function requireNoBranchOperation(git: GitRunner, root: string, bra
       const file = await fs.resolve(path, { signal })
       if (state.type !== 'file' || !fs.contains(store, file)) throw unavailable()
       const lines = new TextDecoder().decode(await fs.readBytes(file, signal, 1024 * 1024)).split(/\r?\n/u)
-      if (lines.includes(`refs/heads/${branch}`) || (marker === 'BISECT_START' && lines[0] === branch)) {
+      if (names.some(name => lines.includes(`refs/heads/${name}`) || (marker === 'BISECT_START' && lines[0] === name))) {
         throw new VcsError('branch-in-use', 'A worktree operation is using this branch.')
       }
     }
@@ -203,7 +204,7 @@ export async function requireNoBranchOperation(git: GitRunner, root: string, bra
 /** Compare against the selected mainline, independent of the branch's configured upstream. */
 async function requireDeletionBase(git: GitRunner, root: string, base: RefIdentity, signal: AbortSignal): Promise<void> {
   if (base.ref.startsWith('refs/heads/')) {
-    await inspectLocalBranch(git, root, base.ref.slice('refs/heads/'.length), signal, base.oid)
+    await requireLocalBranch(git, root, base.ref.slice('refs/heads/'.length), signal, base.oid)
   } else if (base.ref.startsWith('refs/remotes/')) {
     await resolveRemoteBranch(git, root, base.ref.slice('refs/remotes/'.length), signal, base.oid)
   } else {
@@ -221,7 +222,7 @@ async function deleteGitBranch(
   }
   const full = `refs/heads/${branch}`
   const checkTarget = async () => {
-    const target = await inspectLocalBranch(git, root, branch, signal, expectedTip)
+    const target = await requireLocalBranch(git, root, branch, signal, expectedTip)
     if (target.current || target.worktreePath !== '') throw branchInUse()
   }
   await checkTarget()
@@ -258,7 +259,7 @@ async function mergeGitBranch(
 ): Promise<BranchMergeResult> {
   const { branch, expectedTip, expected, strategy = 'default' } = request
   const target = request.action === 'merge'
-    ? { full: `refs/heads/${branch}`, tip: (await requireLocalTarget(git, root, request, signal)).sha }
+    ? { full: `refs/heads/${branch}`, tip: (await requireLocalBranch(git, root, branch, signal, expectedTip)).sha }
     : await resolveRemoteBranch(git, root, branch, signal, expectedTip)
   const outcome = await mergeRevisionIntoCurrent(git, root, {
     targetRef: target.full, targetSha: target.tip, expected, strategy,
@@ -291,39 +292,6 @@ async function pullGitRemoteBranch(
   return { branch: ref, ...outcome }
 }
 
-/** Existing local branch metadata used when fast-forwarding on remote checkout. */
-interface LocalBranchState {
-  sha: string
-  current: boolean
-  worktreePath: string
-  upstream: string | null
-}
-
-/** Read an exact local branch ref, ignoring prefix matches such as `feat/child`. */
-export function inspectLocalBranch(
-  git: GitRunner, root: string, local: string, signal: AbortSignal, expectedTip: string,
-): Promise<LocalBranchState>
-export function inspectLocalBranch(
-  git: GitRunner, root: string, local: string, signal: AbortSignal, expectedTip?: string,
-): Promise<LocalBranchState | null>
-export async function inspectLocalBranch(
-  git: GitRunner, root: string, local: string, signal: AbortSignal, expectedTip?: string,
-): Promise<LocalBranchState | null> {
-  const target = await readBranchRef(git, root, `refs/heads/${local}`, signal, expectedTip)
-  if (target === null) return null
-  if (!target.direct) throw new VcsError('branch-invalid', 'A local branch must point directly to a commit.')
-  const { sha, current, worktreePath, upstream } = target
-  return { sha, current, worktreePath, upstream: upstreamName(upstream) }
-}
-
-async function requireLocalTarget(
-  git: GitRunner, root: string, { branch, expectedTip }: GitBranchRequest, signal: AbortSignal,
-): Promise<LocalBranchState> {
-  const target = await inspectLocalBranch(git, root, branch, signal, expectedTip)
-  if (target === null) throw badRequest('That branch is not a local branch of this repository.')
-  return target
-}
-
 /** Whether the checkout currently has an unfinished merge, rebase, cherry-pick, or revert. */
 async function hasBlockingOperation(git: GitRunner, root: string, signal: AbortSignal): Promise<boolean> {
   const heads = await Promise.all([
@@ -336,9 +304,9 @@ async function hasBlockingOperation(git: GitRunner, root: string, signal: AbortS
 }
 
 /** Classify a failed switch or fast-forward into one stable error. */
-export function classifySwitchFailure(stderr: string, detail: string): VcsError {
+function classifySwitchFailure(stderr: string, detail = redactDetail(stderr)): VcsError {
   if (/already (?:checked out|used by worktree)/iu.test(stderr)) {
-    return new VcsError('branch-in-use', 'This branch is already checked out in a worktree.', detail)
+    return branchInUse(detail)
   }
   if (/would be overwritten|would lose untracked files|local changes|untracked working tree files|unfinished merge|unmerged/iu.test(stderr)) {
     return new VcsError(
@@ -356,9 +324,9 @@ export function classifySwitchFailure(stderr: string, detail: string): VcsError 
   return new VcsError('switch-failed', 'The branch could not be checked out.', detail)
 }
 
-async function switchBranch(git: GitRunner, root: string, args: string[], signal: AbortSignal): Promise<void> {
+export async function switchBranch(git: GitRunner, root: string, args: string[], signal: AbortSignal): Promise<void> {
   const result = await git.run(['--no-replace-objects', ...SWITCH, '--no-guess', ...args], { cwd: root, signal })
-  if (result.exitCode !== 0) throw classifySwitchFailure(result.stderr, redactDetail(result.stderr))
+  if (result.exitCode !== 0) throw classifySwitchFailure(result.stderr)
 }
 
 /** Verifying HEAD also makes Git refuse a second update through its referent if the receiver just became current. */
@@ -371,7 +339,7 @@ async function undoFastForward(git: GitRunner, root: string, local: string, befo
   const signal = AbortSignal.timeout(TIMEOUT_MS)
   await requireNoBranchOperation(git, root, local, signal)
   const here = await checkWorktrees(git, root, local, signal)
-  const state = await inspectLocalBranch(git, root, local, signal, after)
+  const state = await requireLocalBranch(git, root, local, signal, after)
   if (state.current || state.worktreePath !== '') return
   await git.run(['update-ref', '--no-deref', '--stdin', '-z', '-m', 'branch: restore after failed checkout'], {
     cwd: root, signal, stdin: `${verifyHead(here.head)}update refs/heads/${local}\0${before}\0${after}\0`,
@@ -397,7 +365,7 @@ async function checkoutGitRemoteBranch(
   }
   await validateBranchName(git, root, local, signal)
   const checkReceiver = async (tip: string) => {
-    const existing = await inspectLocalBranch(git, root, local, signal, tip)
+    const existing = await requireLocalBranch(git, root, local, signal, tip)
     if (existing.current !== localCurrent) throw refStale()
     if (!existing.current && existing.worktreePath !== '') throw branchInUse()
   }
@@ -453,7 +421,7 @@ async function checkoutGitRemoteBranch(
   })
   if (updated.exitCode !== 0) {
     await recheck(localTip)
-    throw classifySwitchFailure(updated.stderr, redactDetail(updated.stderr))
+    throw classifySwitchFailure(updated.stderr)
   }
   try {
     await recheck(target.tip)
@@ -495,7 +463,7 @@ async function rebaseGitBranch(
   git: GitRunner, root: string, request: Extract<GitBranchRequest, { action: 'rebase' }>, signal: AbortSignal,
 ): Promise<{ branch: string; current: string }> {
   const { branch, expected } = request
-  const { sha } = await requireLocalTarget(git, root, request, signal)
+  const { sha } = await requireLocalBranch(git, root, branch, signal, request.expectedTip)
   return { branch, ...await rebaseCurrentOntoRevision(git, root, { targetArg: sha, branch, expected }, signal) }
 }
 
@@ -504,7 +472,7 @@ async function pushGitBranch(
   git: GitRunner, root: string, request: Extract<GitBranchRequest, { action: 'push' }>, signal: AbortSignal,
 ): Promise<{ branch: string; upstream: string; pushed: boolean }> {
   const { branch } = request
-  const { sha } = await requireLocalTarget(git, root, request, signal)
+  const { sha } = await requireLocalBranch(git, root, branch, signal, request.expectedTip)
 
   // The configured destination can change without either branch tip moving.
   const readTarget = async (expected?: string) => {
@@ -531,7 +499,7 @@ async function pushGitBranch(
     // A plain hexadecimal source can select a local ref whose name happens to be that ID.
     args: [`${sha}^{commit}:${merge}`],
     recheck: async () => {
-      await inspectLocalBranch(git, root, branch, signal, sha)
+      await requireLocalBranch(git, root, branch, signal, sha)
       const latest = await readTarget(upstream)
       if (remote !== latest.remote || merge !== latest.merge) throw refStale()
     },

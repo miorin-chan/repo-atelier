@@ -14,7 +14,7 @@ import type { MergeOutcome, MergeStrategy } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
 import { MERGE, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
-import { configValue, gitDirectory, hasGitOperation, redactDetail } from './git-utils.js'
+import { configValue, gitDirectory, hasGitOperation, redactDetail, upstreamName } from './git-utils.js'
 import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
 /** Reset modes a commit reset may choose. */
@@ -129,7 +129,7 @@ export async function readBranchRef(
   const [ref, sha, type, symref, marker, upstream, worktreePath] = listed.stdout.split('\0')
   const direct = symref === '' && type === 'commit' && isFullSha(sha)
   if (expectedTip !== undefined && (ref !== full || !direct || sha !== expectedTip)) throw refStale()
-  return ref === full ? { sha, direct, current: marker === '*', upstream, worktreePath } : null
+  return ref === full ? { sha, direct, current: marker === '*', upstream: upstreamName(upstream), worktreePath } : null
 }
 
 /** Validate a full ref name with `git check-ref-format`, rejecting revision syntax. */
@@ -160,21 +160,17 @@ export function validateBranchName(
   return validateRefFormat(git, root, `refs/heads/${branch}`, 'branch-invalid', message, signal)
 }
 
-/** Confirm one local branch exists in `refs/heads/` and whether it is checked out. */
-export async function requireLocalBranch(
-  git: GitRunner,
-  root: string,
-  branch: string,
-  signal?: AbortSignal,
-): Promise<{ name: string, current: boolean }> {
-  const [exists, current] = await Promise.all([
-    refExists(git, root, `refs/heads/${branch}`, signal),
-    currentBranch(git, root, signal),
-  ])
-  if (!exists) {
-    throw badRequest('That branch is not a local branch of this repository.')
-  }
-  return { name: branch, current: current === branch }
+/** Look up the direct ref and its checkout together. A prefix match does not identify the branch. */
+export async function inspectLocalBranch(git: GitRunner, root: string, branch: string, signal: AbortSignal, expectedTip?: string) {
+  const target = await readBranchRef(git, root, `refs/heads/${branch}`, signal, expectedTip)
+  if (target && !target.direct) throw new VcsError('branch-invalid', 'A local branch must point directly to a commit.')
+  return target
+}
+
+export async function requireLocalBranch(git: GitRunner, root: string, branch: string, signal: AbortSignal, expectedTip?: string) {
+  const target = await inspectLocalBranch(git, root, branch, signal, expectedTip)
+  if (!target) throw badRequest('That branch is not a local branch of this repository.')
+  return target
 }
 
 /** Undo an operation this panel started, and only that one. */

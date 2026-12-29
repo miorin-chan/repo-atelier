@@ -49,7 +49,6 @@ import { gitFileFacts } from '../git-files.js'
 import { gitCompare, gitContentSearch, gitTree, gitTreeSearch } from '../git-tree.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import { GitRunner } from '../git.js'
-import { SWITCH } from '../checkout-safety.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
 import { WORKING_TREE_NODE } from '../../core/nodes.js'
 import { EMPTY_TREE, isFullSha, isGitMetadataPath, literalPathspec, validateRelPath } from '../paths.js'
@@ -58,10 +57,10 @@ import type { StatusBranch } from '../../core/status.js'
 import { buildStatusGroups, parseNumstat, parsePorcelainV2 } from '../../core/status.js'
 import { containPath } from '../contain.js'
 import { joinMovedFiles } from '../moved-files.js'
-import { gitDirectory, listGitRemotes, redactDetail, remoteNames, upstreamName } from '../git-utils.js'
+import { gitDirectory, listGitRemotes, remoteNames, upstreamName } from '../git-utils.js'
 import { requireCommit, requireLocalBranch } from '../ref-utils.js'
 import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
-import { classifySwitchFailure, runGitBranchOp } from '../branch-ops.js'
+import { runGitBranchOp, switchBranch } from '../branch-ops.js'
 import { runGitBranchManagement } from '../branch-management.js'
 import { listGitRefs, listRemoteTags } from '../ref-list.js'
 import type { BranchManagementRequest, BranchManagementResult, RefIdentity, RefQuery, TagRequest, TagResult } from '../../core/refs.js'
@@ -1084,12 +1083,7 @@ export class GitBackend {
    */
   async switchBranch(root: string, branch: string, signal: AbortSignal): Promise<{ branch: string }> {
     const target = await requireLocalBranch(this.git, root, branch, signal)
-    if (target.current) return { branch }
-
-    const result = await this.git.run([...SWITCH, '--no-guess', branch], { cwd: root, signal })
-    if (result.exitCode !== 0) {
-      throw classifySwitchFailure(result.stderr, redactDetail(result.stderr))
-    }
+    if (!target.current) await switchBranch(this.git, root, [branch], signal)
     return { branch }
   }
 

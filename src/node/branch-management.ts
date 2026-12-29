@@ -1,19 +1,14 @@
 /** Publish a confirmed branch or update one local branch without moving an unrelated checkout. */
 import { VcsError } from '../core/errors.js'
 import type { BranchManagementRequest, BranchManagementResult } from '../core/refs.js'
-import { classifySwitchFailure, inspectLocalBranch, requireNewBranchName, requireNoBranchOperation, resolveRemoteBranch } from './branch-ops.js'
-import { SWITCH } from './checkout-safety.js'
+import { branchInUse, requireNewBranchName, requireNoBranchOperation, resolveRemoteBranch, switchBranch } from './branch-ops.js'
 import type { GitRunner } from './git.js'
 import { matchesUpstream, redactDetail, runPorcelainPush, UNSAFE_NAME } from './git-utils.js'
-import { refStale, validateBranchName } from './ref-utils.js'
+import { inspectLocalBranch, refStale, requireLocalBranch, validateBranchName } from './ref-utils.js'
 
 type RemoteBranch = Awaited<ReturnType<typeof resolveRemoteBranch>>
 type LocalRequest = Extract<BranchManagementRequest, { action: 'push-to' | 'set-upstream' }>
 type TrackingRequest = Extract<BranchManagementRequest, { action: 'fast-forward' | 'create-local' }>
-
-function branchInUse(): VcsError {
-  return new VcsError('branch-in-use', 'This branch is already checked out in a worktree.')
-}
 
 function checkShortName(name: string): void {
   if (name === 'HEAD' || name.startsWith('refs/') || UNSAFE_NAME.test(name)) {
@@ -25,7 +20,7 @@ async function requireIdleBranch(
   git: GitRunner, root: string, branch: string, tip: string, signal: AbortSignal,
 ): Promise<void> {
   const [local] = await Promise.all([
-    inspectLocalBranch(git, root, branch, signal, tip),
+    requireLocalBranch(git, root, branch, signal, tip),
     requireNoBranchOperation(git, root, branch, signal),
   ])
   if (local.current || local.worktreePath !== '') throw branchInUse()
@@ -35,7 +30,7 @@ async function requireIdleBranch(
 async function checkLocal(
   git: GitRunner, root: string, { branch, expectedTip, expectedUpstream }: LocalRequest, signal: AbortSignal,
 ): Promise<void> {
-  const local = await inspectLocalBranch(git, root, branch, signal, expectedTip)
+  const local = await requireLocalBranch(git, root, branch, signal, expectedTip)
   if (local.upstream !== expectedUpstream) throw refStale()
 }
 
@@ -113,7 +108,7 @@ async function updateLocal(
 async function undoCreation(
   git: GitRunner, root: string, branch: string, target: RemoteBranch, signal: AbortSignal,
 ): Promise<void> {
-  const local = await inspectLocalBranch(git, root, branch, signal, target.tip)
+  const local = await requireLocalBranch(git, root, branch, signal, target.tip)
   if (local.current || local.worktreePath !== '') return
   await requireNoBranchOperation(git, root, branch, signal)
   if (local.upstream !== null) {
@@ -133,9 +128,8 @@ async function createLocal(
   try {
     if (track) await writeUpstream(git, root, local, target, signal)
     if (checkout) {
-      await inspectLocalBranch(git, root, local, signal, target.tip)
-      const result = await git.run([...SWITCH, '--no-guess', local], { cwd: root, signal })
-      if (result.exitCode !== 0) throw classifySwitchFailure(result.stderr, redactDetail(result.stderr))
+      await requireLocalBranch(git, root, local, signal, target.tip)
+      await switchBranch(git, root, [local], signal)
     }
   } catch (error) {
     await undoCreation(git, root, local, target, signal).catch(() => undefined)
