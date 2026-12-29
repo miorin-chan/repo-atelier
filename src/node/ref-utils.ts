@@ -12,6 +12,7 @@ import { badRequest, CheckoutStaleError, notFound, outputTooLarge, VcsError } fr
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
+import { MERGE } from './checkout-safety.js'
 import { redactDetail } from './git-utils.js'
 import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
@@ -235,7 +236,7 @@ export async function mergeRevisionIntoCurrent(
 
   await runAbortableOp(git, root, {
     stateHead: 'MERGE_HEAD',
-    args: ['merge', '--no-edit', '--quiet', targetRef],
+    args: [...MERGE, '--no-edit', targetRef],
     onFailure: result => {
       throw new VcsError(
         'merge-blocked',

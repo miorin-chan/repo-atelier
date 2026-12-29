@@ -286,6 +286,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'tag-push-failed': 'error.tagPushFailed',
   'tag-failed': 'error.tagFailed',
   'checkout-blocked': 'error.checkoutBlocked',
+  'checkout-obstructed': 'error.checkoutObstructed',
   'checkout-stale': 'error.checkoutStale',
   'commit-not-on-branch': 'error.commitNotOnBranch',
   'commit-conflict': 'error.commitConflict',

@@ -14,6 +14,7 @@
  */
 
 import type { GitRunner } from './git.js'
+import { MERGE } from './checkout-safety.js'
 import type { PublishTarget, SyncAnswer } from '../core/protocol.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
@@ -120,7 +121,7 @@ async function divergence(git: GitRunner, root: string, signal: AbortSignal): Pr
 
 /** Fast-forward the checked-out branch to `@{upstream}`, throwing `pull-blocked` on refusal. */
 async function fastForwardUpstream(git: GitRunner, root: string, signal: AbortSignal): Promise<void> {
-  const merged = await git.run(['merge', '--ff-only', '--quiet', '@{upstream}'], {
+  const merged = await git.run([...MERGE, '--ff-only', '@{upstream}'], {
     cwd: root,
     signal,
   })

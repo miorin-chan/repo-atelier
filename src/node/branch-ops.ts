@@ -17,6 +17,7 @@
 
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
+import { MERGE, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
 import { readBranchUpstream, redactDetail, remoteNames, runPorcelainPush } from './git-utils.js'
@@ -262,7 +263,7 @@ function classifySwitchFailure(stderr: string, detail: string): VcsError {
   if (/already (?:checked out|used by worktree)/iu.test(stderr)) {
     return new VcsError('branch-in-use', 'This branch is already checked out in a worktree.', detail)
   }
-  if (/would be overwritten|local changes|untracked working tree files|unfinished merge|unmerged/iu.test(stderr)) {
+  if (/would be overwritten|would lose untracked files|local changes|untracked working tree files|unfinished merge|unmerged/iu.test(stderr)) {
     return new VcsError(
       'switch-blocked',
       'Git refused to check out the branch because local changes would be overwritten.',
@@ -302,7 +303,7 @@ async function checkoutGitRemoteBranch(
       if (await hasBlockingOperation(git, root, signal)) {
         throw new VcsError('switch-blocked', 'Git refused to check out the branch because another operation is in progress.')
       }
-      const switched = await git.run(['switch', '--no-guess', '--quiet', local], { cwd: root, signal })
+      const switched = await git.run([...SWITCH, '--no-guess', local], { cwd: root, signal })
       if (switched.exitCode !== 0) {
         throw classifySwitchFailure(switched.stderr, redactDetail(switched.stderr))
       }
@@ -330,7 +331,7 @@ async function checkoutGitRemoteBranch(
       throw new VcsError('switch-blocked', 'Git refused to check out the branch because another operation is in progress.')
     }
     if (existing.current) {
-      const merged = await git.run(['merge', '--ff-only', '--quiet', targetSha], { cwd: root, signal })
+      const merged = await git.run([...MERGE, '--ff-only', targetSha], { cwd: root, signal })
       if (merged.exitCode !== 0) {
         const detail = redactDetail(merged.stderr)
         if (/not possible to fast-forward/iu.test(merged.stderr)) {
@@ -348,7 +349,7 @@ async function checkoutGitRemoteBranch(
     // `--no-track` keeps existing `branch.<local>.remote` / `.merge` intact,
     // and Git checks worktree/dirty conflicts before moving `refs/heads/<local>`.
     const result = await git.run(
-      ['switch', '--no-guess', '--quiet', '--no-track', '-C', local, targetSha],
+      [...SWITCH, '--no-guess', '--no-track', '-C', local, targetSha],
       { cwd: root, signal },
     )
     if (result.exitCode !== 0) {
@@ -358,7 +359,7 @@ async function checkoutGitRemoteBranch(
   }
 
   const result = await git.run(
-    ['switch', '--no-guess', '--quiet', '--track', '-c', local, target.full],
+    [...SWITCH, '--no-guess', '--track', '-c', local, target.full],
     { cwd: root, signal },
   )
   if (result.exitCode !== 0) {

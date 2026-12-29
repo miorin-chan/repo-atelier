@@ -17,6 +17,7 @@
  */
 
 import type { GitRunner } from './git.js'
+import { requireSafeHardReset, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { redactDetail } from './git-utils.js'
@@ -62,7 +63,7 @@ export type GitCommitOpResult =
 
 /** Whether stderr says the working tree or index blocked the command. */
 function workingTreeBlocked(stderr: string): boolean {
-  return /local changes|would be overwritten|untracked working tree files|uncommitted changes|index contains|unstaged changes/iu.test(stderr)
+  return /local changes|would be overwritten|would lose untracked files|untracked working tree files|uncommitted changes|index contains|unstaged changes/iu.test(stderr)
 }
 
 /** A confirmed commit id must resolve to that exact commit, without tag peeling. */
@@ -167,7 +168,7 @@ async function createGitBranch(
   await requireAbsentBranch(git, root, branch, signal)
   const sha = await requireCommit(git, root, rawSha, signal)
   if (checkout === true) {
-    const result = await git.run(['switch', '--no-guess', '--quiet', '-c', branch, sha], { cwd: root, signal })
+    const result = await git.run([...SWITCH, '--no-guess', '-c', branch, sha], { cwd: root, signal })
     if (result.exitCode !== 0) throw checkoutFailure(result.stderr)
     return { branch, sha, checkedOut: true }
   }
@@ -181,7 +182,7 @@ async function createGitBranch(
 /** Check out one commit with a detached HEAD. */
 async function checkoutGitCommit(git: GitRunner, root: string, rawSha: string, signal: AbortSignal): Promise<{ sha: string }> {
   const sha = await requireCommit(git, root, rawSha, signal)
-  const result = await git.run(['switch', '--detach', '--quiet', sha], { cwd: root, signal })
+  const result = await git.run([...SWITCH, '--detach', sha], { cwd: root, signal })
   if (result.exitCode !== 0) throw checkoutFailure(result.stderr)
   return { sha }
 }
@@ -260,8 +261,10 @@ async function resetGitCommit(
   git: GitRunner, root: string, rawSha: string, mode: ResetMode, expected: ExpectedCheckout, signal: AbortSignal,
 ): Promise<{ sha: string; current: string; mode: ResetMode }> {
   const sha = await confirmedCommit(git, root, rawSha, signal)
+  if (mode === 'hard') await requireSafeHardReset(git, root, sha, signal)
   const current = await requireExpectedCheckout(git, root, expected, signal)
-  const result = await git.run(['reset', `--${mode}`, sha], { cwd: root, signal })
+  const args = mode === 'hard' ? ['reset', '--hard', '--no-recurse-submodules', sha] : ['reset', `--${mode}`, sha]
+  const result = await git.run(args, { cwd: root, signal })
   if (result.exitCode !== 0) {
     throw new VcsError('commit-failed', 'The branch could not be reset.', redactDetail(result.stderr))
   }

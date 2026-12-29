@@ -46,6 +46,7 @@ export const ERROR_STATUS = Object.freeze({
   'tag-exists': 409,
   'tag-missing': 404,
   'checkout-blocked': 409,
+  'checkout-obstructed': 409,
   'checkout-stale': 409,
   'commit-not-on-branch': 409,
   'commit-conflict': 409,
@@ -145,12 +146,13 @@ export class StashWriteError extends VcsError {
   }
 }
 
-/** A refusal to organize files, naming the entry that stands in the way. */
+/** A refusal naming the entry that stands in the way. */
 export class FileActionError extends VcsError {
   readonly fields: { path: string }
 
-  constructor(code: 'file-exists' | 'file-nested-repository' | 'file-conflicted' | 'file-in-use' | 'file-undo-stale', path: string) {
+  constructor(code: 'file-exists' | 'file-nested-repository' | 'file-conflicted' | 'file-in-use' | 'file-undo-stale' | 'checkout-obstructed', path: string) {
     super(code, {
+      'checkout-obstructed': 'A hard reset would overwrite untracked or ignored files.',
       'file-exists': 'Something already has this name. Nothing was changed.',
       'file-nested-repository': 'Submodules and nested repositories cannot be moved or deleted here.',
       'file-conflicted': 'Resolve the conflict in this file before moving or deleting it.',

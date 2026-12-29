@@ -49,6 +49,7 @@ import { gitFileFacts } from '../git-files.js'
 import { gitCompare, gitContentSearch, gitTree, gitTreeSearch } from '../git-tree.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import { GitRunner } from '../git.js'
+import { SWITCH } from '../checkout-safety.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
 import { WORKING_TREE_NODE } from '../../core/nodes.js'
 import { EMPTY_TREE, isFullSha, isGitMetadataPath, literalPathspec, validateRelPath } from '../paths.js'
@@ -1081,12 +1082,12 @@ export class GitBackend {
     const target = await requireLocalBranch(this.git, root, branch, signal)
     if (target.current) return { branch }
 
-    const result = await this.git.run(['switch', '--no-guess', '--quiet', branch], { cwd: root, signal })
+    const result = await this.git.run([...SWITCH, '--no-guess', branch], { cwd: root, signal })
     if (result.exitCode !== 0) {
       const detail = redactDetail(result.stderr)
       // Classify from the full stderr: the diagnostic log keeps only its tail,
       // and Git's first line is where it names what blocked the switch.
-      if (/would be overwritten|local changes|untracked working tree files|already checked out/iu.test(result.stderr)) {
+      if (/would be overwritten|would lose untracked files|local changes|untracked working tree files|already checked out/iu.test(result.stderr)) {
         throw new VcsError(
           'switch-blocked',
           'Git refused to switch because local changes would be overwritten.',
