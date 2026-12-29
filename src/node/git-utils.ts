@@ -170,6 +170,24 @@ export async function configValue(
   return result.stdout.slice(0, -1)
 }
 
+/** Carry selected effective settings, including conditional includes, into a private repository. */
+export async function isolatedGitConfig(
+  git: GitRunner, root: string, settings: string, failure: () => VcsError, signal: AbortSignal,
+): Promise<NodeJS.ProcessEnv> {
+  const config = await git.run(['config', '--null', '--get-regexp', settings], { cwd: root, signal })
+  if (config.lossy || (config.exitCode !== 0 && config.exitCode !== 1) || config.stdout.includes('\ufffd')) throw failure()
+  const entries = config.stdout.split('\0').filter(Boolean)
+  const env: NodeJS.ProcessEnv = {
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: String(entries.length),
+  }
+  for (const [index, entry] of entries.entries()) {
+    const split = entry.indexOf('\n')
+    env[`GIT_CONFIG_KEY_${index}`] = split < 0 ? entry : entry.slice(0, split)
+    env[`GIT_CONFIG_VALUE_${index}`] = split < 0 ? 'true' : entry.slice(split + 1)
+  }
+  return env
+}
+
 /** Read and validate one local branch's configured upstream remote and merge ref. */
 export async function readBranchUpstream(
   git: GitRunner,

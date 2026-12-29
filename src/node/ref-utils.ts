@@ -7,14 +7,17 @@
  * cherry-pick, or revert never touches an unrelated in-progress operation.
  */
 
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { isAbsolute, join } from 'node:path'
 import type { CommandResult } from './command.js'
 import { badRequest, CheckoutStaleError, MergeBlockedError, notFound, outputTooLarge, VcsError } from '../core/errors.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { MergeChoice, MergeOutcome } from '../core/refs.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
-import { MERGE, mergeBase, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
-import { configValue, gitDirectory, hasGitOperation, redactDetail, upstreamName } from './git-utils.js'
+import { MERGE, previewMergeTree, requireSafeCheckout } from './checkout-safety.js'
+import { configValue, gitDirectory, hasGitOperation, isolatedGitConfig, redactDetail, upstreamName } from './git-utils.js'
 import { isFullSha, sameRepoPath, validateSha } from './paths.js'
 
 /** Reset modes a commit reset may choose. */
@@ -213,39 +216,70 @@ export async function runAbortableOp(
   return result
 }
 
-/** Squash stages a preview with read-tree, so check the policies normally enforced by git merge. */
-async function shouldSquash(
-  git: GitRunner, root: string, branch: string, strategy: MergeChoice, head: string, target: string, signal: AbortSignal,
-): Promise<boolean> {
-  if (strategy !== 'default' && strategy !== 'squash') return false
-  const options = (await configValue(git, root, `branch.${branch}.mergeOptions`, signal))?.split(/\s+/u).reverse() ?? []
-  if (strategy === 'default' && options.find(arg => arg === '--squash' || arg === '--no-squash') !== '--squash') return false
+/** Keep the original branch options intact for Git's own strategy and policy handling. */
+async function squashOptions(
+  git: GitRunner, root: string, branch: string, strategy: MergeChoice, signal: AbortSignal,
+): Promise<string | null> {
+  if (strategy !== 'default' && strategy !== 'squash') return null
+  const raw = await configValue(git, root, `branch.${branch}.mergeOptions`, signal) ?? ''
+  const options = raw.replace(/["'\\]/gu, '').split(/\s+/u).reverse()
+  const squash = options.find(arg => arg.startsWith('--sq') || arg.startsWith('--no-sq'))
+  if (strategy === 'default' && !squash?.startsWith('--sq')) return null
   const verify = options.find(arg => arg === '--verify-signatures' || arg === '--no-verify-signatures')
     ?? (await configValue(git, root, 'merge.verifySignatures', signal))?.toLowerCase()
   if (verify !== undefined && !['--no-verify-signatures', 'false', 'no', 'off', '0'].includes(verify)) {
     throw new MergeBlockedError('verify-signatures')
   }
-  if (strategy === 'squash') return true
-  // Branch flags override merge.ff. An explicit squash overrides both.
-  const ff = options.find(arg => arg === '--ff' || arg === '--no-ff' || arg === '--ff-only')
-    ?? (await configValue(git, root, 'merge.ff', signal))?.toLowerCase()
-  if ((ff !== undefined && ['--no-ff', 'false', 'no', 'off', '0'].includes(ff))
-    || options.find(arg => arg === '--commit' || arg === '--no-commit') === '--commit') {
-    throw new VcsError('merge-blocked', 'The configured merge options conflict with squash.')
+  return raw
+}
+
+/** merge-tree cannot run a configured strategy. Give git merge private refs, files and index, sharing only objects. */
+async function configuredSquashTree(
+  git: GitRunner, root: string, head: string, target: string, options: string, explicit: boolean, signal: AbortSignal,
+): Promise<string> {
+  const blocked = () => new VcsError('merge-blocked', 'The configured squash could not be computed.')
+  const settings = '^(merge\\.|diff\\.|filter\\.|pull\\.twohead$|core\\.(attributesfile|autocrlf|eol|filemode|symlinks)$)'
+  const [objects, config] = await Promise.all([
+    git.ok(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, signal }),
+    isolatedGitConfig(git, root, settings, blocked, signal),
+  ])
+  const directory = objects.stdout.slice(0, -1)
+  if (!isAbsolute(directory) || /[\r\n\ufffd]/u.test(directory)) throw blocked()
+  const cwd = await mkdtemp(join(tmpdir(), 'atelier-squash-'))
+  try {
+    const init = await git.run(['init', '-q', '--template=', '-b', 'preview',
+      `--object-format=${head.length === 64 ? 'sha256' : 'sha1'}`, cwd], { cwd, signal, env: config })
+    if (init.exitCode !== 0) throw blocked()
+    const env = {
+      ...config, GIT_DIR: join(cwd, '.git'), GIT_WORK_TREE: cwd, GIT_OBJECT_DIRECTORY: directory,
+      GIT_NO_REPLACE_OBJECTS: '1', ATELIER_OPTIONS: options,
+    }
+    const run = (...args: string[]) => git.run(args, { cwd, signal, env })
+    if ((await run('update-ref', 'HEAD', head)).exitCode !== 0) throw blocked()
+    if ((await run('read-tree', '-mu', head)).exitCode !== 0) throw blocked()
+    const flags = explicit ? ['--squash', '--ff', '--no-commit'] : []
+    const result = await run('--config-env=branch.preview.mergeOptions=ATELIER_OPTIONS', 'merge',
+      '--no-edit', '--no-autostash', ...flags, target)
+    if (result.exitCode !== 0) {
+      if (/^CONFLICT\b/mu.test(result.stdout)) throw new MergeBlockedError('conflict')
+      if (/^fatal: Not possible to fast-forward/mu.test(result.stderr)) throw new MergeBlockedError('ff-only')
+      throw blocked()
+    }
+    const tree = await run('write-tree')
+    if (tree.exitCode !== 0 || tree.lossy || !isFullSha(tree.stdout.trim())) throw blocked()
+    return tree.stdout.trim()
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
   }
-  if (ff === '--ff-only' || ff === 'only') {
-    const base = await mergeBase(git, root, head, target, signal)
-    if (base !== head && base !== target) throw new MergeBlockedError('ff-only')
-  }
-  return true
 }
 
 /** A failed `merge --squash` leaves conflicts but no MERGE_HEAD to abort. Compute the tree off-index. */
 async function squashTree(
-  git: GitRunner, root: string, head: string, target: string, signal: AbortSignal,
+  git: GitRunner, root: string, head: string, target: string, options: string, explicit: boolean, signal: AbortSignal,
 ): Promise<string | null> {
   const [tree, current] = await Promise.all([
-    previewMergeTree(git, root, head, target, signal),
+    options ? configuredSquashTree(git, root, head, target, options, explicit, signal)
+      : previewMergeTree(git, root, head, target, signal),
     git.ok(['--no-replace-objects', 'rev-parse', '--verify', `${head}^{tree}`], { cwd: root, signal }),
   ])
   return tree === current.stdout.trim() ? null : tree
@@ -271,14 +305,14 @@ export async function mergeRevisionIntoCurrent(
 ): Promise<{ current: string; result: MergeOutcome }> {
   const current = await requireExpectedCheckout(git, root, expected, signal)
   const before = expected.head
-  const squash = await shouldSquash(git, root, current, strategy, before, targetSha, signal)
-  const tree = squash ? await squashTree(git, root, before, targetSha, signal) : null
-  const unchanged = before === targetSha || (squash && tree === null)
+  const squash = await squashOptions(git, root, current, strategy, signal)
+  const tree = squash === null ? null : await squashTree(git, root, before, targetSha, squash, strategy === 'squash', signal)
+  const unchanged = before === targetSha || (squash !== null && tree === null)
   if (!unchanged) {
     const destination = tree === null ? { target: targetSha } : { tree }
     await requireSafeCheckout(git, root, { kind: 'merge', head: before, ...destination }, signal)
   }
-  if (squash) await requireCleanSquash(git, root, signal)
+  if (squash !== null) await requireCleanSquash(git, root, signal)
   const dir = await gitDirectory(git.ctx, git, root, signal)
   if (targetRef !== undefined) await readBranchRef(git, root, targetRef, signal, targetSha)
   await requireExpectedCheckout(git, root, expected, signal)

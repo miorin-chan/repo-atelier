@@ -566,6 +566,32 @@ test('ff-only overrides configured merge commits for remote branches and refuses
   assert.deepEqual(snapshot(), before)
 })
 
+for (const [option, path] of [['--strategy=ours', 'incoming'], ['-Xours', 'shared']] as const) {
+  test(`configured squash honors ${option} on diverged branches`, async t => {
+    const { run, op, expected, local, add, snapshot } = fixture(t, path)
+    add('shared', 'local work')
+    run('config', 'branch.main.mergeOptions', `--squash ${option}`)
+    const before = snapshot()
+    assert.equal((await op({ action: 'merge', ...local, expected: expected() })).result, 'up-to-date')
+    assert.deepEqual(snapshot(), before)
+  })
+}
+
+test('configured -Xours keeps nonconflicting additions and applies only the resulting paths', async t => {
+  const { run, op, expected, local, add, write, read, oid } = fixture(t, 'shared')
+  run('switch', '-q', 'topic')
+  const expectedTip = add('incoming')
+  run('switch', '-q', 'main')
+  const head = add('shared', 'local work')
+  run('config', 'branch.main.mergeOptions', '"--squash" -X ours')
+  write('ignored', 'private')
+  assert.equal((await op({ action: 'merge', ...local, expectedTip, expected: expected() })).result, 'squashed')
+  assert.equal(oid('HEAD'), head)
+  assert.equal(run('status', '--porcelain'), 'A  incoming')
+  assert.equal(read('shared'), 'local work')
+  assert.equal(read('ignored'), 'private')
+})
+
 test('default squash honors the fast-forward policy without constraining an explicit squash', async t => {
   const { run, op, expected, local, add, snapshot } = fixture(t)
   add('local')

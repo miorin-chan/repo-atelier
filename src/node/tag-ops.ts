@@ -7,7 +7,7 @@ import { badRequest, VcsError } from '../core/errors.js'
 import type { TagRequest, TagResult, TagType } from '../core/refs.js'
 import { REMOTE_TIMEOUT_MS } from './command.js'
 import type { GitRunner } from './git.js'
-import { readRemoteRef, redactDetail, requireTagRemote, runPorcelainPush, UNSAFE_NAME } from './git-utils.js'
+import { isolatedGitConfig, readRemoteRef, redactDetail, requireTagRemote, runPorcelainPush, UNSAFE_NAME } from './git-utils.js'
 import { isFullSha } from './paths.js'
 import { refStale, requireCommit, validateRefFormat } from './ref-utils.js'
 
@@ -55,23 +55,6 @@ async function writeTags(git: GitRunner, root: string, commands: string[], signa
   throw new VcsError('tag-failed', 'The tag could not be updated.', redactDetail(result.stderr))
 }
 
-/** Copy effective signer and identity settings, including conditional includes, into the isolated Git process only. */
-async function signerEnvironment(git: GitRunner, root: string, signal: AbortSignal): Promise<NodeJS.ProcessEnv> {
-  const settings = '^(user\\.(name|email|signingkey|useconfigonly)|committer\\.(name|email)|gpg\\..*)$'
-  const config = await git.run(['config', '--null', '--get-regexp', settings], { cwd: root, signal })
-  if (config.lossy || (config.exitCode !== 0 && config.exitCode !== 1) || config.stdout.includes('\ufffd')) throw signingFailed()
-  const entries = config.stdout.split('\0').filter(Boolean)
-  const env: NodeJS.ProcessEnv = {
-    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_COUNT: String(entries.length),
-  }
-  for (const [index, entry] of entries.entries()) {
-    const split = entry.indexOf('\n')
-    env[`GIT_CONFIG_KEY_${index}`] = split < 0 ? entry : entry.slice(0, split)
-    env[`GIT_CONFIG_VALUE_${index}`] = split < 0 ? 'true' : entry.slice(split + 1)
-  }
-  return env
-}
-
 /**
  * `git tag -s` always writes a ref and signs the tag name itself. Give it an empty ref store and the real object
  * directory so even a same-name move can be signed before the compare-and-swap, without a temporary public tag.
@@ -81,7 +64,7 @@ async function signTag(
 ): Promise<string> {
   const [objects, config] = await Promise.all([
     git.ok(['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: root, signal }),
-    signerEnvironment(git, root, signal),
+    isolatedGitConfig(git, root, '^(user\\.(name|email|signingkey|useconfigonly)|committer\\.(name|email)|gpg\\..*)$', signingFailed, signal),
   ])
   const directory = objects.stdout.slice(0, -1)
   if (!isAbsolute(directory) || /[\r\n\ufffd]/u.test(directory)) throw signingFailed()
