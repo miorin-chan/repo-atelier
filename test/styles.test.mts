@@ -3,9 +3,13 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
-test('the panel stylesheets carry no DSH entry-point rules', () => {
+function panelSources() {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const css = `${read('styles.css')}\n${read('diff/FileDiff.css')}\n${read('history/graph.css')}`
+  return ['styles.css', 'diff/FileDiff.css', 'history/graph.css', 'RefBrowser.css', 'RefOperationDialog.css'].map(read)
+}
+
+test('the panel stylesheets carry no DSH entry-point rules', () => {
+  const css = panelSources().join('\n')
   assert.doesNotMatch(css, /\[data-turn-tail\]|\[data-changed-files\]|\.vcs-turn-|\.vcs-tab-/u)
 })
 
@@ -275,8 +279,7 @@ test('styles avoid elevation shadows and round every circle and pill', () => {
 test('the stylesheet and inline colors resolve tokens under the host prefix', async () => {
   const { ATELIER_TOKEN_PREFIX, atelierStyles, provideAtelierTokenPrefix, tokenVar } = await import('../dist/react/index.js')
   const { workspaceRepositoriesStyles } = await import('@miorin/workspace-repositories/react')
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const sources = [read('styles.css'), read('diff/FileDiff.css'), read('history/graph.css')]
+  const sources = panelSources()
   for (const css of sources) assert.doesNotMatch(css, /--dsw-/u)
   assert.equal(atelierStyles(), `${workspaceRepositoriesStyles(ATELIER_TOKEN_PREFIX)}\n${sources.join('\n')}`)
   const hosted = atelierStyles('--dsw-')

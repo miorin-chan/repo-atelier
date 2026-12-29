@@ -10,7 +10,7 @@ import {
   repositoryTitle, sessionRelativePath, shortChangeId, shortSha, splitPath, statusKey, switchMessage, syncMessage, tagOpMessage,
 } from '../dist/react/format.js'
 import { branchActionMeta, branchActions, remoteBranchActions, validNewBranchName } from '../dist/react/branch.js'
-import { tagActionMeta, tagActions } from '../dist/react/tag.js'
+import { executeRefCommand, refChoices } from '../dist/react/ref-management.js'
 import { stashActionMeta, stashActions, stashCheckView, stashNode, stashSaveReason } from '../dist/react/stash.js'
 import { commitActionMeta, commitActions } from '../dist/react/commit.js'
 import {
@@ -811,9 +811,11 @@ test('createApi sends branch actions as a same-origin JSON POST', async () => {
     scopeId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic',
   })
 
-  await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic', fastForward: true })
+  const localTip = '3'.repeat(40)
+  await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic', fastForward: true, localTip, localCurrent: false })
   assert.deepEqual(JSON.parse(calls[4].init.body), {
     scopeId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic', fastForward: true,
+    localTip, localCurrent: false,
   })
 
   const unmerged = createApi('s', {
@@ -849,8 +851,9 @@ test('createApi loads remotes and sends tag actions as same-origin JSON POSTs', 
   assert.equal(calls[0].init.method, 'GET')
   assert.equal(calls[0].init.signal, controller.signal)
 
+  const expectedTip = 'a'.repeat(40)
   assert.deepEqual(
-    await api.tagOp('/repo', 'push', { tag: 'v1', remote: 'origin' }),
+    await api.tagOp('/repo', { action: 'push', tag: 'v1', remote: 'origin', expectedTip }),
     { tag: 'v1', remote: 'origin', pushed: true },
   )
   assert.equal(calls[1].url, '/api/vcs.tag')
@@ -858,13 +861,13 @@ test('createApi loads remotes and sends tag actions as same-origin JSON POSTs', 
   assert.equal(calls[1].init.credentials, 'same-origin')
   assert.equal(calls[1].init.headers['content-type'], 'application/json')
   assert.deepEqual(JSON.parse(calls[1].init.body), {
-    scopeId: 'session 1', repo: '/repo', action: 'push', tag: 'v1', remote: 'origin',
+    scopeId: 'session 1', repo: '/repo', action: 'push', tag: 'v1', remote: 'origin', expectedTip,
   })
   assert.equal(calls[1].init.signal, undefined, 'leaving the panel does not cut a tag action short')
 
-  await api.tagOp('/repo', 'delete', { tag: 'v1' })
+  await api.tagOp('/repo', { action: 'delete', tag: 'v1', expectedTip })
   assert.deepEqual(JSON.parse(calls[2].init.body), {
-    scopeId: 'session 1', repo: '/repo', action: 'delete', tag: 'v1',
+    scopeId: 'session 1', repo: '/repo', action: 'delete', tag: 'v1', expectedTip,
   })
 })
 
@@ -1017,10 +1020,40 @@ test('errorMessage maps every branch action refusal to localized copy', () => {
   }
 })
 
-test('tagActions lists delete and push in menu order', () => {
-  assert.deepEqual(tagActions(), ['delete', 'push'])
-  assert.equal(tagActionMeta('delete').destructive, true)
-  assert.equal(tagActionMeta('push').destructive, false)
+test('tag and branch menus keep legal operations available for non-commits and occupied branches', () => {
+  const choices = target => new Map(refChoices(target, 'main', true, key => key).map(row => [row.id, row]))
+  const tag = choices({ kind: 'tag', name: 'tree', sha: null })
+  assert.equal(tag.get('delete-tag').danger, true)
+  assert.equal(tag.get('push-tag').disabled, undefined)
+  for (const id of ['worktree', 'detach', 'create-branch', 'copy-id']) assert.equal(tag.get(id).disabled, 'refs.nonCommit')
+  const remote = choices({ kind: 'remote-tag', name: 'release', remote: 'fork', oid: '2'.repeat(40) })
+  assert.equal(remote.get('copy-name')?.label, 'refs.copyTag')
+  assert.equal(remote.get('copy-id')?.label, 'refs.copyObject')
+  const branch = choices({ kind: 'branch', name: 'release', checkout: '/other', upstream: null })
+  assert.equal(branch.get('delete').disabled, 'refs.checkedOut')
+  assert.equal(branch.get('checkout').disabled, 'refs.checkedOut')
+  assert.equal(branch.get('push').disabled, 'top.syncNoUpstream')
+  for (const id of ['push-to', 'set-upstream', 'create-tag', 'merge']) assert.equal(branch.get(id).disabled, undefined)
+})
+
+test('tag publication binds the creation result and returns a push-only retry on failure', async () => {
+  const sha = '1'.repeat(40), oid = '2'.repeat(40), tag = 'release'
+  const writes = []
+  const api = {
+    commitOp: async () => { writes.push('created'); return { tag, oid, sha } },
+    tagOp: async (repo, request) => {
+      writes.push({ repo, request })
+      if (writes.length === 2) throw { code: 'tag-push-failed' }
+      return { tag, remote: request.remote, pushed: true }
+    },
+  }
+  const result = await executeRefCommand(api, '/repo', { domain: 'commit', publishTo: 'fork', request: {
+    action: 'tag', name: tag, sha, tagType: 'annotated', message: 'release',
+  } }, key => key)
+  assert.deepEqual(result, { created: { name: tag, oid, remote: 'fork' }, error: { code: 'tag-push-failed' } })
+  const request = { action: 'push', tag, expectedTip: oid, remote: 'fork' }
+  assert.deepEqual(await executeRefCommand(api, '/repo', { domain: 'tag', request }, key => key), { text: 'tag.pushed' })
+  assert.deepEqual(writes, ['created', { repo: '/repo', request }, { repo: '/repo', request }])
 })
 
 test('tagOpMessage names the tag and the remote it reached', () => {

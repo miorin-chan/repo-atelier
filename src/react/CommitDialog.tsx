@@ -1,9 +1,9 @@
 /**
- * The commit actions that need a decision: tag, branch, checkout, pick,
+ * The commit actions that need a decision: branch, checkout, pick,
  * revert, drop, merge, rebase, and reset.
  *
  * Every dialog names the commit it acts on and states what the action does.
- * Tag and branch ask for the new name; reset chooses how much of the index
+ * Branch creation asks for the new name; reset chooses how much of the index
  * and working tree to keep. Drop, reset, rebase, and the other history
  * writes say that a conflict or dirty tree leaves the branch unchanged.
  * Escape cancels unless the write is already running.
@@ -22,7 +22,6 @@ import { validNewBranchName } from './branch.js'
 
 /** Copy for each commit dialog kind. */
 const DIALOG_COPY = {
-  tag: { title: 'commit.addTagTitle', text: 'commit.addTagText', action: 'commit.addTagAction' },
   branch: { title: 'commit.createBranchTitle', text: 'commit.createBranchText', action: 'commit.createBranchAction' },
   checkout: { title: 'commit.checkoutTitle', text: 'commit.checkoutText', action: 'commit.checkoutAction' },
   'cherry-pick': { title: 'commit.cherryPickTitle', text: 'commit.cherryPickText', action: 'commit.cherryPickAction' },
@@ -68,23 +67,21 @@ export interface CommitDialogProps {
 /** Render the open commit dialog. */
 export function CommitDialog({ request, error, busy, blocked = false, onCancel, onClearError, onConfirm, t }: CommitDialogProps) {
   const [name, setName] = useState('')
-  const [message, setMessage] = useState('')
   const [checkout, setCheckout] = useState(false)
   const [mode, setMode] = useState('soft')
 
   if (request === null) return null
 
   const copy = DIALOG_COPY[request.kind]
-  const needsName = request.kind === 'tag' || request.kind === 'branch'
+  const needsName = request.kind === 'branch'
   const destructive = request.kind === 'drop' || (request.kind === 'reset' && mode === 'hard')
   const trimmed = name.trim()
-  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && error?.code !== 'commit-drop-nonlinear' && (!needsName || trimmed !== '')
+  const canSubmit = !busy && !blocked && error?.code !== 'ref-stale' && error?.code !== 'checkout-stale' && error?.code !== 'commit-drop-nonlinear' && (!needsName || trimmed !== '')
     && (request.kind !== 'branch' || validNewBranchName(trimmed)) && (request.kind !== 'reset' || mode !== '')
 
   const submit = () => {
     if (!canSubmit) return
-    if (request.kind === 'tag') onConfirm({ name: trimmed, message: message.trim() })
-    else if (request.kind === 'branch') onConfirm({ name: trimmed, checkout })
+    if (request.kind === 'branch') onConfirm({ name: trimmed, checkout })
     else if (request.kind === 'reset') onConfirm({ mode })
     else onConfirm({})
   }
@@ -93,7 +90,7 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
     <Dialog
       titleId="vcs-commit-dialog-title"
       title={t(copy.title)}
-      repo={request.expected?.worktree}
+      repo={request.repo}
       busy={busy}
       blocked={blocked}
       error={error}
@@ -118,25 +115,7 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
         {t(copy.text, { sha: request.shortSha, current: request.expected === undefined ? request.current ?? ''
           : `${request.current} (${shortSha(request.expected.head)})` })}
       </p>
-      {request.kind === 'tag' ? (
-        <>
-          <label className="vcs-dialog-label" htmlFor="vcs-tag-name">{t('commit.tagName')}</label>
-          <DialogTextInput
-            id="vcs-tag-name"
-            value={name}
-            disabled={busy}
-            autoFocusTarget
-            onChange={event => { setName(event.currentTarget.value) }}
-          />
-          <label className="vcs-dialog-label" htmlFor="vcs-tag-message">{t('commit.tagMessage')}</label>
-          <DialogTextInput
-            id="vcs-tag-message"
-            value={message}
-            disabled={busy}
-            onChange={event => { setMessage(event.currentTarget.value) }}
-          />
-        </>
-      ) : null}
+      {request.source ? <p className="vcs-dialog-text"><code>{request.source.ref} · {request.source.oid}</code></p> : null}
       {request.kind === 'branch' ? (
         <>
           <label className="vcs-dialog-label" htmlFor="vcs-new-branch-name">{t('branch.newName')}</label>

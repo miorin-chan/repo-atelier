@@ -1,0 +1,59 @@
+.vcs-ref-operation.vcs-dialog {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-operation > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.vcs-ref-operation .vcs-dialog-input-wrap {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.vcs-ref-operation .vcs-ref-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-bottom: 10px;
+}
+
+.vcs-ref-value code {
+  min-width: 0;
+  color: var(--atelier-alias-label-primary);
+  user-select: text;
+  unicode-bidi: isolate;
+  text-wrap: balance;
+}
+
+.vcs-ref-operation textarea.vcs-dialog-input {
+  padding: 7px 10px;
+  height: auto;
+  min-height: 72px;
+  line-height: 18px;
+  resize: vertical;
+}
+
+.vcs-ref-operation .vcs-ref-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 10px;
+}
+
+.vcs-ref-operation .vcs-button {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-operation .vcs-button-danger[data-vcs-fallback] {
+  color: var(--atelier-alias-state-error-primary);
+}

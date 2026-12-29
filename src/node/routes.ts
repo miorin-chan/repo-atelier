@@ -31,6 +31,8 @@ export const ATELIER_ROUTES: readonly (readonly [string, RouteHandlers])[] = [
   ['/api/vcs.watch', { GET: 'watch' }],
   ['/api/vcs.status', { GET: 'status' }],
   ['/api/vcs.branches', { GET: 'branches' }],
+  ['/api/vcs.refs', { GET: 'refs' }],
+  ['/api/vcs.remote-tags', { POST: 'remoteTags' }],
   ['/api/vcs.remotes', { GET: 'remotes' }],
   ['/api/vcs.untracked', { GET: 'untracked' }],
   ['/api/vcs.diff', { GET: 'diff' }],
@@ -87,7 +89,7 @@ export function createAtelierRoutes(host: AtelierHost, { backends, signal, watch
       // preflight on tab leave while keeping an admitted flight shared.
       if (key === 'watch' || key === 'fetch') return handlers[key](request)
       return handlers[key](new Request(request, {
-        signal: request.method === 'GET'
+        signal: request.method === 'GET' || key === 'remoteTags'
           ? AbortSignal.any([request.signal, signal])
           : signal,
       }))

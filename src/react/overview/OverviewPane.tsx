@@ -15,7 +15,7 @@ import type { ApiFailure, RepositoryCapabilities, RepositoryInfo } from '../api.
 import { errorMessage, formatCommitTime, formatCount, formatPlural } from '../format.js'
 import { SearchIcon, Tooltip } from '../primitives.js'
 import { Bar, Skeleton } from '../skeleton.jsx'
-import { AllRepositoriesIcon, Chevron, SyncButton } from '../ui.jsx'
+import { AllRepositoriesIcon, BranchIcon, Chevron, IconButton, SyncButton } from '../ui.jsx'
 import { RepositoryName } from '../RepositoryName.jsx'
 import { findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
@@ -71,6 +71,7 @@ export interface OverviewPaneProps {
   selected: string | null
   /** Select a repository; `keyboard` hands focus to the timeline. */
   onSelectRepository: (path: string, keyboard: boolean) => void
+  onBrowseRefs?: (path: string, element: HTMLElement) => void
   /** Move the timeline to a pointer; `keyboard` hands focus to the timeline. */
   onSelectPointer: (pointer: PointerView, keyboard: boolean) => void
   onPointerActions: (pointer: PointerView, point: { clientX: number, clientY: number }, element: HTMLElement | null) => void
@@ -169,7 +170,7 @@ const rowKeyOf = (element: unknown) => findAncestor(element, null, node => node.
 
 /** Whether an element is, or sits in, a row's sync control. */
 const onRepoControl = (element: unknown, row: unknown) => findAncestor(element, row, node => (
-  hasClass(node, 'vcs-sync')
+  hasClass(node, 'vcs-sync') || hasClass(node, 'vcs-open-refs')
 )) !== null
 
 const repoKey = (path: string) => `repo:${path}`
@@ -245,7 +246,7 @@ function PendingPointers() {
 }
 
 export function OverviewPane({
-  data, order, repositories, unlisted, unlistedHint = [], views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions,
+  data, order, repositories, unlisted, unlistedHint = [], views, cwd, currentRepo, selected, onSelectRepository, onSelectPointer, onPointerActions, onBrowseRefs,
   allRepositories, onSelectAll, onManageRepositories, onFocusManage, writes, notices, fetchUpdates, onSync, onSyncMenu,
   control, t, locale,
   turnGraphs = [], turnRevision, filters, onFilters,
@@ -511,6 +512,17 @@ export function OverviewPane({
     chooseRepository(path)
   }
 
+  const refsControl = (view: RepositoryView) => {
+    if (!onBrowseRefs || !view.supported || !capabilities.get(view.path)?.branchOps) return null
+    const key = repoKey(view.path)
+    return (
+      <IconButton className="vcs-open-refs" label={t('refs.title')} tabIndex={activeKey === key ? 0 : -1}
+        onClick={event => { event.stopPropagation(); setCursor(key); onBrowseRefs(view.path, event.currentTarget) }}>
+        <BranchIcon />
+      </IconButton>
+    )
+  }
+
   /** The row's sync control, for a repository whose entry has a branch the backend can sync. */
   const syncControl = (view: RepositoryView) => {
     const sync = repositorySync(view, capabilities.get(view.path), writes.get(view.path))
@@ -654,6 +666,7 @@ export function OverviewPane({
                 </Tooltip>
               ) : null}
               <span data-stale={fetch.stale || undefined}>{fetch.text}</span>
+              {refsControl(view)}
               {syncControl(view)}
             </>
           ) : error !== null ? (
@@ -745,7 +758,7 @@ export function OverviewPane({
           {turnTag(view.path)}
         </span>
         <span className="vcs-overview-facts">{view.remotes.length === 0 ? t('overview.noRemote') : `${main?.branch ?? main?.head?.slice(0, 7) ?? ''} ≡ ${view.remotes[0]}`}</span>
-        <span className="vcs-overview-repo-meta">{syncControl(view)}</span>
+        <span className="vcs-overview-repo-meta">{refsControl(view)}{syncControl(view)}</span>
         {repoNote(view.path)}
       </div>
     )

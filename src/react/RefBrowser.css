@@ -1,0 +1,171 @@
+.vcs-dialog.vcs-ref-browser {
+  width: min(540px, 100%);
+  height: min(560px, 100%);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-heading,
+.vcs-ref-search,
+.vcs-ref-check,
+.vcs-ref-retry,
+.vcs-ref-pending {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.vcs-ref-heading .vcs-dialog-title {
+  flex: 1;
+  margin: 0;
+}
+
+.vcs-ref-heading .vcs-icon-button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.vcs-ref-search .vcs-dialog-input-wrap,
+.vcs-ref-check .vcs-dialog-select {
+  flex: 1 1 120px;
+  min-width: 0;
+  margin: 0;
+}
+
+.vcs-ref-browser .vcs-dialog-input-wrap {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.vcs-ref-browser .vcs-ref-tabs {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  margin-bottom: 10px;
+}
+
+.vcs-ref-browser .vcs-ref-tabs[data-vcs-fallback] {
+  grid-auto-columns: minmax(0, auto);
+}
+
+.vcs-ref-browser .vcs-ref-tabs button[role='tab'],
+.vcs-ref-browser .vcs-button {
+  min-width: 0;
+  min-height: 28px;
+  height: auto;
+  max-width: 100%;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-ref-browser .vcs-ref-tabs button[role='tab'] {
+  line-height: 16px;
+  padding-inline: 3px;
+}
+
+.vcs-ref-list {
+  flex: 1 1 auto;
+  min-height: 64px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+  margin: 0 -3px;
+}
+
+.vcs-ref-list h3 {
+  padding: 6px 8px 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcs-ref-row .vcs-ref-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 32px;
+  height: auto;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+  line-height: 18px;
+}
+
+.vcs-ref-name[aria-current] {
+  color: var(--atelier-alias-state-business-primary);
+  font-weight: 500;
+}
+
+.vcs-ref-row-name {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.vcs-ref-row-info {
+  display: flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.vcs-ref-row-info [data-different] {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+.vcs-ref-retry .vcs-dialog-error,
+.vcs-ref-pending .vcs-dialog-busy {
+  margin: 0;
+}
+
+.vcs-ref-pending {
+  padding-inline: 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+/* A sibling of the dialog keeps fixed menu coordinates relative to the viewport,
+   outside the backdrop filter's containing block. */
+.vcs-ref-browser-menu .vcs-ref-ops {
+  z-index: 1101;
+}
+
+.vcs-ref-browser-menu .vcs-ref-ops-title {
+  overflow-wrap: anywhere;
+}
+
+.vcs-tag-details {
+  min-height: 72px;
+  margin: 0;
+  font-size: 12px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.vcs-tag-details dt {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-tag-details dd {
+  margin: 0 0 10px;
+  white-space: pre-wrap;
+}
+
+.vcs-tag-details .vcs-icon-button {
+  vertical-align: middle;
+}

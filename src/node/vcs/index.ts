@@ -39,6 +39,7 @@ import type { ContentSearchAnswer } from '../../core/content-search.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { DiffComparison } from '../../core/diff.js'
 import type { SyncMode } from '../sync.js'
+import type { RefIdentity, RefListing, RefQuery, RemoteTagListing } from '../../core/refs.js'
 import type { FileFacts } from '../file-ops.js'
 import type { Limiter } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
@@ -242,6 +243,9 @@ export interface VcsBackend {
   fetch?(root: string, remote: string, mode: FetchMode, signal: AbortSignal): Promise<void>
   /** Local branches a switch can target. */
   branches?(root: string, signal: AbortSignal): Promise<BranchListing>
+  refs?(root: string, query: RefQuery, signal: AbortSignal): Promise<RefListing>
+  verifySource?(root: string, source: RefIdentity, sha: string, signal: AbortSignal): Promise<void>
+  remoteTags?(root: string, remote: string, signal: AbortSignal): Promise<RemoteTagListing>
   /** Remotes a tag can be pushed to. */
   remotes?(root: string, signal: AbortSignal): Promise<RemoteListing>
   /** Check out one local branch without forcing anything. */

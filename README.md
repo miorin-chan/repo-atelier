@@ -13,10 +13,17 @@ You can edit working tree files in place and create, rename, move, or delete the
 Undo is available until you close or reload the panel.
 A draft at the destination blocks a move or its undo.
 
+Open **Branches and tags** from a Git repository or its History header to find a name beyond the current history page.
+Select a name to locate its commit, or use `…` or `Shift+F10` to open its actions.
+You can start a worktree at a release tag and push the fix to a chosen remote without switching the original checkout.
+
 The Node engine reads and writes repositories through narrow host ports.
 Upgrade the panel and engine together.
-Hosts that send writes directly should follow the [request contracts](IMPLEMENTATION.md#注册与路由)
-for confirmed history changes, remote deletion, and first push.
+Expose `GET /api/vcs.refs` and `POST /api/vcs.remote-tags` alongside the existing routes.
+Direct callers should follow the [request contracts](IMPLEMENTATION.md#注册与路由) for confirmation fields.
+Use the raw tag object ID for tag operations, including when an annotation and its commit have different IDs.
+Pushes need read access to the push destination for a ref check.
+Signed tags use the configured Git signer.
 DeepSeek Harness embeds the same panel in the session sidebar and the global workbench.
 Other hosts can embed it in an editor extension.
 

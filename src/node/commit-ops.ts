@@ -19,18 +19,18 @@
 import type { GitRunner } from './git.js'
 import { requireSafeCheckout, SWITCH } from './checkout-safety.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
+import type { TagType } from '../core/refs.js'
 import { badRequest, VcsError } from '../core/errors.js'
 import { redactDetail } from './git-utils.js'
+import { requireNewBranchName } from './branch-ops.js'
+import { addGitTag } from './tag-ops.js'
 import {
   commitAt,
   requireExpectedCheckout,
   mergeRevisionIntoCurrent,
   rebaseCurrentOntoRevision,
-  refExists,
-  requireAbsentBranch,
   requireCommit,
   runAbortableOp,
-  validateRefFormat,
 } from './ref-utils.js'
 import type { FailureHandler, StateHead } from './ref-utils.js'
 
@@ -42,7 +42,7 @@ export type MergeOutcome = 'fast-forward' | 'merged' | 'up-to-date'
 
 /** One validated commit action, aimed at one commit. */
 export type GitCommitRequest =
-  | { action: 'tag'; sha: string; name: string; message?: string }
+  | { action: 'tag'; sha: string; name: string; message?: string; tagType?: TagType }
   | { action: 'branch'; sha: string; name: string; checkout?: boolean }
   | { action: 'checkout'; sha: string }
   | { action: 'reset'; sha: string; mode: ResetMode; expected: ExpectedCheckout }
@@ -54,7 +54,7 @@ export type GitCommitRequest =
 
 /** The outcome of one commit action. */
 export type GitCommitOpResult =
-  | { tag: string; sha: string }
+  | { tag: string; sha: string; oid: string }
   | { branch: string; sha: string; checkedOut?: true }
   | { sha: string }
   | { sha: string; current: string }
@@ -136,36 +136,11 @@ async function runSingleCommitSequencerOp(
   return { sha, current }
 }
 
-/** Create one tag at a commit. A message makes the tag annotated. */
-async function addGitTag(
-  git: GitRunner, root: string, tag: string, rawSha: string, message: string, signal: AbortSignal,
-): Promise<{ tag: string; sha: string }> {
-  await validateRefFormat(git, root, `refs/tags/${tag}`, 'tag-invalid', 'That is not a valid tag name.', signal)
-  if (await refExists(git, root, `refs/tags/${tag}`, signal)) {
-    throw new VcsError('tag-exists', 'A tag with that name already exists.')
-  }
-  const sha = await requireCommit(git, root, rawSha, signal)
-  // A lightweight tag has no message, so skip tag.gpgSign instead of letting
-  // Git promote it to a signed tag and fail waiting for an editor.
-  const args = message === ''
-    ? ['tag', '--no-sign', tag, sha]
-    : ['tag', '--annotate', '--message', message, tag, sha]
-  const result = await git.run(args, { cwd: root, signal })
-  if (result.exitCode !== 0) {
-    const stderr = result.stderr
-    if (/already exists/iu.test(stderr)) {
-      throw new VcsError('tag-exists', 'A tag with that name already exists.', redactDetail(stderr))
-    }
-    throw new VcsError('tag-failed', 'The tag could not be created.', redactDetail(stderr))
-  }
-  return { tag, sha }
-}
-
 /** Create one local branch at a commit, optionally checking it out. */
 async function createGitBranch(
   git: GitRunner, root: string, branch: string, rawSha: string, checkout: boolean, signal: AbortSignal,
 ): Promise<{ branch: string; sha: string; checkedOut?: true }> {
-  await requireAbsentBranch(git, root, branch, signal)
+  await requireNewBranchName(git, root, branch, signal)
   const sha = await requireCommit(git, root, rawSha, signal)
   if (checkout === true) {
     const result = await git.run([...SWITCH, '--no-guess', '-c', branch, sha], { cwd: root, signal })
@@ -279,7 +254,7 @@ export function runGitCommitOp(
   signal: AbortSignal,
 ): Promise<GitCommitOpResult> {
   switch (request.action) {
-    case 'tag': return addGitTag(git, root, request.name, request.sha, request.message ?? '', signal)
+    case 'tag': return addGitTag(git, root, request, signal)
     case 'branch': return createGitBranch(git, root, request.name, request.sha, request.checkout === true, signal)
     case 'checkout': return checkoutGitCommit(git, root, request.sha, signal)
     case 'cherry-pick': return runSingleCommitSequencerOp(git, root, request.sha, request.expected, signal, {

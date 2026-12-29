@@ -27,7 +27,7 @@ import type {
 import type { MenuPoint, Notice, RefEntry, RepoWrite } from './useRepoActions.js'
 import {
   AheadBehind, AllRepositoriesIcon, BranchIcon, CheckIcon, FilterIcon, LockIcon, MoreIcon, PlusIcon, RefreshIcon,
-  RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
+  IconButton, RefBadge, SettingsIcon, SyncButton, Turning, WorkingCopyBadge,
 } from './ui.jsx'
 import { ColumnHeader } from './ColumnHeader.jsx'
 import type { FoldedColumn } from './ColumnHeader.jsx'
@@ -186,7 +186,8 @@ export interface HistoryHeaderProps {
   branchesError?: ApiFailure | null
   branchesTruncated?: boolean
   onLoadBranches?: () => void
-  onSwitchBranch?: (branch: string) => void
+  onSwitchBranch?: (branch: string, expectedTip?: string) => void
+  onBrowseRefs?: (element: HTMLElement) => void
   onBranchActions?: BranchActionHandler
   onRestoreFocus?: () => void
   notice?: Notice | null
@@ -592,11 +593,15 @@ function CheckoutPicker({
                     checked={entry.current}
                     data-branch-item=""
                     data-branch-current={entry.current ? 'true' : undefined}
-                    title={entry.name}
-                    tooltipOnlyWhenClipped
+                    aria-disabled={entry.occupied && !entry.current ? true : undefined}
+                    detail={!entry.current ? entry.checkout : null}
+                    title={entry.occupied && !entry.current ? (entry.checkout ? t('refs.checkedOut', { path: entry.checkout })
+                      : t('error.branchInUse')) : entry.name}
+                    tooltipOnlyWhenClipped={!entry.occupied || entry.current}
                     onClick={event => {
+                      if (entry.occupied && !entry.current) return
                       const switched = !entry.current
-                      if (switched) onSwitchBranch(entry.name)
+                      if (switched) onSwitchBranch(entry.name, entry.sha)
                       close(true, switched || !openedByKeyboardRef.current || (event !== undefined && event.detail > 0))
                     }}
                     onContextMenu={event => {
@@ -764,7 +769,7 @@ export function HistoryHeader({
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
   branchesTruncated = false, onLoadBranches = () => {}, onSwitchBranch = () => {}, onBranchActions = () => {},
-  onRestoreFocus = () => {}, notice, allRepositoryCount = null, t, locale,
+  onRestoreFocus = () => {}, onBrowseRefs, notice, allRepositoryCount = null, t, locale,
 }: HistoryHeaderProps) {
   const syncing = activeWrite?.domain === 'sync' || activeWrite?.domain === 'fetch'
   const switching = activeWrite?.domain === 'switch'
@@ -833,6 +838,11 @@ export function HistoryHeader({
   const subject = (
     <>
       {repositoryTitle}
+      {!all && onBrowseRefs ? (
+        <IconButton className="vcs-open-refs" label={t('refs.title')} onClick={event => onBrowseRefs(event.currentTarget)}>
+          <BranchIcon />
+        </IconButton>
+      ) : null}
       {all ? (
         <Tooltip label={t('all.readOnly')} side="bottom" delayMs={250}>
           <span className="vcs-activity-read-only" role="img" aria-label={t('all.readOnly')}><LockIcon /></span>

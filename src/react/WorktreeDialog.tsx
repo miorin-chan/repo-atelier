@@ -6,7 +6,7 @@ import { errorMessage } from './format.js'
 import { StateDot } from './primitives.js'
 import { Button } from './ui.jsx'
 import type { WorktreeDialogRequest } from './useRepoActions.js'
-import { worktreeRefLabel } from './worktrees.js'
+import { worktreeNeedsRefresh, worktreeRefLabel } from './worktrees.js'
 
 interface WorktreeDialogProps {
   request: WorktreeDialogRequest
@@ -37,6 +37,7 @@ export function WorktreeDialog({
 }: WorktreeDialogProps) {
   const [path, setPath] = useState('')
   const detach = request.kind === 'create' ? request.detach : undefined
+  const source = request.kind === 'create' ? request.source : undefined
   const [mode, setMode] = useState<WorktreeCreateMode>(detach === undefined ? 'new' : 'detach')
   const [name, setName] = useState('')
   const [localBranch, setLocalBranch] = useState('')
@@ -51,7 +52,8 @@ export function WorktreeDialog({
     ? typedBranch.trim()
     : localAvailable ? localBranch : ''
   const checkoutReady = !existing || existingName !== ''
-  const canSubmit = !busy && !blocked && (!creating || (path.trim() !== '' && checkoutReady))
+  const canSubmit = !busy && !blocked && error?.code !== 'ref-stale' && !worktreeNeedsRefresh(error?.code)
+    && (!creating || (path.trim() !== '' && checkoutReady))
 
   useEffect(() => {
     if (existing) loadBranches()
@@ -76,7 +78,7 @@ export function WorktreeDialog({
       onConfirm()
       return
     }
-    const destination = { action: 'create' as const, path: path.trim() }
+    const destination = { action: 'create' as const, path: path.trim(), ...(source && mode !== 'existing' && revision.trim() === detach ? { source } : {}) }
     const base = revision.trim()
     if (commitBased) onConfirm({ ...destination, name: name.trim() || undefined, revision: base || undefined })
     else if (mode === 'existing') onConfirm({ ...destination, mode, name: existingName })
@@ -170,6 +172,7 @@ export function WorktreeDialog({
                   />
                 </>
               ) : null}
+              {source && revision.trim() === detach ? <p className="vcs-dialog-text"><code>{source.ref} · {source.oid}</code></p> : null}
               <label className="vcs-dialog-label" htmlFor="vcs-worktree-revision">
                 {t(commitBased ? 'worktree.parent' : 'worktree.base')}
               </label>

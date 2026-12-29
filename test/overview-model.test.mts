@@ -249,7 +249,7 @@ test('the skeleton keeps pointer commits and fork points, folds the rest, and li
   assert.deepEqual(byName.m3.pointers.map(entry => entry.name).sort(), ['main', 'stash@{0}'])
   assert.equal(byName.t2.between, 1) // t1 folded
   assert.equal(byName.t2.parent, m1)
-  assert.deepEqual(byName.m2.tags, ['v2'])
+  assert.deepEqual(byName.m2.tags, [{ name: 'v2', sha: m2 }])
   assert.equal(byName.m1.pointers.length, 0) // a fork point
   assert.equal(byName.root.root, true)
   assert.equal(byName.root.end, true)
@@ -261,7 +261,9 @@ test('the skeleton keeps pointer commits and fork points, folds the rest, and li
   const tagged = buildSkeleton(commits.filter(commit => commit.subject.startsWith('m') || commit.subject === 'root'), [], [
     { name: 'v3', sha: m3 }, { name: 'v2', sha: m2 }, { name: 'v1', sha: m1 },
   ])
-  assert.deepEqual(tagged.rows.map(row => row.tags), [['v3', 'v2', 'v1']])
+  assert.deepEqual(tagged.rows.map(row => row.tags), [[
+    { name: 'v3', sha: m3 }, { name: 'v2', sha: m2 }, { name: 'v1', sha: m1 },
+  ]])
   // m2, m1, and the untagged root fold under the one row.
   assert.equal(tagged.rows[0].between, 3)
   assert.equal(tagged.rows[0].root, true)

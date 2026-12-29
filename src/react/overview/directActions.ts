@@ -9,14 +9,13 @@ import { BRANCH_BUSY_KEYS, branchActions, remoteBranchActions } from '../branch.
 import type { BranchMenuAction } from '../branch.js'
 import { COMMIT_BUSY_KEYS } from '../commit.js'
 import { SYNC_BUSY_KEYS } from '../sync.js'
-import { TAG_BUSY_KEYS } from '../tag.js'
 import type { RepoAction, RepoWrite } from '../useRepoActions.js'
 import { worktreeActionReason } from '../worktrees.js'
 import type { PointerView, RepositoryRule, RepositoryView } from './model.js'
 import { isActiveRepository, stashPointerTarget } from './model.js'
 
 export interface TileDirectAction {
-  action: Exclude<RepoAction, { domain: 'tag' }>
+  action: RepoAction
   /** Locale key explaining why a visible action is unavailable. */
   disabledReason?: string
 }
@@ -125,7 +124,8 @@ export function writeReason(write: RepoWrite): string {
     case 'fetch': return 'fetch.working'
     case 'switch': return 'top.switching'
     case 'branch': return BRANCH_BUSY_KEYS[write.action] ?? 'branch.working'
-    case 'tag': return TAG_BUSY_KEYS[write.action] ?? 'branch.working'
+    case 'tag': return write.action === 'refs:push-tag' ? 'tag.pushing'
+      : write.action === 'refs:delete-tag' || write.action === 'refs:delete-remote-tag' ? 'tag.deleting' : 'branch.working'
     case 'commit': return COMMIT_BUSY_KEYS[write.action] ?? 'branch.working'
     case 'stage': return 'stage.updatingIndex'
     case 'worktree': return write.action === 'remove' ? 'worktree.removing' : 'worktree.working'
@@ -187,7 +187,9 @@ function applicableActions(
   const branchButtons = (
     requested: readonly BranchMenuAction[], offered: readonly BranchMenuAction[], ref?: { remote: string, local: string },
   ): TileDirectAction[] => requested.filter(kind => offered.includes(kind)).map(kind => ({
-    action: { domain: 'branch', kind, branch: pointer.name, ...ref, receiver: kind === 'merge' || kind === 'merge-remote' ? receiver : undefined },
+    action: { domain: 'branch', kind, branch: pointer.name, expectedTip: pointer.sha, ...ref,
+      ...(kind === 'push' && pointer.upstream ? { expectedUpstream: pointer.upstream } : {}),
+      receiver: kind === 'merge' || kind === 'merge-remote' ? receiver : undefined },
     disabledReason: kind === 'push' ? needsUpstream : undefined,
   }))
 

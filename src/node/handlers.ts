@@ -24,7 +24,8 @@ import type { AtelierHost } from './host.js'
 
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
-import type { ExpectedCheckout, PublishTarget } from '../core/protocol.js'
+import type { PublishTarget } from '../core/protocol.js'
+import { branchRequest, expectedCheckout, isRefName, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
@@ -69,15 +70,6 @@ import type { WatchHub, WriteFinish } from './watch.js'
 import { HISTORY, REFS, REPOSITORIES, WORKING } from './watch-repository.js'
 import { newWorktreePath, worktreeInUse, worktreeSessionDirectories } from './worktree-ops.js'
 import type { Worktree } from './worktrees.js'
-
-/** The actions the branch and remote-branch menus can run. */
-const BRANCH_ACTIONS = new Set([
-  'rename', 'delete', 'merge', 'rebase', 'push',
-  'checkout-remote', 'delete-remote', 'merge-remote', 'pull-remote',
-])
-
-/** The actions the tag menu can run. */
-const TAG_ACTIONS = new Set(['delete', 'push'])
 
 const BRANCH_HISTORY_ACTIONS = new Set(['rename', 'merge', 'rebase', 'checkout-remote', 'merge-remote', 'pull-remote'])
 
@@ -125,6 +117,8 @@ export interface VcsRouteHandlers {
   fetch: RouteHandler
   sync: RouteHandler
   branches: RouteHandler
+  refs: RouteHandler
+  remoteTags: RouteHandler
   remotes: RouteHandler
   switchBranch: RouteHandler
   branchOp: RouteHandler
@@ -275,26 +269,6 @@ function readStagingFiles(body: Record<string, unknown>): { scope: StagingFilesS
       return { path, ...(oldPath === undefined ? {} : { oldPath }), ...(directory ? { directory: true as const } : {}) }
     }),
   }
-}
-
-/**
- * Whether a request value can name a branch, tag, or remote. The backend
- * adds the repository's own listing and ref-format checks on top.
- */
-function isRefName(value: unknown): value is string {
-  return typeof value === 'string' && value !== '' && value.length <= 255
-    && !/[\u0000-\u0020\u007f]/u.test(value) && !value.startsWith('-')
-}
-
-/** This identifies the displayed receiver. It never selects a directory or a Git argument. */
-function expectedCheckout(value: unknown): ExpectedCheckout {
-  if (!isRecord(value) || typeof value.worktree !== 'string' || value.worktree === ''
-    || typeof value.ref !== 'string' || !value.ref.startsWith('refs/heads/') || !isFullSha(value.head)) {
-    throw badRequest('expected must identify the worktree, full branch ref and HEAD commit.')
-  }
-  const branch = value.ref.slice('refs/heads/'.length)
-  if (!isRefName(branch)) throw badRequest('expected.ref must name a local branch.')
-  return { worktree: value.worktree, ref: `refs/heads/${branch}`, head: value.head }
 }
 
 /** Build the route handlers bound to one host context. */
@@ -1201,6 +1175,24 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await backend.branches(repo.root, request.signal))
   }
 
+  async function refs(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const { backend, root } = await requireRepository(query, request.signal)
+    if (!backend.refs) throw badRequest('This repository has no Git refs.')
+    const target = refQuery(query)
+    await backend.require(request.signal)
+    return json(await backend.refs(root, target, request.signal))
+  }
+
+  /** Require explicit same-origin intent before making a network read. */
+  async function remoteTags(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Remote tags')
+    const { backend, root } = await requireRepository(query, request.signal)
+    if (!backend.remoteTags || !isRefName(body.remote)) throw badRequest('Choose a configured Git remote.')
+    await backend.require(request.signal)
+    return json(await backend.remoteTags(root, body.remote, request.signal))
+  }
+
   /**
    * List tag destinations or preview the destination for a first branch push.
    */
@@ -1238,9 +1230,16 @@ export function createHandlers(ctx: AtelierHost, {
     }
     const branch = body.branch
     if (!isRefName(branch)) throw badRequest('branch must name a local branch.')
+    const source = body.expectedTip === undefined ? undefined : refIdentity({ ref: `refs/heads/${branch}`, oid: body.expectedTip })
     await backend.require(request.signal)
     const runSwitch = backend.switchBranch
-    return runWrite(repo, request, () => runSwitch.call(backend, repo.root, branch, request.signal), { considerHistory: true, domains: REFS })
+    return runWrite(repo, request, async () => {
+      if (source) {
+        if (!backend.verifySource) throw badRequest('This repository cannot check a Git branch.')
+        await backend.verifySource(repo.root, source, source.oid, request.signal)
+      }
+      return runSwitch.call(backend, repo.root, branch, request.signal)
+    }, { considerHistory: true, domains: REFS })
   }
 
   /**
@@ -1257,44 +1256,13 @@ export function createHandlers(ctx: AtelierHost, {
     if (backend.capabilities.branchOps !== true || typeof backend.branchOp !== 'function') {
       throw badRequest('This repository has no branch actions.')
     }
-    const action = body.action
-    if (typeof action !== 'string' || !BRANCH_ACTIONS.has(action)) {
-      throw badRequest('action must be a branch or remote-branch action.')
-    }
-    const branch = body.branch
-    if (!isRefName(branch)) throw badRequest('branch must name a branch.')
-
-    let name: string | undefined
-    if (action === 'rename') {
-      if (!isRefName(body.name)) throw badRequest('name must name the renamed branch.')
-      name = body.name
-    }
-    let local: string | undefined
-    let fastForward = false
-    if (action === 'checkout-remote') {
-      if (!isRefName(body.local)) throw badRequest('local must name the new local branch.')
-      local = body.local
-      fastForward = optionalBoolean(body, 'fastForward')
-    }
-    const force = action === 'delete' ? optionalBoolean(body, 'force') : false
-    if (action === 'delete-remote' && (!isRefName(body.remote) || !isFullSha(body.expectedTip))) {
-      throw badRequest('Remote deletion requires the displayed remote and full expectedTip.')
-    }
-    const expected = action === 'merge' || action === 'rebase' || action === 'merge-remote' || action === 'pull-remote'
-      ? expectedCheckout(body.expected) : undefined
-
+    const target = branchRequest(body)
     await backend.require(request.signal)
     const runBranchOp = backend.branchOp
-    return runWrite(repo, request, () => runBranchOp.call(backend, repo.root, {
-      action,
-      branch,
-      name,
-      local,
-      force,
-      fastForward,
-      expected,
-      ...(action === 'delete-remote' ? { remote: body.remote, expectedTip: body.expectedTip } : {}),
-    }, request.signal), { considerHistory: BRANCH_HISTORY_ACTIONS.has(action), domains: action === 'delete' ? [HISTORY] : REFS })
+    return runWrite(repo, request, () => runBranchOp.call(backend, repo.root, target, request.signal), {
+      considerHistory: BRANCH_HISTORY_ACTIONS.has(target.action) || (target.action === 'create-local' && target.checkout),
+      domains: target.action === 'delete' ? [HISTORY] : REFS,
+    })
   }
 
   /**
@@ -1311,22 +1279,10 @@ export function createHandlers(ctx: AtelierHost, {
     if (backend.capabilities.tagOps !== true || typeof backend.tagOp !== 'function') {
       throw badRequest('This repository has no tag actions.')
     }
-    const action = body.action
-    if (typeof action !== 'string' || !TAG_ACTIONS.has(action)) {
-      throw badRequest('action must be delete or push.')
-    }
-    const tag = body.tag
-    if (!isRefName(tag)) throw badRequest('tag must name a local tag.')
-
-    let remote: string | undefined
-    if (action === 'push') {
-      if (!isRefName(body.remote)) throw badRequest('remote must name a configured remote.')
-      remote = body.remote
-    }
-
+    const target = tagRequest(body)
     await backend.require(request.signal)
     const runTagOp = backend.tagOp
-    return runWrite(repo, request, () => runTagOp.call(backend, repo.root, { action, tag, remote }, request.signal), { domains: [HISTORY] })
+    return runWrite(repo, request, () => runTagOp.call(backend, repo.root, target, request.signal), { domains: [HISTORY] })
   }
 
   /**
@@ -1363,6 +1319,15 @@ export function createHandlers(ctx: AtelierHost, {
       }
       message = body.message
     }
+    const tagType = action === 'tag' ? body.tagType : undefined
+    if (action === 'tag' && ['key', 'privateKey', 'signingKey', 'password', 'passphrase'].some(key => key in body)) {
+      throw badRequest('Git uses its configured signer. Do not send keys or credentials.')
+    }
+    if (tagType !== undefined && tagType !== 'lightweight' && tagType !== 'annotated' && tagType !== 'signed') {
+      throw badRequest('Unknown tag type.')
+    }
+    if (tagType === 'lightweight' && message !== '') throw badRequest('A lightweight tag has no annotation.')
+    const source = body.source === undefined ? undefined : refIdentity(body.source)
     const checkout = action === 'branch' ? optionalBoolean(body, 'checkout') : false
     const expected = action === 'tag' || action === 'branch' || action === 'checkout' ? undefined : expectedCheckout(body.expected)
     if (expected !== undefined && !isFullSha(sha)) throw badRequest('A history change needs a full target commit id.')
@@ -1381,6 +1346,8 @@ export function createHandlers(ctx: AtelierHost, {
       sha,
       name,
       message,
+      tagType,
+      source,
       checkout,
       mode,
       expected,
@@ -1479,6 +1446,10 @@ export function createHandlers(ctx: AtelierHost, {
       }
       return runWrite(repo, request, async () => {
         await recheckRepository()
+        if (body.source !== undefined) {
+          if (!backend.verifySource || !isFullSha(revision) || mode === 'existing') throw badRequest('Choose a Git source commit.')
+          await backend.verifySource(repo.root, refIdentity(body.source), revision, signal)
+        }
         const destination = await newWorktreePath(ctx, cwd, repo.root, path, signal)
         const key = process.platform === 'win32' || process.platform === 'darwin' ? destination.toLowerCase() : destination
         if (creating.has(key)) throw new VcsError('busy', 'Another worktree creation is using this destination.')
@@ -1689,7 +1660,7 @@ export function createHandlers(ctx: AtelierHost, {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
-    turn, fetch, sync, branches, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
+    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(

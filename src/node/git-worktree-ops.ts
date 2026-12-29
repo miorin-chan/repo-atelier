@@ -3,6 +3,7 @@ import { basename, join } from 'node:path'
 import type { AtelierHost } from './host.js'
 
 import { canonicalDirectory } from './contain.js'
+import { requireNewBranchName } from './branch-ops.js'
 import { badRequest, outputTooLarge, VcsError } from '../core/errors.js'
 import { requireNoRetainedFiles } from './file-trash.js'
 import type { GitRunner } from './git.js'
@@ -41,14 +42,15 @@ export async function createGitWorktree(
   if (list.some(entry => sameRepoPath(entry.path, path))) {
     throw new VcsError('worktree-exists', 'Git already has a worktree registered at this destination.')
   }
-  if (fullRef !== undefined) {
+  if (mode === 'new' && branch !== undefined) {
+    await requireNewBranchName(git, root, branch, signal)
+  } else if (mode === 'existing' && fullRef !== undefined) {
     await validateRefFormat(git, root, fullRef, 'branch-invalid', 'Choose a valid local branch name.', signal)
     const exists = await refExists(git, root, fullRef, signal)
-    if (mode === 'existing' && !exists) throw new VcsError('branch-invalid', 'That branch is not a local branch of this repository.')
-    if (mode === 'existing' && list.some(entry => entry.branch === branch)) {
+    if (!exists) throw new VcsError('branch-invalid', 'That branch is not a local branch of this repository.')
+    if (list.some(entry => entry.branch === branch)) {
       throw new VcsError('branch-in-use', 'That branch is already checked out in a Git worktree.')
     }
-    if (mode === 'new' && exists) throw new VcsError('branch-exists', 'A local branch with that name already exists.')
   }
 
   const base = mode === 'existing' ? fullRef! : revision ?? 'HEAD'

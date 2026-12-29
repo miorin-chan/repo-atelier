@@ -18,11 +18,11 @@ import { formatCount, formatPlural } from '../format.js'
 import { isContextMenuKey } from '../keys.js'
 import { resolveColor } from '../history/layout.js'
 import { Tooltip } from '../primitives.js'
-import { Button, MoreIcon, OpenRepositoryIcon, SyncButton } from '../ui.jsx'
+import { BranchIcon, Button, IconButton, MoreIcon, OpenRepositoryIcon, SyncButton } from '../ui.jsx'
 import type { MenuPoint, Notice, RepoWrite, SyncMenuOpenRequest } from '../useRepoActions.js'
 import { repositorySync, tileDirectActions, writeReason } from './directActions.js'
 import type { TileDirectAction } from './directActions.js'
-import type { FilterId, LaneStep, PointerView, RepositoryView, Skeleton } from './model.js'
+import type { FilterId, LaneStep, PointerView, RepositoryView, Skeleton, SkeletonTag } from './model.js'
 import { elementWithData, FILTERS, LOUD_STATES, matchesFilter, STATE_RANK } from './model.js'
 import { STATE_KEYS, FILTER_KEYS, UNLISTED_HINT_KEYS } from './labels.js'
 import type { DiscoveryTruncation } from '../../core/repository-config-limits.js'
@@ -56,6 +56,7 @@ export interface TiledControl {
 }
 
 export interface TiledViewProps {
+  onBrowseRefs?: (path: string, element: HTMLElement, tags?: readonly SkeletonTag[]) => void
   columns: readonly TileColumn[]
   overviewData: OverviewData
   fetchUpdates: ReadonlyMap<string, number>
@@ -180,9 +181,10 @@ function worstState(view: RepositoryView | null): PointerView['state'] | null {
 
 /** The header of one column. */
 function ColumnHead({
-  column, quiet, syncing, write, notice, onCollapse, onOpen, onSync, onSyncMenu, t, locale,
+  column, quiet, syncing, write, notice, onCollapse, onOpen, onBrowseRefs, onSync, onSyncMenu, t, locale,
 }: {
   column: TileColumn
+  onBrowseRefs?: TiledViewProps['onBrowseRefs']
   quiet: boolean
   syncing: boolean
   write: RepoWrite | undefined
@@ -215,6 +217,11 @@ function ColumnHead({
         <Tooltip label={column.entry.path} side="bottom" delayMs={350} maxWidth={400}>
           <h3>{column.entry.name}</h3>
         </Tooltip>
+        {column.entry.capabilities?.branchOps && onBrowseRefs && (
+          <IconButton className="vcs-open-refs" label={t('refs.title')} onClick={event => onBrowseRefs(column.entry.path, event.currentTarget)}>
+            <BranchIcon />
+          </IconButton>
+        )}
         {sync === null || view === null ? null : (
           <SyncButton
             className="vcs-overview-sync vcs-tile-sync"
@@ -299,7 +306,8 @@ function ColumnHead({
  * history. The selected pointer's card closes the row that holds its chip, so
  * the lanes run on beside it.
  */
-function ColumnBody({ column, focus, selected, filter, cwd, onFocus, onActions, t, locale }: {
+function ColumnBody({ column, focus, selected, filter, cwd, onFocus, onActions, onBrowseRefs, t, locale }: {
+  onBrowseRefs?: TiledViewProps['onBrowseRefs']
   column: TileColumn
   focus: string | null
   /** The selected pointer's card, when the pointer is in this column. */
@@ -334,17 +342,30 @@ function ColumnBody({ column, focus, selected, filter, cwd, onFocus, onActions, 
         const pointers = row.pointers
         const loud = pointers.find(pointer => LOUD_STATES.has(pointer.state) || pointer.state === 'merged')
         const dot = loud === undefined ? resolveColor(step?.column ?? 0) : stateColor(loud.state)
-        const tags = row.tags.length > 3
-          ? formatPlural(t, 'tile.tagRange', row.tags.length, locale, { first: row.tags[0], last: row.tags.at(-1) ?? '' })
-          : row.tags.join(' · ')
+        const names = row.tags.map(tag => tag.name)
+        const tags = names.length > 3
+          ? formatPlural(t, 'tile.tagRange', names.length, locale, { first: names[0], last: names.at(-1) ?? '' })
+          : names.join(' · ')
         return (
           <div key={row.sha} className="vcs-tile-row">
             {step === undefined ? null : <LaneCell step={step} width={skeleton?.width ?? 1} dot={dot} />}
             <div className="vcs-tile-chips">
               {pointers.map(chip)}
               {tags === '' ? null : (
-                <Tooltip label={row.tags.join(', ')} side="top" delayMs={300} maxWidth={320}>
-                  <span className="vcs-tile-tags">◆ {tags}</span>
+                <Tooltip label={names.join(', ')} side="top" delayMs={300} maxWidth={320}>
+                  {view.vcs === 'git' && onBrowseRefs ? (
+                    <button className="vcs-tile-tags" type="button" aria-haspopup="dialog"
+                      onKeyDown={event => {
+                        if (!isContextMenuKey(event)) return
+                        event.preventDefault()
+                        event.stopPropagation()
+                        onBrowseRefs(view.path, event.currentTarget, row.tags)
+                      }}
+                      onClick={event => { event.stopPropagation(); onBrowseRefs(view.path, event.currentTarget, row.tags) }}
+                      onContextMenu={event => { event.preventDefault(); event.stopPropagation(); onBrowseRefs(view.path, event.currentTarget, row.tags) }}>
+                      ◆ {tags}
+                    </button>
+                  ) : <span className="vcs-tile-tags">◆ {tags}</span>}
                 </Tooltip>
               )}
               {pointers.length === 0 && row.tags.length === 0 ? <span className="vcs-tile-gap">{t('tile.forkPoint', { sha: row.sha.slice(0, 7) })}</span> : null}
@@ -483,7 +504,7 @@ interface ActionOrigin {
 
 export function TiledView({
   columns, overviewData, fetchUpdates, cwd, currentRepo, expanded, filter, focus, narrow, inFlight, notices,
-  onFocusPointer, onOpenTimeline, onExpand, onCollapse, onSync, onSyncMenu, onPointerActions, onDirectAction,
+  onFocusPointer, onOpenTimeline, onExpand, onCollapse, onSync, onSyncMenu, onPointerActions, onDirectAction, onBrowseRefs,
   unlisted, unlistedHint = [], onManageRepositories, control, t, locale,
 }: TiledViewProps) {
   const scrollerRef = useRef<HTMLDivElement | null>(null)
@@ -674,6 +695,7 @@ export function TiledView({
                 notice={notices.get(path)}
                 onCollapse={() => { onCollapse(path) }}
                 onOpen={() => { onOpenTimeline(path, null) }}
+                onBrowseRefs={onBrowseRefs}
                 onSync={() => { onSync(path) }}
                 onSyncMenu={(target, point) => {
                   onSyncMenu(target, point, () => {
@@ -691,6 +713,7 @@ export function TiledView({
                 cwd={cwd}
                 onFocus={onFocusPointer}
                 onActions={onPointerActions}
+                onBrowseRefs={onBrowseRefs}
                 t={t}
                 locale={locale}
               />

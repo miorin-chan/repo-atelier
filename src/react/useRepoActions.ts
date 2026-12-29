@@ -16,20 +16,22 @@ import type { Translate } from './translate.js'
 
 import {
   failureOf, type Api, type BranchOpTarget, type CommitNode, type CommitOpTarget, type FetchAnswer,
-  type RepositoryCapabilities, type StageRequest, type StatusData, type SyncAnswer, type TagOpTarget,
+  type RepositoryCapabilities, type StageRequest, type StatusData, type SyncAnswer,
   type WorktreeCreateRequest, type WorktreeInfo, type WorktreeRemovalAction, type WorktreeRequest,
 } from './api.js'
-import { worktreeActionReason } from './worktrees.js'
-import { branchActions, remoteBranchActions, remoteDeletionExpired, type BranchMenuAction, type BranchOpAction } from './branch.js'
+import { worktreeActionReason, worktreeNeedsRefresh } from './worktrees.js'
+import { remoteDeletionExpired, type BranchMenuAction, type BranchOpAction } from './branch.js'
 import { COMMIT_ACTION_META, commitActions, type CommitAction, type CommitDialogKind } from './commit.js'
 import {
   BATCH_RULE_KEYS, BATCH_SYNC_MODES, isBatchSyncMode, SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS,
   type BatchScope, type BatchSyncAction, type BatchSyncMode, type SyncMode,
 } from './sync.js'
-import { tagActions, type TagAction } from './tag.js'
+import { executeRefCommand, refChoices } from './ref-management.js'
+import type { BrowseRefs, RefAction, RefBadgeTarget, RefChoice, RefCommand, RefDialog, RefTarget } from './ref-management.js'
+import type { RefIdentity } from '../core/refs.js'
 import { commitBranchRelation, reachableCommits } from './history/commits.js'
 import {
-  branchOpMessage, commitOpMessage, errorMessage, formatPlural, shortSha, switchMessage, syncMessage, tagOpMessage,
+  branchOpMessage, commitOpMessage, errorMessage, formatPlural, shortSha, switchMessage, syncMessage,
 } from './format.js'
 import { hasClass } from './keys.js'
 import type { PanelState } from './state.js'
@@ -75,14 +77,6 @@ export type RepoWriteSettled<T> =
 /** The outcome of one write: refused, or settled. */
 export type RepoWriteResult<T> = { started: false } | RepoWriteSettled<T>
 
-/** The three destinations of the tag push dialog's remote list. */
-export interface TagRemotesState {
-  status: 'idle' | 'loading' | 'ready' | 'error'
-  list: string[]
-  truncated: boolean
-  error: ReturnType<typeof failureOf> | null
-}
-
 /** The pointer origin a menu opens at. */
 export interface MenuPoint {
   readonly clientX: number
@@ -100,6 +94,8 @@ export interface RefEntry {
   kind: string
   name: string
   sha?: string
+  checkout?: string | null
+  upstream?: string | null
   current?: boolean
   remote?: string
   branch?: string
@@ -115,21 +111,13 @@ export interface RefMenuTargetBase {
   y: number
 }
 
-/** One branch or remote-branch menu. */
+/** Menus opened on a badge resolve its exact identity before showing a write form. */
 export interface BranchMenuTarget extends RefMenuTargetBase {
-  domain: 'branch'
-  kind: 'branch' | 'remote'
-  actions: BranchMenuAction[]
-  remote?: string
-  shortBranch?: string
-  expectedTip?: string
-}
-
-/** One tag menu. */
-export interface TagMenuTarget extends RefMenuTargetBase {
-  domain: 'tag'
-  kind: 'tag'
-  actions: TagAction[]
+  domain: 'refs'
+  kind: RefBadgeTarget['kind']
+  target: RefBadgeTarget
+  choices: RefChoice[]
+  actions: (RefAction | 'details')[]
 }
 
 /** One commit menu. */
@@ -189,7 +177,7 @@ export interface SyncMenuTarget extends RefMenuTargetBase {
 }
 
 /** The open actions menu. */
-export type RefMenuTarget = BranchMenuTarget | TagMenuTarget | CommitMenuTarget | WorktreeMenuTarget | StashMenuTarget | SyncMenuTarget
+export type RefMenuTarget = BranchMenuTarget | CommitMenuTarget | WorktreeMenuTarget | StashMenuTarget | SyncMenuTarget
 
 interface WorktreeMenuTarget extends RefMenuTargetBase {
   domain: 'worktree'
@@ -202,9 +190,9 @@ interface WorktreeMenuTarget extends RefMenuTargetBase {
 /** An existing action and its explicit target, independent of menu placement. */
 export type RepoAction =
   | { domain: 'sync'; kind: 'sync'; branch: string }
-  | { domain: 'branch'; kind: BranchMenuAction; branch: string; remote?: string; local?: string; receiver?: string; expectedTip?: string }
-  | { domain: 'tag'; kind: TagAction; tag: string }
-  | { domain: 'commit'; kind: CommitAction; sha: string; subject: string }
+  | { domain: 'branch'; kind: BranchMenuAction; branch: string; remote?: string; local?: string; receiver?: string;
+      expectedTip?: string; expectedUpstream?: string }
+  | { domain: 'commit'; kind: CommitAction; sha: string; subject: string; source?: RefIdentity }
   | { domain: 'stash'; kind: StashMenuAction; stash: StashTarget }
   | { domain: 'worktree'; kind: WorktreeRemovalAction; tree: WorktreeInfo }
 
@@ -214,18 +202,11 @@ export interface BranchDialogRequest {
   repo: string
   expected?: ExpectedCheckout
   expectedTip?: string
-  kind: BranchOpAction
+  kind: Exclude<BranchOpAction, 'push' | 'merge' | 'merge-remote' | 'delete'>
   branch: string
   current: string | null
   remote?: string
   local?: string
-}
-
-/** One tag confirmation dialog. */
-export interface TagDialogRequest {
-  domain: 'tag'
-  kind: TagAction
-  tag: string
 }
 
 /** One commit confirmation dialog. */
@@ -233,7 +214,8 @@ export interface CommitDialogRequest {
   domain: 'commit'
   repo: string
   expected?: ExpectedCheckout
-  kind: CommitDialogKind
+  kind: Exclude<CommitDialogKind, 'tag'>
+  source?: RefIdentity
   sha: string
   shortSha: string
   current: string | null
@@ -246,25 +228,22 @@ export type StashDialogRequest = { domain: 'stash'; repo: string; current: strin
 )
 
 /** The open confirmation dialog. */
-export type RepoDialogRequest = BranchDialogRequest | TagDialogRequest | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
+export type RepoDialogRequest = BranchDialogRequest | RefDialog | CommitDialogRequest | WorktreeDialogRequest | StashDialogRequest
   | { domain: 'sync'; kind: 'push'; repo: string }
 
 export type WorktreeDialogRequest = { domain: 'worktree'; repo: string; commitBased: boolean } & (
-  | { kind: 'create'; detach?: string }
+  | { kind: 'create'; detach?: string; source?: RefIdentity }
   | { kind: WorktreeRemovalAction; tree: WorktreeInfo }
 )
 
 /** The extra fields one branch action takes. */
 export type BranchActionOptions = Omit<BranchOpTarget, 'branch'>
 
-/** The extra fields one tag action takes. */
-export type TagActionOptions = Omit<TagOpTarget, 'tag'>
-
 /** The extra fields one commit action takes. */
 export type CommitActionOptions = Omit<CommitOpTarget, 'sha'>
 
 /** What one confirmation dialog reports on submit. */
-export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions & TagActionOptions, 'expected' | 'expectedTip'>
+export type DialogConfirmValues = Omit<BranchActionOptions & CommitActionOptions, 'expected' | 'expectedTip'>
 
 /** Where focus returns after a menu closes. */
 interface MenuReturn {
@@ -293,6 +272,7 @@ export interface UseRepoActionsParams {
   sessionRef: MutableRefObject<string>
   /** The working-tree answer of the shown repository. */
   statusData: StatusData | null
+  worktrees?: readonly WorktreeInfo[]
   /** Its backend's capabilities. */
   capabilities: RepositoryCapabilities | null
   /** The loaded commit rows. */
@@ -329,12 +309,22 @@ export interface UseRepoActionsParams {
   abortBranches: () => void
 }
 
+type RefBrowserRequest = Extract<RefDialog, { kind: 'browse' }>
+interface DialogStack {
+  dialog: RepoDialogRequest | null
+  browser: RefBrowserRequest | null
+}
+
 /** The controller the panel calls into. */
 export interface RepoActions {
   menu: RefMenuTarget | null
   dialog: RepoDialogRequest | null
+  browser: RefBrowserRequest | null
   dialogError: ReturnType<typeof failureOf> | null
-  tagRemotes: TagRemotesState
+  browseRefs: (options: BrowseRefs, element?: HTMLElement | null) => void
+  choices: (target: RefTarget) => RefChoice[]
+  chooseRef: (action: RefAction, target: RefTarget) => void
+  confirmRef: (command: RefCommand) => void
   inFlight: ReadonlyMap<string, RepoWrite>
   activeWrite: RepoWrite | null
   repoBusy: boolean
@@ -358,7 +348,7 @@ export interface RepoActions {
   syncRepositories: (repos: readonly string[], total: number, mode?: SyncMode, range?: BatchScope) => Promise<void>
   stage: (target: StageRequest) => Promise<boolean>
   stageHistory: (action: string, id: string) => Promise<boolean>
-  switchBranch: (branch: string) => Promise<void>
+  switchBranch: (branch: string, expectedTip?: string) => Promise<void>
   openBranchActions: (entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null) => void
   openCommitActions: (commit: CommitNode, point: MenuPoint, returnElement?: HTMLElement | null) => void
   openStashActions: (stash: StashTarget, point: MenuPoint, returnElement: HTMLElement | null) => void
@@ -379,11 +369,6 @@ export interface RepoActions {
   cancelDialog: () => void
 }
 
-/** Empty remote listing for the tag push dialog. */
-function idleRemotes(): TagRemotesState {
-  return { status: 'idle', list: [], truncated: false, error: null }
-}
-
 /** Extract the checked-out branch name from status data, or null when detached/unborn. */
 function checkedOutBranch(statusData: StatusData | null): string | null {
   const info = statusData?.branch
@@ -395,7 +380,7 @@ function checkedOutBranch(statusData: StatusData | null): string | null {
 
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
-  api, scopeId, repo, stateRef, sessionRef, statusData, capabilities,
+  api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, batchConcurrency, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
@@ -407,17 +392,21 @@ export function useRepoActions({
     scopeId: string; action: BatchSyncAction; range: BatchScope; result: BatchSyncResult | null
   } | null>(null)
   const [menu, setMenu] = useState<RefMenuTarget | null>(null)
-  const [dialog, setDialog] = useState<RepoDialogRequest | null>(null)
+  // Keep the browser mounted behind a confirmation. Escape restores the filter, page and explicit remote snapshot.
+  const [{ dialog, browser }, setStack] = useState<DialogStack>({ dialog: null, browser: null })
+  const setDialog = useCallback((next: RepoDialogRequest | null) => {
+    setStack(previous => ({ dialog: next, browser: next === null ? null
+      : next.domain === 'refs' && next.kind === 'browse' ? next
+      : previous.browser?.repo === next.repo ? previous.browser : null }))
+  }, [])
   const [dialogError, setDialogError] = useState<ReturnType<typeof failureOf> | null>(null)
-  const [tagRemotes, setTagRemotes] = useState<TagRemotesState>(idleRemotes)
-
   const menuReturnRef = useRef<MenuReturn | null>(null)
-  const tagRemotesControllerRef = useRef<AbortController | null>(null)
+  const lookupRef = useRef<AbortController | null>(null)
   const writeRootRef = useRef<string | null>(repo)
   writeRootRef.current = repo
 
   useEffect(() => () => {
-    tagRemotesControllerRef.current?.abort()
+    lookupRef.current?.abort()
   }, [])
 
   const reachability = useMemo<CommitReachability>(() => reachableCommits(commits, head), [commits, head])
@@ -427,17 +416,16 @@ export function useRepoActions({
   const repoBusy = activeWrite !== null
   const dialogWrite = dialog?.domain === 'sync' ? inFlight.get(dialog.repo) : activeWrite
   const dialogWriting = dialogWrite != null && dialog !== null
-    && dialogWrite.domain === dialog.domain && dialogWrite.action === dialog.kind
+    && (dialog.domain === 'refs' ? dialog.kind === 'form' && dialogWrite.action === `refs:${dialog.action}`
+      : dialogWrite.domain === dialog.domain && dialogWrite.action === dialog.kind)
   const isRepoWriting = useCallback((repo: string) => inFlightRef.current.has(repo), [])
 
   /** Clear menu/dialog UI when switching repositories or sessions without disturbing in-flight locks. */
   const resetActionsUi = useCallback((): void => {
-    tagRemotesControllerRef.current?.abort()
-    tagRemotesControllerRef.current = null
+    lookupRef.current?.abort()
     setMenu(null)
     setDialog(null)
     setDialogError(null)
-    setTagRemotes(idleRemotes())
     menuReturnRef.current = null
   }, [])
 
@@ -461,6 +449,7 @@ export function useRepoActions({
           || hasClass(entry.element, 'vcs-ref-button')
           || hasClass(entry.element, 'vcs-timeline-row')
           || hasClass(entry.element, 'vcs-sync')
+          || domain === 'refs'
           || domain === 'stash'
         )
       ) {
@@ -519,33 +508,14 @@ export function useRepoActions({
     }
   }, [])
 
-  /** Load configured remotes for the tag push dialog. */
-  const loadTagRemotes = useCallback((): void => {
-    const repo = writeRootRef.current
-    if (repo === null) return
-    tagRemotesControllerRef.current?.abort()
-    const controller = new AbortController()
-    tagRemotesControllerRef.current = controller
-    setTagRemotes({ status: 'loading', list: [], truncated: false, error: null })
-    api.remotes(repo, controller.signal).then(answer => {
-      if (controller.signal.aborted || stateRef.current.repo !== repo) return
-      const list = Array.isArray(answer?.remotes)
-        ? answer.remotes.filter(name => typeof name === 'string' && name !== '')
-        : []
-      setTagRemotes({
-        status: 'ready',
-        list,
-        truncated: answer?.truncated === true,
-        error: null,
-      })
-    }).catch(error => {
-      if (failureOf(error).name === 'AbortError' || controller.signal.aborted) return
-      if (stateRef.current.repo !== repo) return
-      setTagRemotes({ status: 'error', list: [], truncated: false, error: failureOf(error) })
-    }).finally(() => {
-      if (tagRemotesControllerRef.current === controller) tagRemotesControllerRef.current = null
-    })
-  }, [api, stateRef])
+  const browseRefs = useCallback((options: BrowseRefs, element?: HTMLElement | null) => {
+    const root = stateRef.current.repo
+    if (!root) return
+    if (element) menuReturnRef.current = { domain: 'refs', element }
+    setMenu(null)
+    setDialogError(null)
+    setDialog({ domain: 'refs', kind: 'browse', repo: root, options })
+  }, [stateRef])
 
   /**
    * Sync, pull, pull-rebase, or push one repository's checked-out branch, then refresh.
@@ -719,12 +689,12 @@ export function useRepoActions({
   }, [locale, scopeId, sessionRef, t])
 
   /** Check out one local branch, resetting reading state on success. */
-  const switchBranch = useCallback(async (branch: string): Promise<void> => {
+  const switchBranch = useCallback(async (branch: string, expectedTip?: string): Promise<void> => {
     const repo = writeRootRef.current
     if (capabilities?.branchSwitch !== true || repo === null || inFlightRef.current.has(repo)) return
     setNotice(null, repo)
     abortBranches()
-    const run = await runRepoWrite(repo, 'switch', 'switch', () => api.switchBranch(repo, branch))
+    const run = await runRepoWrite(repo, 'switch', 'switch', () => api.switchBranch(repo, branch, expectedTip))
     if (!run.started || sessionRef.current !== scopeId) return
     if (!run.ok) {
       refresh('switch', repo)
@@ -737,48 +707,30 @@ export function useRepoActions({
     setNotice({ tone: 'info', text: switchMessage(t, run.value, branch) }, repo)
   }, [abortBranches, api, capabilities, clearBranches, refresh, resetReadingForNewHead, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
 
-  /** Open the local or remote branch actions menu. */
-  const openBranchActions = useCallback((entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null): void => {
-    if (capabilities?.branchOps !== true) return
-    const currentBranch = checkedOutBranch(statusData)
-    const remote = entry.kind === 'remote'
-    if (remote && (typeof entry.remote !== 'string' || typeof entry.branch !== 'string')) return
-    menuReturnRef.current = { element: returnElement ?? null, domain: 'branch' }
-    const isCurrent = remote ? false : entry.current === true
-    const hasUpstream = statusData?.branch?.upstream !== null && statusData?.branch?.upstream !== undefined
-    const disabledActions = isCurrent && statusData?.branch !== undefined && statusData?.branch !== null && !hasUpstream
-      ? { push: t('top.syncNoUpstream') }
-      : undefined
-    setMenu({
-      domain: 'branch',
-      kind: remote ? 'remote' : 'branch',
-      name: entry.name,
-      remote: remote ? entry.remote : undefined,
-      shortBranch: remote ? entry.branch : undefined,
-      expectedTip: remote ? entry.sha : undefined,
-      current: isCurrent,
-      actions: remote
-        ? remoteBranchActions({ currentBranch })
-        : branchActions({ current: isCurrent, currentBranch }),
-      disabledActions,
-      x: point.clientX,
-      y: point.clientY,
-    })
-  }, [capabilities, statusData, t])
+  const choices = useCallback((target: RefTarget | RefBadgeTarget) => refChoices(target, checkedOutBranch(statusData),
+    capabilities?.worktreeCreate === true, t), [capabilities, statusData, t])
 
-  /** Open the tag actions menu. */
-  const openTagActions = useCallback((reference: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null): void => {
-    if (capabilities?.tagOps !== true) return
-    menuReturnRef.current = { element: returnElement ?? null, domain: 'tag' }
+  /** Open the local, remote-tracking branch or tag menu from a badge. */
+  const openBranchActions = useCallback((entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null): void => {
+    const kind = entry.kind
+    if (kind !== 'branch' && kind !== 'remote' && kind !== 'tag') return
+    if (kind === 'tag' ? !capabilities?.tagOps : !capabilities?.branchOps) return
+    if (kind === 'remote' && (!entry.remote || !entry.branch)) return
+    const current = kind === 'branch' && entry.name === checkedOutBranch(statusData)
+    const target: RefBadgeTarget = { ...entry, kind, current,
+      checkout: entry.checkout ?? (kind === 'branch' ? worktrees?.find(tree => tree.branch === entry.name)?.path : undefined),
+      upstream: current ? statusData?.branch?.upstream ?? null : entry.upstream,
+      sha: entry.sha ?? (current ? statusData?.branch?.oid : undefined) }
+    const rows = choices(target)
+    menuReturnRef.current = { element: returnElement ?? null, domain: 'refs' }
     setMenu({
-      domain: 'tag',
-      kind: 'tag',
-      name: reference.name,
-      actions: tagActions(),
+      domain: 'refs', kind, target, current, name: entry.name, choices: rows,
+      actions: kind === 'tag' ? ['details', ...rows.map(row => row.id)] : rows.map(row => row.id),
+      disabledActions: Object.fromEntries(rows.flatMap(row => row.disabled ? [[row.id, row.disabled]] : [])),
       x: point.clientX,
       y: point.clientY,
     })
-  }, [capabilities])
+  }, [capabilities, choices, statusData, worktrees])
 
   /** Open the commit actions menu for one timeline commit. */
   const openCommitActions = useCallback((commit: CommitNode, point: MenuPoint, returnElement?: HTMLElement | null): void => {
@@ -862,9 +814,9 @@ export function useRepoActions({
     } else if (reference.kind === 'tag' && capabilities?.tagOps === true) {
       event.preventDefault()
       event.stopPropagation()
-      openTagActions(reference, event, returnElement)
+      openBranchActions(reference, event, returnElement)
     }
-  }, [capabilities, openBranchActions, openTagActions])
+  }, [capabilities, openBranchActions])
 
   /** Close the open actions menu. */
   const closeMenu = useCallback((restore: boolean): void => {
@@ -927,24 +879,39 @@ export function useRepoActions({
     )
   ), [api, capabilities, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runDialogWrite, setNotice, t])
 
-  /** Execute one tag action (`delete` or `push`). */
-  const runTagAction = useCallback(async (action: TagAction, tag: string, options: TagActionOptions = {}): Promise<void> => (
-    runDialogWrite(
-      capabilities?.tagOps === true,
-      'tag',
-      action,
-      repo => api.tagOp(repo, action, { tag, ...options }),
-      (repo, value, current) => {
-        if (!current) return
+  const confirmRef = useCallback((command: RefCommand) => {
+    if (dialog?.domain !== 'refs' || dialog.kind !== 'form' || dialog.repo !== writeRootRef.current) return
+    const { repo } = dialog
+    if (inFlightRef.current.has(repo)) return
+    setDialogError(null)
+    setNotice(null, repo)
+    void runRepoWrite(repo, command.domain, `refs:${dialog.action}`, () => executeRefCommand(api, repo, command, t), run => {
+      if (sessionRef.current !== scopeId) return
+      const current = stateRef.current.repo === repo
+      if (!run.ok) {
+        if (current) setDialogError(run.error)
+        if (run.error.code === 'ref-stale' || run.error.code === 'checkout-stale') refresh(command.domain, repo)
+        return
+      }
+      refresh(command.domain, repo)
+      const outcome = run.value
+      if ('created' in outcome) {
+        if (current) {
+          setDialog({ ...dialog, created: outcome.created })
+          setDialogError(outcome.error)
+        } else setNotice({ tone: 'error', text: t('refForm.created', { remote: outcome.created.remote }) }, repo)
+        return
+      }
+      if (current) {
+        abortBranches()
+        clearBranches()
         setDialog(null)
-        setDialogError(null)
-        setTagRemotes(idleRemotes())
-        refresh('tag', repo)
-        setNotice({ tone: 'info', text: tagOpMessage(t, action, tag, value) }, repo)
+        if (outcome.switched) resetReadingForNewHead()
         restoreFocus(false)
-      },
-    )
-  ), [api, capabilities, refresh, restoreFocus, runDialogWrite, setNotice, t])
+      }
+      setNotice({ tone: outcome.partial ? 'error' : 'info', text: outcome.text }, repo)
+    })
+  }, [abortBranches, api, clearBranches, dialog, refresh, resetReadingForNewHead, restoreFocus, runRepoWrite, scopeId, sessionRef, setNotice, stateRef, t])
 
   /** Execute one commit action (`tag`, `branch`, `checkout`, `cherry-pick`, `revert`, `drop`, `merge`, `rebase`, `reset`). */
   const runCommitAction = useCallback(async (action: CommitDialogKind, target: { sha: string }, values: CommitActionOptions = {}): Promise<void> => (
@@ -997,6 +964,29 @@ export function useRepoActions({
   const stageHistory = useCallback((action: string, id: string): Promise<boolean> => runStageWrite(action, repo => api.stageHistory(repo, action, id),
     action === 'undo' ? 'stage.undone' : 'stage.redone'), [api, runStageWrite])
 
+  /** Resolve a badge once, before the confirmation opens. No changed identity can replace it afterwards. */
+  const resolveRef = useCallback((target: RefBadgeTarget, accept: (entry: RefTarget) => void) => {
+    const root = writeRootRef.current
+    if (root === null) return
+    lookupRef.current?.abort()
+    const controller = new AbortController()
+    lookupRef.current = controller
+    setMenu(null)
+    setDialogError(null)
+    setDialog({ domain: 'refs', kind: 'lookup', repo: root, target })
+    void api.refs(root, { kind: target.kind, name: target.name }, controller.signal).then(({ entries }) => {
+      if (controller.signal.aborted || root !== writeRootRef.current || sessionRef.current !== scopeId) return
+      const entry = entries.find(row => row.kind === target.kind && row.name === target.name)
+      if (!entry || (target.sha && target.sha !== entry.sha)) {
+        setDialogError({ code: 'ref-stale' })
+        return
+      }
+      accept(entry)
+    }).catch(error => {
+      if (!controller.signal.aborted) setDialogError(failureOf(error))
+    })
+  }, [api, scopeId, sessionRef])
+
   /** Open the existing confirmation or run the action directly, with or without a menu. */
   const openAction = useCallback((action: RepoAction, restore?: () => void): boolean => {
     const repo = stateRef.current.repo
@@ -1026,34 +1016,45 @@ export function useRepoActions({
         if (capabilities.branchOps !== true || (receiver !== undefined && receiver !== current)) return false
         if (kind === 'checkout') {
           if (capabilities.branchSwitch !== true) return false
-          run = () => switchBranch(branch)
-        } else if (kind === 'push') run = () => runBranchAction(kind, branch)
+          run = () => switchBranch(branch, action.expectedTip)
+        } else if (kind === 'push') {
+          if (!action.expectedUpstream || !action.expectedTip) return false
+          run = () => runBranchAction(kind, branch, { expectedTip: action.expectedTip, expectedUpstream: action.expectedUpstream })
+        } else if (kind === 'merge' || kind === 'merge-remote' || kind === 'delete') {
+          if (kind !== 'delete' && !expected) return missingCheckout('branch')
+          if (restore !== undefined) menuReturnRef.current = { element: null, domain: 'refs', restore }
+          resolveRef({ kind: kind === 'merge-remote' ? 'remote' : 'branch', name: branch, sha: action.expectedTip }, target => {
+            setDialog({ domain: 'refs', kind: 'form', action: kind, target, expected, repo })
+          })
+          return true
+        }
         else {
-          const integrates = kind === 'merge' || kind === 'rebase' || kind === 'merge-remote' || kind === 'pull-remote'
+          const integrates = kind === 'rebase' || kind === 'pull-remote'
           if (integrates && expected === undefined) return missingCheckout('branch')
           request = { domain: 'branch', repo, kind, branch, current, remote, local,
-            expected: integrates ? expected : undefined, expectedTip: kind === 'delete-remote' ? action.expectedTip : undefined }
+            expected: integrates ? expected : undefined, expectedTip: action.expectedTip }
         }
         break
       }
-      case 'tag':
-        if (capabilities.tagOps !== true) return false
-        request = { domain: 'tag', kind: action.kind, tag: action.tag }
-        break
       case 'commit': {
         if (capabilities.commitOps !== true) return false
         const kind = COMMIT_ACTION_META[action.kind].dialogKind
         if (kind === null) {
           // The worktree form opens filled in: this commit, with a detached HEAD.
           if (capabilities.worktreeCreate !== true) return false
-          request = { domain: 'worktree', kind: 'create', repo, commitBased: false, detach: action.sha }
+          request = { domain: 'worktree', kind: 'create', repo, commitBased: false, detach: action.sha, source: action.source }
           break
         }
-        const changesHistory = kind !== 'checkout' && kind !== 'tag' && kind !== 'branch'
+        if (kind === 'tag') {
+          request = { domain: 'refs', kind: 'form', repo, action: 'create-tag',
+            target: { kind: 'commit', name: action.subject || shortSha(action.sha), sha: action.sha } }
+          break
+        }
+        const changesHistory = kind !== 'checkout' && kind !== 'branch'
         if (changesHistory && expected === undefined) return missingCheckout('commit')
         request = {
           domain: 'commit', repo, kind, expected: changesHistory ? expected : undefined,
-          sha: action.sha, shortSha: shortSha(action.sha), current, subject: action.subject,
+          sha: action.sha, shortSha: shortSha(action.sha), current, subject: action.subject, source: action.source,
         }
         break
       }
@@ -1069,6 +1070,7 @@ export function useRepoActions({
     setMenu(null)
     setDialogError(null)
     if (run !== undefined) {
+      setDialog(null)
       // Direct controls already hold focus; only the closed menu needs to return it.
       if (restore === undefined) restoreFocus(false)
       else menuReturnRef.current = null
@@ -1076,30 +1078,76 @@ export function useRepoActions({
     } else if (request !== undefined) {
       if (restore !== undefined) menuReturnRef.current = { element: null, domain: request.domain, restore }
       setDialog(request)
-      if (request.domain === 'tag') {
-        setTagRemotes(idleRemotes())
-        if (request.kind === 'push') loadTagRemotes()
-      }
     }
     return true
-  }, [capabilities, getStashDetail, loadTagRemotes, refresh, restoreFocus, runBranchAction, setNotice, stateRef, statusData, switchBranch, sync, t])
+  }, [capabilities, getStashDetail, refresh, resolveRef, restoreFocus, runBranchAction, setNotice, stateRef, statusData, switchBranch, sync, t])
+
+  const copyRef = useCallback((text: string) => {
+    const repo = stateRef.current.repo
+    if (!repo) return
+    setMenu(null)
+    setDialog(null)
+    restoreFocus(true)
+    const report = (ok: boolean) => {
+      if (sessionRef.current === scopeId) setNotice({ tone: ok ? 'info' : 'error', text: t(ok ? 'status.copied' : 'refs.copyError') }, repo)
+    }
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) report(false)
+    else void navigator.clipboard.writeText(text).then(() => report(true), () => report(false))
+  }, [restoreFocus, scopeId, sessionRef, setNotice, stateRef, t])
+
+  const chooseRef = useCallback((action: RefAction, target: RefTarget): void => {
+    if (action === 'copy-name' || action === 'copy-id') {
+      const text = action === 'copy-name' ? target.name : target.kind === 'remote-tag' ? target.oid : target.sha
+      if (text) copyRef(text)
+      return
+    }
+    const root = writeRootRef.current
+    if (!root || stateRef.current.repo !== root) return
+    setMenu(null)
+    setDialogError(null)
+    if (action === 'create-branch' || action === 'worktree' || action === 'detach') {
+      if (target.kind === 'remote-tag' || !target.sha) return
+      const source = target.kind === 'commit' ? undefined : { ref: target.ref, oid: target.oid }
+      openAction({ domain: 'commit', kind: action === 'worktree' ? 'checkout-worktree' : action === 'detach' ? 'checkout' : action,
+        sha: target.sha, subject: target.name, source })
+      return
+    }
+    if (action === 'checkout' || action === 'rename' || action === 'push' || action === 'rebase'
+      || action === 'pull-remote' || action === 'checkout-remote' || action === 'delete-remote') {
+      if (target.kind !== 'branch' && target.kind !== 'remote') return
+      if (action === 'push' && (target.kind !== 'branch' || !target.upstream)) {
+        setDialogError({ code: 'no-upstream' })
+        return
+      }
+      openAction({ domain: 'branch', kind: action, branch: target.name, expectedTip: target.oid,
+        expectedUpstream: target.kind === 'branch' ? target.upstream ?? undefined : undefined,
+        ...(target.kind === 'remote' ? { remote: target.remote, local: target.branch } : {}) })
+      return
+    }
+    const current = checkedOutBranch(statusData)
+    const expected: ExpectedCheckout | undefined = current && statusData?.repo?.path === root && statusData.branch?.oid
+      ? { worktree: root, ref: `refs/heads/${current}`, head: statusData.branch.oid } : undefined
+    setDialog({ domain: 'refs', kind: 'form', action, repo: root, target, expected })
+  }, [copyRef, openAction, stateRef, statusData])
 
   /** Translate one enabled menu item into the same explicit target used by direct buttons. */
   const chooseMenuAction = useCallback((action: string): void => {
     if (menu === null || menu.disabledActions?.[action] !== undefined) return
     const chosen = <T extends string,>(kinds: readonly T[]) => kinds.find(kind => kind === action)
     switch (menu.domain) {
-      case 'branch': {
+      case 'refs': {
         const kind = chosen(menu.actions)
-        if (kind !== undefined) openAction({
-          domain: 'branch', kind, branch: menu.name, remote: menu.remote, local: kind === 'checkout-remote' ? menu.shortBranch : undefined,
-          expectedTip: menu.expectedTip,
-        })
-        break
-      }
-      case 'tag': {
-        const kind = chosen(menu.actions)
-        if (kind !== undefined) openAction({ domain: 'tag', kind, tag: menu.name })
+        const target = menu.target
+        if (kind === 'details') browseRefs({ kind: 'tag', initialName: target.name, initialSha: target.sha ?? undefined })
+        else if (kind === 'copy-name') copyRef(target.name)
+        else if (kind === 'copy-id' && target.sha) copyRef(target.sha)
+        else if (kind === 'push' && !target.upstream) {
+          browseRefs({ kind: 'branch', initialName: target.name, initialSha: target.sha ?? undefined, openMenu: true })
+        } else if (kind !== undefined && target.kind !== 'tag' && target.sha && (kind === 'checkout' || kind === 'push'
+          || kind === 'rename' || kind === 'rebase' || kind === 'checkout-remote' || kind === 'delete-remote' || kind === 'pull-remote')) {
+          openAction({ domain: 'branch', kind, branch: target.name, remote: target.remote, local: target.branch,
+            expectedTip: target.sha, expectedUpstream: target.upstream ?? undefined })
+        } else if (kind !== undefined) resolveRef(target, entry => chooseRef(kind, entry))
         break
       }
       case 'commit': {
@@ -1141,7 +1189,7 @@ export function useRepoActions({
         break
       }
     }
-  }, [fetchRepository, menu, onBatchMode, openAction, restoreFocus, syncRepositories, syncRepository])
+  }, [browseRefs, chooseRef, copyRef, fetchRepository, menu, onBatchMode, openAction, resolveRef, restoreFocus, syncRepositories, syncRepository])
 
   /** Submit the open confirmation dialog. */
   const confirmDialog = useCallback((values: DialogConfirmValues): void => {
@@ -1149,13 +1197,11 @@ export function useRepoActions({
     if ((dialog.domain === 'branch' || dialog.domain === 'commit') && dialog.repo !== writeRootRef.current) return
     if (dialog.domain === 'branch') {
       void runBranchAction(dialog.kind, dialog.branch, dialog.kind === 'delete-remote'
-        ? { remote: dialog.remote, expectedTip: dialog.expectedTip } : { ...values, expected: dialog.expected })
-    } else if (dialog.domain === 'tag') {
-      void runTagAction(dialog.kind, dialog.tag, values)
+        ? { remote: dialog.remote, expectedTip: dialog.expectedTip } : { ...values, expected: dialog.expected, expectedTip: dialog.expectedTip })
     } else if (dialog.domain === 'commit') {
-      void runCommitAction(dialog.kind, dialog, { ...values, expected: dialog.expected })
+      void runCommitAction(dialog.kind, dialog, { ...values, expected: dialog.expected, source: dialog.source })
     }
-  }, [dialog, runBranchAction, runCommitAction, runTagAction])
+  }, [dialog, runBranchAction, runCommitAction])
 
   const clearDialogError = useCallback(() => { setDialogError(null) }, [])
 
@@ -1255,7 +1301,7 @@ export function useRepoActions({
     setNotice(null, repo)
     void runRepoWrite(repo, 'worktree', request.action, () => api.worktree(repo, request), run => {
       if (sessionRef.current !== scopeId) return
-      if (run.ok || ['worktree-partial', 'worktree-stale'].includes(run.error.code ?? '')) {
+      if (run.ok || worktreeNeedsRefresh(run.error.code)) {
         onWorktreeChange(repo, run.ok && request.action === 'create' ? run.value.path : undefined)
       }
       const current = stateRef.current.repo === repo
@@ -1278,21 +1324,27 @@ export function useRepoActions({
   /** Close the open confirmation dialog unless its own write is running. */
   const cancelDialog = useCallback((): void => {
     if (dialogWriting) return
-    if (dialog?.domain === 'tag') {
-      tagRemotesControllerRef.current?.abort()
-      tagRemotesControllerRef.current = null
-      setTagRemotes(idleRemotes())
+    lookupRef.current?.abort()
+    setDialogError(null)
+    if (browser && browser !== dialog && !(dialog?.domain === 'refs' && dialog.kind === 'form' && dialog.created)
+      && !worktreeNeedsRefresh(dialogError?.code)
+      && !['ref-stale', 'checkout-stale', 'remote-branch-stale', 'tag-missing'].includes(dialogError?.code ?? '')) {
+      setDialog(browser)
+      return
     }
     setDialog(null)
-    setDialogError(null)
     restoreFocus(true)
-  }, [dialog, dialogWriting, restoreFocus])
+  }, [browser, dialog, dialogError, dialogWriting, restoreFocus, setDialog])
 
   return {
     menu,
     dialog,
+    browser,
     dialogError,
-    tagRemotes,
+    browseRefs,
+    choices,
+    chooseRef,
+    confirmRef,
     inFlight,
     activeWrite,
     repoBusy,

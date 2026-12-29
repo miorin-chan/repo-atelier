@@ -4080,23 +4080,24 @@ test('branch actions rename a branch and refuse invalid or existing names', asyn
 
 test('branch actions delete merged branches, force unmerged ones, and protect the checked-out branch', async () => {
   const action = buildActionFixture('branch-delete')
-  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo),
+    base: { ref: 'refs/heads/main', oid: git(action.repo, ['rev-parse', 'refs/heads/main']) } }
 
-  const merged = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'merged' })
+  const merged = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'merged', expectedTip: action.baseSha })
   assert.equal(merged.status, 200)
   assert.deepEqual(merged.body, { branch: 'merged' })
   assert.equal(git(action.repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/merged']), '')
 
-  const unmerged = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'unmerged' })
+  const unmerged = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'unmerged', expectedTip: action.unmergedSha })
   assert.equal(unmerged.status, 409)
   assert.equal(unmerged.body.error.code, 'branch-unmerged')
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/unmerged']), action.unmergedSha)
 
-  const forced = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'unmerged', force: true })
+  const forced = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'unmerged', force: true, expectedTip: action.unmergedSha })
   assert.equal(forced.status, 200)
   assert.equal(git(action.repo, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/unmerged']), '')
 
-  const current = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'main' })
+  const current = await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete', branch: 'main', expectedTip: body.base.oid })
   assert.equal(current.status, 409)
   assert.equal(current.body.error.code, 'branch-in-use')
   assert.equal(git(action.repo, ['symbolic-ref', '--short', 'HEAD']), 'main')
@@ -4236,6 +4237,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: '-bad' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'bad..name' }), 400, 'branch-invalid'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'topic', fastForward: 'yes' }), 400, 'bad-request'],
+    [await postBranchOp(action.handlers.branchOp, { ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'topic', fastForward: true }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'delete-remote', branch: 'main', remote: 'origin', expectedTip: action.topicSha }), 409, 'remote-branch-missing'],
     [await postBranchOp(action.handlers.branchOp, { ...confirmed(body), action: 'pull-remote', branch: 'origin/HEAD' }), 409, 'remote-branch-missing'],
   ]
@@ -4420,10 +4422,10 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'team',
-    fastForward: true,
+    fastForward: true, localTip: action.baseSha, localCurrent: false,
   })
   assert.equal(prefixOnly.status, 409)
-  assert.equal(prefixOnly.body.error.code, 'switch-failed')
+  assert.equal(prefixOnly.body.error.code, 'ref-stale')
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/team/sub']), action.baseSha)
 
   // 1. Fast-forward a non-current local branch behind the remote, preserving its upstream config.
@@ -4432,7 +4434,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'plain',
-    fastForward: true,
+    fastForward: true, localTip: action.mainSha, localCurrent: false,
   })
   assert.equal(ffSwitched.status, 200)
   assert.deepEqual(ffSwitched.body, {
@@ -4454,7 +4456,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'plain',
-    fastForward: true,
+    fastForward: true, localTip: action.trackingSha, localCurrent: false,
   })
   assert.equal(upToDateSwitched.status, 200)
   assert.deepEqual(upToDateSwitched.body, {
@@ -4471,7 +4473,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'plain',
-    fastForward: true,
+    fastForward: true, localTip: action.trackingSha, localCurrent: true,
   })
   assert.equal(upToDateCurrent.status, 200)
   assert.deepEqual(upToDateCurrent.body, {
@@ -4488,7 +4490,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'main',
-    fastForward: true,
+    fastForward: true, localTip: action.mainSha, localCurrent: true,
   })
   assert.equal(ffCurrent.status, 200)
   assert.deepEqual(ffCurrent.body, {
@@ -4502,13 +4504,18 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
   assert.equal(git(action.repo, ['config', '--get', 'branch.main.remote']), 'origin')
   assert.equal(git(action.repo, ['config', '--get', 'branch.main.merge']), 'refs/heads/main')
 
-  // 5. fastForward: true on a brand-new local name still creates a tracking branch cleanly.
+  // 5. A missing receiver is never turned into a new tracking branch without a new request.
+  const missingReceiver = await postBranchOp(action.handlers.branchOp, {
+    ...body, action: 'checkout-remote', branch: 'origin/remote-topic', local: 'brand-new',
+    fastForward: true, localTip: action.baseSha, localCurrent: false,
+  })
+  assert.equal(missingReceiver.body.error.code, 'ref-stale')
+  assert.equal(git(action.repo, ['branch', '--list', 'brand-new']), '')
   const brandNew = await postBranchOp(action.handlers.branchOp, {
     ...body,
     action: 'checkout-remote',
     branch: 'origin/remote-topic',
     local: 'brand-new',
-    fastForward: true,
   })
   assert.equal(brandNew.status, 200)
   assert.deepEqual(brandNew.body, { branch: 'origin/remote-topic', local: 'brand-new' })
@@ -4522,7 +4529,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/main',
     local: 'tracking',
-    fastForward: true,
+    fastForward: true, localTip: action.trackingSha, localCurrent: false,
   })
   assert.equal(ahead.status, 409)
   assert.equal(ahead.body.error.code, 'branch-not-fast-forward')
@@ -4535,7 +4542,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-topic',
     local: 'unmerged',
-    fastForward: true,
+    fastForward: true, localTip: action.unmergedSha, localCurrent: false,
   })
   assert.equal(diverged.status, 409)
   assert.equal(diverged.body.error.code, 'branch-not-fast-forward')
@@ -4550,7 +4557,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'plain2',
-    fastForward: true,
+    fastForward: true, localTip: action.baseSha, localCurrent: false,
   })
   assert.equal(dirtyNonCurrent.status, 409)
   assert.equal(dirtyNonCurrent.body.error.code, 'switch-blocked')
@@ -4567,7 +4574,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'plain2',
-    fastForward: true,
+    fastForward: true, localTip: action.baseSha, localCurrent: true,
   })
   assert.equal(dirtyCurrent.status, 409)
   assert.equal(dirtyCurrent.body.error.code, 'switch-blocked')
@@ -4586,7 +4593,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
       action: 'checkout-remote',
       branch: 'origin/remote-tracking',
       local: 'plain2',
-      fastForward: true,
+      fastForward: true, localTip: action.baseSha, localCurrent: false,
     })
     assert.equal(occupied.status, 409)
     assert.equal(occupied.body.error.code, 'branch-in-use')
@@ -4608,7 +4615,7 @@ test('remote branch checkout fast-forwards an existing local branch and refuses 
     action: 'checkout-remote',
     branch: 'origin/remote-tracking',
     local: 'plain3',
-    fastForward: true,
+    fastForward: true, localTip: action.baseSha, localCurrent: false,
   })
   assert.equal(duringMerge.status, 409)
   assert.equal(duringMerge.body.error.code, 'switch-blocked')
@@ -4777,7 +4784,7 @@ test('remotes lists the destinations tag push can use', async () => {
 
 test('tag actions delete a local tag without touching the branch of the same name', async () => {
   const action = buildActionFixture('tag-delete')
-  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo), expectedTip: git(action.repo, ['rev-parse', 'refs/tags/v1']) }
   // A tag may share a branch's short name; the delete must remove only the tag.
   git(action.repo, ['tag', 'merged', action.baseSha])
 
@@ -4787,7 +4794,7 @@ test('tag actions delete a local tag without touching the branch of the same nam
   assert.equal(git(action.repo, ['tag', '--list']), ['merged', 'v2'].join('\n'))
 
   // The tag shares its name with a branch; only the tag is gone.
-  const sameName = await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'merged' })
+  const sameName = await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'merged', expectedTip: action.baseSha })
   assert.equal(sameName.status, 200)
   assert.equal(git(action.repo, ['rev-parse', 'refs/heads/merged']), action.baseSha)
   assert.equal(git(action.repo, ['tag', '--list']), 'v2')
@@ -4797,15 +4804,15 @@ test('tag actions delete a local tag without touching the branch of the same nam
   assert.equal(missing.body.error.code, 'tag-missing')
 
   // An annotated tag deletes by its short name too.
-  const annotated = await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v2' })
+  const annotated = await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v2', expectedTip: git(action.repo, ['rev-parse', 'refs/tags/v2']) })
   assert.equal(annotated.status, 200)
   assert.equal(git(action.repo, ['tag', '--list']), '')
 })
 
 test('tag actions push one tag without force and report a refusal', async () => {
   const action = buildActionFixture('tag-push')
-  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const tagObject = git(action.repo, ['rev-parse', 'refs/tags/v2'])
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo), expectedTip: tagObject }
 
   const pushed = await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v2', remote: 'origin' })
   assert.equal(pushed.status, 200)
@@ -4821,8 +4828,8 @@ test('tag actions push one tag without force and report a refusal', async () => 
   // force is refused and neither side moves.
   git(action.bare, ['update-ref', 'refs/tags/v2', action.baseSha])
   const rejected = await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v2', remote: 'origin' })
-  assert.equal(rejected.status, 502)
-  assert.equal(rejected.body.error.code, 'tag-push-failed')
+  assert.equal(rejected.status, 409)
+  assert.equal(rejected.body.error.code, 'tag-conflict')
   assert.equal(git(action.repo, ['rev-parse', 'refs/tags/v2']), tagObject)
   assert.equal(git(action.bare, ['rev-parse', 'refs/tags/v2']), action.baseSha)
 
@@ -4830,14 +4837,14 @@ test('tag actions push one tag without force and report a refusal', async () => 
   assert.equal(unknownTag.status, 404)
   assert.equal(unknownTag.body.error.code, 'tag-missing')
 
-  const unknownRemote = await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v1', remote: 'nope' })
+  const unknownRemote = await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v1', remote: 'nope', expectedTip: git(action.repo, ['rev-parse', 'refs/tags/v1']) })
   assert.equal(unknownRemote.status, 409)
   assert.equal(unknownRemote.body.error.code, 'remote-missing')
 })
 
 test('tag actions accept only valid actions and trusted same-origin JSON POSTs', async () => {
   const action = buildActionFixture('tag-request')
-  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
+  const body = { scopeId: action.scopeId, repo: realpathSync(action.repo), expectedTip: git(action.repo, ['rev-parse', 'refs/tags/v1']) }
   const tagsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags'])
 
   const cases = [
@@ -4849,6 +4856,7 @@ test('tag actions accept only valid actions and trusted same-origin JSON POSTs',
     [await postTagOp(action.handlers.tagOp, { ...body }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'checkout', tag: 'v1' }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete' }), 400, 'bad-request'],
+    [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v1', expectedTip: undefined }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: '-v1' }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'bad..name' }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v1' }), 400, 'bad-request'],
@@ -4886,11 +4894,12 @@ test('a tag write blocks other writes and releases the lock with its answer', as
   })
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
-  const first = postTagOp(gatedHandlers.tagOp, { ...body, action: 'delete', tag: 'v1' })
+  const first = postTagOp(gatedHandlers.tagOp, { ...body, action: 'delete', tag: 'v1', expectedTip: action.baseSha })
   const deadline = Date.now() + 5_000
   while (started === 0 && Date.now() < deadline) await new Promise(resolve => { setTimeout(resolve, 5) })
   assert.equal(started, 1, 'the first tag action reached the backend')
-  const second = await postTagOp(gatedHandlers.tagOp, { ...body, action: 'delete', tag: 'v2' })
+  const deleteV2 = { ...body, action: 'delete', tag: 'v2', expectedTip: git(action.repo, ['rev-parse', 'refs/tags/v2']) }
+  const second = await postTagOp(gatedHandlers.tagOp, deleteV2)
   assert.equal(second.status, 409)
   assert.equal(second.body.error.code, 'busy')
   const branch = await postBranchOp(gatedHandlers.branchOp, { ...body, action: 'rename', branch: 'topic', name: 'renamed' })
@@ -4903,7 +4912,7 @@ test('a tag write blocks other writes and releases the lock with its answer', as
   assert.equal((await first).status, 200)
 
   // The lock is released with the answer, so the next write can run.
-  const next = await postTagOp(gatedHandlers.tagOp, { ...body, action: 'delete', tag: 'v2' })
+  const next = await postTagOp(gatedHandlers.tagOp, deleteV2)
   assert.equal(next.status, 200)
   assert.equal(started, 2)
 })
@@ -4918,7 +4927,7 @@ test('commit actions add lightweight and annotated tags and create branches with
     ...body, action: 'tag', sha: action.mainSha, name: 'v9', message: 'release',
   })
   assert.equal(annotated.status, 200)
-  assert.deepEqual(annotated.body, { tag: 'v9', sha: action.mainSha })
+  assert.deepEqual(annotated.body, { tag: 'v9', sha: action.mainSha, oid: git(action.repo, ['rev-parse', 'refs/tags/v9']) })
   assert.equal(git(action.repo, ['cat-file', '-t', 'refs/tags/v9']), 'tag')
   assert.match(git(action.repo, ['tag', '--list', '--format=%(contents)', 'v9']), /release/u)
 

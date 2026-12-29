@@ -2363,11 +2363,176 @@ async function withGitPanel(repositories, {
   })
 }
 
+const topicRef = { kind: 'branch', name: 'topic', ref: 'refs/heads/topic', oid: tileTopic, sha: tileTopic,
+  upstream: null, current: false, checkout: null }
+const refPage = query => query.pathname === '/api/vcs.refs' ? {
+  entries: query.searchParams.get('kind') === 'branch' ? [topicRef] : [],
+  head: tileMain, current: 'main', remotes: ['origin'], more: false,
+} : {}
+
+test('locating a branch by name in a different tile opens its history without checking it out', async () => {
+  await withGitPanel([tileRepo(tileAlpha, []), tileRepo(tileBeta, [])], {
+    read: refPage, expanded: [tileAlpha, tileBeta],
+  }, async ({ harness, body, dialog, persisted, writes }) => {
+    const column = body.querySelector(`[data-repository="${tileBeta}"]`)
+    harness.mouseClick(column.querySelector('.vcs-open-refs'))
+    await harness.settle()
+    harness.keyClick(dialog().querySelector('.vcs-ref-name'))
+    await harness.settle()
+    assert.ok(!dialog())
+    assert.equal(persisted().repo, tileBeta)
+    assert.equal(persisted().node, tileTopic)
+    assert.equal(persisted().ref, 'all')
+    assert.equal(persisted().historyFolded, false)
+    assert.deepEqual(writes, [])
+  })
+})
+
+test('opening a worktree from a tag keeps its object and commit distinct and never retries a partial creation', async () => {
+  const tag = { kind: 'tag', name: 'v1', ref: 'refs/tags/v1', oid: tileLoose, sha: tileTopic,
+    detail: { type: 'annotated', target: tileTopic, targetType: 'commit', time: null, tagger: 'A', message: 'first' } }
+  await withGitPanel([tileRepo(tileAlpha, []), tileRepo(tileBeta, [])], {
+    read: query => query.searchParams.get('kind') === 'tag' ? { ...refPage(query), entries: [tag] } : refPage(query),
+    expanded: [tileAlpha], write: (_route, _request, json) => json({ error: { code: 'worktree-partial' } }, 409),
+  }, async ({ harness, body, dialog, submit, writes, scopeId }) => {
+    harness.mouseClick(body.querySelector('.vcs-tile-head').querySelector('.vcs-open-refs'))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[role="tab"]').find(item => textOf(item) === 'refs.tags'))
+    await harness.settle()
+    harness.mouseClick(body.querySelector('.vcs-ref-more'))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.checkoutWorktree'))
+    await harness.settle()
+    const field = name => body.querySelector(`[id="vcs-worktree-${name}"]`)
+    const change = (name, value) => field(name).props.onChange({ currentTarget: { value } })
+    assert.equal(field('revision').props.value, tileTopic)
+    change('mode', 'new')
+    await harness.settle()
+    change('name', 'fix/1')
+    change('path', 'fix')
+    await harness.settle()
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes, [['/api/vcs.worktree', { scopeId, repo: tileAlpha, action: 'create', path: 'fix', mode: 'new',
+      name: 'fix/1', revision: tileTopic, source: { ref: tag.ref, oid: tileLoose } }]])
+    submit()
+    await harness.settle()
+    assert.equal(writes.length, 1)
+    harness.keyDown(harness.document.activeElement, 'Escape')
+    await harness.settle()
+    assert.ok(!dialog())
+  })
+})
+
+test('a narrow repository browser returns to the filtered row and reports a partial push in the visible column', async () => {
+  await withGitPanel([tileRepo(tileAlpha, []), tileRepo(tileBeta, [])], {
+    width: 320, panelState: { historyFolded: false }, read: refPage,
+    write: (_route, request, json) => json({ branch: request.branch, result: 'upstream-failed', pushed: true }),
+  }, async ({ harness, body, writes, dialog, submit, scopeId }) => {
+    if (!body.querySelector('[aria-label="overview.searchLabel"]')) await readColumn(harness, body, 'repos')
+    const row = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
+    harness.mouseClick(row.querySelector('.vcs-open-refs'))
+    await harness.settle()
+    const search = () => body.querySelector('[aria-label="refs.search"]')
+    search().props.onChange({ currentTarget: { value: 'topic' } })
+    await harness.settle()
+    const openPush = async () => {
+      harness.keyDown(body.querySelector('.vcs-ref-name'), 'F10', { shiftKey: true })
+      await harness.settle()
+      harness.keyClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'refs.pushTo'))
+      await harness.settle()
+      assert.match(textOf(dialog()), /refForm.pushTo/u)
+    }
+    await openPush()
+    harness.keyDown(harness.document.activeElement, 'Escape')
+    await harness.settle()
+    assert.equal(search().props.value, 'topic')
+    assert.ok(harness.document.activeElement === body.querySelector('.vcs-ref-name'))
+    assert.deepEqual(writes, [])
+    await openPush()
+    dialog().querySelector('[type="checkbox"]').props.onChange({ currentTarget: { checked: true } })
+    await harness.settle()
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes, [['/api/vcs.branch', { scopeId, repo: tileBeta, action: 'push-to', branch: 'topic',
+      remote: 'origin', destination: 'topic', expectedUpstream: null, setUpstream: true, expectedTip: tileTopic }]])
+    assert.ok(dialog() == null)
+    const notice = body.querySelector('.vcs-panel-result')
+    assert.ok(notice, textOf(body))
+    assert.equal(notice.getAttribute('role'), 'alert')
+    assert.match(textOf(notice), /refs.pushPartial.*origin\/topic/u)
+  })
+})
+
+test('a tiled repository with no tags can create the first and retry just its failed push', async () => {
+  let retry = false
+  await withGitPanel([tileRepo(tileAlpha, []), tileRepo(tileBeta, [])], {
+    read: refPage, expanded: [tileAlpha],
+    write: (route, request, json) => {
+      if (route === '/api/vcs.commit-op') return json({ tag: request.name, sha: request.sha, oid: tileLoose })
+      if (retry) return json({ tag: request.tag, remote: request.remote, pushed: true })
+      retry = true
+      return json({ error: { code: 'tag-push-failed', message: 'offline' } }, 502)
+    },
+  }, async ({ harness, body, dialog, writes, submit, scopeId }) => {
+    harness.mouseClick(body.querySelector('.vcs-tile-head').querySelector('.vcs-open-refs'))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[role="tab"]').find(item => textOf(item) === 'refs.tags'))
+    await harness.settle()
+    harness.mouseClick(body.querySelector('[aria-label="refs.createTag"]'))
+    await harness.settle()
+    const change = (id, value) => dialog().querySelector(`[id="${id}"]`).props.onChange({ currentTarget: { value } })
+    change('vcs-tag-name', 'v1')
+    change('vcs-tag-type', 'annotated')
+    await harness.settle()
+    change('vcs-tag-message', 'release')
+    dialog().querySelector('[type="checkbox"]').props.onChange({ currentTarget: { checked: true } })
+    await harness.settle()
+    submit()
+    await harness.settle()
+    assert.match(textOf(dialog()), /refForm.created/u)
+    assert.ok(!dialog().querySelector('[id="vcs-tag-name"]'))
+    submit()
+    await harness.settle()
+    const push = ['/api/vcs.tag', { scopeId, repo: tileAlpha, action: 'push', tag: 'v1', remote: 'origin', expectedTip: tileLoose }]
+    assert.deepEqual(writes, [['/api/vcs.commit-op', { scopeId, repo: tileAlpha, action: 'tag', name: 'v1',
+      sha: tileMain, tagType: 'annotated', message: 'release' }], push, push])
+    assert.ok(dialog() == null)
+  })
+})
+
+test('browsing in a combined history preserves the checked trees and limits the menu to reads', async () => {
+  const sibling = '/fixture/feature'
+  const trees = [tileAlpha, sibling]
+  const alpha = tileRepo(tileAlpha, [], [tileTree(tileAlpha), tileTree(sibling, { primary: false, branch: 'feature' })])
+  await withGitPanel([alpha, tileRepo(tileBeta, [])], { panelState: { historyFolded: false }, initialWorktrees: trees, read: refPage },
+    async ({ harness, body, persisted, dialog, writes }) => {
+      if (!body.querySelector('[aria-label="overview.searchLabel"]')) await readColumn(harness, body, 'repos')
+      harness.mouseClick(body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`).querySelector('.vcs-open-refs'))
+      await harness.settle()
+      assert.match(textOf(dialog()), /refs.readOnly/u)
+      harness.mouseClick(body.querySelector('.vcs-ref-more'))
+      await harness.settle()
+      const menu = label => body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === label)
+      assert.equal(menu('refs.pushTo').getAttribute('aria-disabled'), 'true')
+      assert.notEqual(menu('refs.copyBranch').getAttribute('aria-disabled'), 'true')
+      harness.mouseClick(menu('refs.pushTo'))
+      assert.ok(!body.querySelector('[id="vcs-ref-destination"]'))
+      assert.deepEqual(persisted().worktrees, trees)
+      assert.deepEqual(writes, [])
+    })
+})
+
 test('tiled direct actions wait for another repository’s status and share the existing dialogs', async () => {
   const remote = tilePointer('origin/next', tileLoose, { kind: 'remote', remote: 'origin', branch: 'next' })
   const topic = tilePointer('topic', tileTopic, { ahead: 2, unique: 2, upstream: 'origin/topic' })
   await withGitPanel([tileRepo(tileAlpha, []), tileRepo(tileBeta, [topic, remote])], {
     expanded: [tileAlpha], write: () => assert.fail('the cancelled dialogs must not write'),
+    read: query => query.pathname === '/api/vcs.refs' ? {
+      entries: [{ kind: 'branch', name: 'topic', ref: 'refs/heads/topic', oid: tileTopic, sha: tileTopic,
+        current: false, checkout: null, upstream: 'origin/topic' }],
+      more: false, remotes: ['origin'], head: tileMain, current: 'main',
+    } : {},
   }, async ({ harness, body, columns, bar, chip, action, dialog, escape, reads, waits, writes, current }) => {
     assert.equal(current(), tileAlpha)
     const order = columns()
@@ -2409,7 +2574,11 @@ test('tiled direct actions wait for another repository’s status and share the 
     betaStatus.resolve()
     await harness.settle()
     assert.ok(textOf(dialog()).includes(tileBeta), 'the receiving checkout is visible across repositories')
-    assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main \(1111111\)"\}/u)
+    const assertMerge = () => {
+      assert.match(textOf(dialog()), /refForm\.source.*refs\/heads\/topic.*refForm\.receiver.*refs\/heads\/main/u)
+      assert.equal(dialog().querySelector('[id="vcs-ref-strategy"]').props.value, 'default')
+    }
+    assertMerge()
     await escape()
     assert.ok(harness.document.activeElement === merge)
 
@@ -2419,7 +2588,7 @@ test('tiled direct actions wait for another repository’s status and share the 
     assert.ok(items.some(item => textOf(item) === 'branch.rename'))
     harness.mouseClick(items.find(item => textOf(item).startsWith('branch.merge:')))
     await harness.settle()
-    assert.match(textOf(dialog()), /branch\.mergeText:\{"branch":"topic","current":"main \(1111111\)"\}/u)
+    assertMerge()
     await escape()
 
     harness.mouseClick(chip(tileBeta, 'origin/next'))
@@ -2478,7 +2647,8 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
     expanded: [tileBeta],
     read: query => {
       if (query.pathname === '/api/vcs.branches') {
-        return { branches: [{ name: 'main', current: true, occupied: false }, { name: 'next', current: false, occupied: false }], truncated: false }
+        return { branches: [{ name: 'main', current: true, occupied: true, sha: tileMain },
+          { name: 'next', current: false, occupied: false, sha: tileLoose }], truncated: false }
       }
       return {}
     },
@@ -2489,8 +2659,11 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
         repo: tileBeta,
         action: 'checkout-remote',
         branch: 'origin/next',
+        expectedTip: tileTopic,
         local: 'next',
         fastForward: true,
+        localTip: tileLoose,
+        localCurrent: false,
       })
       return json({ branch: 'origin/next', local: 'next', result: 'fast-forward', switched: true })
     },
@@ -2553,7 +2726,8 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     harness.mouseClick(chip(tileBeta, 'publish'))
     harness.mouseClick(action('push'))
     await harness.settle()
-    assert.deepEqual(writes, [['/api/vcs.branch', { scopeId: 'tiled-git', repo: tileBeta, action: 'push', branch: 'publish' }]])
+    assert.deepEqual(writes, [['/api/vcs.branch', { scopeId: 'tiled-git', repo: tileBeta, action: 'push', branch: 'publish',
+      expectedTip: tileTopic, expectedUpstream: 'origin/publish' }]])
     assert.ok(dialog() == null)
     assert.equal(action('merge').attributes.get('title'), 'branch.pushing')
     assert.equal(action('push').attributes.get('aria-disabled'), 'true')
@@ -2588,7 +2762,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
 
     harness.mouseClick(action('checkout'))
     await harness.settle()
-    assert.deepEqual(writes[2], ['/api/vcs.switch', { scopeId: 'tiled-git', repo: tileBeta, branch: 'publish' }])
+    assert.deepEqual(writes[2], ['/api/vcs.switch', { scopeId: 'tiled-git', repo: tileBeta, branch: 'publish', expectedTip: tileTopic }])
     assert.ok(dialog() == null)
     assert.ok(body.querySelector('.vcs-ref-ops') == null)
     assert.match(textOf(note(tileBeta)), /^switch\.done:/u)
@@ -2609,6 +2783,15 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
   ])
   await withGitPanel([alpha], {
     commits: [uniqueHead, tileTopic, tileMain, tileLoose],
+    read: query => {
+      if (query.pathname !== '/api/vcs.refs') return {}
+      const entry = (name, sha) => ({ kind: 'branch', name, ref: `refs/heads/${name}`, oid: sha, sha,
+        current: name === 'main', checkout: name === 'main' ? tileAlpha : null, upstream: null })
+      const entries = query.searchParams.get('kind') === 'remote' ? [] : [entry('main', tileMain), entry('retired', tileTopic)]
+      const { ref, oid } = entry('main', tileMain)
+      return { entries, current: 'main', head: tileMain, more: false, remotes: [],
+        comparison: query.searchParams.get('base') === ref ? { ref, oid, unique: 1 } : undefined }
+    },
     write: (route, request, json) => {
       if (route === '/api/vcs.commit-op') return json({ branch: request.name, sha: request.sha })
       if (route === '/api/vcs.branch') {
@@ -2636,8 +2819,12 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     harness.mouseClick(chip(tileAlpha, 'retired'))
     harness.mouseClick(action('delete'))
     await harness.settle()
+    dialog().querySelector('[id="vcs-ref-branch"]').props.onChange({ currentTarget: { value: 'refs/heads/main' } })
+    await harness.settle()
     submit()
     await harness.settle()
+    assert.deepEqual(writes[1][1].base, { ref: 'refs/heads/main', oid: tileMain })
+    assert.equal(writes[1][1].expectedTip, tileTopic)
     assert.equal(writes[1][1].force, undefined)
     assert.match(textOf(dialog()), /error\.branchUnmerged.*branch\.deleteAnyway/u)
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
@@ -4655,7 +4842,8 @@ test('an overview row sync is unavailable while another write holds its reposito
       const chip = body.querySelectorAll('[data-pointer-id]').find(element => element.dataset.pointerId.endsWith('\0topic'))
       chip.props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {}, currentTarget: chip })
       await harness.settle()
-      const pushItem = body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'branch.push')
+      const pushItem = body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'branch.push → origin/topic')
+      assert.ok(pushItem)
       harness.mouseClick(pushItem)
       await harness.settle()
       assert.deepEqual(writes.map(([path]) => path), ['/api/vcs.branch'])
@@ -6241,10 +6429,10 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   })
 })
 
-test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged focus, delete-remote danger, and branch checkout UX', async () => {
+test('branch, tag and commit dialogs cover blocked state, delete-remote danger, and branch checkout UX', async () => {
   await withHarness({ width: 1000 }, async harness => {
     const { BranchDialog } = await loadClientModule('src/react/BranchDialogs.tsx', harness)
-    const { TagDialog } = await loadClientModule('src/react/TagDialog.tsx', harness)
+    const { RefOperationDialog } = await loadClientModule('src/react/RefOperationDialog.tsx', harness)
     const { CommitDialog } = await loadClientModule('src/react/CommitDialog.tsx', harness)
     const body = harness.document.body
 
@@ -6269,37 +6457,11 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     await harness.settle()
     assert.equal(cancelled, 1, 'Escape closes a blocked dialog')
 
-    // Local delete bouncing as branch-unmerged moves focus back to Cancel.
-    harness.mount(harness.react.createElement(BranchDialog, {
-      key: 'unmerged-test',
-      request: { kind: 'delete', branch: 'topic' },
-      error: null,
-      busy: false,
-      onCancel: () => {},
-      onConfirm: () => {},
-      t,
-    }))
-    await harness.settle()
-    const btns = body.querySelectorAll('.vcs-button')
-    btns[1].focus()
-    assert.ok(harness.document.activeElement === btns[1])
-    harness.mount(harness.react.createElement(BranchDialog, {
-      key: 'unmerged-test',
-      request: { kind: 'delete', branch: 'topic' },
-      error: { code: 'branch-unmerged', message: 'unmerged' },
-      busy: false,
-      onCancel: () => {},
-      onConfirm: () => {},
-      t,
-    }))
-    await harness.settle()
-    assert.ok(harness.document.activeElement === body.querySelectorAll('.vcs-button')[0], 'unmerged bounce focuses Cancel')
-
     // BranchDialog checkout-remote handles existing, current, occupied, and reactive branch-exists states.
     const existingBranches = [
-      { name: 'main', current: true, occupied: false },
-      { name: 'topic', current: false, occupied: false },
-      { name: 'busy-branch', current: false, occupied: true },
+      { name: 'main', current: true, occupied: true, sha: tileMain },
+      { name: 'topic', current: false, occupied: false, sha: tileTopic },
+      { name: 'busy-branch', current: false, occupied: true, sha: tileLoose, checkout: '/other' },
     ]
     let remoteSubmitted = null
     let clearedErrors = 0
@@ -6327,7 +6489,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
     assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(remoteSubmitted, { local: 'topic', fastForward: true })
+    assert.deepEqual(remoteSubmitted, { local: 'topic', fastForward: true, localTip: tileTopic, localCurrent: false })
 
     // Editing to a non-existent name hides fast-forward and resets checkbox state.
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'topic-new' } })
@@ -6346,7 +6508,7 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     await harness.settle()
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardAction')
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(remoteSubmitted, { local: 'main', fastForward: true })
+    assert.deepEqual(remoteSubmitted, { local: 'main', fastForward: true, localTip: tileMain, localCurrent: true })
 
     // Typing a branch occupied in another worktree omits the fast-forward checkbox and disables submit.
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'busy-branch' } })
@@ -6372,7 +6534,8 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
     harness.mount(harness.react.createElement(BranchDialog, {
       key: 'remote-reactive-test',
-      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra' },
+      request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra', repo: tileAlpha },
+      api: { refs: async () => ({ entries: [{ kind: 'branch', name: 'extra', sha: tileLoose, current: false, checkout: null }] }) },
       error: { code: 'branch-exists', message: 'exists' },
       busy: false,
       branches: existingBranches,
@@ -6399,16 +6562,17 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     await harness.settle()
     assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')?.props.checked, true)
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(reactiveSubmitted, { local: 'extra', fastForward: true })
+    assert.deepEqual(reactiveSubmitted, { local: 'extra', fastForward: true, localTip: tileLoose, localCurrent: false })
 
-    // TagDialog also respects blocked while keeping Cancel clickable.
+    // A local tag deletion also respects blocked while keeping Cancel clickable.
     let tagCancelled = 0
-    harness.mount(harness.react.createElement(TagDialog, {
-      request: { kind: 'delete', tag: 'v1.0' },
+    harness.mount(harness.react.createElement(RefOperationDialog, {
+      action: 'delete-tag', repo: tileAlpha, api: {},
+      target: { kind: 'tag', name: 'v1.0', ref: 'refs/tags/v1.0', sha: tileTopic, oid: tileTopic },
       error: null,
       busy: false,
       blocked: true,
-      remotes: { status: 'idle', list: [], truncated: false, error: null },
+      onClearError: () => {},
       onCancel: () => { tagCancelled += 1 },
       onConfirm: () => {},
       t,
@@ -6418,21 +6582,6 @@ test('BranchDialog, TagDialog, and CommitDialog cover blocked state, unmerged fo
     assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
     body.querySelectorAll('.vcs-button')[0].props.onClick()
     assert.equal(tagCancelled, 1)
-
-    // TagDialog pluralizes and formats truncated remote counts for the active locale.
-    harness.mount(harness.react.createElement(TagDialog, {
-      request: { kind: 'push', tag: 'v1.0' },
-      error: null,
-      busy: false,
-      blocked: false,
-      remotes: { status: 'ready', list: ['origin', 'upstream'], truncated: true, error: null },
-      onCancel: () => {},
-      onConfirm: () => {},
-      t,
-      locale: 'ru',
-    }))
-    await harness.settle()
-    assert.equal(textOf(body.querySelector('.vcs-dialog-busy')), 'tag.remotesTruncated.few:{"count":"2"}')
 
     // CommitDialog reset only marks Hard as danger and shows commit preview.
     const sha = 'f'.repeat(40)
@@ -6943,7 +7092,7 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
       stopPropagation() {},
     })
     await harness.settle()
-    const pushItem = body.querySelector('[title="branch.push"]')
+    const pushItem = body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'branch.push → origin/feature')
     assert.ok(pushItem != null)
     harness.mouseClick(pushItem)
     await harness.settle()

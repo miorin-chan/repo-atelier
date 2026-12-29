@@ -6,6 +6,7 @@
  * `redactDetail` keeps credentials out of the Host log.
  */
 
+import { randomUUID } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import type { AtelierHost } from './host.js'
 
@@ -14,6 +15,7 @@ import { canonicalDirectory } from './contain.js'
 import { outputTooLarge, VcsError } from '../core/errors.js'
 import type { VcsErrorCode } from '../core/errors.js'
 import type { GitRunner } from './git.js'
+import { isFullSha } from './paths.js'
 
 import type { GitOperation } from '../core/protocol.js'
 export type { GitOperation } from '../core/protocol.js'
@@ -49,6 +51,11 @@ export const UNSAFE_NAME = /^-|[\u0000-\u001f\u007f]/u
 /** An upstream ref a push may target. */
 export const MERGE_REF = /^refs\/heads\/[^\u0000-\u001f\u007f]+$/u
 
+/** Use the full %(upstream) so a colliding tag cannot change the displayed or confirmed name. */
+export function upstreamName(ref: string): string | null {
+  return ref.replace(/^refs\/(?:remotes|heads)\//u, '') || null
+}
+
 /** Most remotes a listing exposes. */
 export const REMOTE_MAX = 500
 
@@ -80,10 +87,12 @@ export interface BranchUpstreamOptions {
 export interface PorcelainPushTarget {
   /** Configured remote name. */
   remote: string
-  /** Refspecs after the remote name. */
-  args: string[]
+  /** One explicit refspec, or a deletion guarded by an exact lease. */
+  args: [string] | [string, string] | [string, '--delete', string]
   /** Also record the pushed branch as upstream (`git push --set-upstream`). */
   setUpstream?: boolean
+  /** Recheck local confirmations after the remote read, just before the write. */
+  recheck?: () => Promise<void>
   /** Stable error code; `remote-failed` by default. */
   errorCode?: VcsErrorCode
   /** Browser-safe message. */
@@ -196,6 +205,146 @@ export async function readBranchUpstream(
   return { remote, merge }
 }
 
+function unsafePush(): VcsError {
+  return new VcsError('remote-unsafe', 'The remote configuration does not limit this push to the selected destination.')
+}
+
+/** Keep the effective URL inside the runner. Neither argv nor diagnostics may expose embedded credentials. */
+interface PushDestination {
+  url: string
+  sameAsFetch: boolean
+}
+
+/** Git pushes to all effective push URLs, falling back to every fetch URL when none is set. */
+async function pushDestination(
+  git: GitRunner, root: string, remote: string, signal?: AbortSignal,
+): Promise<PushDestination> {
+  if (remote === '.' || UNSAFE_NAME.test(remote) || !SAFE_REMOTE.test(remote)) throw unsafePush()
+  const options = { cwd: root, signal }
+  const [name, urls, fetch, mirror, pushUrl, url] = await Promise.all([
+    git.run(['check-ref-format', `refs/remotes/${remote}/branch`], options),
+    git.run(['remote', 'get-url', '--push', '--all', '--', remote], options),
+    git.run(['remote', 'get-url', '--', remote], options),
+    git.run(['config', '--bool', '--get', `remote.${remote}.mirror`], options),
+    configValue(git, root, `remote.${remote}.pushurl`, signal),
+    configValue(git, root, `remote.${remote}.url`, signal),
+  ])
+  // A remote section without a URL can make Git treat the name itself as a path.
+  if (urls.exitCode === 2 || (pushUrl === null && url === null)) {
+    throw new VcsError('remote-missing', 'That remote is not available.')
+  }
+  if (name.exitCode !== 0 || urls.exitCode !== 0 || urls.lossy || !/^[^\u0000-\u001f\u007f\ufffd]+\n$/u.test(urls.stdout)
+    || !(pushUrl ?? url)?.trim() || (mirror.exitCode !== 1 && (mirror.exitCode !== 0 || mirror.stdout !== 'false\n'))) {
+    throw unsafePush()
+  }
+  return {
+    url: urls.stdout.slice(0, -1),
+    sameAsFetch: !!url && fetch.exitCode === 0 && !fetch.lossy && fetch.stdout === urls.stdout,
+  }
+}
+
+/** Validate a configured destination without contacting the remote or exposing its URL. */
+export async function assertSinglePushTarget(
+  git: GitRunner, root: string, remote: string, signal: AbortSignal,
+): Promise<void> {
+  await pushDestination(git, root, remote, signal)
+}
+
+/** Only positive fetch refspecs with a destination can map a remote ref to a local ref. */
+async function fetchMappings(git: GitRunner, root: string, remote: string, signal?: AbortSignal) {
+  const config = await git.run(['config', '--null', '--get-all', `remote.${remote}.fetch`], { cwd: root, signal })
+  if (config.exitCode === 1) return []
+  if (config.exitCode !== 0 || config.lossy || !config.stdout.endsWith('\0')) throw unsafePush()
+  return config.stdout.split('\0').flatMap(spec => {
+    const [source, destination] = spec.replace(/^\+/u, '').split(':')
+    return destination && !source.startsWith('^') ? [{ source, destination }] : []
+  })
+}
+
+/** Git permits one wildcard on each side of a mapping, including in the middle of a name. */
+function mapRef(ref: string, source: string, destination: string): string | null {
+  const [before, after] = source.split('*')
+  if (after === undefined) return source === ref ? destination : null
+  if (!ref.startsWith(before) || !ref.endsWith(after) || ref.length < before.length + after.length) return null
+  return destination.replace('*', () => ref.slice(before.length, ref.length - after.length))
+}
+
+/** `branch -u` reverses fetch mappings. A custom mapping could silently select a different branch or remote. */
+export async function matchesUpstream(
+  git: GitRunner, root: string, remote: string, branch: string, signal: AbortSignal,
+): Promise<boolean> {
+  const tracking = `refs/remotes/${remote}/${branch}`
+  const head = `refs/heads/${branch}`
+  let matched = false
+  for (const { source, destination } of await fetchMappings(git, root, remote, signal)) {
+    const upstream = mapRef(tracking, destination, source)
+    const local = mapRef(head, source, destination)
+    if ((upstream !== null && upstream !== head) || (local !== null && local !== tracking)) return false
+    if (upstream === head) matched = true
+  }
+  return matched
+}
+
+/** A branch may update only its own tracking ref. A tag push must leave all local refs alone. */
+async function checkPushTracking(
+  git: GitRunner, root: string, remote: string, ref: string, signal?: AbortSignal,
+): Promise<void> {
+  const tracking = ref.startsWith('refs/heads/') ? `refs/remotes/${remote}/${ref.slice('refs/heads/'.length)}` : null
+  for (const { source, destination } of await fetchMappings(git, root, remote, signal)) {
+    const local = mapRef(ref, source, destination)
+    if (local !== null && local !== tracking) throw unsafePush()
+  }
+  if (tracking !== null) {
+    const link = await git.run(['symbolic-ref', '-q', tracking], { cwd: root, signal })
+    if (link.exitCode !== 1) throw unsafePush()
+  }
+}
+
+/** Match the full name, ignoring suffix matches. Reject advertised symbolic refs even at the expected OID. */
+export async function readRemoteRef(
+  git: GitRunner, root: string, remote: string, ref: string, errorCode: VcsErrorCode,
+  signal?: AbortSignal, env?: Record<string, string>,
+): Promise<string | null> {
+  const result = await git.run(['-c', 'protocol.version=2', 'ls-remote', '--symref', '--refs', '--', remote, ref], {
+    cwd: root, signal, env, timeoutMs: REMOTE_TIMEOUT_MS,
+  })
+  if (result.lossy) throw outputTooLarge()
+  if (result.exitCode !== 0 || (result.stdout !== '' && !result.stdout.endsWith('\n')) || result.stdout.includes('\ufffd')) {
+    throw new VcsError(errorCode, 'The remote ref could not be checked.')
+  }
+  const suffix = `\t${ref}`
+  const matches = result.stdout.split('\n').filter(line => line.endsWith(suffix))
+  if (matches.length === 0) return null
+  const oid = matches[0].slice(0, -suffix.length)
+  if (matches.length !== 1 || !isFullSha(oid)) {
+    throw new VcsError('remote-unsafe', 'The remote did not advertise a single direct ref.')
+  }
+  return oid
+}
+
+/** A lease checks the object ID but Git can still follow a symbolic destination to another branch. */
+async function checkRemoteRef(
+  git: GitRunner, root: string, target: PushDestination, remote: string, ref: string,
+  lease: string | null, errorCode: VcsErrorCode, signal?: AbortSignal,
+): Promise<void> {
+  let name = remote
+  let env: Record<string, string> | undefined
+  if (!target.sameAsFetch) {
+    // A deletion must reach the repository the user inspected. A publication can use a separate push URL.
+    if (lease !== null) throw unsafePush()
+    name = `atelier-${randomUUID()}`
+    env = { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: `remote.${name}.url`, GIT_CONFIG_VALUE_0: target.url }
+    // Reject a second insteadOf rewrite of the already expanded push URL.
+    const resolved = await git.run(['ls-remote', '--get-url', '--', name], { cwd: root, signal, env })
+    if (resolved.exitCode !== 0 || resolved.lossy || resolved.stdout !== `${target.url}\n`) throw unsafePush()
+  }
+  const oid = await readRemoteRef(git, root, name, ref, errorCode, signal, env)
+  if (lease !== null && oid !== lease) {
+    if (errorCode === 'tag-delete-failed') throw new VcsError('ref-stale', 'The remote tag changed or disappeared.')
+    throw new VcsError('remote-branch-stale', 'The remote tip changed or the branch disappeared.')
+  }
+}
+
 /** Run `git push --porcelain` with a remote timeout and structured error/result parsing. */
 export async function runPorcelainPush(
   git: GitRunner,
@@ -204,23 +353,48 @@ export async function runPorcelainPush(
     remote,
     args,
     setUpstream = false,
+    recheck,
     errorCode = 'remote-failed',
     errorMessage = 'The remote did not accept the push.',
   }: PorcelainPushTarget,
   signal?: AbortSignal,
 ): Promise<{ pushed: boolean }> {
+  const spec = args[args.length - 1]
+  const ref = spec.slice(spec.lastIndexOf(':') + 1)
+  const lease = args.length === 1 ? null : args[0].slice(`--force-with-lease=${ref}:`.length)
+  if (!/^refs\/(heads|tags)\//u.test(ref) || (await git.run(['check-ref-format', ref], { cwd: root, signal })).exitCode !== 0) {
+    throw unsafePush()
+  }
+  if (lease !== null && (!isFullSha(lease) || args[0] !== `--force-with-lease=${ref}:${lease}`)) throw unsafePush()
+  const target = await pushDestination(git, root, remote, signal)
+  await checkRemoteRef(git, root, target, remote, ref, lease, errorCode, signal)
+  // A slow advertisement must not let a config edit redirect the subsequent write.
+  const [current] = await Promise.all([
+    pushDestination(git, root, remote, signal),
+    checkPushTracking(git, root, remote, ref, signal),
+    recheck?.(),
+  ])
+  if (current.url !== target.url || (lease !== null && !current.sameAsFetch)) throw unsafePush()
   // Even an explicit refspec otherwise follows reachable annotated tags when push.followTags is set.
   const result = await git.run(
-    ['push', '--porcelain', '--no-follow-tags', ...(setUpstream ? ['--set-upstream'] : []), remote, ...args],
+    ['-c', 'push.autoSetupRemote=false', 'push', '--porcelain', '--no-follow-tags', '--recurse-submodules=no',
+      ...(setUpstream ? ['--set-upstream'] : []), remote, ...args],
     { cwd: root, signal, timeoutMs: REMOTE_TIMEOUT_MS },
   )
   if (result.exitCode !== 0) {
     // `--porcelain` marks the refused ref with `!` and its reason.
     const refused = result.stdout.split('\n').find(line => line.startsWith('!')) ?? ''
+    if (errorCode === 'tag-push-failed' && refused.includes('(already exists)')) {
+      throw new VcsError('tag-conflict', 'The remote has a different tag with that name.')
+    }
+    if (errorCode === 'tag-delete-failed' && refused.includes('(stale info)')) {
+      throw new VcsError('ref-stale', 'The remote tag changed or disappeared.')
+    }
     if (refused.includes('(stale info)') && args.includes('--delete')) {
       throw new VcsError('remote-branch-stale', 'The remote tip changed or the branch disappeared.')
     }
-    throw new VcsError(errorCode, errorMessage, redactDetail(`${result.stderr}\n${refused}`))
+    const detail = `${result.stderr}\n${refused}`.replaceAll(target.url, '***')
+    throw new VcsError(errorCode, errorMessage, redactDetail(detail))
   }
   // Porcelain starts with a `To <remote>` header and ends with `Done`; the
   // ref lines between them start with a flag, '=' meaning already up to date.

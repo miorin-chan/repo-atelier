@@ -181,6 +181,7 @@ test('checkout requires a free local branch and switch capability, or a valid un
   const checkout = fixture(foreign).actions()[0].action
   assert.deepEqual(checkout, {
     domain: 'branch', kind: 'checkout-remote', branch: 'origin/other', remote: 'origin', local: 'other', receiver: undefined,
+    expectedTip: foreign.sha,
   })
   assert.deepEqual(fixture({ ...foreign, remote: undefined }).actions(), [])
   assert.deepEqual(fixture(foreign, { main: { upstream: foreign.name } }).actions(), [])

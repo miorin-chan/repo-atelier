@@ -159,9 +159,9 @@ test('switch, checkout and fast-forward protect an ignored file tracked at the d
     ['commitOp', 'commit-op', { action: 'checkout', sha }, 'checkout-blocked'],
     ['commitOp', 'commit-op', { action: 'branch', name: 'new', checkout: true, sha }, 'checkout-blocked'],
     ['branchOp', 'branch', { ...remote, local: 'new' }, 'switch-blocked'],
-    ['branchOp', 'branch', { ...remote, local: 'main', fastForward: true }, 'switch-blocked'],
-    ['branchOp', 'branch', { ...remote, local: 'behind', fastForward: true }, 'switch-blocked'],
-    ['branchOp', 'branch', { ...remote, local: 'topic', fastForward: true }, 'switch-blocked'],
+    ['branchOp', 'branch', { ...remote, local: 'main', fastForward: true, localTip: expected().head, localCurrent: true }, 'switch-blocked'],
+    ['branchOp', 'branch', { ...remote, local: 'behind', fastForward: true, localTip: expected().head, localCurrent: false }, 'switch-blocked'],
+    ['branchOp', 'branch', { ...remote, local: 'topic', fastForward: true, localTip: sha, localCurrent: false }, 'switch-blocked'],
     ['branchOp', 'branch', { action: 'merge', branch: 'topic', expected: expected() }, 'merge-blocked'],
     ['sync', 'sync', { mode: 'pull' }, 'pull-blocked'],
   ] as const

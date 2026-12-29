@@ -273,12 +273,19 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'branch-not-fast-forward': 'error.branchNotFastForward',
   'branch-unmerged': 'error.branchUnmerged',
   'branch-in-use': 'error.branchInUse',
+  'ref-stale': 'refForm.changed',
+  'remote-unsafe': 'error.remoteUnsafe',
+  'upstream-failed': 'error.upstreamFailed',
   'merge-blocked': 'error.mergeBlocked',
   'rebase-blocked': 'error.rebaseBlocked',
   'branch-failed': 'error.branchFailed',
   'tag-invalid': 'error.tagInvalid',
   'tag-exists': 'error.tagExists',
   'tag-missing': 'error.tagMissing',
+  'tag-conflict': 'error.tagConflict',
+  'tag-sign-failed': 'error.tagSignFailed',
+  'tag-fetch-failed': 'error.tagFetchFailed',
+  'tag-delete-failed': 'error.tagDeleteFailed',
   'remote-missing': 'error.remoteMissing',
   'publish-stale': 'error.publishStale',
   'remote-branch-missing': 'error.remoteBranchMissing',
@@ -381,6 +388,7 @@ export function branchOpMessage(t: Translate, action: BranchOpAction, branch: st
   }
   if (action === 'delete-remote') return t('branch.deletedRemote', { branch })
   if (action === 'merge' || action === 'merge-remote') {
+    if (result?.result === 'squashed') return t('refs.squashed', { current, branch })
     if (result?.result === 'fast-forward') return t('branch.fastForwarded', { current, branch })
     if (result?.result === 'up-to-date') return t('branch.upToDate', { current, branch })
     return t('branch.merged', { current, branch })

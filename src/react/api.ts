@@ -13,6 +13,7 @@ import type { UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
+import type { BranchManagementRequest, BranchManagementResult, MergeStrategy, RefIdentity, RefListing, RefQuery, RemoteTagListing, TagRequest, TagResult, TagType } from '../core/refs.js'
 import type {
   BranchListing as BranchesAnswer,
   CommitFile,
@@ -168,7 +169,7 @@ export interface WorktreeInfo {
 export type WorktreeRemovalAction = 'remove' | 'forget'
 export type WorktreeCreateMode = 'new' | 'existing' | 'detach'
 
-export type WorktreeCreateRequest = { action: 'create'; path: string } & (
+export type WorktreeCreateRequest = { action: 'create'; path: string; source?: RefIdentity } & (
   | { mode: 'new'; name?: string; revision?: string }
   | { mode: 'existing'; name: string }
   | { mode: 'detach'; revision?: string }
@@ -423,6 +424,11 @@ export interface RepositoryScanAnswer {
 /** The target one branch action acts on. */
 export interface BranchOpTarget {
   branch: string
+  expectedUpstream?: string
+  localTip?: string
+  localCurrent?: boolean
+  strategy?: MergeStrategy
+  base?: RefIdentity
   expected?: ExpectedCheckout
   remote?: string
   expectedTip?: string
@@ -444,18 +450,6 @@ export interface BranchOpAnswer {
   switched?: boolean
 }
 
-/** The target one tag action acts on. */
-export interface TagOpTarget {
-  tag: string
-  remote?: string
-}
-
-/** The answer to one tag action. */
-export interface TagOpAnswer {
-  remote?: string
-  pushed?: boolean
-}
-
 /** One commit action the menu can run. */
 export type CommitMenuAction =
   | 'tag' | 'branch' | 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase' | 'reset'
@@ -463,6 +457,8 @@ export type CommitMenuAction =
 /** The target one commit action acts on. */
 export interface CommitOpTarget {
   sha: string
+  source?: RefIdentity
+  tagType?: TagType
   expected?: ExpectedCheckout
   name?: string
   message?: string
@@ -474,6 +470,7 @@ export interface CommitOpTarget {
 export interface CommitOpAnswer {
   sha?: string
   tag?: string
+  oid?: string
   branch?: string
   checkedOut?: boolean
   current?: string
@@ -559,14 +556,16 @@ export interface Api {
   stageHistory(repo: string, action: string, id: string): Promise<StageHistoryWriteAnswer>
   /** Local branches a switch can target, newest commit first. */
   branches(repo: string, signal?: AbortSignal): Promise<BranchesAnswer>
+  refs(repo: string, query: RefQuery, signal?: AbortSignal): Promise<RefListing>
+  remoteTags(repo: string, remote: string, signal?: AbortSignal): Promise<RemoteTagListing>
   /** Remotes a tag can be pushed to. */
   remotes(repo: string, signal?: AbortSignal): Promise<RemotesAnswer>
   /** Check out one existing local branch. */
-  switchBranch(repo: string, branch: string): Promise<SwitchAnswer>
+  switchBranch(repo: string, branch: string, expectedTip?: string): Promise<SwitchAnswer>
   /** Run one branch action on an existing local or remote-tracking branch. */
   branchOp(repo: string, action: BranchOpAction, target: BranchOpTarget): Promise<BranchOpAnswer>
-  /** Run one tag action on an existing local tag. */
-  tagOp(repo: string, action: 'delete' | 'push', target: TagOpTarget): Promise<TagOpAnswer>
+  manageBranch(repo: string, request: BranchManagementRequest): Promise<BranchManagementResult>
+  tagOp(repo: string, request: TagRequest): Promise<TagResult>
   /** Run one commit action on an existing commit. */
   commitOp(repo: string, action: CommitMenuAction, target: CommitOpTarget): Promise<CommitOpAnswer>
   /** Create, remove, or forget a checkout of the selected repository. */
@@ -653,11 +652,8 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
     return await decode(await rawGet(path, params, signal), signal) as T
   }
 
-  /**
-   * One JSON write. It carries no AbortSignal: once sent, the Host finishes it
-   * even if the panel goes away.
-   */
-  async function post<T>(path: string, values: Record<string, unknown>): Promise<T> {
+  /** Only read-only POSTs (remote lookups) carry a cancellation signal. */
+  async function post<T>(path: string, values: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     let response: Response
     try {
       response = await fetchImpl(`${base}${path}`, {
@@ -669,11 +665,13 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
           ...(clientId === null ? {} : { 'X-VCS-Client': clientId }),
         },
         body: JSON.stringify({ scopeId, ...values }),
+        ...(signal ? { signal } : {}),
       })
-    } catch {
+    } catch (error) {
+      if (isAborted(error, signal)) throw toAbortError(error)
       throw new ApiError('network', 'The version control panel could not reach the Host.', 0)
     }
-    return await decode(response) as T
+    return await decode(response, signal) as T
   }
 
   return {
@@ -904,12 +902,20 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       return get('/api/vcs.branches', { repo }, signal)
     },
 
+    refs(repo, query, signal) {
+      return get('/api/vcs.refs', { repo, ...query }, signal)
+    },
+
+    remoteTags(repo, remote, signal) {
+      return post('/api/vcs.remote-tags', { repo, remote }, signal)
+    },
+
     remotes(repo, signal) {
       return get('/api/vcs.remotes', { repo }, signal)
     },
 
-    switchBranch(repo, branch) {
-      return post('/api/vcs.switch', { repo, branch })
+    switchBranch(repo, branch, expectedTip) {
+      return post('/api/vcs.switch', { repo, branch, expectedTip })
     },
 
     branchOp(repo, action, target) {
@@ -920,8 +926,12 @@ export function createApi(scopeId: string, options: ApiOptions = {}): Api {
       })
     },
 
-    tagOp(repo, action, target) {
-      return post('/api/vcs.tag', { repo, action, ...target })
+    manageBranch(repo, request) {
+      return post('/api/vcs.branch', { repo, ...request })
+    },
+
+    tagOp(repo, request) {
+      return post('/api/vcs.tag', { repo, ...request })
     },
 
     worktree(repo, request) {

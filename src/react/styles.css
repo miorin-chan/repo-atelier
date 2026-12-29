@@ -3378,6 +3378,15 @@ select.vcs-dialog-input {
   color: var(--atelier-alias-label-secondary);
 }
 
+.vcs-notice.vcs-panel-result {
+  flex: none;
+  max-height: 30%;
+  padding: 4px 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .vcs-center {
   display: flex;
   flex: 1;
@@ -4504,6 +4513,34 @@ select.vcs-dialog-input {
 .vcs-tile-tags {
   flex-basis: auto;
   color: var(--atelier-alias-label-secondary);
+}
+
+button.vcs-tile-tags {
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+button.vcs-tile-tags:focus-visible {
+  color: var(--atelier-alias-label-primary);
+  text-decoration: underline;
+}
+
+@media (hover: hover) {
+  button.vcs-tile-tags:hover {
+    color: var(--atelier-alias-label-primary);
+    text-decoration: underline;
+  }
+}
+
+.vcs-overview-repo-meta .vcs-open-refs {
+  width: 22px;
+  height: 22px;
+  flex: none;
 }
 
 .vcs-tile-unplaced {

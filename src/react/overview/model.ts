@@ -331,7 +331,7 @@ export interface SkeletonRow {
   /** The end is the root commit, not a page boundary. */
   root: boolean
   pointers: PointerView[]
-  tags: string[]
+  tags: SkeletonTag[]
 }
 
 /** One lane step: the column of the row and the lanes around it. */
@@ -399,7 +399,7 @@ export function buildSkeleton(
 ): Skeleton {
   const bySha = new Map(commits.map(commit => [commit.sha, commit]))
   const drawn = pointers.filter(pointer => !pointer.foldedRemote)
-  const labels = new Map<string, { pointers: PointerView[], tags: string[] }>()
+  const labels = new Map<string, { pointers: PointerView[], tags: SkeletonTag[] }>()
   const label = (sha: string) => {
     let entry = labels.get(sha)
     if (entry === undefined) {
@@ -414,7 +414,7 @@ export function buildSkeleton(
     if (sha === null || !bySha.has(sha)) unplaced.push(pointer)
     else label(sha).pointers.push(pointer)
   }
-  for (const tag of tags) if (bySha.has(tag.sha)) label(tag.sha).tags.push(tag.name)
+  for (const tag of tags) if (bySha.has(tag.sha)) label(tag.sha).tags.push(tag)
 
   const parents = new Map(commits.map(commit => [commit.sha, commit.parents.filter(parent => bySha.has(parent))]))
   const children = new Map<string, string[]>()

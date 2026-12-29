@@ -1,25 +1,21 @@
 /**
- * The branch actions that need a decision: local rename, delete, merge, and
- * rebase; remote checkout, delete, merge, and pull.
+ * Rename, rebase, remote checkout, remote deletion and pull.
  *
  * The dialog sits over the panel, names the branch it acts on, and states what
- * the action does before it runs. A local delete that Git reports as not fully
- * merged keeps the dialog open and turns its confirmation into an explicit
- * "delete anyway", so removing unmerged commits is always a second, informed
- * click. Remote checkout asks for the local branch name and offers to
+ * the action does before it runs. Remote checkout asks for the local branch name and offers to
  * fast-forward an existing local branch when requested; remote delete removes
  * the branch for every fetcher. Escape cancels unless the write is already running; focus stays
  * inside the dialog while it is open.
  */
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Translate } from './translate.js'
 
-import type { ApiFailure, BranchesAnswer } from './api.js'
-import { remoteDeletionExpired, type BranchOpAction } from './branch.js'
+import type { Api, ApiFailure, BranchesAnswer } from './api.js'
+import { remoteDeletionExpired } from './branch.js'
 import type { BranchDialogRequest, DialogConfirmValues } from './useRepoActions.js'
 import { Dialog, DialogTextInput } from './Dialog.jsx'
-import { errorMessage, shortSha } from './format.js'
+import { shortSha } from './format.js'
 
 /** The copy and confirmation label for one dialog kind. */
 interface DialogCopy {
@@ -28,22 +24,20 @@ interface DialogCopy {
 }
 
 /** Branch operations that confirm through this dialog; `push` runs from the menu. */
-type BranchDialogKind = Exclude<BranchOpAction, 'push'>
+type BranchDialogKind = BranchDialogRequest['kind']
 
 /** The copy and confirmation label for each branch dialog kind. */
 const DIALOG_COPY: Readonly<Record<BranchDialogKind, DialogCopy>> = {
   rename: { title: 'branch.renameTitle', action: 'branch.renameAction' },
-  delete: { title: 'branch.deleteTitle', action: 'branch.deleteAction' },
-  merge: { title: 'branch.mergeTitle', action: 'branch.mergeAction' },
   rebase: { title: 'branch.rebaseTitle', action: 'branch.rebaseAction' },
   'checkout-remote': { title: 'branch.checkoutRemoteTitle', action: 'branch.checkoutRemoteAction' },
   'delete-remote': { title: 'branch.deleteRemoteTitle', action: 'branch.deleteAction' },
-  'merge-remote': { title: 'branch.mergeTitle', action: 'branch.mergeAction' },
   'pull-remote': { title: 'branch.pullTitle', action: 'branch.pullAction' },
 }
 
 /** Dialog state and action callbacks for one branch action. */
 export interface BranchDialogProps {
+  api: Api
   request: BranchDialogRequest | null
   error: ApiFailure | null
   busy: boolean
@@ -62,20 +56,20 @@ export interface BranchDialogProps {
  * runs directly from the menu and never reaches this dialog.
  */
 export function BranchDialog({
-  request, error, busy, blocked = false, branches, loadBranches, onClearError, onCancel, onConfirm, t,
+  request, api, error, busy, blocked = false, branches, loadBranches, onClearError, onCancel, onConfirm, t,
 }: BranchDialogProps) {
   const [name, setName] = useState(
     request?.kind === 'checkout-remote' ? request.local ?? '' : request?.branch ?? '',
   )
-  const [fastForward, setFastForward] = useState(false)
+  type Local = BranchesAnswer['branches'][number]
+  const [confirmed, setConfirmed] = useState<Local>()
+  const [exact, setExact] = useState<Local>()
   const [submittedLocal, setSubmittedLocal] = useState<string | null>(null)
   const [knownExisting, setKnownExisting] = useState<string | null>(null)
-  const cancelRef = useRef<HTMLButtonElement | null>(null)
-  const unmerged = request?.kind === 'delete' && error?.code === 'branch-unmerged'
   const checkoutRemote = request?.kind === 'checkout-remote'
   const trimmed = name.trim()
   const existingBranch = checkoutRemote && trimmed !== ''
-    ? branches?.find(entry => entry.name === trimmed)
+    ? branches?.find(entry => entry.name === trimmed) ?? (exact?.name === trimmed ? exact : undefined)
     : undefined
   const errorBranchExists = checkoutRemote && error?.code === 'branch-exists' && trimmed !== ''
     && (submittedLocal === null ? trimmed === (request?.local ?? '').trim() : submittedLocal === trimmed)
@@ -86,13 +80,9 @@ export function BranchDialog({
     && existingBranch.occupied === true
     && !existingBranch.current
   const isCurrentLocal = existingBranch?.current === true
-  const canFastForward = localExists && !occupiedElsewhere
-
-  // When a local delete bounces as unmerged, move focus back to Cancel so
-  // repeating Enter cannot force-delete without a deliberate choice.
-  useEffect(() => {
-    if (unmerged) cancelRef.current?.focus({ preventScroll: true })
-  }, [unmerged])
+  const canFastForward = existingBranch?.sha !== undefined && !occupiedElsewhere
+  const fastForward = canFastForward && confirmed?.name === trimmed && confirmed.sha === existingBranch.sha
+    && confirmed.current === existingBranch.current
 
   useEffect(() => {
     if (checkoutRemote) loadBranches?.()
@@ -112,21 +102,26 @@ export function BranchDialog({
   }, [checkoutRemote, error?.code, loadBranches])
 
   useEffect(() => {
-    if (!canFastForward && fastForward) {
-      setFastForward(false)
-    }
-  }, [canFastForward, fastForward])
+    if (!checkoutRemote || existingBranch || !errorBranchExists || !request.repo) return
+    // The quick picker is capped. Resolve an omitted receiver before offering to move it.
+    const controller = new AbortController()
+    void api.refs(request.repo, { kind: 'branch', name: trimmed }, controller.signal).then(({ entries }) => {
+      const found = entries.find(entry => entry.kind === 'branch' && entry.name === trimmed)
+      if (!controller.signal.aborted && found?.kind === 'branch') setExact({ ...found, occupied: !!found.checkout })
+    }).catch(() => { /* The existing branch refusal remains visible. */ })
+    return () => controller.abort()
+  }, [api, checkoutRemote, errorBranchExists, existingBranch, request?.repo, trimmed])
 
   if (request === null) return null
 
-  const copy = DIALOG_COPY[request.kind as BranchDialogKind]
+  const copy = DIALOG_COPY[request.kind]
   const naming = request.kind === 'rename' || checkoutRemote
-  const destructive = request.kind === 'delete' || request.kind === 'delete-remote'
+  const destructive = request.kind === 'delete-remote'
   const current = request.expected === undefined ? request.current ?? '' : `${request.current} (${shortSha(request.expected.head)})`
   const remoteRef = request.kind === 'delete-remote' && request.remote && request.branch.startsWith(`${request.remote}/`)
     && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(request.expectedTip ?? '')
     ? `refs/heads/${request.branch.slice(request.remote.length + 1)}` : null
-  const canSubmit = !busy && !blocked && error?.code !== 'checkout-stale' && !remoteDeletionExpired(request.kind, error?.code)
+  const canSubmit = !busy && !blocked && error?.code !== 'ref-stale' && error?.code !== 'checkout-stale' && !remoteDeletionExpired(request.kind, error?.code)
     && (request.kind !== 'delete-remote' || remoteRef !== null) && (
     !naming
     || (
@@ -135,32 +130,30 @@ export function BranchDialog({
       && (!checkoutRemote || !localExists || (fastForward && !occupiedElsewhere))
     )
   )
-  const confirmLabel = request.kind === 'delete' && unmerged
-    ? t('branch.deleteAnyway')
-    : checkoutRemote && fastForward && canFastForward
-      ? t(isCurrentLocal ? 'branch.fastForwardAction' : 'branch.fastForwardCheckoutAction')
-      : t(copy.action)
+  const confirmLabel = checkoutRemote && fastForward && canFastForward
+    ? t(isCurrentLocal ? 'branch.fastForwardAction' : 'branch.fastForwardCheckoutAction')
+    : t(copy.action)
 
   const submit = () => {
     if (!canSubmit) return
     if (request.kind === 'rename') onConfirm({ name: trimmed })
     else if (request.kind === 'checkout-remote') {
       setSubmittedLocal(trimmed)
-      onConfirm(fastForward && canFastForward ? { local: trimmed, fastForward: true } : { local: trimmed })
-    } else onConfirm(request.kind === 'delete' ? { force: unmerged } : {})
+      onConfirm(fastForward && confirmed ? { local: trimmed, fastForward: true, localTip: confirmed.sha, localCurrent: confirmed.current }
+        : { local: trimmed })
+    } else onConfirm({})
   }
 
   return (
     <Dialog
       titleId="vcs-branch-dialog-title"
       title={t(copy.title)}
-      repo={request.kind === 'delete-remote' ? request.repo : request.expected?.worktree}
+      repo={request.repo}
       busy={busy}
       blocked={blocked}
-      error={unmerged ? null : error}
+      error={error}
       busyLabel={t('branch.working')}
       t={t}
-      cancelRef={cancelRef}
       cancelAutofocus={!naming}
       canSubmit={canSubmit}
       danger={destructive}
@@ -204,10 +197,12 @@ export function BranchDialog({
             autoFocusTarget
             onChange={event => {
               setName(event.currentTarget.value)
-              if (fastForward) setFastForward(false)
-              if (error !== null) onClearError?.()
+              setConfirmed(undefined)
+              if (error && error.code !== 'ref-stale' && error.code !== 'checkout-stale') onClearError?.()
             }}
           />
+          {existingBranch?.sha && <p className="vcs-dialog-text"><code>refs/heads/{trimmed} · {existingBranch.sha}</code></p>}
+          {occupiedElsewhere && existingBranch.checkout && <p className="vcs-dialog-text">{existingBranch.checkout}</p>}
           {canFastForward ? (
             <label className="vcs-dialog-check" htmlFor="vcs-branch-fast-forward">
               <input
@@ -216,8 +211,8 @@ export function BranchDialog({
                 checked={fastForward}
                 disabled={busy}
                 onChange={event => {
-                  setFastForward(event.currentTarget.checked)
-                  if (error !== null) onClearError?.()
+                  setConfirmed(event.currentTarget.checked ? existingBranch : undefined)
+                  if (error && error.code !== 'ref-stale' && error.code !== 'checkout-stale') onClearError?.()
                 }}
               />
               <span>
@@ -227,14 +222,6 @@ export function BranchDialog({
                 )}
               </span>
             </label>
-          ) : null}
-        </>
-      ) : null}
-      {request.kind === 'delete' ? (
-        <>
-          <p className="vcs-dialog-text">{t('branch.deleteText', { branch: request.branch })}</p>
-          {unmerged ? (
-            <p className="vcs-dialog-warning" role="alert">{errorMessage(t, error)}</p>
           ) : null}
         </>
       ) : null}
@@ -248,8 +235,8 @@ export function BranchDialog({
           )}
         </>
       ) : null}
-      {request.kind === 'merge' || request.kind === 'merge-remote' ? (
-        <p className="vcs-dialog-text">{t('branch.mergeText', { branch: request.branch, current })}</p>
+      {request.kind !== 'delete-remote' && request.expectedTip ? (
+        <p className="vcs-dialog-text"><code>{request.branch} · {shortSha(request.expectedTip)}</code></p>
       ) : null}
       {request.kind === 'rebase' ? (
         <p className="vcs-dialog-text">{t('branch.rebaseText', { branch: request.branch, current })}</p>

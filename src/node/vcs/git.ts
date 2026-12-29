@@ -58,10 +58,13 @@ import type { StatusBranch } from '../../core/status.js'
 import { buildStatusGroups, parseNumstat, parsePorcelainV2 } from '../../core/status.js'
 import { containPath } from '../contain.js'
 import { joinMovedFiles } from '../moved-files.js'
-import { gitDirectory, listGitRemotes, redactDetail, remoteNames } from '../git-utils.js'
+import { gitDirectory, listGitRemotes, redactDetail, remoteNames, upstreamName } from '../git-utils.js'
 import { requireCommit, requireLocalBranch } from '../ref-utils.js'
 import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
-import { runGitBranchOp } from '../branch-ops.js'
+import { classifySwitchFailure, runGitBranchOp } from '../branch-ops.js'
+import { runGitBranchManagement } from '../branch-management.js'
+import { listGitRefs, listRemoteTags } from '../ref-list.js'
+import type { BranchManagementRequest, BranchManagementResult, RefIdentity, RefQuery } from '../../core/refs.js'
 import type { GitTagOpResult, GitTagRequest } from '../tag-ops.js'
 import { runGitTagOp } from '../tag-ops.js'
 import type { GitCommitOpResult, GitCommitRequest } from '../commit-ops.js'
@@ -1047,7 +1050,7 @@ export class GitBackend {
         'for-each-ref',
         '--sort=-committerdate',
         '--count', String(BRANCH_MAX + 1),
-        '--format=%(refname)%00%(HEAD)%00%(worktreepath)%00',
+        '--format=%(refname)%00%(HEAD)%00%(worktreepath)%00%(objectname)%00%(upstream)%00%(symref)%00',
         'refs/heads',
       ],
       { cwd: root, signal },
@@ -1057,17 +1060,19 @@ export class GitBackend {
       throw new VcsError('internal', 'Local branches could not be read.')
     }
     const branches = []
-    for (const line of result.stdout.split(/\0\r?\n/u)) {
+    const rows = result.stdout.split(/\0\r?\n/u)
+    for (const line of rows) {
       if (line === '') continue
-      const [ref, marker, worktreePath] = line.split('\0')
+      const [ref, marker, worktreePath, sha, upstream, symref] = line.split('\0')
       // The full ref is unambiguous even when a tag or remote branch shares
       // the short name; the menu only ever shows the part below refs/heads/.
       if (typeof ref !== 'string' || !ref.startsWith('refs/heads/')) continue
       const name = ref.slice('refs/heads/'.length)
-      if (name === '') continue
-      branches.push({ name, current: marker === '*', occupied: Boolean(worktreePath) })
+      if (name === '' || symref || !isFullSha(sha)) continue
+      branches.push({ name, current: marker === '*', occupied: Boolean(worktreePath), checkout: worktreePath || null,
+        sha, upstream: upstreamName(upstream) })
     }
-    const truncated = branches.length > BRANCH_MAX
+    const truncated = rows.length > BRANCH_MAX + 1
     return { branches: truncated ? branches.slice(0, BRANCH_MAX) : branches, truncated }
   }
 
@@ -1084,23 +1089,23 @@ export class GitBackend {
 
     const result = await this.git.run([...SWITCH, '--no-guess', branch], { cwd: root, signal })
     if (result.exitCode !== 0) {
-      const detail = redactDetail(result.stderr)
-      // Classify from the full stderr: the diagnostic log keeps only its tail,
-      // and Git's first line is where it names what blocked the switch.
-      if (/would be overwritten|would lose untracked files|local changes|untracked working tree files|already checked out/iu.test(result.stderr)) {
-        throw new VcsError(
-          'switch-blocked',
-          'Git refused to switch because local changes would be overwritten.',
-          detail,
-        )
-      }
-      throw new VcsError('switch-failed', 'The branch could not be switched.', detail)
+      throw classifySwitchFailure(result.stderr, redactDetail(result.stderr))
     }
     return { branch }
   }
 
-  /** Dispatch one local or remote branch action; see `../branch-ops.js`. */
-  branchOp(root: string, request: GitBranchRequest, signal: AbortSignal): Promise<GitBranchOpResult> {
+  refs(root: string, query: RefQuery, signal: AbortSignal) {
+    return listGitRefs(this.git, root, query, signal)
+  }
+
+  remoteTags(root: string, remote: string, signal: AbortSignal) {
+    return listRemoteTags(this.git, root, remote, signal)
+  }
+
+  branchOp(root: string, request: GitBranchRequest | BranchManagementRequest, signal: AbortSignal): Promise<GitBranchOpResult | BranchManagementResult> {
+    if (request.action === 'push-to' || request.action === 'set-upstream' || request.action === 'fast-forward' || request.action === 'create-local') {
+      return runGitBranchManagement(this.git, root, request, signal)
+    }
     return runGitBranchOp(this.git, root, request, signal)
   }
 
@@ -1115,8 +1120,19 @@ export class GitBackend {
   }
 
   /** Dispatch one commit action; see `../commit-ops.js`. */
-  commitOp(root: string, request: GitCommitRequest, signal: AbortSignal): Promise<GitCommitOpResult> {
+  async commitOp(root: string, request: GitCommitRequest & { source?: RefIdentity }, signal: AbortSignal): Promise<GitCommitOpResult> {
+    if (request.source !== undefined) await this.verifySource(root, request.source, request.sha, signal)
     return runGitCommitOp(this.git, root, request, signal)
+  }
+
+  /** The selected ref must still be the exact object shown, even if the peeled commit is unchanged. */
+  async verifySource(root: string, source: RefIdentity, sha: string, signal: AbortSignal): Promise<void> {
+    const kind = source.ref.startsWith('refs/heads/') ? 'branch' : source.ref.startsWith('refs/tags/') ? 'tag' : 'remote'
+    const name = source.ref.slice(source.ref.indexOf('/', 5) + 1)
+    const { entries } = await this.refs(root, { kind, name }, signal)
+    if (!entries.some(entry => entry.ref === source.ref && entry.oid === source.oid && entry.sha === sha)) {
+      throw new VcsError('ref-stale', 'The selected ref changed. Choose it again.')
+    }
   }
 
   stash(root: string, sha: string, signal: AbortSignal): Promise<StashDetailAnswer> {

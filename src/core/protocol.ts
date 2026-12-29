@@ -305,7 +305,7 @@ export interface ExpectedCheckout {
 /** One local-branch listing. */
 export interface BranchListing {
   /** Local branches, newest commit first. */
-  branches: { name: string, current: boolean, occupied?: boolean }[]
+  branches: { name: string; current: boolean; occupied: boolean; checkout: string | null; sha: string; upstream: string | null }[]
   /** True when the listing was capped. */
   truncated: boolean
 }

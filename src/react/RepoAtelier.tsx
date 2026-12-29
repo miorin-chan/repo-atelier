@@ -74,7 +74,9 @@ import type { ColumnId, PanelLayout } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
 import { BranchDialog } from './BranchDialogs.jsx'
 import { PublishDialog } from './PublishDialog.jsx'
-import { TagDialog } from './TagDialog.jsx'
+import { Dialog } from './Dialog.jsx'
+import { RefBrowser } from './RefBrowser.jsx'
+import { RefOperationDialog } from './RefOperationDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { StashDialog } from './StashDialog.jsx'
 import { WorktreeDialog } from './WorktreeDialog.jsx'
@@ -100,12 +102,12 @@ import type {
   WorkspaceCacheEntry,
 } from './workspace-cache.js'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
-import { PaneResizer } from './ui.jsx'
+import { Button, PaneResizer } from './ui.jsx'
 import { onPanelCommand } from './commands.js'
 import {
   applyReadingSnapshot, extractReadingSnapshot, onReadingHandoff, pendingRevealNode, registerReadingReader,
 } from './handoff.js'
-import type { FilterId, ListFilters, PointerView } from './overview/model.js'
+import type { FilterId, ListFilters, PointerView, SkeletonTag } from './overview/model.js'
 import {
   FILTERS, TURN_LIST_FILTERS,
   buildSkeleton, columnOrder, filterCounts, pointerTarget, repositoryView, selectedPointerId, stashPointerTarget, stepIndex, orderTiles, traversal,
@@ -988,6 +990,7 @@ export function RepoAtelier({
     stateRef,
     sessionRef,
     statusData: actionStatus.data,
+    worktrees,
     capabilities: tileAnchorActions ? baseCapabilities : capabilities,
     commits,
     commitIndex,
@@ -1202,6 +1205,7 @@ export function RepoAtelier({
   const [tileTraversal, setTileTraversal] = useState<TileTraversal>(NO_TRAVERSAL)
   const [pointerRequestTick, setPointerRequestTick] = useState(0)
   const pendingPointerActionRef = useRef<{ scopeId: string; request: PointerActionRequest } | null>(null)
+  const pendingRefs = useRef<{ scopeId: string; path: string; element: HTMLElement; tags?: readonly SkeletonTag[] } | null>(null)
   const pendingRevealRef = useRef<string | null>(null)
   const fullscreenRequestedRef = useRef(false)
   const motionRef = useRef<TileTransition | null>(null)
@@ -1550,6 +1554,7 @@ export function RepoAtelier({
     if (entry === undefined || (pointer.kind === 'stash' && entry.capabilities.stashOps !== true)) return
     pendingPointerActionRef.current = null
     // Opening actions is not navigation: keep the drawer and its opener visible.
+    pendingRefs.current = null
     if (stateRef.current.repo !== pointer.repo) switchRepo(entry)
     if (!isTiled(stateRef.current) && stateRef.current.timelineScope === 'all') update({ timelineScope: 'repository' })
     pendingPointerActionRef.current = { scopeId, request }
@@ -1559,6 +1564,16 @@ export function RepoAtelier({
   const openPointerActions = useCallback((pointer: PointerView, point: MenuPoint, element: HTMLElement | null) => {
     requestPointerAction({ kind: 'menu', pointer, point: { clientX: point.clientX, clientY: point.clientY }, element })
   }, [requestPointerAction])
+
+  const browseRepositoryRefs = useCallback((path: string, element: HTMLElement, tags?: readonly SkeletonTag[]) => {
+    const entry = repositories.list.find(item => item.path === path)
+    if (!entry?.capabilities.branchOps) return
+    pendingPointerActionRef.current = null
+    if (stateRef.current.repo !== path) switchRepo(entry)
+    if (!isTiled(stateRef.current) && stateRef.current.timelineScope === 'all') update({ timelineScope: 'repository' })
+    pendingRefs.current = { scopeId, path, element, tags }
+    setPointerRequestTick(value => value + 1)
+  }, [repositories.list, scopeId, switchRepo, update])
 
   /** Step to the next or previous pointer of one state; a spine holding it opens. */
   const stepTraversal = useCallback((filter: FilterId, direction: 1 | -1) => {
@@ -2249,7 +2264,7 @@ export function RepoAtelier({
         : []
       setBranches({
         status: 'ready',
-        list: list.map(entry => ({ name: entry.name, current: entry.current === true, occupied: entry.occupied === true })),
+        list,
         truncated: answer?.truncated === true,
         error: null,
       })
@@ -2609,6 +2624,19 @@ export function RepoAtelier({
 
   // Open the menu or act directly once the pointer's repository is current and read.
   useEffect(() => {
+    const requestRefs = pendingRefs.current
+    if (requestRefs) {
+      if (requestRefs.scopeId !== scopeId || requestRefs.path !== state.repo) pendingRefs.current = null
+      else if (actionStatus.status === 'error' && (showCurrentHead || tileAnchorActions)) {
+        pendingRefs.current = null
+        setNotice({ tone: 'error', text: errorMessage(t, actionStatus.error) }, requestRefs.path)
+      } else if ((!showCurrentHead && !tileAnchorActions)
+        || (actionStatus.status === 'ready' && actionStatus.data?.repo?.path === requestRefs.path)) {
+        pendingRefs.current = null
+        actions.browseRefs({ kind: requestRefs.tags ? 'tag' : 'branch', initialTags: requestRefs.tags }, requestRefs.element)
+      }
+      return
+    }
     const pending = pendingPointerActionRef.current
     if (pending === null) return
     const { request } = pending
@@ -2632,7 +2660,14 @@ export function RepoAtelier({
       const offered = view === undefined || latest === undefined ? undefined
         : tileDirectActions(latest, view, baseCapabilities, actions.inFlight.get(pointer.repo), repoInfo ?? undefined)
           .find(item => item.action.kind === request.action.kind)
-      if (offered === undefined || offered.disabledReason !== undefined || !actions.openAction(offered.action, request.restore)) {
+      const original = request.action
+      const checked = offered?.action
+      if (original.domain === 'branch' && (checked?.domain !== 'branch' || checked.expectedTip !== original.expectedTip
+        || checked.expectedUpstream !== original.expectedUpstream || checked.receiver !== original.receiver)) {
+        setNotice({ tone: 'error', text: errorMessage(t, { code: 'ref-stale' }) }, pointer.repo)
+        return
+      }
+      if (offered === undefined || offered.disabledReason !== undefined || !actions.openAction(original, request.restore)) {
         setNotice({ tone: 'info', text: t(offered?.disabledReason ?? 'tile.actionUnavailable') }, pointer.repo)
         return
       }
@@ -2652,12 +2687,13 @@ export function RepoAtelier({
         actions.openWorktreeActions(tree, repoInfo?.enclosing === true ? state.repo : null, point, () => { element?.focus({ preventScroll: true }) })
       }
     } else if (pointer.kind === 'branch') {
-      actions.openBranchActions({ kind: 'branch', name: pointer.name, current: actionStatus.data.branch?.name === pointer.name }, point, element)
+      actions.openBranchActions({ kind: 'branch', name: pointer.name, sha: pointer.sha, checkout: pointer.checkout,
+        upstream: pointer.upstream, current: actionStatus.data.branch?.name === pointer.name }, point, element)
     } else if (pointer.kind === 'remote' && typeof pointer.remote === 'string' && typeof pointer.branch === 'string') {
       actions.openBranchActions({ kind: 'remote', name: pointer.name, remote: pointer.remote, branch: pointer.branch, sha: pointer.sha }, point, element)
     }
   }, [actions, actionStatus, baseCapabilities, pointerRequestTick, repoInfo, scopeId, setNotice, state.repo, tiled,
-    statusPath, t, tileAnchorActions, tileTraversal.focus, update, viewByPath, worktrees])
+    showCurrentHead, statusPath, t, tileAnchorActions, tileTraversal.focus, update, viewByPath, worktrees])
 
   /** Keep focus on the active navigation stop across primary clicks on discrete buttons. */
   const onMouseDown = (event: ReactMouseEvent<HTMLDivElement>) => {
@@ -3051,6 +3087,7 @@ export function RepoAtelier({
             onSync={path => { void actions.syncRepository(path) }}
             onSyncMenu={(target, point, restore) => { actions.openSyncActions(target, point, { restore }) }}
             onPointerActions={openPointerActions}
+            onBrowseRefs={browseRepositoryRefs}
             onDirectAction={(pointer, action, restore) => { requestPointerAction({ kind: 'direct', pointer, action, restore }) }}
             unlisted={repositories.truncation}
             unlistedHint={repositories.unlistedHint}
@@ -3085,6 +3122,7 @@ export function RepoAtelier({
           onSelectAll={selectAllRepositories}
           selected={selectedPointer}
           onSelectRepository={selectOverviewRepository}
+          onBrowseRefs={browseRepositoryRefs}
           onSelectPointer={revealPointer}
           onPointerActions={openPointerActions}
           onManageRepositories={restoreFocus => { setRepositoryManagement({ scopeId, restoreFocus }) }}
@@ -3148,8 +3186,9 @@ export function RepoAtelier({
         branchesError={branches.error}
         branchesTruncated={branches.truncated}
         onLoadBranches={loadBranches}
-        onSwitchBranch={branch => { void actions.switchBranch(branch) }}
+        onSwitchBranch={actions.switchBranch}
         onBranchActions={actions.openBranchActions}
+        onBrowseRefs={baseCapabilities?.branchOps ? element => actions.browseRefs({ kind: 'branch' }, element) : undefined}
         onRestoreFocus={() => { if (!restoreNavFocus()) pendingReadyFocusRef.current = true }}
         notice={notice?.domain === 'worktree' ? null : notice}
         allRepositoryCount={allScope ? repositories.list.length : null}
@@ -3329,6 +3368,10 @@ export function RepoAtelier({
           ...(index < columns.length - 1 ? [dividerAfter(column.id, column.width)] : []),
         ])}
       </div>
+      {!showTimeline && !tiled && notice && (notice.domain === undefined || !reposShown || notice.domain === 'worktree') ? (
+        <p className={`vcs-notice vcs-panel-result${notice.tone === 'info' ? ' vcs-notice-info' : ''}`}
+          role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>
+      ) : null}
       <ProgressLine busy={progressBusy} label={headerWrite !== null ? t(writeReason(headerWrite)) : t('top.refreshing')} />
       {manageCurrentRepositories ? (
         <RepositoryConfigDialog
@@ -3359,6 +3402,7 @@ export function RepoAtelier({
         <BranchDialog
           key={`${actions.dialog.kind}:${actions.dialog.branch}`}
           {...dialogCommon}
+          api={api}
           request={actions.dialog}
           branches={branches.list}
           loadBranches={(tileAnchorActions ? baseCapabilities : capabilities)?.branchSwitch === true ? loadBranches : undefined}
@@ -3374,15 +3418,19 @@ export function RepoAtelier({
           repo={actions.dialog.repo}
           onConfirm={actions.confirmPublish}
         />
-      ) : actions.dialog.domain === 'tag' ? (
-        <TagDialog
-          key={`${actions.dialog.kind}:${actions.dialog.tag}`}
-          {...dialogCommon}
-          request={actions.dialog}
-          remotes={actions.tagRemotes}
-          onConfirm={actions.confirmDialog}
-          locale={locale}
-        />
+      ) : actions.dialog.domain === 'refs' ? (
+        actions.dialog.kind === 'browse' ? null : actions.dialog.kind === 'form' ? (
+          <RefOperationDialog {...dialogCommon} key={`${actions.dialog.action}:${actions.dialog.target.name}`}
+            api={api} repo={actions.dialog.repo} target={actions.dialog.target} expected={actions.dialog.expected}
+            created={actions.dialog.created} action={actions.dialog.action} onClearError={actions.clearDialogError} onConfirm={actions.confirmRef} />
+        ) : (
+          <Dialog titleId="vcs-ref-lookup" title={actions.dialog.target.name} busy={false}
+            onCancel={actions.cancelDialog} onSubmit={() => {}}>
+            {actions.dialogError ? <p role="alert" className="vcs-dialog-error">{errorMessage(t, actions.dialogError)}</p>
+              : <p role="status" className="vcs-dialog-busy">{t('branch.working')}</p>}
+            <div className="vcs-dialog-actions"><Button onClick={actions.cancelDialog}>{t('branch.cancel')}</Button></div>
+          </Dialog>
+        )
       ) : actions.dialog.domain === 'worktree' ? (
         <WorktreeDialog
           key={`${actions.dialog.repo}:${actions.dialog.kind}:${actions.dialog.kind === 'create' ? actions.dialog.detach ?? '' : ''}`}
@@ -3416,6 +3464,20 @@ export function RepoAtelier({
           onClearError={actions.clearDialogError}
           onConfirm={actions.confirmDialog}
         />
+      )}
+      {actions.browser && (
+        <div key="ref-browser" hidden={actions.browser !== actions.dialog}>
+          <RefBrowser {...actions.browser.options} repo={actions.browser.repo} api={api} busy={actions.repoBusy}
+            suspended={actions.browser !== actions.dialog} readOnly={!showCurrentHead && !tileAnchorActions}
+            choices={actions.choices} onChoose={actions.chooseRef} t={t} onCancel={actions.cancelDialog}
+            onLocate={sha => {
+              if (!state.repo) return
+              resetActionsUi()
+              cancelTurnNavigation()
+              if (tiled) setTiled(false)
+              revealInRepository(state.repo, sha, true)
+            }} />
+        </div>
       )}
     </div>
   )

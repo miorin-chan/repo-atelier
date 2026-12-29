@@ -28,7 +28,9 @@ test('tag push sends only the selected tag even when push.followTags is enabled'
   run('tag', '-a', 'companion', '-m', 'local')
   run('tag', '-a', 'chosen', '-m', 'chosen')
   run('tag', 'lightweight')
-  const push = (tag: string) => postJson(routes.tagOp, '/api/vcs.tag', { ...request, action: 'push', tag, remote: 'origin' })
+  const push = (tag: string) => postJson(routes.tagOp, '/api/vcs.tag', {
+    ...request, action: 'push', tag, remote: 'origin', expectedTip: run('rev-parse', `refs/tags/${tag}`),
+  })
   assert.equal((await push('chosen')).status, 200)
   const chosen = `refs/tags/chosen ${run('rev-parse', 'refs/tags/chosen')}`
   assert.equal(refs(), chosen)

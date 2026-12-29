@@ -15,8 +15,6 @@ import { branchActionMeta } from './branch.js'
 import type { BranchActionMeta } from './branch.js'
 import { commitActionMeta } from './commit.js'
 import type { CommitActionMeta } from './commit.js'
-import { tagActionMeta } from './tag.js'
-import type { TagActionMeta } from './tag.js'
 import { stashActionMeta } from './stash.js'
 import { BATCH_MODE_KEYS, isBatchSyncMode, syncActionMeta } from './sync.js'
 import type { SyncActionMeta } from './sync.js'
@@ -31,12 +29,11 @@ const ITEM_HEIGHT = 28
 const EXTRA_HEIGHT = 72
 
 /** Descriptor metadata of any one action of any one target kind. */
-type AnyActionMeta = CommitActionMeta | TagActionMeta | BranchActionMeta | SyncActionMeta | NonNullable<ReturnType<typeof stashActionMeta>>
+type AnyActionMeta = CommitActionMeta | BranchActionMeta | SyncActionMeta | NonNullable<ReturnType<typeof stashActionMeta>>
 
 /** Look up descriptor metadata for one action of one target kind. */
 function actionMeta(kind: RefMenuTarget['kind'], action: string): AnyActionMeta | undefined {
   if (kind === 'commit') return commitActionMeta(action)
-  if (kind === 'tag') return tagActionMeta(action)
   if (kind === 'stash') return stashActionMeta(action)
   if (kind === 'sync') return syncActionMeta(action)
   return branchActionMeta(action)
@@ -55,11 +52,8 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
     const meta = syncActionMeta(action)
     return meta === undefined ? action : t(meta.labelKey)
   }
-  if (target.kind === 'branch' && action === 'merge') {
-    return t('branch.merge', { branch: target.name })
-  }
-  if (target.kind === 'branch' && action === 'rebase') {
-    return t('branch.rebase', { branch: target.name })
+  if (target.domain === 'refs') {
+    return action === 'details' ? t('refs.tagDetails') : target.choices.find(row => row.id === action)?.label ?? action
   }
   const key = actionMeta(target.kind, action)?.labelKey
   return key === undefined ? action : t(key)
@@ -94,12 +88,14 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
   const item = (action: string) => {
     const label = actionLabel(target, action, t)
     const meta = actionMeta(target.kind, action)
-    const destructive = target.kind === 'worktree' ? action === 'remove' : meta?.destructive === true
-    // A mode changes no repository, so it stays available while a batch runs.
+    const destructive = target.kind === 'worktree' ? action === 'remove' : target.domain === 'refs'
+      ? target.choices.find(row => row.id === action)?.danger : meta?.destructive === true
+    // Keep display and clipboard actions available during a write.
     const mode = batch !== undefined && isBatchSyncMode(action) ? action : null
+    const readOnly = target.domain === 'refs' && (action === 'details' || action === 'copy-name' || action === 'copy-id')
     const disabledReason = mode !== null ? undefined
       : target.disabledActions?.[action] ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
-    const disabled = mode === null && (busy || disabledReason !== undefined)
+    const disabled = mode === null && ((busy && !readOnly) || disabledReason !== undefined)
     return (
       <Tooltip
         label={disabledReason ?? label}
@@ -115,7 +111,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
           data-ops-item=""
           aria-checked={mode === null ? undefined : mode === batch?.mode}
           aria-disabled={disabled ? 'true' : undefined}
-          aria-description={target.kind === 'worktree' || target.kind === 'sync' ? disabledReason : undefined}
+          aria-description={disabledReason}
           onClick={() => { if (!disabled) onChoose(action) }}
         >
           {mode === null ? null : <BatchModeIcon mode={mode} />}

@@ -11,6 +11,11 @@ import {
   type PanelState, type PreferredNodeStatus,
 } from './state.js'
 
+/** A changed checkout or partial write invalidates the open form and its originating list. */
+export function worktreeNeedsRefresh(code: string | undefined): boolean {
+  return code === 'worktree-partial' || code === 'worktree-stale'
+}
+
 /**
  * One checkout the panel may show, with the status read it displays.
  *
