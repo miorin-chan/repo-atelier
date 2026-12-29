@@ -9,10 +9,14 @@ and history with a lane graph, and a Step column's change tree reads each step's
 Press `f` on a line to open its whole file there, or `/` to search that version
 by file name and content, and `Esc` to return.
 An open file keeps its line while you move through History.
-Files of the current working tree can be edited in place, and created, renamed, moved,
-and deleted from the file tree, where every step can be undone.
+You can edit working tree files in place and create, rename, move, or delete them in the file tree.
+Undo is available until you close or reload the panel.
+A draft at the destination blocks a move or its undo.
 
 The Node engine reads and writes repositories through narrow host ports.
+Upgrade the panel and engine together.
+Hosts that send writes directly should follow the [request contracts](IMPLEMENTATION.md#注册与路由)
+for confirmed history changes, remote deletion, and first push.
 DeepSeek Harness embeds the same panel in the session sidebar and the global workbench.
 Other hosts can embed it in an editor extension.
 

@@ -103,7 +103,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过 Jujutsu 快照） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
 | `GET /api/vcs.watch` | `scopeId`、`repo?`、`worktree?`（可重复）、`client?` | SSE `ready` 与 `invalidate`（`domains[]`、`origin?`） |
 | `GET /api/vcs.branches` | `scopeId`、`repo` | `branches[]`（`name`、`current`、`occupied`）、`truncated`（仅 `capabilities.branchSwitch` 为真时可用） |
-| `GET /api/vcs.remotes` | `scopeId`、`repo` | `remotes[]`、`truncated`（`capabilities.tagOps` 或 `capabilities.branchOps` 为真时可用） |
+| `GET /api/vcs.remotes` | `scopeId`、`repo`，首次推送预览加 `publish=1` | 默认返回 `remotes[]`、`truncated`（`capabilities.tagOps` 或 `capabilities.branchOps`）。预览返回 `{ branch, remote }`（`capabilities.sync`） |
 | `GET /api/vcs.untracked` | `scopeId`、`repo`、`worktree?`、`path`（`/` 结尾） | `path`、`entries[]`（`name`、`path`、`type`）、`truncated`（仅 `capabilities.untracked` 为真时可用） |
 | `GET /api/vcs.diff` | `scopeId`、`repo`、`worktree?`、`scope`、`path`、`oldPath?`、`rev?` | `VcsFileDiff` |
 | `GET /api/vcs.file` | `scopeId`、`repo`、`worktree?`、`scope`（`worktree`、`index`、`commit`、`stash`、`stash-untracked`）、`path`、`rev?` | `FileContent`，见[全文读取](#全文读取)（仅 `capabilities.contentRead` 为真时可用） |
@@ -120,12 +120,12 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.stash-check` | `scopeId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
 | `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`）、`outside?`（`{ files, added, deleted }`，`files` 是记录列表中的下标） |
 | `POST /api/vcs.fetch` | JSON `{ scopeId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
-| `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push' }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
+| `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push', publish?: { branch, remote } }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON 请求体 `{ scopeId, repo, branch }` | `branch`（仅 `capabilities.branchSwitch` 为真时可用） |
 | `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
-| `POST /api/vcs.branch` | JSON 请求体 `{ scopeId, repo, action, branch, name?, local?, force?, fastForward? }` | 本地：`rename` → `{ from, branch }`；`delete` → `{ branch }`；`merge` → `{ branch, current, result }`；`rebase` → `{ branch, current }`；`push` → `{ branch, upstream, pushed }`。远程：`checkout-remote` → `{ branch, local, result?, switched? }`；`delete-remote` → `{ branch }`；`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
+| `POST /api/vcs.branch` | JSON 请求体 `{ scopeId, repo, action, branch, name?, local?, force?, fastForward?, expected?, remote?, expectedTip? }` | 本地的 `rename` → `{ from, branch }`、`delete` → `{ branch }`、`merge` → `{ branch, current, result }`、`rebase` → `{ branch, current }`、`push` → `{ branch, upstream, pushed }`。远程的 `checkout-remote` → `{ branch, local, result?, switched? }`、`delete-remote` → `{ branch }`、`merge-remote` / `pull-remote` → `{ branch, current, result }`（仅 `capabilities.branchOps` 为真时可用） |
 | `POST /api/vcs.tag` | JSON 请求体 `{ scopeId, repo, action, tag, remote? }` | `delete` → `{ tag }`；`push` → `{ tag, remote, pushed }`（仅 `capabilities.tagOps` 为真时可用） |
-| `POST /api/vcs.commit-op` | JSON 请求体 `{ scopeId, repo, action, sha, name?, message?, mode?, checkout? }` | `tag` → `{ tag, sha }`；`branch` → `{ branch, sha, checkedOut?: true }`；`checkout` → `{ sha }`；`cherry-pick` / `revert` / `drop` / `rebase` → `{ sha, current }`；`merge` → `{ sha, current, result }`；`reset` → `{ sha, current, mode }`（仅 `capabilities.commitOps` 为真时可用） |
+| `POST /api/vcs.commit-op` | JSON 请求体 `{ scopeId, repo, action, sha, name?, message?, mode?, checkout?, expected? }` | `tag` → `{ tag, sha }`、`branch` → `{ branch, sha, checkedOut?: true }`、`checkout` → `{ sha }`、`cherry-pick` / `revert` / `drop` / `rebase` → `{ sha, current }`、`merge` → `{ sha, current, result }`、`reset` → `{ sha, current, mode }`（仅 `capabilities.commitOps` 为真时可用） |
 | `POST /api/vcs.stash` | JSON 请求体含 `scopeId`、`repo`、`action`；`push` 带 `message?`、`untracked`，`apply` 带 `sha`、`index`、`drop`，`branch` 带 `sha`、`name`，`drop` 带 `sha` | 均返回 `{ sha, selector }`；`apply` 另带 `dropped`，`branch` 另带 `branch`（仅 `capabilities.stashOps` 为真时可用） |
 | `POST /api/vcs.stage` | JSON 请求体 `{ scopeId, repo, scope, path, oldPath?, fingerprint?, lines? }`，或目录与分组的 `{ scopeId, repo, scope, files }` | `{ scope, path, fileCount? }`（仅 `capabilities.stageOps` 为真时可用） |
 | `POST /api/vcs.stage-history` | JSON 请求体 `{ scopeId, repo, action: 'undo' \| 'redo', id }` | `{ action, stageHistory }`（仅 `capabilities.stageOps` 为真时可用） |
@@ -169,11 +169,20 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 - 自动模式允许 HTTPS 或 SSH，不调用 Git 凭据助手，也不使用自定义 SSH 命令或配置；需要这些配置的远端可手动抓取。
   抓取只接受将 `refs/heads/` 映射到所选远端跟踪分支的 refspec，保留单分支与排除项，
   不导入标签、不清理引用、不递归子模块。
-  同步仍以实时抓取后的差距作决定；`mode` 支持默认 `sync`、`pull`（仅快进）、`pull-rebase`（先抓取，
-  分叉时 `git rebase @{upstream}` 并在冲突时中止）和 `push`（已配置上游时直接推送，
-  无上游且单远端或已配置 `remote.pushDefault` / `checkout.defaultRemote` 时 `--set-upstream` 发布；
-  无远端返回 `409 no-remote`，多远端无默认返回 `409 multiple-remotes`）。
+  同步按实时抓取后的差距决定下一步。`mode` 支持默认 `sync`、`pull`（仅快进）、
+  `pull-rebase`（分叉时执行 `git rebase @{upstream}` 并在冲突时中止）和 `push`（直接推送到已配置的上游，
+  首次推送须确认）。
   只有使用标准通配 refspec 的同步或拉取抓取给该远端续期，单分支拉取不续期。
+- **首次推送**。`vcs.remotes?publish=1` 通过 `previewPublish` 只读本地配置。
+  当前分支须有提交且未配置上游，即 `branch.<name>.remote` 和 `branch.<name>.merge` 都未设置。
+  `pushTarget` 按 `branch.<name>.pushRemote`、`remote.pushDefault`、`checkout.defaultRemote` 的顺序取首个已设置的值。
+  空值、带多余空白的值或不可用的目标均不回退。三者都缺省时只接受唯一可用的远端。
+  成功返回 `PublishTarget`，包含本地分支短名 `branch` 和配置名 `remote`。
+  `vcs.sync` 的 `mode: 'push'` 首次推送须带预览所得的 `publish`。
+  锁内重新选择，拒绝目标变化、未确认或上游状态不符的请求。
+  匹配后按 `refs/heads/<branch>:refs/heads/<branch>` 和 `--set-upstream` 推送。
+  确认绑定的是远端名，无法识别同名配置背后的 URL 变化。
+  其他模式传入 `publish` 或值格式错误均返回 `400 bad-request`。
 - 自动请求在成为在途抓取之前可取消。获准启动后取 Host 生命周期，供同一仓库其他观察者复用。
   `FETCH_HEAD` 的修改时间仍只用于显示最近一次抓取的迹象，不参与调度。
 
@@ -243,18 +252,31 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   重命名与远程检出的新名字还要通过 `git check-ref-format refs/heads/<name>`。
   远程分支操作的目标必须由后端按 `git remote` 的最长远程名切分，并命中一个真实、
   非符号引用的 `refs/remotes/<remote>/<branch>`；不支持 `<remote>/HEAD`。
-  删除只发送 `refs/heads/<branch>` 且不带 `--force`；
+  `delete-remote` 除 `branch`（如 `origin/topic`）外，必须提供所见远端名 `remote` 和完整旧提交 ID `expectedTip`。
+  本地跟踪引用和远端 `refs/heads/<branch>` 都必须仍指向这个值。
   拉取只抓取命名的 `refs/heads/<branch>` 到对应的 `refs/remotes/<remote>/<branch>`。
   `vcs.tag` 的 `action` 必须是 `delete` 或 `push`；`tag` 拒绝空串、超过 255 字符、空白或控制字符与 `-` 前缀，
   再通过 `git check-ref-format refs/tags/<name>` 并确认该 ref 存在；`push` 的 `remote` 必须命中 `git remote` 的结果。
   `vcs.commit-op` 的 `action` 必须是 `tag`、`branch`、`checkout`、`cherry-pick`、
-  `revert`、`drop`、`merge`、`rebase` 或 `reset`；`sha` 为 7–64 位十六进制；
+  `revert`、`drop`、`merge`、`rebase` 或 `reset`。
+  `tag`、`branch` 和 `checkout` 接受 7–64 位十六进制的 `sha`。
+  其余动作的 `sha` 必须是提交对象本身的完整 ID。
   `tag` / `branch` 的 `name` 复用引用名校验；`branch` 的可选 `checkout` 必须是布尔值；
   `tag` 的 `message` 是长度不超过 4,000 的字符串；`reset` 的 `mode` 必须是 `soft`、`mixed` 或 `hard`。
   贮藏的 `sha`（diff 中为 `rev`）必须是完整的 40 或 64 位十六进制，且命中当次 `stash list`；
   存放的可选说明至多 1,000 字符，不含换行或 NUL，写入选项必须是布尔值。
   从贮藏创建分支时先检查工作区，再用 `check-ref-format --branch` 校验新名并确认未占用；拒绝 Git 展开的检出简写。
   同一共享存储同时只允许一次面板写操作，第二次返回 `409 busy`。
+- **历史写入的确认值**。
+  `vcs.commit-op` 的 `cherry-pick`、`revert`、`drop`、`merge`、`rebase`、`reset` 和 `vcs.branch` 的 `merge`、
+  `rebase`、`merge-remote`、`pull-remote` 都需要 `expected: { worktree, ref, head }`。
+  `worktree` 是确认时的工作树根路径，只用于比对。
+  `ref` 是本地分支全名（如 `refs/heads/main`），`head` 是该分支原来的完整提交 ID。
+  完整 ID 为 40 或 64 位十六进制。缺少必填字段或格式不符返回 `400 bad-request`。
+  写锁内由 `requireExpectedCheckout` 比对根路径、`symbolic-ref -q HEAD` 和当前提交，分支与提交任一变化都会拒绝。
+  提交菜单还要求解析出的提交与请求的 `sha` 完全相同。
+  分支菜单按已校验的命名引用操作。
+  `pull-remote` 在抓取之前及合并之前各核对一次接收方，合并目标取抓取后的跟踪引用。
 
 失败统一返回 `{ error: { code, message } }`，不携带宿主绝对路径、原始命令或堆栈。
 `stash-blocked` 的 `error` 另带与预检相同的 `reason`、`paths`、`pathsTruncated`；
@@ -271,14 +293,17 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `forbidden` | 403 | 浏览器声明为跨站的写请求，或非生命周期写请求携带 `worktree` 参数 |
 | `busy` | 409 | 同一仓库已有写操作在进行 |
 | `no-upstream` | 409 | 分离头指针、分支没有上游，或上游在远程上不存在 |
+| `no-remote` / `multiple-remotes` | 409 | 没有可用远端，或首次推送有多个可选远端但未指定默认目标 |
+| `publish-stale` | 409 | 首次推送缺少确认、分支或远端名与确认不符，或已有完整或部分上游配置时仍请求首次推送 |
 | `diverged` | 409 | 分支与上游各有新提交 |
 | `pull-blocked` | 409 | 快进被拒绝（通常是本地改动会被覆盖） |
 | `remote-failed` | 502 | 抓取或推送失败：远程不可达、凭据或远程钩子拒绝、与其他推送者竞争 |
-| `switch-blocked` | 409 | 切换被拒绝（本地改动或未跟踪文件会被覆盖、分支已在别的工作树检出） |
+| `switch-blocked` | 409 | 切换将覆盖本地改动、未跟踪或忽略文件，或分支已在别的工作树检出 |
 | `switch-failed` | 409 | 切换命令因其他原因失败 |
 | `worktree-path-invalid` / `worktree-revision-invalid` | 400 | 新建目录越界或路径不可用，或者起点无法解析为单个提交 |
 | `worktree-exists` / `worktree-protected` / `worktree-in-use` / `worktree-locked` | 409 | 目录或登记已存在、目录受保护、会话正在使用或工作树已锁定 |
 | `worktree-dirty` / `worktree-unreferenced` / `worktree-stale` | 409 | 工作树含不能安全保留的状态或文件、分离 `HEAD` 上有未保全的提交，或目标自确认后已变化 |
+| `worktree-trash` | 409 | 将删除的元数据中有仍受保护的副本。`error.paths` 列出首批至多五个原始相对路径，无法安全核实时为空数组 |
 | `worktree-unsupported` / `worktree-failed` / `worktree-partial` | 409 | 后端能力不足、操作未完成，或仅部分变更已发生 |
 | `branch-invalid` | 400 | 重命名的新名字不是有效分支名 |
 | `branch-exists` | 409 | 重命名的新名字已存在，或未开启快进时远程分支检出的本地名已存在 |
@@ -289,14 +314,18 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `rebase-blocked` | 409 | 变基被冲突、本地改动或未完成的变基阻止；自己发起的变基会中止，已存在的变基不被触碰 |
 | `branch-failed` | 409 | 分支命令因其他原因失败 |
 | `tag-missing` | 404 | 标签不存在或已删除 |
-| `remote-missing` | 409 | 标签推送目标不在当前仓库的远程列表中 |
-| `remote-branch-missing` | 409 | 远程分支不存在、已删除，或目标是对应远程的符号 HEAD |
+| `remote-missing` | 409 | 标签推送目标或已配置的首次推送目标不可用 |
+| `remote-branch-missing` | 409 | 找不到远端或本地跟踪引用，或该引用是符号引用 |
+| `remote-branch-stale` | 409 | 删除时发现远端名、跟踪值或远端分支顶点与确认不符，包括远端分支已消失 |
 | `tag-push-failed` | 502 | 远程拒绝标签：不可达、凭据或远程钩子拒绝、远程已有不同对象 |
 | `tag-failed` | 409 | 标签命令因其他原因失败 |
 | `tag-invalid` | 400 | 提交菜单的标签名不合法 |
 | `tag-exists` | 409 | 提交菜单要创建的标签已存在 |
-| `checkout-blocked` | 409 | 提交检出被拒绝（本地改动或未跟踪文件会被覆盖） |
+| `checkout-blocked` | 409 | 提交检出将覆盖本地改动、未跟踪或忽略文件 |
+| `checkout-stale` | 409 | 确认的工作树、分支或旧 `HEAD` 已变化。根路径一致时另带 `error.currentRef` 和 `error.currentHead`，各为字符串或 `null` |
+| `checkout-obstructed` | 409 | 硬重置会覆盖未跟踪或忽略的内容。`error.path` 为首个阻挡路径，相对于工作树根目录 |
 | `commit-not-on-branch` | 409 | 丢弃的提交不在当前分支上 |
+| `commit-drop-nonlinear` | 409 | 要丢弃的提交之后还有合并，重放可能丢失合并时的修改 |
 | `commit-conflict` | 409 | 拣选、还原或丢弃冲突并已中止，分支保持不变 |
 | `commit-blocked` | 409 | 提交操作被本地改动、已有操作或不支持的提交形态阻止 |
 | `commit-failed` | 409 | 提交操作因其他原因失败 |
@@ -363,35 +392,44 @@ Git 工作树预览保留 Git 的读取能力。
   下一页发现 `worktreeHeads` 已变更则重新载入首屏。 非默认树的单选和多选中，
   前端隐藏读取命令所在树的 `current` / `head` 装饰，改用工作区行显示各树的 `HEAD`。
 - **Git 共享底层工具**：`node/git-utils.js` 复用 `listGitRemotes`、`remoteNames`（上限 500）、
-  `readBranchUpstream` 与 `runPorcelainPush`；`node/ref-utils.js` 复用 `RESET_MODES`、`refExists`、`validateRefFormat`、
-  `requireLocalBranch`、`runAbortableOp`、`mergeRevisionIntoCurrent` 与 `rebaseCurrentOntoRevision`。
+  `readBranchUpstream` 与 `runPorcelainPush`；`node/ref-utils.js` 复用 `RESET_MODES`、
+  `refExists`、`validateRefFormat`、`requireLocalBranch`、`requireExpectedCheckout`、
+  `runAbortableOp`、`mergeRevisionIntoCurrent` 与 `rebaseCurrentOntoRevision`。
+  分支、标签、同步和远程删除均经 `runPorcelainPush`，显式传 `--porcelain --no-follow-tags` 和单一目标，
+  避免 `push.followTags` 附带其他标签。
+  下文的 `SWITCH` 和 `MERGE` 指 `node/checkout-safety.js` 的公共参数。
+  二者都用 `--no-overwrite-ignore --quiet`，`SWITCH` 另加 `--no-recurse-submodules`，
+  避免受 `submodule.recurse` 影响而改写子模块的工作区。
 - **Git 同步**（`node/sync.js`）：复用 `readBranchUpstream` 与 `runPorcelainPush`，
   在远程不是 `.` 时执行 `fetch --quiet <remote>`，再用 `rev-list --left-right --count HEAD...@{upstream}` 比较：
-  两侧都有提交返回 `diverged`；只落后执行 `merge --ff-only --quiet @{upstream}`；只领先推送且不带 `--force`，
+  默认模式下两侧都有提交返回 `diverged`，只落后执行 `MERGE --ff-only @{upstream}`，只领先推送且不带 `--force`，
   不跳过钩子，抓取与推送使用远程命令超时。
 - **Git 分支切换**：
   `branches` 用 `for-each-ref --sort=-committerdate --count 501 --format=%(refname:short)%00%(HEAD) refs/heads` 读
   取本地分支，`current` 来自 `%(HEAD)`；只列 `refs/heads`，远程跟踪分支不在其中，也不会被检出为新的本地分支。
-  `switchBranch` 先用 `requireLocalBranch` 确认目标，再用 `git switch --no-guess --quiet <branch>`；
-  不带 `--force`、不贮藏、不丢弃改动，Git 自己拒绝会覆盖本地或未跟踪文件的切换，该拒绝映射为 `switch-blocked`。
+  `switchBranch` 先用 `requireLocalBranch` 确认目标，再执行 `SWITCH --no-guess <branch>`。
+  Git 拒绝会覆盖本地改动、未跟踪或忽略文件的切换，面板返回 `switch-blocked`，不强制切换或自动贮藏。
   目标已是当前分支时直接返回，不执行命令。
 - **Git 分支操作**（`node/branch-ops.js`）：经 `runGitBranchOp` 统一分发；
   本地分支方法先经 `requireLocalBranch` 确认目标，当前分支上的删除直接返回 `branch-in-use`。 远
   程分支方法先用 `remoteNames`（`git remote`）按最长远程名切分 `remote/branch`，
   再用 `for-each-ref` 确认 `refs/remotes/<remote>/<branch>` 存在且不是符号引用；`refs/remotes/<remote>/HEAD` 一律拒绝。
   `checkoutGitRemoteBranch` 先经 `for-each-ref` 精确匹配 `refs/heads/<local>` 检查本地分支是否存在：
-  不存在时用 `git switch --no-guess --quiet --track -c <local> refs/remotes/<remote>/<branch>` 创建跟踪本地分支并检出；
+  不存在时用 `SWITCH --no-guess --track -c <local> refs/remotes/<remote>/<branch>` 创建跟踪本地分支并检出。
   若已存在，仅当 `fastForward` 为真时继续检查工作树占用与 `merge-base --is-ancestor`，
-  可快进且为当前分支时用 `git merge --ff-only` 原地快进，
-  非当前分支时用 `git switch --no-guess --quiet --no-track -C <local> <targetSha>` 保留原
-  有上游配置并切换（与目标同一提交时直接切换或原样返回 `up-to-date`）。
+  可快进且为当前分支时用 `MERGE --ff-only <targetSha>` 原地快进，
+  非当前分支时用 `SWITCH --no-guess --no-track -C <local> <targetSha>` 保留原有上游配置并
+  切换（与目标同一提交时直接切换或原样返回 `up-to-date`）。
   不可快进返回 `branch-not-fast-forward`，已在另一工作树检出返回 `branch-in-use`，
   本地名已存在（未选快进）或无效时分别返回 `branch-exists` / `branch-invalid`，
   切换或进行中操作受阻返回 `switch-blocked`。
-  `deleteGitRemoteBranch` 执行 `git push --porcelain <remote> --delete refs/heads/<branch>`，
-  成功后删除对应的远程跟踪引用；远程拒绝返回 `remote-failed`。 `mergeGitRemoteBranch` 复用本地合并的冲突中止逻辑，
-  只是目标 ref 换成远程跟踪引用。 `pullGitRemoteBranch` 先用
-  `fetch --quiet <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>` 更新该跟踪引用，
+  `deleteGitRemoteBranch` 先比对远端名和本地跟踪引用的原始对象 ID，
+  再向指定远端发送 `--force-with-lease=refs/heads/<branch>:<expectedTip> --delete refs/heads/<branch>`。
+  显式旧值使删除以远端仍指向该提交为条件。
+  旧值失配或分支已经消失时保留本地跟踪引用，其他远程失败返回 `remote-failed`。
+  成功后仅按 `update-ref --no-deref -d <tracking> <expectedTip>` 清理残留的旧值。
+  `mergeGitRemoteBranch` 复用本地合并的冲突中止逻辑，只是目标 ref 换成远程跟踪引用。 `pullGitRemoteBranch`
+  先用 `fetch --quiet <remote> +refs/heads/<branch>:refs/remotes/<remote>/<branch>` 更新该跟踪引用，
   再执行同一合并逻辑；抓取失败返回 `remote-failed`。
   `renameGitBranch` 经 `validateRefFormat` 校验并确认未占用，
   再执行 `git branch -m <old> <new>`（当前分支会随之移动 `HEAD` 的名称，
@@ -411,16 +449,25 @@ Git 工作树预览保留 Git 的读取能力。
   `addGitTag` 经 `validateRefFormat` 校验并确认未占用后创建轻量或附注标签，
   空说明的轻量标签显式传 `--no-sign` 以免全局 `tag.gpgSign = true` 升格为签名标签并触发非交互编辑器失败。
   `createGitBranch` 校验 `refs/heads/<name>` 后，默认执行 `git branch <name> <sha>` 创建分支；
-  当请求带 `checkout: true` 时改用 `git switch --no-guess --quiet -c <name> <sha>` 一步创建并检出（返
-  回 `{ branch, sha, checkedOut: true }`），会被本地改动或未跟踪文件覆盖时返回 `checkout-blocked`。
-  `checkoutGitCommit` 执行 `git switch --detach --quiet <sha>`。
+  当请求带 `checkout: true` 时改用 `SWITCH --no-guess -c <name> <sha>` 一步创建并检出，
+  返回 `{ branch, sha, checkedOut: true }`。
+  `checkoutGitCommit` 执行 `SWITCH --detach <sha>`。
+  这两种检出受本地文件阻挡时均返回 `checkout-blocked`。
   `cherryPickGitCommit` / `revertGitCommit` 复用 `runAbortableOp`，
   冲突时仅当留下 `CHERRY_PICK_HEAD` / `REVERT_HEAD` 才执行对应 `--abort`，返回 `commit-conflict`。
-  `dropGitCommit` 要求目标在当前分支上、只有单父提交，
-  经 `runAbortableOp` 执行 `git rebase --onto <parent> <sha> <branch>`。
+  `dropGitCommit` 要求目标是 `expected.head` 本身或其祖先，且只有一个父提交。
+  用 `rev-list --merges --max-count=1 <sha>..<expected.head>` 排除后续合并，
+  再次核对接收方后由 `runAbortableOp` 在当前检出执行 `git rebase --onto <parent> <sha>`。
   `mergeGitCommit` / `rebaseGitCommit` 与分支版本共用 `mergeRevisionIntoCurrent` / `rebaseCurrentOntoRevision`。
-  `resetGitCommit` 只执行 `git reset --soft|--mixed|--hard <sha>`；Hard 是唯一会丢弃索引/工作区改动的路径，
-  且必须由对话框明确选择。
+  `resetGitCommit` 的 Soft 和 Mixed 模式直接使用对应的 `git reset` 选项。
+  Hard 模式会丢弃索引与已跟踪文件的改动，须明确选择，
+  并在预检和接收方核验通过后执行 `git reset --hard --no-recurse-submodules <sha>`。
+- **硬重置的路径预检**。`requireSafeHardReset` 关闭文件监视与未跟踪缓存，
+  用 `ls-files --others --killed --directory --no-empty-directory -z` 列出索引外的内容，包括忽略项。
+  与目标 `ls-tree -r -z --name-only <sha>` 双向比较路径前缀，对可能碰撞的目标逐级 `lstat`，遇到符号链接即停。
+  这样可区分目录里的无关文件与会被覆盖的内容。
+  清单有警告、截断或无法可靠解码时中止。写锁只串行化面板内的操作。
+  预检与 Git 写入之间，外部进程仍可能修改工作树。
 - **Git 远程引用标注**：`log` 与 `commit` 在解析 `refs/remotes/...` 后，
   若有远程引用则通过 `remoteNames` 复用最长远程名匹配，给每个引用补上 `remote` 与 `branch`；
   `origin/HEAD` 这类符号引用不标注。
@@ -663,6 +710,19 @@ Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工
 `POST /api/vcs.files` 由 [file-ops.ts](src/node/file-ops.ts) 执行，
 每个完成的动作在应答里带回撤销它的步骤，Host 不保存步骤列表。
 删除把文件移进 `<元数据目录>/repo-atelier/trash/<id>/`，保留 7 天。
+[file-trash.ts](src/node/file-trash.ts) 统一判断保留期。
+后续删除会清理过期副本，移除工作树的最终检查只读将被移除的元数据。
+Git 检查关联工作树自己的 Git 目录。
+Jujutsu 的 `remove` 检查 `.jj`，`forget` 保留 `.jj`，两者都检查将被解除关联的共置 Git 目录。
+保留期内的副本阻止移除。首批清单的读取上限为 256 KiB，仅返回仍有副本的安全相对路径样本。
+无法核实、目录被重定向或条目无法识别时同样停止，过期条目不阻止移除。
+
+客户端在移动、改名和反向撤销前检查所有目标及子路径的草稿。
+`moveDrafts` 先校验整批映射，确认无冲突后再迁移。
+等待写盘期间目标出现草稿时，整批草稿保留原位，步骤标记 `draftsStayed`，撤销时只移动磁盘内容。
+文件树的冲突提示可直接打开目标草稿。
+磁盘文件缺失时，编辑器用草稿恢复文本，保留复制和放弃操作，禁用保存及还原到磁盘版本。
+
 未暂存的移动由 [moved-files.ts](src/node/moved-files.ts) 按 blob 配对。
 
 已知限制与取巧之处：
@@ -1064,7 +1124,11 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 提交历史中的分支/远程分支/标签徽标与提交行、
 历史栏头部的分支控件及这一步栏头部可交互引用按钮（`RefBadge` `onRefActivate`，
 补充时间线每行最多 3 个徽标、超出展示 `+N` 的限制）均只上报目标与焦点归还元素。
+历史写入对话框从所选工作树的状态固定 `expected`，远程删除从时间线、详情或平铺入口固定所见的 `expectedTip` 和 `remote`。
+确认失效时刷新并禁止旧对话框重发。切换重置模式只清除硬重置路径冲突，不解除接收方已变化的限制。
 标签推送对话框打开时加载 `/api/vcs.remotes` 并在关闭或切换仓库时中止。
+首次推送在 `PublishDialog` 中单独读取 `publish=1` 预览，没有可确认的目标时只允许取消，
+确认时把同一仓库和预览结果交给同步请求。
 检出（含创建分支立即检出）、远程检出、分支切换与 Hard 重置成功后清空旧 `HEAD` 阅读状态；从贮藏创建分支同样清空。
 上述操作均保留按仓库记住的 `treeDirs`。 `StashDialog` 按动作复用确认框；
 取回预检随「恢复暂存状态」重读并取消旧请求，锁内检查拒绝时用返回的阻挡原因更新对话框。 存放后选中 `stash:<sha>`，
