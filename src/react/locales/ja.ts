@@ -528,6 +528,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.commitNotOnBranch": "そのコミットは現在のブランチ上にありません。",
   "error.commitConflict": "操作は競合して中止され、ブランチは変更されていません。",
   "error.commitBlocked": "ローカルの変更が上書きされるか、別の操作が進行中のため、Git が操作を拒否しました。",
+  "error.commitDropNonlinear": "このコミットを削除すると、その後のマージで行った変更が失われるおそれがあります。ブランチは変更していません。",
   "error.commitFailed": "コミット操作を完了できませんでした。",
   "commit.resetSoftHint": "インデックスと作業ツリーを保持します。",
   "commit.resetMixedHint": "インデックスをリセットし、作業ツリーを保持します。",

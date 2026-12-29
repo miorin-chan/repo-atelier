@@ -559,6 +559,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.commitNotOnBranch": "Esse commit não está no branch atual.",
   "error.commitConflict": "A operação encontrou um conflito e foi cancelada; o branch ficou inalterado.",
   "error.commitBlocked": "O Git recusou a operação porque alterações locais seriam sobrescritas ou outra operação está em andamento.",
+  "error.commitDropNonlinear": "Descartar este commit pode causar a perda de alterações de um merge posterior. O branch foi mantido intacto.",
   "error.commitFailed": "Não foi possível concluir a ação do commit.",
   "commit.resetSoftHint": "Mantém o índice e a árvore de trabalho.",
   "commit.resetMixedHint": "Redefine o índice e mantém a árvore de trabalho.",

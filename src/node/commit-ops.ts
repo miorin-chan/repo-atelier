@@ -196,7 +196,7 @@ async function dropGitCommit(
 
   const [ancestor, parentsResult] = await Promise.all([
     git.run(['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: root, signal }),
-    git.run(['rev-list', '--parents', '-n', '1', sha], { cwd: root, signal }),
+    git.ok(['rev-list', '--parents', '-n', '1', sha], { cwd: root, signal }),
   ])
   if (ancestor.exitCode !== 0) {
     throw new VcsError('commit-not-on-branch', 'That commit is not on the checked-out branch.')
@@ -208,6 +208,12 @@ async function dropGitCommit(
       'Only a commit with one parent can be dropped from the branch.',
       redactDetail(parentsResult.stderr),
     )
+  }
+
+  // Plain rebase skips merge commits, including edits made only during resolution.
+  const merges = await git.ok(['rev-list', '--merges', '--max-count=1', `${sha}..HEAD`], { cwd: root, signal })
+  if (merges.stdout !== '') {
+    throw new VcsError('commit-drop-nonlinear', 'Dropping this commit could discard changes made in a later merge.')
   }
 
   await runAbortableOp(git, root, {

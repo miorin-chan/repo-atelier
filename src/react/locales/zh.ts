@@ -528,6 +528,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.commitNotOnBranch": "该提交不在当前分支上。",
   "error.commitConflict": "操作发生冲突并已中止，分支保持不变。",
   "error.commitBlocked": "Git 拒绝了操作：本地改动会被覆盖，或已有操作正在进行。",
+  "error.commitDropNonlinear": "此提交之后有合并。为保留合并时的改动，已停止丢弃，分支保持不变。",
   "error.commitFailed": "无法完成提交操作。",
   "commit.resetSoftHint": "保留索引与工作区。",
   "commit.resetMixedHint": "重置索引，保留工作区。",

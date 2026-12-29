@@ -287,6 +287,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   'commit-not-on-branch': 'error.commitNotOnBranch',
   'commit-conflict': 'error.commitConflict',
   'commit-blocked': 'error.commitBlocked',
+  'commit-drop-nonlinear': 'error.commitDropNonlinear',
   'commit-failed': 'error.commitFailed',
   'stash-missing': 'error.stashMissing',
   'stash-empty': 'stash.saveEmpty',

@@ -49,6 +49,7 @@ export const ERROR_STATUS = Object.freeze({
   'commit-not-on-branch': 409,
   'commit-conflict': 409,
   'commit-blocked': 409,
+  'commit-drop-nonlinear': 409,
   'commit-failed': 409,
   'stash-missing': 404,
   'stash-empty': 409,
