@@ -65,7 +65,7 @@ import { unrecordedOnDisk, withEmptyDirs } from '../worktree-files.js'
 import { discoverJjWorkspaces, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
-import { readChangeImpact } from '../jujutsu-change.js'
+import { createChildChange, readChangeImpact } from '../jujutsu-change.js'
 import type { Limiter, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import { COMMIT_FILE_MAX } from '../commit.js'
@@ -140,6 +140,10 @@ export class JujutsuBackend {
     return readChangeImpact(this.runner, root, head, signal)
   }
 
+  newChange(root: string, head: string, workspace: string, signal: AbortSignal, changed: WorktreeChange) {
+    return createChildChange(this.runner, root, head, workspace, signal, changed)
+  }
+
   overview(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository> {
     return readJjOverview({ ctx: this.ctx, runner: this.runner, root, ...options })
   }
@@ -157,7 +161,7 @@ export class JujutsuBackend {
     const verified = entries?.some(entry => entry.current && entry.path !== null) === true
     if (verified) this.#workspaceRemove ??= await supportsJjWorkspaceRemove(this.runner, root, signal)
     return {
-      capabilities: { ...this.capabilities, worktreeCreate: verified, worktreeForget: verified,
+      capabilities: { ...this.capabilities, newChange: verified, worktreeCreate: verified, worktreeForget: verified,
         worktreeRemove: verified && this.#workspaceRemove === true },
       forgotten: entries !== null && !entries.some(entry => entry.current),
     }

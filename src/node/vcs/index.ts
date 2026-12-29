@@ -21,6 +21,7 @@ import type {
   ContentTarget,
   FetchMode,
   FileContent,
+  NewChangeResult,
   OverviewRepository,
   PublishTarget,
   RemoteListing,
@@ -187,6 +188,8 @@ export interface VcsBackend {
   head(root: string, signal: AbortSignal): Promise<VcsHead | null>
   /** Read the recorded working copy without taking a snapshot. */
   changeImpact?(root: string, head: string, signal: AbortSignal): Promise<ChangeImpact>
+  /** Create a child only if the same working copy is still current. */
+  newChange?(root: string, head: string, workspace: string, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
   /** Working state and the file groups. */
   status(root: string, signal: AbortSignal, options?: { snapshot?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */

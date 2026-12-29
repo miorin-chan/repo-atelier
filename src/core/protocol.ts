@@ -18,12 +18,16 @@ export type { ConfigBackendEntry, ConfigPathEntry, RepositorySource }
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
 
-/** Recorded working copy and the other workspaces a snapshot could rewrite. */
-export interface ChangeImpact {
-  workspace: string
+/** Working copy identity verified after creating a child. */
+export interface NewChangeResult {
   head: string
   changeId: string
   conflict: boolean
+}
+
+/** Recorded working copy and the other workspaces a snapshot could rewrite. */
+export interface ChangeImpact extends NewChangeResult {
+  workspace: string
   immutable: boolean
   affectedWorkspaces: string[]
 }

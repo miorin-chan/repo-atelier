@@ -55,6 +55,8 @@ export interface VcsCapabilities {
   tagOps: boolean
   /** Whether commit rows can act on commits. */
   commitOps: boolean
+  /** Whether this checkout supports creating a child of the working copy. */
+  newChange?: boolean
   /** Whether the repository has stash rows, detail and actions. */
   stashOps: boolean
   /** Whether a comparison's new side can be read in full, to fill the gaps between hunks. */

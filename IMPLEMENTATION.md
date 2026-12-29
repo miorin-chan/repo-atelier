@@ -125,6 +125,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push', publish?: { branch, remote } }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |
 | `GET /api/vcs.change` | `scopeId`、`repo`、单个 `selected`、完整提交 `head` | `{ workspace, head, changeId, conflict, immutable, affectedWorkspaces }` |
+| `POST /api/vcs.change` | JSON `{ scopeId, repo, selected: [repo], head, workspace, action: 'new' }` | `{ head, changeId, conflict }`（`capabilities.newChange`） |
 | `POST /api/vcs.worktree` | JSON `{ scopeId, repo, action: 'create', path, mode?, name?, revision?, source? }` 或 `{ scopeId, repo, action: 'remove' \| 'forget', worktree, expectedName?, expectedBranch?, expectedHead? }` | `{ path }`（分别由 `capabilities.worktreeCreate`、`worktreeRemove`、`worktreeForget` 控制） |
 | `POST /api/vcs.branch` | JSON `{ scopeId, repo, action, branch, ... }`，按下文分支动作补字段 | `{ branch, ... }`，按动作返回旧名、接收分支、上游或执行结果（`capabilities.branchOps`） |
 | `POST /api/vcs.tag` | JSON `{ scopeId, repo, action, tag, expectedTip, remote?, name?, sha?, resign? }` | `{ tag, oid?, remote?, pushed? }`（`capabilities.tagOps`） |
@@ -252,7 +253,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `vcs.remote-tags` 复用写请求的同源 JSON 校验，按所选配置名执行 `ls-remote --tags --refs --symref`，不占写锁。
   快照只有原始对象 ID，读取失败、截断或发现符号别名都不能据此断言远端缺少某个标签。
 - **写请求栅栏**。`vcs.fetch`、`vcs.sync`、`vcs.switch`、`vcs.branch`、`vcs.tag`、`vcs.commit-op`、
-  `vcs.worktree`、`vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
+  `vcs.change`、`vcs.worktree`、`vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
   请求体中的 `scopeId` 与 `repo` 再走与读取相同的会话与仓库白名单。
@@ -400,6 +401,14 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 这份清单不受浏览器的路径筛选、勾选和展示上限影响。
 缺失、重复或无法解析的记录不能作为安全依据。
 
+新建在共享存储的写锁内再次核对会话、工作区名、完整提交 ID 和全部登记，跨区影响返回 `worktree-protected`。
+已确认受影响的工作区名随错误的 `affectedWorkspaces` 返回，供面板点名提示。
+只将已核对的完整 ID 放入 `jj new '@ & commit_id(完整ID)'`。
+Jujutsu 先做快照再解析父版本，快照改写 `@` 时交集为空，返回 `worktree-stale`，不替用户重试。
+锁只协调面板内写入，无法锁住外部命令。完成后只读核对新变更的唯一父版本和其他工作区的提交。
+结果无法确认时返回 `worktree-partial`，可能写入后均使仓库列表、历史与工作副本失效。
+面板重读不再触发快照。
+
 每个后端实现 `require`、`head`、`status`、`log`、`commit`、`diff`（可选 `file`、`untracked`、`worktrees`、`sync`、
 `branches` / `switchBranch`、`branchOp`、`remotes` / `tagOp`、`commitOp`、`stash` / `stashCheck` / `stashOp`、
 `stage`）并声明 `capabilities`；Client 仅按能力对象驱动布局，不按后端名称分支：
@@ -409,6 +418,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `workingCopy` / `workingCopyNode` | `'row'` / `null` | `'commit'` / `'@'` |
 | `staging` / `untracked` / `aheadBehind` / `sync` / `branchSwitch` / `branchOps` / `tagOps` / `commitOps` / `stashOps` / `stageOps` | `true` | `false` |
 | `changeId` / `snapshots` | `false` | `true` |
+| `newChange` | 无 | 工作区身份可核对时由仓库列表声明，客户端还须核对会话和单选范围 |
 | `contentRead` | `true` | `true` |
 | `browse` | `true` | `true` |
 | `fileEdit` | `true` | `true` |

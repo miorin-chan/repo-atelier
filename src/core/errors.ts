@@ -131,6 +131,16 @@ export class VcsError extends Error {
   }
 }
 
+/** A snapshot could affect other workspaces discovered at write time. */
+export class SharedChangeError extends VcsError {
+  readonly fields: { affectedWorkspaces: string[] }
+
+  constructor(affectedWorkspaces: string[]) {
+    super('worktree-protected', 'Other workspaces depend on the current working copy.')
+    this.fields = { affectedWorkspaces }
+  }
+}
+
 /** An empty sample means the retained copies could not be verified. */
 export class WorktreeTrashError extends VcsError {
   readonly fields: { paths: string[] }
@@ -267,6 +277,7 @@ export function json(value: unknown, status = 200): Response {
 function errorFields(error: unknown) {
   return error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
     || error instanceof WorktreeTrashError || error instanceof MergeBlockedError || error instanceof PullMergeError
+    || error instanceof SharedChangeError
     ? error.fields : {}
 }
 

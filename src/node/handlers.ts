@@ -126,6 +126,7 @@ export interface VcsRouteHandlers {
   tagOp: RouteHandler
   commitOp: RouteHandler
   changeImpact: RouteHandler
+  newChange: RouteHandler
   worktreeOp: RouteHandler
   stage: RouteHandler
   stageHistory: RouteHandler
@@ -1412,7 +1413,7 @@ export function createHandlers(ctx: AtelierHost, {
       || !isAbsolute(selected[0]) || query.getAll('repo').length !== 1 || query.getAll('scopeId').length !== 1) {
       throw badRequest('Select one working copy and its full commit id.')
     }
-    const { cwd, kind } = await requireScope(query)
+    const { cwd, kind, scopeId } = await requireScope(query)
     if (kind !== 'session' || selected[0] !== query.get('repo')) {
       throw new VcsError('forbidden', 'Select only the current session workspace.')
     }
@@ -1421,14 +1422,43 @@ export function createHandlers(ctx: AtelierHost, {
     const repo = repositoryTarget(match)
     if (!repo.backend.changeImpact) throw badRequest('This repository does not have working-copy changes.')
     await repo.backend.require(signal)
-    return { repo, head, impact: () => repo.backend.changeImpact!(repo.root, head, signal) }
+    return { repo, head, cwd, scopeId }
   }
 
   async function changeImpact(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
     if (query.getAll('head').length !== 1) throw badRequest('Specify one working-copy commit.')
-    const target = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
-    return json(await target.impact())
+    const { repo, head } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
+    return json(await repo.backend.changeImpact!(repo.root, head, request.signal))
+  }
+
+  async function newChange(request: Request): Promise<Response> {
+    const { body, query } = await readWrite(request, 'Create a child change')
+    const { workspace, selected } = body
+    if (body.action !== 'new' || typeof workspace !== 'string' || !workspace || new URL(request.url).search
+      || Object.keys(body).some(key => !['scopeId', 'repo', 'selected', 'head', 'workspace', 'action'].includes(key))) {
+      throw badRequest('Choose the current working copy as the only parent.')
+    }
+    const { signal } = request
+    const { repo, head, cwd, scopeId } = await changeTarget(query, selected, body.head, signal)
+    if (!repo.backend.newChange) throw badRequest('This repository cannot create a child change.')
+    let changed = false
+    return runWrite(repo, request, async store => {
+      if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
+      const current = await changeTarget(query, selected, head, signal)
+      if (current.cwd !== cwd || current.repo.backend !== repo.backend || (await writeTarget(current.repo, signal)).store !== store) {
+        throw new VcsError('worktree-stale', 'The session workspace has changed.')
+      }
+      try {
+        return await repo.backend.newChange!(repo.root, head, workspace, signal, () => {
+          const scope = ctx.scopes.get(scopeId)
+          if (scope?.kind !== 'session' || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The session workspace has changed.')
+          changed = true
+        })
+      } finally {
+        if (changed) await invalidateDiscovery(cwd, signal)
+      }
+    }, { domains: [REPOSITORIES, ...REFS], changed: () => changed })
   }
 
   /** Handle `POST /api/vcs.worktree` with a session-authorized repository as anchor. */
@@ -1694,7 +1724,7 @@ export function createHandlers(ctx: AtelierHost, {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
     overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
-    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, worktreeOp,
+    turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, newChange, worktreeOp,
     stage, stageHistory,
   }
   return Object.fromEntries(

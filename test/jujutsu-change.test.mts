@@ -6,12 +6,13 @@ import { basename, dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
 import { createAtelierRoutes } from '../dist/node/index.js'
-import { callJson, createFakeFs, createFakeSubprocess, GIT_TEST_ENV, initRepo, route } from './.helpers/host-harness.mts'
+import { callJson, createFakeFs, createFakeSubprocess, GIT_TEST_ENV, initRepo, postJson, route } from './.helpers/host-harness.mts'
+import type { FakeSubprocessOptions } from './.helpers/host-harness.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'
 
 const path = '/api/vcs.change'
 
-function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu') {
+function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu', beforeSpawn?: FakeSubprocessOptions['beforeSpawn']) {
   const tmp = realpathSync(tmpdir())
   const home = mkdtempSync(join(tmp, 'atelier-change-'))
   const repo = join(home, 'source')
@@ -28,7 +29,7 @@ function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu') {
     HOME: home, XDG_CONFIG_HOME: home, JJ_CONFIG: join(home, 'jj.toml'), JJ_USER: 'Test User', JJ_EMAIL: 'test@example.com',
   }
   const run = (cwd: string, ...args: string[]) => execFileSync('jj', args, {
-    cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    cwd, env, timeout: 30_000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
   }).trim()
   const jj = (...args: string[]) => run(repo, ...args)
   const read = (...args: string[]) => jj('--ignore-working-copy', '--at-op=@', ...args)
@@ -39,9 +40,10 @@ function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu') {
   if (vcs === 'git') initRepo(repo, { env })
   else jj('git', 'init', '--no-colocate')
   const routes = createAtelierRoutes({
-    fs: createFakeFs(), subprocess: createFakeSubprocess({ env }),
+    fs: createFakeFs(), subprocess: createFakeSubprocess({ env, beforeSpawn }),
     scopes: {
-      get: (id: string) => id === 'legacy' ? { cwd: repo } : { cwd: repo, kind: id },
+      get: (id: string) => id === 'legacy' ? { cwd: repo }
+        : id === 'parent' ? { cwd: home, kind: 'session' } : { cwd: repo, kind: id },
       directories: () => [repo],
     },
   } as never, { signal: lifetime.signal })
@@ -51,7 +53,12 @@ function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu') {
     assert.ok(change?.methods.includes('GET'), `GET ${path} is registered`)
     return callJson(change.fetch, route(path, params))
   }
-  return { home, repo, env, run, jj, read, field, op, add, query, impact }
+  const request = (head = field('commit_id')) => ({ ...query(head), selected: [repo], workspace: 'default', action: 'new' })
+  const post = (body: object) => {
+    assert.ok(change?.methods.includes('POST'), `POST ${path} is registered`)
+    return postJson(change.fetch, path, body)
+  }
+  return { home, repo, env, run, jj, read, field, op, add, query, impact, request, post }
 }
 
 test('change impact reads an empty @ without snapshotting unrecorded files or moving the operation head', { skip: !HAS_JJ }, async t => {
@@ -132,5 +139,162 @@ test('change impact rejects malformed selections, previews, non-session scopes a
 test('Git does not admit a Jujutsu change impact request', async t => {
   const { query, impact } = fixture(t, 'git')
   const { status, body } = await impact(query('1'.repeat(40)))
+  assert.deepEqual([status, body.error?.code], [400, 'bad-request'])
+})
+
+test('new change keeps the empty parent and unrelated workspace intact and rejects replay', { skip: !HAS_JJ }, async t => {
+  const { add, field, op, post, request } = fixture(t)
+  add('sibling', '@-')
+  const sibling = field('commit_id', 'sibling@')
+  const parent = request()
+  const changeId = field('change_id')
+  const { status, body } = await post(parent)
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.deepEqual(body, { head: field('commit_id'), changeId: field('change_id'), conflict: false })
+  assert.notEqual(body.changeId, changeId)
+  assert.equal(field('commit_id', '@-'), parent.head)
+  assert.equal(field('empty'), 'true')
+  assert.equal(field('commit_id', 'sibling@'), sibling)
+  const beforeReplay = op()
+  const replay = await post(parent)
+  assert.deepEqual([replay.status, replay.body.error?.code], [409, 'worktree-stale'])
+  assert.equal(op(), beforeReplay)
+})
+
+test('an immutable @ remains the exact parent of the new change', { skip: !HAS_JJ }, async t => {
+  const { env, field, impact, query, request, post } = fixture(t)
+  const parent = request()
+  writeFileSync(env.JJ_CONFIG, `[revset-aliases]\n"immutable_heads()" = "commit_id(${parent.head})"\n`)
+  assert.equal((await impact(query(parent.head))).body.immutable, true)
+  const { status, body } = await post(parent)
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.equal(field('commit_id', '@-'), parent.head)
+  assert.equal(field('immutable', '@-'), 'true')
+})
+
+test('a late snapshot invalidates the selected parent and keeps the file on the same change', { skip: !HAS_JJ }, async t => {
+  const { repo, read, field, query, impact, request, post } = fixture(t)
+  const parent = request()
+  const { status, body } = await impact(query(parent.head))
+  assert.equal(status, 200)
+  writeFileSync(join(repo, 'late'), 'after the preview\n')
+  const stale = await post(parent)
+  assert.deepEqual([stale.status, stale.body.error?.code], [409, 'worktree-stale'])
+  const snapshot = request()
+  assert.notEqual(snapshot.head, parent.head)
+  assert.equal(field('change_id'), body.changeId)
+  assert.equal(read('file', 'show', 'late'), 'after the preview')
+  assert.equal(readFileSync(join(repo, 'late'), 'utf8'), 'after the preview\n')
+  const retry = await post(snapshot)
+  assert.equal(retry.status, 200, JSON.stringify(retry.body))
+  assert.equal(field('commit_id', '@-'), snapshot.head)
+})
+
+test('renaming a workspace invalidates confirmation even when its head matches', { skip: !HAS_JJ }, async t => {
+  const { jj, field, op, request, post } = fixture(t)
+  const parent = request()
+  jj('workspace', 'rename', 'renamed')
+  assert.equal(field('commit_id'), parent.head)
+  const before = op()
+  const { status, body } = await post(parent)
+  assert.deepEqual([status, body.error?.code], [409, 'worktree-stale'])
+  assert.equal(op(), before)
+})
+
+for (const relation of ['descendant', 'shared']) {
+  test(`new change checks for a ${relation} workspace added after preview before snapshotting`, { skip: !HAS_JJ }, async t => {
+    const { home, repo, jj, run, add, field, op, query, impact, request, post } = fixture(t)
+    jj('describe', '-m', 'review target')
+    const parent = request()
+    const preview = await impact(query(parent.head))
+    assert.equal(preview.status, 200)
+    assert.deepEqual(preview.body.affectedWorkspaces, [])
+    add('review', relation === 'shared' ? '@-' : '@')
+    if (relation === 'shared') run(join(home, 'review'), 'edit', 'default@')
+    const review = field('commit_id', 'review@')
+    const before = op()
+    writeFileSync(join(repo, 'pending'), 'do not snapshot\n')
+    const { status, body } = await post(parent)
+    assert.deepEqual([status, body.error?.code], [409, 'worktree-protected'])
+    assert.deepEqual(body.error.affectedWorkspaces, ['review'])
+    assert.equal(op(), before)
+    assert.equal(field('commit_id'), parent.head)
+    assert.equal(field('commit_id', 'review@'), review)
+    assert.equal(readFileSync(join(repo, 'pending'), 'utf8'), 'do not snapshot\n')
+  })
+}
+
+test('new change reports conflicts inherited from a merge', { skip: !HAS_JJ }, async t => {
+  const { repo, jj, field, request, post } = fixture(t)
+  const file = join(repo, 'file')
+  writeFileSync(file, 'base\n')
+  jj('new', '-m', 'left')
+  writeFileSync(file, 'left\n')
+  jj('bookmark', 'create', 'left')
+  jj('new', '@-', '-m', 'right')
+  writeFileSync(file, 'right\n')
+  jj('new', 'left', '@')
+  const parent = request()
+  assert.equal(field('conflict'), 'true')
+  const { status, body } = await post(parent)
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.deepEqual(body, { head: field('commit_id'), changeId: field('change_id'), conflict: true })
+  assert.equal(field('conflict'), 'true')
+  assert.equal(field('commit_id', '@-'), parent.head)
+})
+
+test('new change reports an uncertain result if another workspace moves during verification', { skip: !HAS_JJ }, async t => {
+  let created = false
+  const { home, run, add, field, request, post } = fixture(t, 'jujutsu', ({ argv }) => {
+    if (argv.includes('new')) created = true
+    else if (created && argv.includes('workspace') && argv.includes('list')) {
+      created = false
+      run(join(home, 'sibling'), 'new', '-m', 'concurrent edit')
+    }
+  })
+  add('sibling', '@-')
+  const sibling = field('commit_id', 'sibling@')
+  const parent = request()
+  const { status, body } = await post(parent)
+  assert.deepEqual([status, body.error?.code], [409, 'worktree-partial'])
+  assert.equal(field('commit_id', '@-'), parent.head)
+  assert.equal(field('commit_id', 'sibling@-'), sibling)
+})
+
+test('new change rejects invalid actions, extra fields, multi-selection and previews without a snapshot', { skip: !HAS_JJ }, async t => {
+  const { home, repo, add, field, op, request, post } = fixture(t)
+  add('review', '@-')
+  const review = join(home, 'review')
+  const parent = request()
+  const before = op()
+  writeFileSync(join(repo, 'pending'), 'not recorded\n')
+  const cases: [object, number, string][] = [
+    [{ action: 'edit' }, 400, 'bad-request'],
+    [{ force: true }, 400, 'bad-request'],
+    [{ workspace: undefined }, 400, 'bad-request'],
+    [{ head: '@' }, 400, 'bad-request'],
+    [{ head: parent.head.slice(0, 12) }, 400, 'bad-request'],
+    [{ selected: repo }, 400, 'bad-request'],
+    [{ selected: [] }, 400, 'bad-request'],
+    [{ selected: [repo, repo] }, 400, 'bad-request'],
+    [{ selected: [repo, review] }, 400, 'bad-request'],
+    [{ selected: [review] }, 403, 'forbidden'],
+    [{ scopeId: 'parent' }, 403, 'forbidden'],
+    [{ worktree: review }, 403, 'forbidden'],
+    [{ scopeId: 'workspace' }, 403, 'forbidden'],
+    [{ scopeId: 'legacy' }, 403, 'forbidden'],
+  ]
+  for (const [overrides, expected, code] of cases) {
+    const { status, body } = await post({ ...parent, ...overrides })
+    assert.deepEqual([status, body.error?.code], [expected, code], JSON.stringify(overrides))
+  }
+  assert.equal(op(), before)
+  assert.equal(field('commit_id'), parent.head)
+  assert.equal(readFileSync(join(repo, 'pending'), 'utf8'), 'not recorded\n')
+})
+
+test('Git rejects new change requests', async t => {
+  const { request, post } = fixture(t, 'git')
+  const { status, body } = await post(request('1'.repeat(40)))
   assert.deepEqual([status, body.error?.code], [400, 'bad-request'])
 })
