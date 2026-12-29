@@ -26,8 +26,8 @@ import {
   BATCH_RULE_KEYS, BATCH_SYNC_MODES, isBatchSyncMode, SYNC_BUSY_KEYS, SYNC_MENU_ACTIONS,
   type BatchScope, type BatchSyncAction, type BatchSyncMode, type SyncMode,
 } from './sync.js'
-import { executeRefCommand, refChoices } from './ref-management.js'
-import type { BrowseRefs, RefAction, RefBadgeTarget, RefChoice, RefCommand, RefDialog, RefOutcome, RefTarget } from './ref-management.js'
+import { executeRefCommand, refChoices, refConfirmationExpired } from './ref-management.js'
+import type { BrowseRefs, MergeAction, RefAction, RefBadgeTarget, RefChoice, RefCommand, RefDialog, RefOutcome, RefTarget } from './ref-management.js'
 import type { RefIdentity } from '../core/refs.js'
 import { commitBranchRelation, reachableCommits } from './history/commits.js'
 import {
@@ -66,7 +66,7 @@ export interface RepoWrite {
 export interface Notice {
   tone: 'error' | 'info'
   text: string
-  domain?: 'worktree' | 'sync' | 'fetch'
+  domain?: 'worktree' | 'sync' | 'fetch' | 'merge-pending'
 }
 
 /** The outcome of one write that was under the lock. */
@@ -192,7 +192,7 @@ export interface BranchDialogRequest {
   repo: string
   expected?: ExpectedCheckout
   expectedTip?: string
-  kind: Exclude<BranchOpAction, 'push' | 'merge' | 'merge-remote' | 'delete'>
+  kind: Exclude<BranchOpAction, 'push' | MergeAction | 'delete'>
   branch: string
   current: string | null
   remote?: string
@@ -204,7 +204,7 @@ export interface CommitDialogRequest {
   domain: 'commit'
   repo: string
   expected?: ExpectedCheckout
-  kind: Exclude<CommitDialogKind, 'tag'>
+  kind: Exclude<CommitDialogKind, 'tag' | 'merge'>
   source?: RefIdentity
   sha: string
   shortSha: string
@@ -823,9 +823,8 @@ export function useRepoActions({
       if (sessionRef.current !== scopeId) return
       const current = stateRef.current.repo === repo
       if (!run.ok) {
-        const { code } = run.error
-        if (direct || code === 'checkout-stale' || code === 'ref-stale' || remoteDeletionExpired(action, code)) refresh(domain, repo)
-        if (direct) setNotice({ tone: 'error', text: errorMessage(t, run.error) }, repo)
+        if (direct || refConfirmationExpired(run.error) || remoteDeletionExpired(action, run.error.code)) refresh(domain, repo)
+        if (direct || (!current && run.error.fetched !== undefined)) setNotice({ tone: 'error', text: errorMessage(t, run.error) }, repo)
         else if (current) setDialogError(run.error)
         return
       }
@@ -845,7 +844,7 @@ export function useRepoActions({
         if (outcome.switched && writeRootRef.current === repo) resetReadingForNewHead()
         if (!direct) restoreFocus(false)
       }
-      setNotice({ tone: outcome.partial ? 'error' : 'info', text: outcome.text }, repo)
+      setNotice({ tone: outcome.partial ? 'error' : 'info', text: outcome.text, domain: outcome.domain }, repo)
     })
   }, [abortBranches, clearBranches, refresh, resetReadingForNewHead, restoreFocus, runRepoWrite, scopeId, sessionRef, setDialog, setNotice, stateRef, t])
 
@@ -944,18 +943,18 @@ export function useRepoActions({
         } else if (kind === 'push') {
           if (!action.expectedUpstream || !action.expectedTip) return false
           run = () => runBranchAction(kind, { branch, expectedTip: action.expectedTip, expectedUpstream: action.expectedUpstream })
-        } else if (kind === 'merge' || kind === 'merge-remote' || kind === 'delete') {
+        } else if (kind === 'merge' || kind === 'merge-remote' || kind === 'pull-remote' || kind === 'delete') {
           if (kind !== 'delete' && !expected) return missingCheckout('branch')
           if (restore !== undefined) menuReturnRef.current = { element: null, domain: 'refs', restore }
-          resolveRef({ kind: kind === 'merge-remote' ? 'remote' : 'branch', name: branch, sha: action.expectedTip }, target => {
+          const source = kind === 'merge' || kind === 'delete' ? 'branch' : 'remote'
+          resolveRef({ kind: source, name: branch, sha: action.expectedTip }, target => {
             setDialog({ domain: 'refs', kind: 'form', action: kind, target, expected, repo })
           })
           return true
         } else {
-          const integrates = kind === 'rebase' || kind === 'pull-remote'
-          if (integrates && expected === undefined) return missingCheckout('branch')
+          if (kind === 'rebase' && expected === undefined) return missingCheckout('branch')
           request = { domain: 'branch', repo, kind, branch, current, remote, local,
-            expected: integrates ? expected : undefined, expectedTip: action.expectedTip }
+            expected: kind === 'rebase' ? expected : undefined, expectedTip: action.expectedTip }
         }
         break
       }
@@ -968,13 +967,14 @@ export function useRepoActions({
           request = { domain: 'worktree', kind: 'create', repo, commitBased: false, detach: action.sha, source: action.source }
           break
         }
-        if (kind === 'tag') {
-          request = { domain: 'refs', kind: 'form', repo, action: 'create-tag',
+        const changesHistory = kind !== 'checkout' && kind !== 'branch' && kind !== 'tag'
+        if (changesHistory && expected === undefined) return missingCheckout('commit')
+        if (kind === 'tag' || kind === 'merge') {
+          request = { domain: 'refs', kind: 'form', repo, action: kind === 'tag' ? 'create-tag' : 'merge',
+            expected: kind === 'merge' ? expected : undefined,
             target: { kind: 'commit', name: action.subject || shortSha(action.sha), sha: action.sha } }
           break
         }
-        const changesHistory = kind !== 'checkout' && kind !== 'branch'
-        if (changesHistory && expected === undefined) return missingCheckout('commit')
         request = {
           domain: 'commit', repo, kind, expected: changesHistory ? expected : undefined,
           sha: action.sha, shortSha: shortSha(action.sha), current, subject: action.subject, source: action.source,
@@ -1031,7 +1031,7 @@ export function useRepoActions({
     setMenu(null)
     setDialogError(null)
     if (action === 'checkout' || action === 'rename' || action === 'push' || action === 'rebase'
-      || action === 'pull-remote' || action === 'checkout-remote' || action === 'delete-remote') {
+      || action === 'checkout-remote' || action === 'delete-remote') {
       if (target.kind !== 'branch' && target.kind !== 'remote') return
       if (action === 'push' && (target.kind !== 'branch' || !target.upstream)) {
         if (badge) browseRefs({ kind: 'branch', initialName: target.name, initialSha: target.sha ?? undefined, openMenu: true })
@@ -1250,8 +1250,7 @@ export function useRepoActions({
     lookupRef.current?.abort()
     setDialogError(null)
     if (browser && browser !== dialog && !(dialog?.domain === 'refs' && dialog.kind === 'form' && dialog.created)
-      && !worktreeNeedsRefresh(dialogError?.code)
-      && !['ref-stale', 'checkout-stale', 'remote-branch-stale', 'tag-missing'].includes(dialogError?.code ?? '')) {
+      && !worktreeNeedsRefresh(dialogError?.code) && !refConfirmationExpired(dialogError)) {
       setDialog(browser)
       return
     }

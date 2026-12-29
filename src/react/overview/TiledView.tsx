@@ -286,7 +286,9 @@ function ColumnHead({
         </div>
       )}
       {/* Every outcome in this repository shows in its own column head. */}
-      {notice !== undefined ? (
+      {notice?.domain === 'merge-pending' ? (
+        <p className="vcs-notice vcs-panel-result vcs-notice-info" role="status">{notice.text}</p>
+      ) : notice !== undefined ? (
         <Tooltip label={notice.text} side="bottom" delayMs={350} onlyWhenClipped maxWidth={360}>
           <span
             className="vcs-overview-sync-note vcs-tile-sync-note"

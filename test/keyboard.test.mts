@@ -2524,6 +2524,28 @@ test('browsing in a combined history preserves the checked trees and limits the 
     })
 })
 
+test('a merge paused by Git settings shows the next steps in the affected tile', async () => {
+  const topic = tilePointer('topic', tileTopic, { ahead: 1, unique: 1 })
+  await withGitPanel([tileRepo(tileAlpha, [topic]), tileRepo(tileBeta, [])], {
+    read: refPage, expanded: [tileAlpha, tileBeta], width: 320,
+    write: (_route, _request, json) => json({ branch: 'topic', current: 'main', result: 'merge-pending' }),
+  }, async ({ harness, body, chip, action, submit, writes }) => {
+    harness.mouseClick(chip(tileAlpha, 'topic'))
+    await harness.settle()
+    harness.keyClick(action('merge'))
+    await harness.settle()
+    submit()
+    await harness.settle()
+    assert.equal(writes[0][1].strategy, 'default')
+    const column = body.querySelector(`.vcs-tile-column[data-repository="${tileAlpha}"]`)
+    const pending = column.querySelector('.vcs-panel-result')
+    assert.ok(pending)
+    assert.equal(pending.getAttribute('role'), 'status')
+    assert.match(textOf(pending), /refs\.mergePending.*main.*topic/u)
+    assert.equal(body.querySelectorAll('.vcs-notice').length, 1)
+  })
+})
+
 test('tiled direct actions wait for another repository’s status and share the existing dialogs', async () => {
   const remote = tilePointer('origin/next', tileLoose, { kind: 'remote', remote: 'origin', branch: 'next' })
   const topic = tilePointer('topic', tileTopic, { ahead: 2, unique: 2, upstream: 'origin/topic' })
@@ -4151,6 +4173,75 @@ test('overview rows sync their own repository in place and keep turning until th
 const openContextMenu = (element, clientX = 20, clientY = 20) => {
   element.props.onContextMenu({ clientX, clientY, preventDefault() {}, stopPropagation() {}, currentTarget: element })
 }
+
+test('commit row merge keeps the subject and sends the paused choice with the displayed receiver', async () => {
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    panelState: { historyFolded: false },
+    write: (_route, _request, json) => json({ sha: tileTopic, current: 'main', result: 'merge-pending' }),
+  }, async ({ harness, body, dialog, submit, writes, scopeId }) => {
+    openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(tileTopic.slice(0, 7))))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('commit.merge')))
+    await harness.settle()
+    assert.ok(textOf(dialog().querySelector('.vcs-dialog-commit')).includes(tileTopic))
+    const select = dialog().querySelector('[id="vcs-ref-strategy"]')
+    assert.equal(select.props.value, 'default')
+    select.props.onChange({ currentTarget: { value: 'no-ff' } })
+    dialog().querySelector('[type="checkbox"]').props.onChange({ currentTarget: { checked: true } })
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes, [['/api/vcs.commit-op', {
+      scopeId, repo: tileAlpha, action: 'merge', sha: tileTopic, strategy: 'no-ff-pause',
+      expected: { worktree: tileAlpha, ref: 'refs/heads/main', head: tileMain },
+    }]])
+    assert.ok(!dialog())
+    const pending = body.querySelector('.vcs-panel-result')
+    assert.ok(pending, 'the next steps must be readable outside the single-line history header')
+    assert.equal(pending.getAttribute('role'), 'status')
+    assert.match(textOf(pending), /refs\.mergePending.*main.*2222222/u)
+    assert.equal(body.querySelectorAll('.vcs-notice').length, 1)
+  })
+})
+
+test('targeted pull shows the fetch step, refreshes after a blocked merge and expires the confirmation', async () => {
+  const remote = tilePointer('origin/topic', tileTopic, { kind: 'remote', remote: 'origin', branch: 'topic' })
+  await withGitPanel([tileRepo(tileAlpha, [remote])], {
+    expanded: [tileAlpha],
+    read: query => query.pathname === '/api/vcs.refs' ? {
+      entries: [{ ...remote, ref: 'refs/remotes/origin/topic', oid: tileTopic }],
+      more: false, remotes: ['origin'], head: tileMain, current: 'main',
+    } : {},
+    write: (_route, _request, json) => json({ error: { code: 'merge-blocked', fetched: tileLoose, path: 'keep.txt' } }, 409),
+  }, async ({ harness, body, chip, bar, dialog, submit, reads, writes, scopeId, escape }) => {
+    harness.mouseClick(chip(tileAlpha, remote.name))
+    await harness.settle()
+    harness.mouseClick(bar().querySelectorAll('.vcs-button').find(item => item.attributes.get('aria-label') === 'tile.actions'))
+    await harness.settle()
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.pullRemote')))
+    await harness.settle()
+    const strategy = () => dialog().querySelector('[id="vcs-ref-strategy"]')
+    assert.equal(strategy().props.value, 'default')
+    strategy().props.onChange({ currentTarget: { value: 'squash' } })
+    assert.match(textOf(dialog()), /branch\.pullText.*origin\/topic/u)
+    assert.match(textOf(dialog()), /refForm\.squashHint/u)
+    const before = reads.status.length
+    submit()
+    await harness.settle()
+    assert.deepEqual(writes, [['/api/vcs.branch', {
+      scopeId, repo: tileAlpha, action: 'pull-remote', branch: 'origin/topic', expectedTip: tileTopic, strategy: 'squash',
+      expected: { worktree: tileAlpha, ref: 'refs/heads/main', head: tileMain },
+    }]])
+    assert.ok(reads.status.length > before)
+    assert.match(textOf(dialog()), /error\.pullPartial.*3333333.*error\.mergeObstructed.*keep\.txt/u)
+    strategy().props.onChange({ currentTarget: { value: 'default' } })
+    assert.match(textOf(dialog()), /error\.pullPartial/u)
+    submit()
+    await harness.settle()
+    assert.equal(writes.length, 1)
+    await escape()
+    assert.ok(!dialog())
+  })
+})
 
 test('reset confirms the displayed checkout and requires a fresh decision on a stale receiver', async () => {
   const repo = tileRepo(tileAlpha, [])

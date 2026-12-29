@@ -691,6 +691,8 @@ export function RepoAtelier({
   })
   const reposShown = isShown(columns, 'repos')
   const showTimeline = isShown(columns, 'history')
+  const panelResult = !tiled && notice && (notice.domain === 'merge-pending'
+    || (!showTimeline && (notice.domain === undefined || !reposShown || notice.domain === 'worktree')))
   const showDetail = isShown(columns, 'step')
   // The changes on show without the timeline beside them.
   const detailAlone = showDetail && !showTimeline
@@ -3190,7 +3192,7 @@ export function RepoAtelier({
         onBranchActions={actions.openBranchActions}
         onBrowseRefs={baseCapabilities?.branchOps ? element => actions.browseRefs({ kind: 'branch' }, element) : undefined}
         onRestoreFocus={() => { if (!restoreNavFocus()) pendingReadyFocusRef.current = true }}
-        notice={notice?.domain === 'worktree' ? null : notice}
+        notice={panelResult || notice?.domain === 'worktree' ? null : notice}
         allRepositoryCount={allScope ? repositories.list.length : null}
         t={t}
         locale={locale}
@@ -3368,7 +3370,7 @@ export function RepoAtelier({
           ...(index < columns.length - 1 ? [dividerAfter(column.id, column.width)] : []),
         ])}
       </div>
-      {!showTimeline && !tiled && notice && (notice.domain === undefined || !reposShown || notice.domain === 'worktree') ? (
+      {panelResult ? (
         <p className={`vcs-notice vcs-panel-result${notice.tone === 'info' ? ' vcs-notice-info' : ''}`}
           role={notice.tone === 'error' ? 'alert' : 'status'}>{notice.text}</p>
       ) : null}

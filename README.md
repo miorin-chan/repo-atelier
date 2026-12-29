@@ -17,6 +17,12 @@ Open **Branches and tags** from a Git repository or its History header to find a
 Select a name to locate its commit, or use `…` or `Shift+F10` to open its actions.
 You can start a worktree at a release tag and push the fix to a chosen remote without switching the original checkout.
 
+To review a merge from a branch, a commit, or a pull from a specific remote branch,
+choose **Create a merge commit** and check **Pause before committing**.
+Review the staged changes, then run `git commit` to finish or `git merge --abort` to cancel.
+Pulling a specific branch requires `git fetch --porcelain` to identify the exact commit fetched.
+Use Git in a terminal to squash when the repository requires signature verification.
+
 The Node engine reads and writes repositories through narrow host ports.
 Upgrade the panel and engine together.
 Expose `GET /api/vcs.refs` and `POST /api/vcs.remote-tags` alongside the existing routes.

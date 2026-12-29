@@ -153,18 +153,35 @@ test('fast-forward excludes occupied branches, cancels superseded searches and p
 })
 
 test('merge strategies preserve source, receiving ref, worktree and HEAD, and stale checkouts stay blocked', async () => {
-  await withForm('merge', topic, async ({ harness, body, find, render, change, submit, sent, blocked, cancelled }) => {
+  await withForm('merge', topic, async ({ harness, body, find, render, change, check, submit, sent, blocked, cancelled }) => {
     for (const value of [expected.worktree, expected.head, expected.ref, topic.ref, topic.oid]) assert.ok(textOf(body).includes(value))
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
-    for (const strategy of ['default', 'ff-only', 'no-ff', 'squash']) {
+    const choices = ['default', 'ff-only', 'no-ff', 'squash']
+    const select = () => find('[id="vcs-ref-strategy"]')
+    const pause = () => find('[type="checkbox"]')
+    assert.deepEqual(select().children.map(option => option.props.value), choices)
+    for (const strategy of choices) {
       change('vcs-ref-strategy', strategy)
       assert.equal(textOf(body).includes('refForm.squashHint'), strategy === 'squash')
+      assert.equal(!!pause(), strategy === 'no-ff')
       submit()
       assert.deepEqual(sent.at(-1), { domain: 'branch', request: {
         action: 'merge', branch: topic.name, expectedTip: topic.oid, strategy, expected,
       } })
+      if (strategy === 'no-ff') {
+        assert.equal(pause().props.checked, false)
+        check(0, true)
+        assert.equal(select().props.value, 'no-ff')
+        assert.match(textOf(body), /refForm\.pauseHint/u)
+        submit()
+        assert.equal(sent.at(-1).request.strategy, 'no-ff-pause')
+      }
     }
+    change('vcs-ref-strategy', 'no-ff')
+    assert.equal(pause().props.checked, false)
+    check(0, true)
     render({ action: 'merge-remote', target: remote })
+    assert.ok(!pause())
     submit()
     assert.deepEqual(sent.at(-1).request, {
       action: 'merge-remote', branch: remote.name, expectedTip: remote.oid, strategy: 'default', expected,

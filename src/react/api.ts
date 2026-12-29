@@ -14,7 +14,7 @@ import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
 import type {
-  BranchManagementRequest, BranchManagementResult, MergeOutcome, MergeStrategy, RefIdentity, RefListing, RefQuery,
+  BranchManagementRequest, BranchManagementResult, MergeChoice, MergeOutcome, RefIdentity, RefListing, RefQuery,
   RemoteTagListing, TagRequest, TagResult, TagType,
 } from '../core/refs.js'
 import type {
@@ -78,6 +78,8 @@ export interface ApiFailure {
   readonly status?: number
   readonly currentRef?: string | null
   readonly currentHead?: string | null
+  /** Present when a targeted pull fetched the branch but could not merge it. */
+  readonly fetched?: string | null
   /** The file or directory the Host names as the reason. */
   readonly path?: string
   /** Original relative paths of retained deletions, when available. */
@@ -104,6 +106,7 @@ export class ApiError extends Error {
   readonly status: number
   readonly currentRef?: string | null
   readonly currentHead?: string | null
+  readonly fetched?: string | null
   readonly path?: string
   readonly paths?: string[]
   readonly stashBlock?: StashBlockInfo
@@ -120,6 +123,7 @@ export class ApiError extends Error {
     }
     if (typeof error?.currentRef === 'string' || error?.currentRef === null) this.currentRef = error.currentRef
     if (typeof error?.currentHead === 'string' || error?.currentHead === null) this.currentHead = error.currentHead
+    if (typeof error?.fetched === 'string' || error?.fetched === null) this.fetched = error.fetched
     Object.assign(this, stashFailureFields(error))
   }
 }
@@ -430,7 +434,7 @@ export interface BranchOpTarget {
   expectedUpstream?: string
   localTip?: string
   localCurrent?: boolean
-  strategy?: MergeStrategy
+  strategy?: MergeChoice
   base?: RefIdentity
   expected?: ExpectedCheckout
   remote?: string
@@ -449,6 +453,7 @@ export interface BranchOpAnswer {
   local?: string
   upstream?: string
   pushed?: boolean
+  fetched?: string
   result?: MergeOutcome
   switched?: boolean
 }
@@ -462,6 +467,7 @@ export interface CommitOpTarget {
   sha: string
   source?: RefIdentity
   tagType?: TagType
+  strategy?: MergeChoice
   expected?: ExpectedCheckout
   name?: string
   message?: string

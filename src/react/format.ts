@@ -7,6 +7,7 @@
  */
 
 import type { Translate } from './translate.js'
+import type { MergeOutcome } from '../core/refs.js'
 import type { ApiFailure, BranchOpAnswer, CommitMenuAction, CommitOpAnswer } from './api.js'
 import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
@@ -325,6 +326,13 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
 
 /** Localized text for one API failure, falling back to the Host message. */
 export function errorMessage(t: Translate, error: ApiFailure | null | undefined): string {
+  const reason = failureReason(t, error)
+  if (error?.fetched === undefined) return reason
+  const key = error.code === 'timeout' || error.code === 'internal' ? 'error.pullUnverified' : 'error.pullPartial'
+  return `${t(key, { sha: error.fetched ? shortSha(error.fetched) : '—' })} ${reason}`
+}
+
+function failureReason(t: Translate, error: ApiFailure | null | undefined): string {
   if (error?.code === 'merge-blocked' && error.path) return t('error.mergeObstructed', { path: error.path })
   if (error?.code === 'worktree-trash') {
     return error.paths?.length ? t('error.worktreeTrash', { paths: error.paths.join(' · ') }) : t('error.worktreeTrashUnknown')
@@ -363,6 +371,16 @@ export function switchMessage(t: Translate, result: { branch?: unknown } | null 
   return t('switch.done', { branch })
 }
 
+/** Git settings can request a pause or squash even when the form used the default. */
+const MERGE_RESULTS: Record<MergeOutcome, string> = {
+  merged: 'branch.merged', 'fast-forward': 'branch.fastForwarded', 'up-to-date': 'branch.upToDate',
+  'merge-pending': 'refs.mergePending', squashed: 'refs.squashed',
+}
+
+function mergeMessage(t: Translate, current: string, branch: string, result: MergeOutcome = 'merged'): string {
+  return t(MERGE_RESULTS[result], { current, branch })
+}
+
 /** Localized outcome of one branch action: what changed and where. */
 export function branchOpMessage(t: Translate, action: BranchOpAction, branch: string, result: BranchOpAnswer | null | undefined): string {
   const current = typeof result?.current === 'string' && result.current !== '' ? result.current : branch
@@ -388,14 +406,8 @@ export function branchOpMessage(t: Translate, action: BranchOpAction, branch: st
   }
   if (action === 'delete-remote') return t('branch.deletedRemote', { branch })
   if (action === 'merge' || action === 'merge-remote' || action === 'pull-remote') {
-    if (result?.result === 'merge-pending') return t('refs.mergePending', { current, branch })
-    if (result?.result === 'squashed') return t('refs.squashed', { current, branch })
-    if (action === 'pull-remote') return result?.result === 'up-to-date'
-      ? t('branch.pulledLevel', { current, branch })
-      : t('branch.pulled', { current, branch })
-    if (result?.result === 'fast-forward') return t('branch.fastForwarded', { current, branch })
-    if (result?.result === 'up-to-date') return t('branch.upToDate', { current, branch })
-    return t('branch.merged', { current, branch })
+    const source = result?.fetched ? `${branch} (${shortSha(result.fetched)})` : branch
+    return mergeMessage(t, current, source, result?.result)
   }
   if (action === 'rebase') return t('branch.rebased', { current, branch })
   const upstream = typeof result?.upstream === 'string' && result.upstream !== '' ? result.upstream : branch
@@ -436,13 +448,7 @@ export function commitOpMessage(t: Translate, action: CommitMenuAction, target: 
   if (action === 'cherry-pick') return t('commit.cherryPicked', { sha, current })
   if (action === 'revert') return t('commit.reverted', { sha, current })
   if (action === 'drop') return t('commit.dropped', { sha, current })
-  if (action === 'merge') {
-    if (result?.result === 'merge-pending') return t('refs.mergePending', { current, branch: sha })
-    if (result?.result === 'squashed') return t('refs.squashed', { current, branch: sha })
-    if (result?.result === 'fast-forward') return t('commit.fastForwarded', { sha, current })
-    if (result?.result === 'up-to-date') return t('commit.upToDate', { sha, current })
-    return t('commit.merged', { sha, current })
-  }
+  if (action === 'merge') return mergeMessage(t, current, sha, result?.result)
   if (action === 'rebase') return t('commit.rebased', { sha, current })
   const mode = typeof result?.mode === 'string' ? result.mode : 'mixed'
   const modeLabel = t(RESET_LABEL_KEYS[mode] ?? 'commit.resetMixed')

@@ -1,5 +1,5 @@
 import type { ExpectedCheckout } from '../core/protocol.js'
-import type { BranchManagementRequest, MergeStrategy, RefEntry, RefIdentity, RefKind, TagRequest, TagType } from '../core/refs.js'
+import type { BranchManagementRequest, MergeChoice, MergeOutcome, RefEntry, RefIdentity, RefKind, TagRequest, TagType } from '../core/refs.js'
 import { ApiError, failureOf, type Api, type ApiFailure } from './api.js'
 import { BRANCH_ACTION_META, BRANCH_BUSY_KEYS, branchActions, remoteBranchActions, type BranchMenuAction } from './branch.js'
 import { branchOpMessage, commitOpMessage, shortSha, tagOpMessage } from './format.js'
@@ -8,10 +8,17 @@ import type { Translate } from './translate.js'
 export type RefTarget = RefEntry | { kind: 'commit'; name: string; sha: string }
   | { kind: 'remote-tag'; name: string; remote: string; oid: string }
 
+export type MergeAction = 'merge' | 'merge-remote' | 'pull-remote'
 export type RefFormAction = 'push-to' | 'set-upstream' | 'create-local' | 'fast-forward' | 'create-tag'
   | 'rename-tag' | 'move-tag' | 'delete-tag' | 'push-tag' | 'fetch-tag' | 'delete-remote-tag'
-  | 'delete' | 'merge' | 'merge-remote'
+  | 'delete' | MergeAction
 export type RefAction = RefFormAction | BranchMenuAction | 'copy-name' | 'copy-id' | 'create-branch' | 'detach' | 'worktree'
+
+/** Editing fields cannot renew a stale confirmation or undo a successful fetch. */
+export function refConfirmationExpired(error: ApiFailure | null): boolean {
+  return error?.fetched !== undefined || error?.code === 'ref-stale' || error?.code === 'checkout-stale'
+    || error?.code === 'tag-missing' || error?.code === 'remote-branch-stale'
+}
 
 /** The dialog and progress line describe the same write, including a push-only retry. */
 export function refBusyKey(action: string, retry: boolean): string {
@@ -54,8 +61,9 @@ export interface RefBrowserProps {
 export type RefCommand =
   | { domain: 'branch'; request: BranchManagementRequest }
   | { domain: 'branch'; request: { action: 'delete'; branch: string; expectedTip: string; base: RefIdentity; force: boolean } }
-  | { domain: 'branch'; request: { action: 'merge' | 'merge-remote'; branch: string; expectedTip: string; strategy: MergeStrategy; expected: ExpectedCheckout } }
+  | { domain: 'branch'; request: { action: MergeAction; branch: string; expectedTip: string; strategy: MergeChoice; expected: ExpectedCheckout } }
   | { domain: 'tag'; request: TagRequest }
+  | { domain: 'commit'; request: { action: 'merge'; sha: string; strategy: MergeChoice; expected: ExpectedCheckout }; publishTo?: never }
   | { domain: 'commit'; request: { action: 'tag'; sha: string; name: string; tagType: TagType; message?: string; source?: RefIdentity }; publishTo?: string }
 
 export interface RefOperationProps {
@@ -139,22 +147,28 @@ export function refChoices(
   return choices
 }
 
-export type RefOutcome = { text: string; switched?: boolean; partial?: boolean }
+export type RefOutcome = { text: string; switched?: boolean; partial?: boolean; domain?: 'merge-pending' }
   | { created: NonNullable<RefOperationProps['created']>; error: ApiFailure }
+
+/** A paused merge needs room for the instructions to finish or abort it. */
+function refResult(text: string, result?: MergeOutcome): RefOutcome {
+  return result === 'merge-pending' ? { text, domain: result } : { text }
+}
 
 /** Publication is a second command bound to the exact tag returned by creation. */
 export async function executeRefCommand(api: Api, repo: string, command: RefCommand, t: Translate): Promise<RefOutcome> {
   if (command.domain === 'commit') {
     const { action, ...target } = command.request
-    const created = await api.commitOp(repo, action, target)
-    if (command.publishTo === undefined) return { text: commitOpMessage(t, action, target, created) }
-    if (!created.oid || created.tag !== target.name) throw new ApiError('ref-stale', 'No confirmed tag object.', 409)
+    const result = await api.commitOp(repo, action, target)
+    if (command.publishTo === undefined) return refResult(commitOpMessage(t, action, target, result), result?.result)
+    const { name } = command.request
+    if (!result.oid || result.tag !== name) throw new ApiError('ref-stale', 'No confirmed tag object.', 409)
     const remote = command.publishTo
     try {
-      const result = await api.tagOp(repo, { action: 'push', tag: target.name, expectedTip: created.oid, remote })
-      return { text: tagOpMessage(t, 'push', target.name, result) }
+      const pushed = await api.tagOp(repo, { action: 'push', tag: name, expectedTip: result.oid, remote })
+      return { text: tagOpMessage(t, 'push', name, pushed) }
     } catch (error) {
-      return { created: { remote, name: target.name, oid: created.oid }, error: failureOf(error) }
+      return { created: { remote, name, oid: result.oid }, error: failureOf(error) }
     }
   }
   if (command.domain === 'tag') {
@@ -173,7 +187,7 @@ export async function executeRefCommand(api: Api, repo: string, command: RefComm
   if (request.action === 'delete' || 'strategy' in request) {
     const { action, ...target } = request
     const result = await api.branchOp(repo, action, target)
-    return { text: branchOpMessage(t, action, request.branch, result) }
+    return refResult(branchOpMessage(t, action, request.branch, result), result?.result)
   }
   const result = await api.manageBranch(repo, request)
   const branch = result.branch

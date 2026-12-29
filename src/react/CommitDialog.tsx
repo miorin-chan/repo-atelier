@@ -1,6 +1,6 @@
 /**
  * The commit actions that need a decision: branch, checkout, pick,
- * revert, drop, merge, rebase, and reset.
+ * revert, drop, rebase, and reset.
  *
  * Every dialog names the commit it acts on and states what the action does.
  * Branch creation asks for the new name; reset chooses how much of the index
@@ -14,8 +14,7 @@ import type { Translate } from './translate.js'
 
 import type { ApiFailure } from './api.js'
 import type { DialogConfirmValues, CommitDialogRequest } from './useRepoActions.js'
-import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
-import { Tooltip } from './primitives.js'
+import { Dialog, DialogCommit, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { COMMIT_BUSY_KEYS } from './commit.js'
 import { shortSha } from './format.js'
 import { validNewBranchName } from './branch.js'
@@ -27,7 +26,6 @@ const DIALOG_COPY = {
   'cherry-pick': { title: 'commit.cherryPickTitle', text: 'commit.cherryPickText', action: 'commit.cherryPickAction' },
   revert: { title: 'commit.revertTitle', text: 'commit.revertText', action: 'commit.revertAction' },
   drop: { title: 'commit.dropTitle', text: 'commit.dropText', action: 'commit.dropAction' },
-  merge: { title: 'branch.mergeTitle', text: 'commit.mergeText', action: 'branch.mergeAction' },
   rebase: { title: 'branch.rebaseTitle', text: 'commit.rebaseText', action: 'branch.rebaseAction' },
   reset: { title: 'commit.resetTitle', text: 'commit.resetText', action: 'commit.resetAction' },
 }
@@ -103,14 +101,7 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
       onCancel={onCancel}
       onSubmit={submit}
     >
-      {typeof request.subject === 'string' && request.subject !== '' ? (
-        <Tooltip label={request.subject} side="top" delayMs={350} onlyWhenClipped maxWidth={420}>
-          <p className="vcs-dialog-commit">
-            <code>{request.shortSha}</code>
-            <span>{request.subject}</span>
-          </p>
-        </Tooltip>
-      ) : null}
+      {request.subject && <DialogCommit id={request.shortSha} subject={request.subject} />}
       <p className="vcs-dialog-text">
         {t(copy.text, { sha: request.shortSha, current: request.expected === undefined ? request.current ?? ''
           : `${request.current} (${shortSha(request.expected.head)})` })}

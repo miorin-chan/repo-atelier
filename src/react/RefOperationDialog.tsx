@@ -1,13 +1,12 @@
 /** Confirm a single reference operation. The owner serializes writes and retains partial successes. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { MergeStrategy, RefQuery, TagType } from '../core/refs.js'
-import type { ApiFailure } from './api.js'
+import type { MergeChoice, MergeStrategy, RefQuery, TagType } from '../core/refs.js'
 import { validNewBranchName } from './branch.js'
-import { Dialog, DialogSelect, DialogTextInput } from './Dialog.jsx'
+import { Dialog, DialogCommit, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { errorMessage, shortSha } from './format.js'
 import { Checkbox, StateDot } from './primitives.js'
-import { refBusyKey, type RefCommand, type RefOperationProps, type RefTarget } from './ref-management.js'
+import { refBusyKey, refConfirmationExpired, type MergeAction, type RefCommand, type RefOperationProps, type RefTarget } from './ref-management.js'
 import { Button } from './ui.jsx'
 import { useRefPages } from './useRefReads.js'
 
@@ -24,15 +23,10 @@ function fullId(value: string): boolean {
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(value) && !/^0+$/u.test(value)
 }
 
-/** Editing another field cannot renew the identity confirmed in the original menu. */
-function expired(error: ApiFailure | null): boolean {
-  return error?.code === 'ref-stale' || error?.code === 'checkout-stale' || error?.code === 'tag-missing'
-}
-
 function useField<T>(form: RefOperationProps, initial: T): [T, (next: T) => void] {
   const [value, setValue] = useState(initial)
   return [value, next => {
-    if (form.error && !expired(form.error)) form.onClearError()
+    if (form.error && !refConfirmationExpired(form.error)) form.onClearError()
     setValue(next)
   }]
 }
@@ -53,8 +47,8 @@ function Confirmation({
 }: ConfirmationProps) {
   const { repo, busy, blocked, error, t, onCancel } = form
   const cancel = useRef<HTMLButtonElement>(null)
-  const canSubmit = command !== null && !busy && !blocked && !expired(error)
-  const showsWorktree = (form.action === 'merge' || form.action === 'merge-remote') && form.expected?.worktree === repo
+  const canSubmit = command !== null && !busy && !blocked && !refConfirmationExpired(error)
+  const showsWorktree = command && 'strategy' in command.request && command.request.expected.worktree === repo
   useEffect(() => {
     if (error?.code === 'branch-unmerged' && !busy) cancel.current?.focus({ preventScroll: true })
   }, [error, busy])
@@ -308,31 +302,41 @@ function DeleteBranch({ form, target }: Fields<'branch'>) {
   )
 }
 
-function MergeBranch({ form, target }: Fields<'branch' | 'remote'>) {
-  const { t, busy, expected, action } = form
-  const [strategy, select] = useField<MergeStrategy>(form, 'default')
+function Merge({ form, target, action }: Fields<'branch' | 'remote' | 'commit'> & { action: MergeAction }) {
+  const { t, busy, expected } = form
+  const [strategy, select] = useField<MergeChoice>(form, 'default')
+  const pull = action === 'pull-remote'
+  const pause = strategy === 'no-ff-pause'
+  const disabled = busy || refConfirmationExpired(form.error)
   const strategies: Record<MergeStrategy, string> = {
     default: t('refForm.defaultMerge'), 'ff-only': t('refForm.ffOnly'), 'no-ff': t('refForm.noFf'), squash: t('refForm.squash'),
   }
+  const command: RefCommand | null = !expected ? null : target.kind === 'commit'
+    ? { domain: 'commit', request: { action: 'merge', sha: target.sha, strategy, expected } }
+    : { domain: 'branch', request: { action, branch: target.name, expectedTip: target.oid, strategy, expected } }
   return (
-    <Confirmation form={form} title={t('branch.mergeTitle')}
-      confirm={strategy === 'squash' ? t('refForm.squash') : t('branch.mergeAction')}
-      command={expected && (action === 'merge' || action === 'merge-remote') ? { domain: 'branch', request: {
-        action, branch: target.name, expectedTip: target.oid, strategy, expected,
-      } } : null}>
-      <Value label={t('refForm.source')} value={target.ref} oid={target.oid} />
+    <Confirmation form={form} title={t(pull ? 'branch.pullTitle' : 'branch.mergeTitle')} command={command}
+      confirm={t(pull ? 'branch.pullAction' : strategy === 'squash' ? 'refForm.squash' : 'branch.mergeAction')}>
+      {target.kind === 'commit' ? <DialogCommit id={shortSha(target.sha)} subject={target.name} />
+        : <Value label={t('refForm.source')} value={target.ref} oid={target.oid} />}
       {expected ? <>
         <Value label={t('refForm.receiver')} value={expected.ref} oid={expected.head} />
         <Value label={t('timeline.worktree')} value={expected.worktree} />
       </> : <p className="vcs-dialog-error" role="alert">{t('error.checkoutStale')}</p>}
+      {expected && <p className="vcs-dialog-text">
+        {t(pull ? 'branch.pullText' : 'branch.mergeText', {
+          branch: target.kind === 'commit' ? shortSha(target.sha) : target.name, current: expected.ref.slice('refs/heads/'.length),
+        })}
+      </p>}
       <label className="vcs-dialog-label" htmlFor="vcs-ref-strategy">{t('refForm.strategy')}</label>
-      <DialogSelect id="vcs-ref-strategy" value={strategy} disabled={busy}
+      <DialogSelect id="vcs-ref-strategy" value={pause ? 'no-ff' : strategy} disabled={disabled}
         onChange={event => select(event.currentTarget.value as MergeStrategy)}>
         {Object.entries(strategies).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </DialogSelect>
-      {strategy === 'default' && expected && <p className="vcs-dialog-text">
-        {t('branch.mergeText', { branch: target.name, current: expected.ref.slice('refs/heads/'.length) })}
-      </p>}
+      {(strategy === 'no-ff' || pause) && <Checkbox label={t('refForm.pause')} disabled={disabled} checked={pause}
+        onChange={checked => select(checked ? 'no-ff-pause' : 'no-ff')} />}
+      {strategy === 'ff-only' && <p className="vcs-dialog-text" role="status">{t('refForm.ffOnlyHint')}</p>}
+      {pause && <p className="vcs-dialog-text" role="status">{t('refForm.pauseHint')}</p>}
       {strategy === 'squash' && <p className="vcs-dialog-text" role="status">{t('refForm.squashHint')}</p>}
     </Confirmation>
   )
@@ -357,7 +361,7 @@ function CreateTag({ form, target }: Fields<'commit' | 'branch' | 'remote' | 'ta
         ...(target.kind === 'commit' ? {} : { source: { ref: target.ref, oid: target.oid } }),
       }, ...(publish ? { publishTo: remote } : {}) } : null}>
       {target.kind === 'commit' ? (
-        <p className="vcs-dialog-commit"><code>{shortSha(target.sha)}</code><span>{target.name}</span></p>
+        <DialogCommit id={shortSha(target.sha)} subject={target.name} />
       ) : <Value label={t('refForm.source')} value={target.ref} oid={target.oid} />}
       {!sha && <p className="vcs-dialog-error" role="alert">{t('refs.nonCommit')}</p>}
       {sha && (target.kind === 'commit' || sha !== target.oid) && <p className="vcs-dialog-text">{t('commit.addTagText', { sha })}</p>}
@@ -495,9 +499,9 @@ export function RefOperationDialog(form: RefOperationProps) {
     case 'delete':
       if (target.kind === 'branch') return <DeleteBranch key={key} form={form} target={target} />
       break
-    case 'merge': case 'merge-remote':
-      if ((action === 'merge' && target.kind === 'branch') || (action === 'merge-remote' && target.kind === 'remote')) {
-        return <MergeBranch key={key} form={form} target={target} />
+    case 'merge': case 'merge-remote': case 'pull-remote':
+      if ((action === 'merge' && (target.kind === 'branch' || target.kind === 'commit')) || (action !== 'merge' && target.kind === 'remote')) {
+        return <Merge key={key} form={form} target={target} action={action} />
       }
       break
     case 'create-tag':

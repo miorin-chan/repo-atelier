@@ -1,5 +1,5 @@
 /**
- * Rename, rebase, remote checkout, remote deletion and pull.
+ * Rename, rebase, remote checkout and remote deletion.
  *
  * The dialog sits over the panel, names the branch it acts on, and states what
  * the action does before it runs. Remote checkout asks for the local branch name and offers to
@@ -23,7 +23,6 @@ const DIALOG_COPY: Record<BranchDialogRequest['kind'], { title: string; action: 
   rebase: { title: 'branch.rebaseTitle', action: 'branch.rebaseAction' },
   'checkout-remote': { title: 'branch.checkoutRemoteTitle', action: 'branch.checkoutRemoteAction' },
   'delete-remote': { title: 'branch.deleteRemoteTitle', action: 'branch.deleteAction' },
-  'pull-remote': { title: 'branch.pullTitle', action: 'branch.pullAction' },
 }
 
 /** Dialog state and action callbacks for one branch action. */
@@ -201,9 +200,6 @@ export function BranchDialog({
       ) : null}
       {request.kind === 'rebase' ? (
         <p className="vcs-dialog-text">{t('branch.rebaseText', { branch: request.branch, current })}</p>
-      ) : null}
-      {request.kind === 'pull-remote' ? (
-        <p className="vcs-dialog-text">{t('branch.pullText', { branch: request.branch, current })}</p>
       ) : null}
     </Dialog>
   )

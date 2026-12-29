@@ -340,10 +340,12 @@ test('worktree trash messages distinguish retained paths from unverified recover
 })
 
 test('merge errors distinguish a local obstruction from a merge conflict', () => {
-  const t = (key, params) => params ? `${key} ${params.path}` : key
+  const t = (key, params) => params ? `${key} ${params.path ?? params.sha}` : key
   const notice = fields => errorMessage(t, new ApiError('merge-blocked', 'raw', 409, fields))
   assert.equal(notice({ path: 'cache/config' }), 'error.mergeObstructed cache/config')
   assert.equal(notice({}), 'error.mergeBlocked')
+  assert.equal(errorMessage(t, new ApiError('timeout', 'raw', 503, { fetched: 'f'.repeat(40) })),
+    'error.pullUnverified fffffff error.timeout')
 })
 
 test('shortChangeId keeps change ids readable in a row', () => {
@@ -995,20 +997,13 @@ test('branchOpMessage names the ref each branch action moved', () => {
     branchOpMessage(t, 'merge-remote', 'origin/topic', { branch: 'origin/topic', current: 'main', result: 'merged' }),
     'branch.merged:{"current":"main","branch":"origin/topic"}',
   )
-  assert.equal(
-    branchOpMessage(t, 'pull-remote', 'origin/topic', { branch: 'origin/topic', current: 'main', result: 'merged' }),
-    'branch.pulled:{"current":"main","branch":"origin/topic"}',
-  )
-  for (const action of ['merge-remote', 'pull-remote']) {
-    assert.equal(branchOpMessage(t, action, 'origin/topic', { current: 'main', result: 'merge-pending' }),
-      'refs.mergePending:{"current":"main","branch":"origin/topic"}')
-    assert.equal(branchOpMessage(t, action, 'origin/topic', { current: 'main', result: 'squashed' }),
-      'refs.squashed:{"current":"main","branch":"origin/topic"}')
+  for (const [result, key] of Object.entries({
+    'fast-forward': 'branch.fastForwarded', 'up-to-date': 'branch.upToDate', merged: 'branch.merged',
+    'merge-pending': 'refs.mergePending', squashed: 'refs.squashed',
+  })) {
+    assert.equal(branchOpMessage(t, 'pull-remote', 'origin/topic', { current: 'main', result, fetched: 'f'.repeat(40) }),
+      `${key}:{"current":"main","branch":"origin/topic (fffffff)"}`)
   }
-  assert.equal(
-    branchOpMessage(t, 'pull-remote', 'origin/topic', { branch: 'origin/topic', current: 'main', result: 'up-to-date' }),
-    'branch.pulledLevel:{"current":"main","branch":"origin/topic"}',
-  )
   assert.equal(
     branchOpMessage(t, 'rename', 'old', null),
     'branch.renamed:{"from":"old","branch":"old"}',
@@ -1140,15 +1135,15 @@ test('commitOpMessage names the commit and ref each action changed', () => {
   )
   assert.equal(
     commitOpMessage(t, 'merge', { sha }, { sha, current: 'main', result: 'fast-forward' }),
-    'commit.fastForwarded:{"sha":"aaaaaaa","current":"main"}',
+    'branch.fastForwarded:{"current":"main","branch":"aaaaaaa"}',
   )
   assert.equal(
     commitOpMessage(t, 'merge', { sha }, { sha, current: 'main', result: 'up-to-date' }),
-    'commit.upToDate:{"sha":"aaaaaaa","current":"main"}',
+    'branch.upToDate:{"current":"main","branch":"aaaaaaa"}',
   )
   assert.equal(
     commitOpMessage(t, 'merge', { sha }, { sha, current: 'main', result: 'merged' }),
-    'commit.merged:{"sha":"aaaaaaa","current":"main"}',
+    'branch.merged:{"current":"main","branch":"aaaaaaa"}',
   )
   assert.equal(commitOpMessage(t, 'merge', { sha }, { sha, current: 'main', result: 'merge-pending' }),
     'refs.mergePending:{"current":"main","branch":"aaaaaaa"}')

@@ -17,6 +17,15 @@ import { errorMessage } from './format.js'
 import { Input, StateDot, Tooltip } from './primitives.js'
 import { Button, Chevron } from './ui.jsx'
 
+/** Show the same source commit wherever a history action opens. */
+export function DialogCommit({ id, subject }: { id: string; subject: string }) {
+  return (
+    <Tooltip label={subject} side="top" delayMs={350} onlyWhenClipped maxWidth={420}>
+      <p className="vcs-dialog-commit"><code>{id}</code><span>{subject}</span></p>
+    </Tooltip>
+  )
+}
+
 /** Elements a Tab press may land on inside the dialog. */
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
