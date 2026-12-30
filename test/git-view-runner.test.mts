@@ -24,6 +24,21 @@ function fixture(t: TestContext) {
   return { cwd, dir, env, global, run, write, view, ordinary: new GitRunner(host) }
 }
 
+test('ordinary status and diff bypass the repository monitor only for the read', async t => {
+  const { cwd, run, write, ordinary } = fixture(t)
+  const monitor = 'echo monitor >> marker; exit 1 #'
+  run('config', 'core.fsmonitor', monitor)
+  write('story', 'changed\n')
+  const status = await ordinary.ok(['status', '--porcelain=v2', '-z', '--untracked-files=normal'], { cwd })
+  assert.match(status.stdout, /\.M .* story\0/u)
+  const diff = await ordinary.ok(['--no-pager', 'diff', '--numstat', '-z'], { cwd })
+  assert.match(diff.stdout, /1\t1\tstory\0/u)
+  assert.equal(existsSync(join(cwd, 'marker')), false)
+  assert.equal(run('config', '--get', 'core.fsmonitor'), monitor)
+  run('status', '--porcelain')
+  assert.match(readFileSync(join(cwd, 'marker'), 'utf8'), /monitor/u)
+})
+
 test('the temporary Git view reads raw files without running configured helpers or changing the index', async t => {
   const { cwd, global, run, write, view, ordinary } = fixture(t)
   write('story', 'later version\n')

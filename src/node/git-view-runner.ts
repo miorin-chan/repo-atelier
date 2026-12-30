@@ -70,13 +70,20 @@ async function disableFilters(run: Run, { cwd, signal }: RunOptions): Promise<st
   return [...drivers].flatMap(name => ['-c', `${name}.clean=`, '-c', `${name}.smudge=`, '-c', `${name}.process=`, '-c', `${name}.required=false`])
 }
 
-/** Run a read with a fixed environment, including during repository discovery and subscription setup. */
-export async function readGitLocally(run: Run, argv: string[], options: RunOptions): Promise<CommandResult> {
+/** Recognize the engine's read forms without mistaking a branch or path for the command. */
+export function parseGitRead(argv: string[]): { command: string, args: string[] } | undefined {
   let start = 0
   while (argv[start] === '--no-pager' || argv[start] === '--no-replace-objects') start++
   const command = argv[start]
   const args = argv.slice(start + 1)
-  if (!readCommand(command, args)) throw new VcsError('forbidden', 'This Git operation is unavailable in the read-only view.')
+  return readCommand(command, args) ? { command, args } : undefined
+}
+
+/** Run a read with a fixed environment, including during repository discovery and subscription setup. */
+export async function readGitLocally(run: Run, argv: string[], options: RunOptions): Promise<CommandResult> {
+  const read = parseGitRead(argv)
+  if (!read) throw new VcsError('forbidden', 'This Git operation is unavailable in the read-only view.')
+  const { command, args } = read
 
   const flags: string[] = []
   if (command === 'log' || command === 'show') flags.push('--no-show-signature', '--no-notes')

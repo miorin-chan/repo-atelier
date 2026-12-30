@@ -10,7 +10,7 @@ import type { AtelierHost } from './host.js'
 
 import { CommandRunner } from './command.js'
 import type { CommandResult, RunOptions } from './command.js'
-import { readGitLocally } from './git-view-runner.js'
+import { parseGitRead, readGitLocally } from './git-view-runner.js'
 
 // The subprocess service inherits the Host's environment unless a variable
 // has an explicit tombstone. Ignore ambient Git repository selectors and
@@ -51,7 +51,9 @@ export class GitRunner extends CommandRunner {
   }
 
   override run(args: string[], options: RunOptions): Promise<CommandResult> {
-    if (!this.#local) return super.run(args, options)
-    return readGitLocally((argv, run) => super.run(argv, run), args, options)
+    if (this.#local) return readGitLocally((argv, run) => super.run(argv, run), args, options)
+    // A passive index refresh must not start a daemon for every checkout we visit.
+    const read = parseGitRead(args)
+    return super.run(read && read.command !== 'config' ? ['-c', 'core.fsmonitor=false', ...args] : args, options)
   }
 }
