@@ -204,6 +204,7 @@ export interface OverviewReadOptions {
   statusLimiter?: Pick<TaskPool, 'run'>
   gitWorktrees?: GitOverviewWorktrees
   gitDirty?: ReadFlight<number | null>
+  fresh?: boolean
 }
 
 /** What one Git overview read needs from its caller. */
@@ -230,7 +231,7 @@ export async function readGitVersion(git: GitRunner, cwd: string, signal: AbortS
 
 /** Count changed entries and find an unfinished operation in one checkout. */
 async function occupancy(
-  { ctx, git, signal, gitDirty }: GitOverviewOptions,
+  { ctx, git, signal, gitDirty, fresh }: GitOverviewOptions,
   tree: OverviewCheckout,
   common: string | null,
 ): Promise<{ dirty: number | null, operation: OverviewOperation | null }> {
@@ -239,7 +240,8 @@ async function occupancy(
     const status = await git.run(['status', '--porcelain=v2', '-z', '--untracked-files=normal'], { cwd: path, signal })
     return status.exitCode === 0 && !status.lossy ? countStatusEntries(status.stdout) : null
   }
-  const dirty = await (gitDirty ? gitDirty.read(path, scan, signal) : scan(signal))
+  if (fresh) gitDirty?.invalidate(path)
+  const dirty = await (gitDirty && !fresh ? gitDirty.read(path, scan, signal) : scan(signal))
   // A linked checkout has its own operation files even when it anchors this overview.
   const metadata = tree.primary && common !== null && sameRepoPath(common, join(path, '.git'))
     ? canonicalDirectory(ctx, common, signal)

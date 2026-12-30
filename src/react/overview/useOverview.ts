@@ -8,7 +8,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 
-import type { Api, ApiFailure, OverviewLine } from '../api.js'
+import type { Api, ApiFailure, OverviewLine, StatusData } from '../api.js'
 import { failureOf } from '../api.js'
 import type { OverviewRepository } from './model.js'
 
@@ -40,6 +40,11 @@ export interface UseOverviewOptions {
   /** The current repository and a key that changes when only it should be read again. */
   repo: string | null
   repoKey: string
+  /** Only checkout counts and operations change on an ordinary save. */
+  workingKey: string
+  checkoutStatuses: readonly StatusData[] | null
+  /** A user-initiated sweep must not join an older in-flight read. */
+  fresh: boolean
   /** Fetch and index updates by repository, including those outside the active timeline. */
   repoUpdates: ReadonlyMap<string, symbol>
   /** Cached ready snapshot for frame-0 hydration across mounts. */
@@ -66,10 +71,23 @@ function mergeRepository(data: OverviewData, line: RepositoryLine): OverviewData
   return { ...data, repositories, failures }
 }
 
+/** Only patch existing checkouts at the same HEAD. A switch needs fresh pointers. */
+function updateCheckouts(row: OverviewRepository | undefined, statuses: readonly StatusData[]): OverviewRepository | null {
+  if (!row?.supported || row.vcs !== 'git' || !statuses.length) return null
+  const checkouts = [...row.checkouts]
+  for (const { repo, branch, checkout, vcs } of statuses) {
+    const index = checkouts.findIndex(tree => tree.path === repo.path)
+    const tree = checkouts[index]
+    if (!tree || !checkout || vcs !== row.vcs || !branch || tree.head !== branch.oid || tree.branch !== branch.name) return null
+    checkouts[index] = { ...tree, dirty: checkout.dirty, operation: checkout.operation }
+  }
+  return { ...row, checkouts }
+}
+
 /** Read and keep the overview. */
 export function useOverview(
   api: Api,
-  { active, reloadKey, repo, repoKey, repoUpdates, cached = null, onCache }: UseOverviewOptions,
+  { active, reloadKey, repo, repoKey, workingKey, checkoutStatuses, fresh, repoUpdates, cached = null, onCache }: UseOverviewOptions,
 ): OverviewData {
   const hydrated = cached?.status === 'ready' ? cached : null
   const [data, setData] = useState<OverviewData>(() => hydrated ?? EMPTY)
@@ -77,21 +95,20 @@ export function useOverview(
   // the previous scope's snapshot cleanly without calling setState in render.
   const [ownerApi, setOwnerApi] = useState<Api>(api)
   // The full read that finished last, and the current repository's key when it started.
-  const [loaded, setLoaded] = useState<{ reloadKey: string, repoKey: string } | null>(
-    () => hydrated !== null ? { reloadKey, repoKey } : null,
-  )
+  const hydratedKeys = hydrated !== null ? { reloadKey, repoKey, workingKey } : null
+  const [loaded, setLoaded] = useState(hydratedKeys)
   const effectiveData = ownerApi === api ? data : (hydrated ?? EMPTY)
-  const effectiveLoaded = ownerApi === api ? loaded : (hydrated !== null ? { reloadKey, repoKey } : null)
+  const effectiveLoaded = ownerApi === api ? loaded : hydratedKeys
   const loadedForApi = effectiveLoaded?.reloadKey === reloadKey
-  const readInputs = useRef({ repoKey, repoUpdates, onCache })
-  readInputs.current = { repoKey, repoUpdates, onCache }
+  const readInputs = useRef({ repoKey, workingKey, repoUpdates, onCache, fresh, data })
+  readInputs.current = { repoKey, workingKey, repoUpdates, onCache, fresh, data }
   const readRepoUpdates = useRef<ReadonlyMap<string, symbol>>(new Map())
 
   useEffect(() => {
     if (ownerApi === api) return
     setOwnerApi(api)
     setData(hydrated ?? EMPTY)
-    setLoaded(hydrated !== null ? { reloadKey, repoKey } : null)
+    setLoaded(hydratedKeys)
     readRepoUpdates.current = new Map()
     // Reset only when the enclosing scope replaces `api`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,10 +138,10 @@ export function useOverview(
         return next
       })
     }
-    api.overview(apply, { signal: controller.signal }).then(() => {
+    api.overview(apply, { signal: controller.signal, fresh: startedWith.fresh }).then(() => {
       if (controller.signal.aborted) return
       readRepoUpdates.current = startedWith.repoUpdates
-      setLoaded({ reloadKey, repoKey: startedWith.repoKey })
+      setLoaded({ reloadKey, repoKey: startedWith.repoKey, workingKey: startedWith.workingKey })
       setData(previous => {
         if (previous.status !== 'loading') return previous
         const next: OverviewData = { ...previous, status: 'ready' }
@@ -140,10 +157,26 @@ export function useOverview(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, api, reloadKey])
 
+  // Detail progress must not restart a pending pointer or post-write read.
+  const pendingWrite = repo !== null && repoUpdates.has(repo) && readRepoUpdates.current.get(repo) !== repoUpdates.get(repo)
+  const handoff = loaded?.repoKey === repoKey && loaded.workingKey !== workingKey && !pendingWrite ? checkoutStatuses : null
   useEffect(() => {
-    if (!active || loaded === null || loaded.reloadKey !== reloadKey) return undefined
+    if (!active || ownerApi !== api || loaded === null || loaded.reloadKey !== reloadKey) return undefined
     const paths = new Set([...repoUpdates].filter(([path, revision]) => readRepoUpdates.current.get(path) !== revision).map(([path]) => path))
     if (repo !== null && loaded.repoKey !== repoKey) paths.add(repo)
+    if (repo !== null && loaded.workingKey !== workingKey && !paths.has(repo)) {
+      if (handoff === null) return undefined
+      const { data } = readInputs.current
+      const repository = updateCheckouts(data.repositories.get(repo), handoff)
+      if (repository !== null) {
+        const next = mergeRepository(data, { type: 'repository', repository })
+        setData(next)
+        readInputs.current.onCache?.(next, [])
+        setLoaded({ ...loaded, workingKey })
+        return undefined
+      }
+      paths.add(repo)
+    }
     if (paths.size === 0) return undefined
     const controller = new AbortController()
     // Wait for a burst of changes to settle before rereading.
@@ -161,14 +194,14 @@ export function useOverview(
       }, { repo: path, signal: controller.signal }).catch(() => {}))).then(() => {
         if (controller.signal.aborted) return
         readRepoUpdates.current = repoUpdates
-        if (loaded.repoKey !== repoKey) setLoaded(previous => previous === null ? previous : { ...previous, repoKey })
+        if (loaded.repoKey !== repoKey || loaded.workingKey !== workingKey) setLoaded({ reloadKey, repoKey, workingKey })
       })
     }, 400)
     return () => {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [active, api, repoUpdates, loaded, reloadKey, repo, repoKey])
+  }, [active, api, ownerApi, repoUpdates, loaded, reloadKey, repo, repoKey, workingKey, handoff])
 
   return effectiveData
 }

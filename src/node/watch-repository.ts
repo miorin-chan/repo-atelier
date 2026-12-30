@@ -31,7 +31,7 @@ export interface WatchedRepository {
 }
 
 /** One watcher notification: which view domains changed. */
-export type WatchReceive = (changes: readonly string[]) => void
+export type WatchReceive = (changes: readonly string[], workingRoot?: string) => void
 
 /** Register a stop function that runs when the subscription ends. */
 export type WatchKeep = (stop: (() => void) | null) => void
@@ -110,7 +110,7 @@ function gitWorktree(
       pending = new Set()
       overflow = false
       if (unknown || (await visible([...paths])).length > 0) {
-        if (!signal.aborted) receive([WORKING])
+        if (!signal.aborted) receive([WORKING], root)
       }
       running = false
       schedule()
@@ -234,7 +234,7 @@ async function gitMetadata(
     }
   }
   const seen = new Set<string>()
-  for (const { gitDir } of targets) {
+  for (const { root, gitDir } of targets) {
     if (gitDir === null || seen.has(gitDir)) continue
     seen.add(gitDir)
     const stop = files.directory(gitDir, (_event, path) => {
@@ -243,7 +243,7 @@ async function gitMetadata(
         scheduleRefs()
       } else if (gitView && CHECKOUT_GUARDS.has(path)) {
         receive([WORKING])
-      } else if (metadataPath(path) && INDEX_STATE.has(path)) receive([WORKING])
+      } else if (metadataPath(path) && INDEX_STATE.has(path)) receive([WORKING], root)
     }, false, true)
     if (stop === null) gitView?.unavailable()
     keep(stop)

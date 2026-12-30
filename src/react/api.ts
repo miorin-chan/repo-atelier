@@ -34,6 +34,7 @@ import type {
   ContentTarget,
   ExpectedCheckout,
   FileContent,
+  GitCheckoutStatus,
   CommitNode as HistoryCommit,
   NameAction,
   NameImpact,
@@ -300,6 +301,7 @@ export interface StatusData {
   branch: StatusBranch | null
   groups: StatusGroups
   total: number
+  checkout?: GitCheckoutStatus
   untrackedTotal?: number
   untrackedAdded?: number | null
   truncated: boolean
@@ -538,13 +540,13 @@ export interface Api {
    * Stream every repository's pointers, one line per repository as the Host
    * finishes it; `repo` reads only that discovered repository.
    */
-  overview(onLine: (line: OverviewLine) => void, options?: { repo?: string, signal?: AbortSignal }): Promise<void>
+  overview(onLine: (line: OverviewLine) => void, options?: { repo?: string, signal?: AbortSignal, fresh?: boolean }): Promise<void>
   /** Subscribe while the panel is visible. Returns the unsubscribe function. */
   watch(
     repo: string | null,
     worktrees: string[],
     onReady: () => void,
-    onInvalidate: (domains: unknown[]) => void,
+    onInvalidate: (domains: unknown[], worktrees?: string[]) => void,
     onReconnect?: () => void,
   ): () => void
   /** The discovery configuration of the Session directory. */
@@ -558,7 +560,7 @@ export interface Api {
   /** Persist the batch scope in the workspace configuration. */
   saveBatchScope(revision: string, batchScope: BatchScope): Promise<BatchScopeAnswer>
   /** Branch facts and the working-tree groups. */
-  status(repo: string, signal?: AbortSignal, options?: { readOnly?: boolean }): Promise<StatusData>
+  status(repo: string, signal?: AbortSignal, options?: { readOnly?: boolean, fresh?: boolean }): Promise<StatusData>
   /** Direct children of one untracked directory. */
   untracked(repo: string, path: string, signal?: AbortSignal): Promise<UntrackedAnswer>
   /** One file comparison. */
@@ -980,8 +982,8 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
       return get('/api/vcs.repositories', {}, signal)
     },
 
-    async overview(onLine, { repo, signal } = {}) {
-      const response = await rawGet('/api/vcs.overview', { repo }, signal)
+    async overview(onLine, { repo, signal, fresh } = {}) {
+      const response = await rawGet('/api/vcs.overview', { repo, fresh: fresh ? 1 : undefined }, signal)
       if (!response.ok || response.body === null) {
         await decode(response, signal)
         throw new ApiError('internal', 'The version control response could not be read.', response.status)
@@ -1060,7 +1062,10 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
         }
         if (!isRecord(change)) return
         if (change.origin === clientId && clientId !== null) return
-        if (Array.isArray(change.domains)) onInvalidate(change.domains)
+        if (!Array.isArray(change.domains)) return
+        const paths = change.worktrees
+        if (Array.isArray(paths) && paths.length && paths.every(path => worktree.includes(path))) onInvalidate(change.domains, paths)
+        else onInvalidate(change.domains)
       })
       return () => { closed = true; source.close() }
     },
@@ -1085,8 +1090,8 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
       return post('/api/vcs.batch-scope', { revision, batchScope })
     },
 
-    status(repo, signal, { readOnly = false } = {}) {
-      return get('/api/vcs.status', { ...browseTarget(repo), readOnly: readOnly ? 1 : undefined }, signal)
+    status(repo, signal, { readOnly = false, fresh } = {}) {
+      return get('/api/vcs.status', { ...browseTarget(repo), readOnly: readOnly ? 1 : undefined, fresh: fresh ? 1 : undefined }, signal)
     },
 
     untracked(repo, path, signal) {

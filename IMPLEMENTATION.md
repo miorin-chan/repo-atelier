@@ -100,10 +100,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends?, batchConcurrency? }`（两个路径数组、仓库上限、`{ path, vcs }` 偏好数组与批量并发数；省略的上限按默认 50、省略的并发数按默认 4 保存；保留已存的批量范围） | 同配置 GET |
 | `POST /api/vcs.batch-scope` | JSON `{ scopeId, revision, batchScope }`（范围值为 `all`、`active` 或 `clean`；省略默认值时不写 `batchScope` 字段） | `{ batchScope, revision }` |
 | `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], directories: [{path, count, roots}], truncated }`，纯文件系统发现，路径相对会话目录；仅由设置中的扫描按钮触发 |
-| `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
+| `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库）、`fresh?`（`1` 强制重读 Git 状态） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
 | `GET /api/vcs.activity` | `scopeId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
-| `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过纯 Jujutsu 快照，共置始终跳过） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`（共置带 `colocated: true`）、`groups`、`total`、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
-| `GET /api/vcs.watch` | `scopeId`、`repo?`、`worktree?`（可重复）、`client?` | SSE `ready` 与 `invalidate`（`domains[]`、`origin?`） |
+| `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过纯 Jujutsu 快照，共置始终跳过）、`fresh?`（`1` 强制重读 Git 状态） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`（共置带 `colocated: true`）、`groups`、`total`、`checkout?`（Git 的 `dirty`、`operation`）、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
+| `GET /api/vcs.watch` | `scopeId`、`repo?`、`worktree?`（可重复）、`client?` | SSE `ready` 与 `invalidate`（`domains[]`、`worktrees?`、`origin?`） |
 | `GET /api/vcs.branches` | `scopeId`、`repo` | 快速切换用的 `branches[]`（`name`、`current`、`occupied`、`checkout`、`sha`、`upstream`）、`truncated`（`capabilities.branchSwitch`） |
 | `GET /api/vcs.refs` | `scopeId`、`repo`、`kind=branch\|remote\|tag`，可选 `search`、`offset`，或 `name`、`base` | 本地 `entries[]`、`more`、`remotes[]`、`head`、`current`，按需返回 `comparison` |
 | `POST /api/vcs.remote-tags` | JSON `{ scopeId, repo, remote }` | 用户选定远端的只读快照 `{ remote, tags: [{ name, oid }] }`，可取消 |
@@ -222,8 +222,11 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   公共目录的 `refs/stash` 与 `logs/refs/stash` 变化使 `history` 失效；丢弃非顶端的贮藏可能只更新引用日志。
   macOS 和 Windows 优先用原生递归监听，其他平台按目录数量设限。
   超出监听范围的变更可通过会话事件、重新激活或手动刷新发现。
-- 普通 Git 状态读取由 Host 按仓库根单飞。
+- 多选 Git 工作树时，文件和私有索引通知可用 `worktrees` 指明本次 `working` 变化涉及的已选路径子集。
+  Host 与面板分别合并同批路径。来源不明、路径超出订阅或缺少范围的 `working` 通知使整批覆盖全部已选树。
+- 普通 Git 状态读取由 Host 按工作树根单飞。
   写入或工作树变更会使在途读取失效，后续请求等待一次新的共享读取。
+  手动刷新用 `fresh=1` 对详情和全景中的每棵 Git 工作树直接重新读取，并使相应的旧在途读取失效。
 - 临时 Git 页同时监听所选树的工作文件、`HEAD`、索引和 `index.lock`、公共引用及 Jujutsu 操作头。
   失效通知不按 `client` 过滤。收到 `repositories` 时重新核实目标，失效即关闭旧流。
 - Jujutsu 监听 `op_heads/heads`，以操作头标识避免重复通知。
@@ -895,6 +898,13 @@ Git 原生命令遇到这些占用时可能已经恢复了 U，或直接覆盖�
 全景不扫描规则外的仓库。`vcs.repository-scan` 由「管理仓库」手动触发，只返回候选路径，不读取指针摘要。
 Host 从会话目录逐层列出目录，最深 6 层，最多 20,000 次列举，至多返回 50 个候选。
 扫描跳过 `.git`、`.jj`、`node_modules` 和符号链接，排除与已登记仓库共用后端元数据目录或主检出位于会话目录外的候选。
+
+普通 Git 保存或外部索引替换只使工作树状态失效时，面板等待本轮目标树的详情读取完成。
+`checkout.dirty` 取自配对移动和截断前的原始记录数，详情 `total` 则已把识别出的未暂存移动合为一项。
+`checkout.operation` 按该检出自己的 Git 目录判断。
+仓库入口、工作树路径、分支和 HEAD 均匹配时，面板只替换已有检出行的这两个字段，保留其余工作树和指针，无需请求全景。
+详情失败、缺少对应检出、指针变化或有待确认的仓库写入时，独立补读该仓库。
+展示数据不参与写入授权，写前仍独立核实目标状态。
 
 面板暂存、撤销暂存或撤销与重做索引操作后，按写入时的仓库入口补读一行全景，包含该仓库的关联工作树。
 写入期间切换仓库时，原入口的状态缓存过期，新选中的时间线保持原样。
@@ -1757,9 +1767,10 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   lane 布局移植自原型的 `layoutLanes`。
 - **遍历。** `traversal` 按列序、列内按骨架行序取命中的指针，`stepIndex` 两端循环；命中项所在的列是窄条时先展开。
 
-数据由两个 hook 读取：`useOverview` 在仓库栏或平铺显示时读一次 `vcs.overview` 流，逐行合并，
-`done` 时丢弃本轮未报告的仓库；当前仓库的后台刷新信号在 400ms 防抖后只重读这一个仓库，
-整轮读取期间到达的信号在读完后补读。
+数据由两个 hook 读取：`useOverview` 在仓库栏或平铺显示时读一次 `vcs.overview` 流，
+逐行合并，`done` 时丢弃本轮未报告的仓库。
+普通保存按[全景读取](#全景读取)复用本轮详情，指针变化等需要重读仓库行的后台信号在 400ms 防抖后按仓库补读。
+整轮读取期间到达的信号在读完后处理。
 `useTileHistories` 在平铺时每次按发现顺序读 4 个仓库的历史首页，列序由 `reposOrder` 另行决定。
 单仓库手动刷新时，两者等待 Jujutsu 的勾选工作区状态请求完成再读。
 

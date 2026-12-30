@@ -24,13 +24,15 @@ interface WatchQueue {
   api: Api
   scope: string
   domains: WatchDomain[]
+  /** Missing when a working signal applies to the whole selection. */
+  worktrees?: string[]
 }
 
 /** The latest render's inputs, read by callbacks that outlive one render. */
 interface WatchLatest {
   active: boolean
   api: Api
-  onRefresh: (domains: WatchDomain[]) => void
+  onRefresh: VcsWatchOptions['onRefresh']
   queued: WatchQueue | null
   scope: string
 }
@@ -71,7 +73,7 @@ export interface VcsWatchOptions {
   /** Choose which domains need catching up for a mount, focus, or reconnect event. */
   catchUpDomains?: (reason: CatchUpReason) => readonly WatchDomain[]
   /** Run the reads for the domains that settled. */
-  onRefresh: (domains: WatchDomain[]) => void
+  onRefresh: (domains: WatchDomain[], worktrees?: string[]) => void
   onReconnect?: () => void
 }
 
@@ -87,14 +89,18 @@ export function useVcsWatch({
   const active = visible && (managed || documentVisible)
   // A backend change reopens the stream so it observes the right metadata.
   const scope = JSON.stringify([repo, vcs, pathsKey])
-  const queue = useCallback((domains: readonly unknown[]) => {
+  const queue = useCallback((domains: readonly unknown[], worktrees?: string[]) => {
     const current = latest.current
     if (current === null || current.api !== api || current.scope !== scope) return
     const affected = DOMAINS.filter(domain => domains.includes(domain))
     if (affected.length === 0) return
     setQueued(previous => {
-      const pending = previous?.scope === scope && previous.api === api ? previous.domains : []
-      return { api, scope, domains: DOMAINS.filter(domain => pending.includes(domain) || affected.includes(domain)) }
+      const pending = previous?.scope === scope && previous.api === api ? previous : null
+      const combined = DOMAINS.filter(domain => pending?.domains.includes(domain) || affected.includes(domain))
+      // Any unscoped working event (including reconnect) widens the whole batch.
+      const paths = !pending?.domains.includes('working') ? worktrees : !affected.includes('working') ? pending.worktrees
+        : pending.worktrees && worktrees ? [...new Set([...pending.worktrees, ...worktrees])] : undefined
+      return { api, scope, domains: combined, worktrees: paths }
     })
   }, [api, scope])
   latest.current = { active, api, onRefresh, queued, scope, catchUpDomains }
@@ -146,7 +152,7 @@ export function useVcsWatch({
         || current.api !== api || current.scope !== scope) return
       const remaining = queued.domains.filter(domain => busy[domain])
       setQueued(previous => previous !== queued ? previous : remaining.length === 0 ? null : { ...queued, domains: remaining })
-      current.onRefresh(runnable)
+      current.onRefresh(runnable, queued.worktrees)
     }, DEBOUNCE_MS)
     return () => { clearTimeout(timer) }
   }, [active, activity, api, blocked, history, queued, repositories, scope, working])

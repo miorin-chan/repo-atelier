@@ -429,10 +429,14 @@ test('watch validates targets and streams selected Git worktree and shared metad
   assert.equal(await stream.next(500), null)
   rmSync(join(root, '.git', 'index.lock'))
 
+  const multi = await watchStream(t, handler, { ...params, worktree: [root, linked] })
   writeFileSync(join(linked, 'folder', 'file.txt'), 'linked save\n')
   assert.deepEqual((await stream.domain('working')).domains, ['working'])
+  assert.deepEqual((await multi.domain('working')).worktrees, [linked])
   git(linked, ['add', 'folder/file.txt'])
   assert.deepEqual((await stream.domain('working')).domains, ['working'])
+  assert.deepEqual((await multi.domain('working')).worktrees, [linked])
+  multi.abort()
 
   git(root, ['update-ref', 'refs/remotes/upstream/alternate', 'HEAD'])
   const loose = await stream.domain('history')
@@ -559,7 +563,7 @@ test('Git status shares one subprocess across requests and lets a caller abort i
   assert.equal(started, 2)
 })
 
-test('a working invalidation queues a fresh Git status behind the older read', { skip: NO_WATCH, timeout: 8_000 }, async t => {
+for (const change of ['file save', 'index replacement']) test(`${change} queues fresh Git status behind the older read`, { skip: NO_WATCH, timeout: 8_000 }, async t => {
   let release
   let firstStatus
   let statusReads = 0
@@ -579,18 +583,26 @@ test('a working invalidation queues a fresh Git status behind the older read', {
       },
     },
   })
+  const file = join(root, 'folder', 'file.txt')
+  if (change === 'index replacement') writeFileSync(file, 'to stage\n')
   const stream = await watchStream(t, watch, params)
   const status = () => call(routes.get('/api/vcs.status'), route('/api/vcs.status', params))
   const original = status()
   await scanned
-  writeFileSync(join(root, 'folder', 'file.txt'), 'external save after first scan\n')
+  if (change === 'index replacement') git(root, ['add', 'folder/file.txt'])
+  else writeFileSync(file, 'external save after first scan\n')
   await stream.domain('working')
   const fresh = status()
   await new Promise(resolve => setTimeout(resolve, 125))
   assert.equal(statusReads, 1)
   release()
-  assert.equal((await original).body.total, 0)
-  assert.equal((await fresh).body.total, 1)
+  const before = (await original).body
+  const after = (await fresh).body
+  assert.equal(before.total, change === 'file save' ? 0 : 1)
+  assert.equal(before.groups.staged.length, 0)
+  assert.equal(after.total, 1)
+  assert.equal(after.groups.staged.length, change === 'file save' ? 0 : 1)
+  assert.equal(after.checkout.dirty, 1)
   assert.equal(statusReads, 2)
 })
 
@@ -1449,7 +1461,7 @@ function lifecycleFixture(t, kind) {
   return { scratch, source, active, setEffective: path => { effective = path }, ctx }
 }
 
-test('Git lifecycle uses explicit bases and only checks out free local branches', async t => {
+test('Git lifecycle uses explicit bases, checks out only free local branches, and rechecks a clean preview before removal', async t => {
   const { scratch, source, ctx } = lifecycleFixture(t, 'git')
   writeFileSync(join(source, '.gitignore'), '*.ignored\n')
   writeFileSync(join(source, 'one'), 'initial\n')
@@ -1490,7 +1502,20 @@ test('Git lifecycle uses explicit bases and only checks out free local branches'
   symlinkSync(scratch, join(source, 'alias'))
   assert.equal((await run({ action: 'create', path: 'alias/escape' })).error?.code, 'worktree-path-invalid')
   assert.equal((await run({ action: 'create', path: '../denied' }, { 'sec-fetch-site': 'cross-site' })).error?.code, 'forbidden')
-  assert.deepEqual(await run({ action: 'remove', worktree: detached, expectedBranch: null, expectedHead: tip }), { status: 200, path: detached })
+
+  // A missed notification leaves the preview clean and the confirmed HEAD unchanged.
+  const preview = await call(handlers.status, route('/api/vcs.status', { ...scope, worktree: detached }))
+  assert.equal(preview.status, 200)
+  assert.equal(preview.body.total, 0)
+  const remove = { action: 'remove', worktree: detached, expectedBranch: null, expectedHead: tip }
+  writeFileSync(join(detached, 'one'), 'external edit\n')
+  const blocked = await run(remove)
+  assert.equal(blocked.status, 409)
+  assert.equal(blocked.error.code, 'worktree-dirty')
+  assert.equal(await readFile(join(detached, 'one'), 'utf8'), 'external edit\n')
+  assert.equal(git(detached, ['rev-parse', 'HEAD']), tip)
+  git(detached, ['restore', 'one'])
+  assert.deepEqual(await run(remove), { status: 200, path: detached })
   assert.deepEqual(await run({ action: 'remove', worktree: existing, expectedBranch: 'available' }), { status: 200, path: existing })
   assert.equal(git(source, ['rev-parse', 'refs/heads/available']), base)
 })

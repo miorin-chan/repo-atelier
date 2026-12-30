@@ -1,6 +1,6 @@
 import test, { after } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 
@@ -227,6 +227,67 @@ test('bulk overview reuses one worktree listing per root only within its discove
   assert.equal(listings.filter(path => path === fixture.local).length, 2)
   await overview({ ...params, repo: fixture.local }, traced.overview)
   assert.equal(listings.filter(path => path === fixture.local).length, 3)
+})
+
+test('status reports raw moves and private operation markers for just the selected checkout', async t => {
+  const { fork, linked } = fixture
+  const source = join(linked, 'a.txt'), moved = join(linked, 'moved.txt')
+  renameSync(source, moved)
+  t.after(() => renameSync(moved, source))
+  const scans: string[] = []
+  const traced = createHandlers(host({ subprocess: createFakeSubprocess({
+    beforeSpawn({ argv, cwd }) { if (argv.includes('status')) scans.push(cwd) },
+  }) }))
+  const read = async (worktree?: string) => {
+    const query = { scopeId: 's-overview', repo: fork, ...(worktree ? { worktree } : {}) }
+    const response = await traced.status(new Request(`http://localhost${route('/api/vcs.status', query)}`))
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const preview = await read(linked)
+  assert.equal(preview.repo.path, linked)
+  assert.equal(preview.total, 2) // Paired move plus the original dirty.txt.
+  assert.deepEqual(preview.checkout, { dirty: 3, operation: 'merge' })
+  assert.deepEqual(scans, [linked])
+  assert.deepEqual((await read()).checkout, { dirty: 0, operation: null })
+  assert.deepEqual(scans, [linked, fork])
+})
+
+test('manual status and overview cannot join older scans after a missed event', { timeout: 10_000 }, async t => {
+  const gate = Promise.withResolvers<void>(), scanned = Promise.withResolvers<void>()
+  t.after(() => gate.resolve())
+  const subprocess = fakeSubprocess()
+  let finished = 0
+  const traced = createHandlers(host({ subprocess: {
+    ...subprocess,
+    spawn(spec) {
+      const handle = subprocess.spawn(spec)
+      if (!spec.argv.includes('status')) return handle
+      return { ...handle, done: handle.done.then(async result => {
+        if (++finished === 2) scanned.resolve()
+        if (finished <= 2) await gate.promise
+        return result
+      }) }
+    },
+  } }))
+  async function read(params: Record<string, string>) {
+    const query = { scopeId: 's-overview', repo: fixture.local, ...params }
+    const [status, row] = await Promise.all([
+      traced.status(new Request(`http://localhost${route('/api/vcs.status', query)}`)).then(r => r.json()),
+      overview(query, traced.overview),
+    ])
+    return [status.total, repositoryLines(row.lines)[0].checkouts[0].dirty]
+  }
+  const pending = read({})
+  await scanned.promise
+  const file = join(fixture.local, 'missed.txt')
+  writeFileSync(file, 'new')
+  t.after(() => rmSync(file))
+  const manual = read({ fresh: '1' })
+  try {
+    assert.deepEqual(await manual, [1, 1])
+  } finally { gate.resolve() }
+  assert.deepEqual(await pending, [0, 0])
 })
 
 test('overlapping overviews share the same checkout scan and the next refresh reads again', { timeout: 10_000 }, async t => {

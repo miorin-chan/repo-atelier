@@ -26,6 +26,7 @@ import type {
   ContentTarget,
   FetchMode,
   FileContent,
+  GitCheckoutStatus,
   NameImpact,
   NameQuery,
   NameResult,
@@ -80,8 +81,9 @@ export interface VcsStatus {
   branch: StatusBranch | null
   /** The file groups; a backend without staging groups leaves them empty. */
   groups: Partial<StatusGroups>
-  /** Raw record count. */
+  /** Detail count after pairing moves but before truncation. */
   total: number
+  checkout?: GitCheckoutStatus
   /** Number of Git untracked entries before the display cap. */
   untrackedTotal?: number
   /** Added lines in Git untracked text files, or null when the total could not be read. */
@@ -216,7 +218,7 @@ export interface VcsBackend {
   revisionImpact?(root: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
   revisionOp?(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange): Promise<RevisionResult>
   /** Working state and the file groups. */
-  status(root: string, signal: AbortSignal, options?: { snapshot?: boolean }): Promise<VcsStatus>
+  status(root: string, signal: AbortSignal, options?: { snapshot?: boolean, checkout?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */
   commonDir(root: string, signal: AbortSignal): Promise<string | null>
   /** Live sibling trees, anchor first. */

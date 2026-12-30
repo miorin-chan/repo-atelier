@@ -60,7 +60,7 @@ import type { StatusBranch } from '../../core/status.js'
 import { buildStatusGroups, parseNumstat, parsePorcelainV2 } from '../../core/status.js'
 import { containPath } from '../contain.js'
 import { joinMovedFiles } from '../moved-files.js'
-import { gitDirectory, listGitRemotes, remoteNames, upstreamName } from '../git-utils.js'
+import { gitDirectory, listGitRemotes, readGitOperation, remoteNames, upstreamName } from '../git-utils.js'
 import { requireCommit, requireLocalBranch } from '../ref-utils.js'
 import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
 import { runGitBranchOp, switchBranch } from '../branch-ops.js'
@@ -296,7 +296,7 @@ export class GitBackend {
   }
 
   /** Working-tree status and the three file groups. */
-  async status(root: string, signal: AbortSignal): Promise<VcsStatus> {
+  async status(root: string, signal: AbortSignal, { checkout = false }: { checkout?: boolean } = {}): Promise<VcsStatus> {
     const statusResult = await this.git.run(
       ['status', '--porcelain=v2', '-z', '--branch', '--untracked-files=normal'],
       { cwd: root, signal },
@@ -306,10 +306,11 @@ export class GitBackend {
       throw new VcsError('internal', 'The repository status could not be read.')
     }
     const parsed = parsePorcelainV2(statusResult.stdout)
+    const dirty = parsed.entries.length
     const entries = await joinMovedFiles(this.ctx, this.git, root, parsed.entries, signal)
     const moved = new Set(entries.filter(entry => entry.worktree === 'R').map(entry => entry.path))
     const untracked = entries.filter(entry => entry.untracked).map(entry => entry.path)
-    const [staged, unstaged, untrackedAdded] = await Promise.all([
+    const [staged, unstaged, untrackedAdded, operation] = await Promise.all([
       this.git.run(['--no-pager', 'diff', '--numstat', '-z', '--cached'], {
         cwd: root,
         signal,
@@ -319,6 +320,7 @@ export class GitBackend {
         signal,
       }),
       this.#untrackedLineTotal(root, untracked, moved, signal),
+      checkout ? this.#checkoutOperation(root, signal) : null,
     ])
     if (staged.lossy || unstaged.lossy) throw outputTooLarge()
 
@@ -335,9 +337,23 @@ export class GitBackend {
       groups: grouped.groups,
       truncated: grouped.truncated,
       total: grouped.total,
+      ...(checkout ? { checkout: { dirty, operation } } : {}),
       untrackedTotal: grouped.untrackedTotal,
       untrackedAdded,
       defaultNode,
+    }
+  }
+
+  /** A linked tree's operation markers live in its private Git directory. */
+  async #checkoutOperation(root: string, signal: AbortSignal) {
+    try {
+      const marker = join(root, '.git')
+      const directory = (await this.ctx.fs.lstat(marker, undefined, signal))?.type === 'directory'
+        ? marker : await this.gitDir(root, signal)
+      return directory === null ? null : await readGitOperation(this.ctx, directory, signal)
+    } catch {
+      signal.throwIfAborted()
+      return null
     }
   }
 

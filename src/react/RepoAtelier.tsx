@@ -347,6 +347,10 @@ const EMPTY_REPOSITORIES: RepositoryListingState = Object.freeze({
   batchScope: 'all', batchConcurrency: BATCH_CONCURRENCY_DEFAULT, configRevision: null,
 })
 
+function statusReadKey(scope: string, working: number, fetch: number) {
+  return JSON.stringify([scope, working, fetch])
+}
+
 function computeReadKeys(
   scopeId: string,
   state: PanelState,
@@ -371,7 +375,7 @@ function computeReadKeys(
   const historyPathsKey = !showCurrentHead && (state.ref !== 'all' || snapshots) ? statusPathsKey : '[]'
   const historyScope = JSON.stringify([state.repo, state.ref, state.ref === 'all' ? [] : parseJson<string[]>(historyPathsKey)])
   const statusScope = JSON.stringify([scopeId, state.repo, manual.working, statusReadPathsKey])
-  const statusKey = JSON.stringify([statusScope, background.working, fetchRevision])
+  const statusKey = statusReadKey(statusScope, background.working, fetchRevision)
   const repositoriesScope = JSON.stringify([scopeId, manual.repositories, graphRevision])
   const repositoriesKey = JSON.stringify([repositoriesScope, background.repositories])
   const historyReadScope = JSON.stringify([scopeId, historyScope, manual.history, snapshots ? statusPathsKey : null])
@@ -739,6 +743,8 @@ export function RepoAtelier({
     historyPathsKey, historyScope, historyReadScope, historyKey,
     statusScope, statusKey, repositoriesScope, repositoriesKey,
   } = computeReadKeys(scopeId, state, repoInfo, manual, background, graphRevision, fetchRevision, checkedTrees, baseCapabilities)
+  const [targeted, setTargeted] = useState<{ key: string, paths: string } | null>(null)
+  const changedPathsKey = targeted?.key === statusKey ? targeted.paths : statusReadPathsKey
   const actionStatus = tileAnchorActions && state.repo !== null ? statuses[state.repo] ?? IDLE_STATUS : status
   const missingTool = !allScope && status.data === null && status.status === 'error' && status.error?.code === 'vcs-missing'
   const waitingForRepositories = (refreshing === 'refresh' || refreshing === 'worktree' || refreshing === 'change')
@@ -951,8 +957,8 @@ export function RepoAtelier({
       advanceBackground(['repositories', 'history', 'working'])
       return
     }
-    // An edit of a Jujutsu working copy also moves its commit.
-    if (requester === 'edit') setEditRevision(previous => previous + 1)
+    // A Jujutsu edit also moves its commit and already refreshes history.
+    if (requester === 'edit' && baseCapabilities?.workingCopy === 'row') setEditRevision(previous => previous + 1)
     const domains = requester === 'stage' || (requester === 'edit' && baseCapabilities?.workingCopy !== 'commit') ? ['working']
       : historyOnlyRefresh(requester) ? ['history']
         : requester === 'repositories' ? ['repositories']
@@ -1415,11 +1421,27 @@ export function RepoAtelier({
     }
   }, [activity.status, allScope, selectedActivity, state.activityEntry, state.activitySelected, update])
 
+  // Only hand off the selected paths once this exact status read has settled.
+  // A failed read can still display an old detail, never use it as a new count.
+  const checkoutStatuses = useMemo(() => {
+    if (repoInfo?.vcs !== 'git') return []
+    if (!repositoryReady || settledStatusKey !== statusKey) return null
+    const results: StatusData[] = []
+    for (const path of parseJson<string[]>(changedPathsKey)) {
+      const result = statuses[path]
+      if (result?.status !== 'ready' || !result.data?.checkout || result.data.repo?.path !== path) return []
+      results.push(result.data)
+    }
+    return results
+  }, [repoInfo?.vcs, repositoryReady, settledStatusKey, statusKey, changedPathsKey, statuses])
   const overviewData = useOverview(api, {
     active: reposShown && !waitingForSnapshots && !showingGitView,
-    reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, editRevision, overviewWriteRevision]),
+    reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, overviewWriteRevision]),
     repo: state.repo,
-    repoKey: JSON.stringify([state.repo, background.history, background.working]),
+    repoKey: JSON.stringify([state.repo, background.history]),
+    workingKey: JSON.stringify([background.working, editRevision]),
+    checkoutStatuses,
+    fresh: refreshing === 'refresh' || refreshing === 'repositories',
     repoUpdates: overviewUpdates,
     cached: workspaceEntryRef.current?.overview ?? null,
     onCache: (data, covered) => {
@@ -1928,11 +1950,12 @@ export function RepoAtelier({
     if (!repositoryReady || waitingForRepositories) return undefined
     if (lastStatusScope.current === statusScope && settledStatusKey === statusKey) return undefined
     const controller = new AbortController()
-    const paths = parseJson<string[]>(statusReadPathsKey)
     const foreground = lastStatusScope.current !== statusScope
+    const paths = parseJson<string[]>(foreground ? statusReadPathsKey : changedPathsKey)
     // When a previous read could not identify a unique operation, first read
     // back the resolved state. Subsequent pure-workspace refreshes snapshot again.
     const known = statusesRef.current
+    const fresh = !snapshots && foreground && refreshingRef.current === 'refresh'
     const snapshot = snapshots && foreground && refreshingRef.current === 'refresh'
       && !paths.some(path => known[path]?.error?.code === 'diverged')
     if (foreground) setStatuses(previous => Object.fromEntries(paths.map((path): [string, StatusEntry] => {
@@ -1947,9 +1970,9 @@ export function RepoAtelier({
         const path = paths[cursor++]
         const reader: Api = path === state.repo ? api : siblingApi
         try {
-          const data = snapshot
-            ? await reader.status(path, controller.signal, { readOnly: known[path]?.data?.workingCopy?.colocated === true })
-            : await sharedRead(JSON.stringify(['status', state.repo, path, snapshots, manual.working]), controller.signal,
+          const data = snapshot || fresh
+            ? await reader.status(path, controller.signal, { readOnly: known[path]?.data?.workingCopy?.colocated === true, fresh })
+            : await sharedRead(JSON.stringify(['status', state.repo, path, snapshots, manual.working, background.working]), controller.signal,
               signal => reader.status(path, signal, { readOnly: snapshots }))
           if (controller.signal.aborted) return
           const next: StatusEntry = { status: 'ready', data, error: null }
@@ -1992,7 +2015,7 @@ export function RepoAtelier({
       }
     })
     return () => { controller.abort() }
-  }, [api, background.working, cacheStatuses, manual.working, repositoryReady, settledStatusKey, sharedRead, siblingApi, snapshots, state.repo, statusKey, statusReadPathsKey, statusScope, waitingForRepositories])
+  }, [api, background.working, cacheStatuses, changedPathsKey, manual.working, repositoryReady, settledStatusKey, sharedRead, siblingApi, snapshots, state.repo, statusKey, statusReadPathsKey, statusScope, waitingForRepositories])
 
   useEffect(() => {
     if (!repositoryReady || detailInteracting || allScope) return
@@ -2145,7 +2168,15 @@ export function RepoAtelier({
     history: activityBusy || repositoryReady && validHistoryRange && settledHistoryKey !== historyKey,
     activity: activityBusy,
     catchUpDomains,
-    onRefresh: advanceBackground,
+    onRefresh: (domains, paths) => {
+      // A partial read is valid only for the next revision of this exact selection.
+      if (domains.includes('working')) {
+        setTargeted(paths && repoInfo?.vcs === 'git' && settledStatusKey === statusKey
+          ? { key: statusReadKey(statusScope, background.working + 1, fetchRevision), paths: JSON.stringify(paths) }
+          : null)
+      }
+      advanceBackground(domains)
+    },
     onReconnect: onWatchReconnect,
   })
 

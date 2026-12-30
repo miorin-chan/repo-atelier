@@ -45,7 +45,7 @@ export interface WatchStream {
   /** Report that one write finished, carrying its domains and origin. */
   completeWrite(changes: readonly string[], writer: string | undefined): void
   /** Mark domains stale, coalescing the notification. */
-  invalidate(changes: readonly string[], writer?: string): void
+  invalidate(changes: readonly string[], writer?: string, workingRoot?: string): void
   /** Arm the coalescing timer. */
   schedule(): void
   /** Re-check Jujutsu operation heads after a snapshot. */
@@ -451,6 +451,7 @@ export function createWatchHub(
     let ready = false
     let manual = false
     const domains = new Set<string>()
+    const affectedRoots = new Set<string>()
     let origin: string | undefined
 
     function keep(stop: (() => void) | null): void {
@@ -488,8 +489,13 @@ export function createWatchHub(
     function send(): void {
       if (active.aborted || !ready || controller === undefined || controller.desiredSize === null || controller.desiredSize <= 0 || domains.size === 0
         || [...writes].some(write => storeMatch(stream, write) || write.resolving && repo?.vcs === write.repo.vcs)) return
-      const frame = sse('invalidate', { domains: [...domains], ...(!gitView && origin === client && origin !== undefined ? { origin } : {}) })
+      const frame = sse('invalidate', {
+        domains: [...domains],
+        ...(affectedRoots.size > 0 && affectedRoots.size < roots.length ? { worktrees: [...affectedRoots] } : {}),
+        ...(!gitView && origin === client && origin !== undefined ? { origin } : {}),
+      })
       domains.clear()
+      affectedRoots.clear()
       origin = undefined
       controller.enqueue(frame)
     }
@@ -506,10 +512,13 @@ export function createWatchHub(
         // returned. Its client's post-write reads will see that state too.
         origin = covered ? writer : undefined
       },
-      invalidate(changes, writer) {
+      invalidate(changes, writer, workingRoot) {
         if (gitView && changes.includes(REPOSITORIES)) membershipChanged = true
         if (!gitView && repo?.vcs === 'git' && changes.includes(WORKING)) {
-          for (const root of roots) invalidateStatus(root)
+          for (const root of workingRoot === undefined ? roots : [workingRoot]) {
+            affectedRoots.add(root)
+            invalidateStatus(root)
+          }
         }
         if (domains.size === 0) origin = writer
         else if (origin !== writer) origin = undefined
@@ -530,7 +539,7 @@ export function createWatchHub(
     streams.add(stream)
     active.addEventListener('abort', dispose, { once: true })
     try {
-      const receive: WatchReceive = changes => stream.invalidate(changes)
+      const receive: WatchReceive = (changes, root) => stream.invalidate(changes, undefined, root)
       const [, checkOperation] = await Promise.all([
         watchDiscovery(files, cwd, repo === null, receive, active, keep),
         repo === null ? undefined : watchRepository(files, {

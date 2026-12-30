@@ -223,6 +223,13 @@ export type FileContent =
 /** An unfinished Git operation in one checkout. */
 export type GitOperation = 'rebase' | 'merge' | 'cherry-pick' | 'revert' | 'bisect'
 
+/** Facts a Git status read can replace on its own checkout's overview row. */
+export interface GitCheckoutStatus {
+  /** Porcelain records before pairing moves, grouping or truncation. */
+  dirty: number
+  operation: GitOperation | null
+}
+
 /** An unfinished operation in one checkout. */
 export type OverviewOperation = GitOperation | 'conflict'
 

@@ -642,7 +642,7 @@ export function createHandlers(ctx: AtelierHost, {
       try {
         await backend.require(signal)
         const repository: OverviewRepository = await backend.overview(path, {
-          registered, statusLimiter, signal, gitWorktrees, gitDirty: watchHub.gitDirty,
+          registered, statusLimiter, signal, gitWorktrees, gitDirty: watchHub.gitDirty, fresh: query.get('fresh') === '1',
         })
         return { type: 'repository', repository }
       } catch (error) {
@@ -713,8 +713,10 @@ export function createHandlers(ctx: AtelierHost, {
     const query = new URL(request.url).searchParams
     const repo = await requireBrowseTarget(query, request.signal)
     await repo.backend.require(request.signal)
-    const readStatus = (signal: AbortSignal) => repo.backend.status(repo.root, signal, { snapshot: query.get('readOnly') !== '1' })
-    const answer = repo.vcs === 'git'
+    const readStatus = (signal: AbortSignal) => repo.backend.status(repo.root, signal, { snapshot: query.get('readOnly') !== '1', checkout: true })
+    const fresh = query.get('fresh') === '1'
+    if (fresh && repo.vcs === 'git') watchHub.gitStatus.invalidate(repo.root)
+    const answer = repo.vcs === 'git' && !fresh
       ? await watchHub.gitStatus.read(repo.root, readStatus, request.signal)
       : await readStatus(request.signal)
     return json({

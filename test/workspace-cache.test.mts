@@ -370,7 +370,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
 
 // Keep the real panel effects and the host's response ordering independent. No watch
 // events are needed to refresh the originating panel after its own index write.
-async function stagingPanel(context, run) {
+async function stagingPanel(context, run, multiple = false) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost', pretendToBeVisual: true })
   const { document } = window
   const es = installEventSources()
@@ -379,19 +379,29 @@ async function stagingPanel(context, run) {
   const tree = (path, primary) => ({ path, name: path.split('/').at(-1), primary, branch: primary ? 'main' : 'topic', head: '1'.repeat(40) })
   const repositories = [{ ...a, worktrees: [tree(a.path, false), tree(primary, true)] }, b]
   const reads = [], writes = [], statuses = []
-  const hold = { overview: null, stage: null }
+  const hold = { overview: null, stage: null, status: null }
+  const disk = { operation: null, dirty: 1, primary: 7, other: 0, branch: 'topic', staged: false, failStatus: false }
+  const forced = []
   let staged = false
-  let dirty = 1
   const fetch = async (url, init) => {
     const query = new URL(url, window.location.href)
     const repo = query.searchParams.get('repo')
+    if (query.searchParams.get('fresh') === '1') forced.push(query.pathname)
     switch (query.pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: '/ws', repositories })
       case '/api/vcs.log': return Response.json({ commits: [], truncated: false })
       case '/api/vcs.status': {
-        statuses.push(repo)
-        const status = makeStatus(repo === a.path ? a : b)
-        if (repo === a.path && staged) status.groups.staged = status.groups.unstaged.splice(0)
+        const path = query.searchParams.get('worktree') ?? repo
+        statuses.push(path)
+        if (disk.failStatus) return Response.json({ error: { code: 'internal' } }, { status: 500 })
+        const status = makeStatus(path === a.path ? a : path === primary ? makeRepo('main', primary) : b)
+        if (path === primary) status.checkout = { dirty: disk.primary, operation: null }
+        if (path === a.path) {
+          status.branch.name = disk.branch
+          status.checkout = { dirty: disk.dirty, operation: disk.operation }
+          if (staged || disk.staged) status.groups.staged = status.groups.unstaged.splice(0)
+        }
+        await hold.status
         return Response.json(status)
       }
       case '/api/vcs.stage': {
@@ -399,14 +409,14 @@ async function stagingPanel(context, run) {
         writes.push([body.repo, body.scope])
         await hold.stage
         staged = body.scope === 'unstaged'
-        dirty++
+        disk.dirty++
         return Response.json({})
       }
       case '/api/vcs.overview': {
         reads.push(repo)
         const linked = makeOverviewRepo(a.path, a.name)
-        linked.checkouts = [{ ...tree(a.path, false), dirty }, { ...tree(primary, true), dirty: 7 }]
-        const rows = [linked, makeOverviewRepo(b.path, b.name)].filter(row => !repo || row.path === repo)
+        linked.checkouts = [{ ...tree(a.path, false), branch: disk.branch, dirty: disk.dirty, operation: disk.operation }, { ...tree(primary, true), dirty: disk.primary }]
+        const rows = [linked, makeOverviewRepo(b.path, b.name, { dirty: disk.other })].filter(row => !repo || row.path === repo)
         await hold.overview // Deliberately let superseded responses arrive after cancellation.
         return new Response([...rows.map(repository => ({ type: 'repository', repository })), { type: 'done' }]
           .map(line => JSON.stringify(line)).join('\n'))
@@ -431,7 +441,8 @@ async function stagingPanel(context, run) {
   context.mock.timers.enable({ apis: ['setTimeout'] })
   const root = createRoot(document.querySelector('main'))
   const scopeId = 'stage'
-  saveState(scopeId, { ...defaultState(), repo: a.path, node: worktreeNode(a.path), nodeChosen: true, reposFolded: false })
+  saveState(scopeId, { ...defaultState(), repo: a.path, node: worktreeNode(a.path), nodeChosen: true, reposFolded: false,
+    worktrees: multiple ? [a.path, primary] : [a.path] })
   const render = refresh => act(async () => { root.render(createElement(RepoAtelier, { scopeId, t, cache, workspaceKey: '/ws', refresh })) })
   const click = selector => act(async () => {
     const button = document.querySelector(selector)
@@ -442,7 +453,10 @@ async function stagingPanel(context, run) {
     await render(null)
     assert.deepEqual(reads.splice(0), [null])
     const entry = cache.resolve(scopeId, '/ws')
-    await run({ a: a.path, b: b.path, primary, entry, reads, writes, statuses, hold, render,
+    await run({ a: a.path, b: b.path, primary, entry, reads, writes, statuses, hold, render, disk, forced,
+      invalidate: worktrees => act(async () => {
+        es.latest().dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'], worktrees }) }))
+      }),
       toggle: () => click('.vcs-stage-file'), select: path => click(`[data-repository="${path}"]`),
       remount: async () => {
         await act(async () => { root.render(null) })
@@ -458,6 +472,104 @@ async function stagingPanel(context, run) {
     window.close()
   }
 }
+
+test('a slow save and queued index replacements share one detail read per round, even for a linked anchor', async context => {
+  await stagingPanel(context, async ({ a, primary, entry, reads, statuses, hold, disk, invalidate, tick }) => {
+    const row = () => entry.overview.repositories.get(a)
+    const original = row()
+    const slow = Promise.withResolvers<void>()
+    statuses.length = 0
+    hold.status = slow.promise
+    disk.dirty = 2 // The moved file still occupies one detail row.
+    await invalidate()
+    await tick()
+    disk.staged = true
+    disk.dirty = 1
+    disk.operation = 'merge'
+    await invalidate()
+    await invalidate()
+    await tick()
+    assert.deepEqual(reads, [], 'a slow status must not race a second overview scan')
+    assert.deepEqual(statuses, [a])
+    hold.status = null
+    await act(async () => { slow.resolve() })
+    assert.equal(row().checkouts[0].dirty, 2)
+    assert.equal(original.checkouts[0].dirty, 1)
+    await tick()
+    await tick()
+    assert.deepEqual(statuses, [a, a])
+    assert.deepEqual(reads, [])
+    assert.equal(entry.repos.get(a).statuses[a].data.groups.staged.length, 1)
+    assert.equal(row().checkouts[0].operation, 'merge')
+    assert.deepEqual(row().checkouts.map(tree => [tree.path, tree.dirty]), [[a, 1], [primary, 7]])
+    assert.equal(row().pointers, original.pointers)
+  })
+})
+
+test('a multi-selection reads only changed worktrees and widens the batch on an unscoped signal', async context => {
+  await stagingPanel(context, async ({ a, primary, entry, reads, statuses, disk, invalidate, tick }) => {
+    assert.deepEqual(statuses.splice(0), [a, primary])
+    const original = entry.repos.get(a).statuses[a].data
+    disk.primary++
+    await invalidate([primary])
+    await tick()
+    await tick()
+    assert.deepEqual(statuses.splice(0), [primary])
+    assert.equal(entry.repos.get(a).statuses[a].data, original)
+    assert.deepEqual(entry.overview.repositories.get(a).checkouts.map(tree => tree.dirty), [1, 8])
+    for (const extra of [[a], undefined, ['/unknown']]) {
+      await invalidate([primary])
+      await invalidate(extra)
+      await tick()
+      assert.deepEqual(statuses.splice(0).sort(), [a, primary].sort())
+    }
+    await tick()
+    assert.deepEqual(reads, [])
+  }, true)
+})
+
+test('manual refresh recovers a missed change in both repositories and ignores late detail', async context => {
+  await stagingPanel(context, async ({ a, b, entry, reads, hold, disk, forced, invalidate, tick, render }) => {
+    const old = Promise.withResolvers<void>()
+    hold.status = old.promise
+    await invalidate()
+    await tick()
+    disk.dirty = 2
+    disk.other = 3 // No watch event for either change.
+    hold.status = null
+    await render({ revision: 1, reason: 'manual' })
+    await act(async () => { old.resolve() })
+    await tick()
+    assert.deepEqual(forced.sort(), ['/api/vcs.overview', '/api/vcs.status'])
+    assert.deepEqual(reads, [null])
+    assert.equal(entry.repos.get(a).statuses[a].data.checkout.dirty, 2)
+    assert.deepEqual([a, b].map(repo => entry.overview.repositories.get(repo).checkouts[0].dirty), [2, 3])
+  })
+})
+
+test('a failed background detail cannot supply its retained count to the overview', async context => {
+  await stagingPanel(context, async ({ a, entry, reads, disk, invalidate, tick }) => {
+    disk.dirty = 4
+    disk.failStatus = true
+    await invalidate()
+    await tick()
+    await tick()
+    assert.deepEqual(reads, [a])
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].dirty, 4)
+    assert.equal(entry.repos.get(a).statuses[a].data.checkout.dirty, 1)
+  })
+})
+
+test('a changed branch in a working-only response requires the current repository pointers', async context => {
+  await stagingPanel(context, async ({ a, entry, reads, disk, invalidate, tick }) => {
+    disk.branch = 'another'
+    await invalidate()
+    await tick()
+    await tick()
+    assert.deepEqual(reads, [a])
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].branch, 'another')
+  })
+})
 
 test('stage and unstage refresh the linked entry and its checkouts without sweeping other repositories', async context => {
   await stagingPanel(context, async ({ a, primary, entry, reads, writes, toggle, tick }) => {
