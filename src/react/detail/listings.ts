@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { CONCURRENCY, TaskPool } from '../../core/concurrency.js'
 import type { Api } from '../api.js'
 import type { TreeListing } from '../../core/tree.js'
 import { rememberLru } from './detail.js'
@@ -17,9 +18,6 @@ import type { FileVersion } from './browse.js'
 /** Listings of immutable versions kept for the page, by repository, version, and directory. */
 const LISTING_CACHE_MAX = 200
 const listingCache = new Map<string, TreeListing>()
-
-/** Listing requests in flight at once. */
-const LISTING_CONCURRENCY = 4
 
 /** Forget every kept listing; tests start from an empty cache. */
 export function clearListingCache(): void {
@@ -48,10 +46,8 @@ export function useListings(
   const [listings, setListings] = useState<Map<string, ListingState>>(() => new Map())
   const targetKey = JSON.stringify([repo, version.scope, version.rev])
   const versionKey = JSON.stringify([targetKey, ignored, freshness])
-  const inflight = useRef(new Map<string, AbortController>())
-  const waiting = useRef<string[]>([])
-  // The directories asked for at this version, so each is read once.
-  const requested = useRef(new Set<string>())
+  // Each version owns its pending reads and the set of paths already requested.
+  const reads = useRef<{ pool: TaskPool, signal: AbortSignal, requested: Set<string> } | null>(null)
   // Re-reading the same working tree keeps ready listings visible until fresh
   // ones replace them, while pruning closed directories on the first request.
   const refreshed = useRef(versionKey)
@@ -59,50 +55,28 @@ export function useListings(
     setListings(new Map())
   }, [targetKey])
   useLayoutEffect(() => {
-    requested.current = new Set()
-    return () => {
-      for (const controller of inflight.current.values()) controller.abort()
-      inflight.current.clear()
-      waiting.current = []
-    }
+    const controller = new AbortController()
+    reads.current = { pool: new TaskPool(CONCURRENCY.listings), signal: controller.signal, requested: new Set() }
+    return () => controller.abort()
   }, [versionKey])
 
   const readerRef = useRef({ api, repo, version, ignored })
   readerRef.current = { api, repo, version, ignored }
-  const pump = useCallback(() => {
-    while (inflight.current.size < LISTING_CONCURRENCY && waiting.current.length > 0) {
-      const path = waiting.current.shift()!
-      const { api: reader, repo: root, version: at, ignored: all } = readerRef.current
-      const controller = new AbortController()
-      inflight.current.set(path, controller)
-      reader.tree(root, { scope: at.scope, rev: at.rev, path, ignored: all }, controller.signal).then(
-        (listing): ListingState => {
-          if (at.scope !== 'worktree' && !reader.gitView) rememberLru(listingCache, listingKey(root, at, path), listing, LISTING_CACHE_MAX)
-          return { status: 'ready', listing }
-        },
-        (): ListingState => ({ status: 'error' }),
-      ).then(state => {
-        if (controller.signal.aborted) return
-        inflight.current.delete(path)
-        if (state.status === 'error') requested.current.delete(path)
-        setListings(previous => new Map(previous).set(path, state))
-        pump()
-      })
-    }
-  }, [])
 
   /** Ask for the listings of these directories; each is read once per version. */
   const request = useCallback((needed: readonly string[]) => {
+    if (reads.current === null) return
+    const { pool, signal, requested } = reads.current
     const refresh = refreshed.current !== versionKey
     if (refresh) refreshed.current = versionKey
     const missing: string[] = []
     for (const path of needed) {
-      if (requested.current.has(path)) continue
-      requested.current.add(path)
+      if (requested.has(path)) continue
+      requested.add(path)
       missing.push(path)
     }
     if (missing.length === 0 && !refresh) return
-    const { api: reader, repo: root, version: at } = readerRef.current
+    const { api: reader, repo: root, version: at, ignored: all } = readerRef.current
     const cached = (path: string) => (at.scope === 'worktree' || reader.gitView ? undefined : listingCache.get(listingKey(root, at, path)))
     const wanted = refresh ? new Set(needed) : null
     setListings(previous => {
@@ -121,9 +95,19 @@ export function useListings(
       }
       return next ?? previous
     })
-    waiting.current.push(...missing.filter(path => cached(path) === undefined && !inflight.current.has(path)))
-    pump()
-  }, [pump, versionKey])
+    for (const path of missing) {
+      if (cached(path) !== undefined) continue
+      void pool.run(() => reader.tree(root, { scope: at.scope, rev: at.rev, path, ignored: all }, signal), signal).then(listing => {
+        if (signal.aborted) return
+        if (at.scope !== 'worktree' && !reader.gitView) rememberLru(listingCache, listingKey(root, at, path), listing, LISTING_CACHE_MAX)
+        setListings(previous => new Map(previous).set(path, { status: 'ready', listing }))
+      }, () => {
+        if (signal.aborted) return
+        requested.delete(path)
+        setListings(previous => new Map(previous).set(path, { status: 'error' }))
+      })
+    }
+  }, [versionKey])
 
   return { listings, request }
 }

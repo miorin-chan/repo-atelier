@@ -77,7 +77,7 @@ import { runChange, readChangeImpact, readConflictFiles } from '../jujutsu-chang
 import { readNameImpact, runName } from '../jujutsu-name.js'
 import type { RevisionQuery, RevisionWrite } from '../../core/revision.js'
 import { readRevisionImpact, runRevision } from '../jujutsu-revision.js'
-import type { Limiter, OverviewRepository } from '../overview.js'
+import type { OverviewReadOptions, OverviewRepository } from '../overview.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import { COMMIT_FILE_MAX } from '../commit.js'
 import { LOG_SKIP_MAX } from '../log.js'
@@ -191,7 +191,7 @@ export class JujutsuBackend {
     return runRevision(this.runner, root, request, signal, changed)
   }
 
-  overview(root: string, options: { registered: boolean, statusLimiter?: Limiter, signal: AbortSignal }): Promise<OverviewRepository> {
+  overview(root: string, options: OverviewReadOptions): Promise<OverviewRepository> {
     return readJjOverview({ ctx: this.ctx, runner: this.runner, root, ...options })
   }
 

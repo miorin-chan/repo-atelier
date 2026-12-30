@@ -17,7 +17,7 @@
 
 import { basename, dirname, isAbsolute } from 'node:path'
 
-import { loadRepositoriesConfig, probeUnlistedHint, requireCwdTarget, scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
+import { loadRepositoriesConfig, mapLimited, probeUnlistedHint, requireCwdTarget, scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
 import type { WorkspaceFsDirEntry } from '@miorin/workspace-repositories/node'
 
 import type { AtelierHost } from './host.js'
@@ -38,7 +38,8 @@ import type { SyncMode } from './sync.js'
 import { createBackends } from './vcs/index.js'
 import type { BackendRegistry, VcsBackend, VcsCapabilities } from './vcs/index.js'
 import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './log.js'
-import { createLimiter, mapLimited, unsupportedOverview } from './overview.js'
+import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
+import { unsupportedOverview } from './overview.js'
 import type { GitOverviewWorktrees, OverviewRepository } from './overview.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { isFullSha, repositoryName, sameRepoPath, validateRelPath, validateSha } from './paths.js'
@@ -365,7 +366,7 @@ export function createHandlers(ctx: AtelierHost, {
   async function groupRepositories(roots: DiscoveredRepository[], signal: AbortSignal) {
     // Keep complete backend results separate from the picker's synthetic anchors and shared sibling budget.
     const gitWorktrees = new Map<string, GitOverviewWorktrees>()
-    const probed = await mapLimited(roots, 8, async repo => {
+    const probed = await mapLimited(roots, CONCURRENCY.discovery, async repo => {
       const backend = repo.vcs === undefined ? undefined : backends.get(repo.vcs)
       if (typeof backend?.worktrees !== 'function') return { repo, entry: { ...repo, capabilities: backend?.capabilities } as GroupedRepository, trees: null as Worktree[] | null, forgotten: false, truncated: false }
       const entry: GroupedRepository = { ...repo, capabilities: backend.capabilities }
@@ -518,7 +519,7 @@ export function createHandlers(ctx: AtelierHost, {
     const { cwd } = await requireScope(query)
     signal.throwIfAborted()
     const { repositories } = await findRepositories(cwd, signal)
-    const results = await mapLimited(repositories, 4, async (item): Promise<{ repo: string; page: ActivityRepositoryAnswer } | ActivityFailure> => {
+    const results = await mapLimited(repositories, CONCURRENCY.repositories, async (item): Promise<{ repo: string; page: ActivityRepositoryAnswer } | ActivityFailure> => {
       signal.throwIfAborted()
       const repo = item.path
       try {
@@ -631,7 +632,7 @@ export function createHandlers(ctx: AtelierHost, {
     }
     const reading = new AbortController()
     const signal = AbortSignal.any([request.signal, reading.signal])
-    const statusLimiter = createLimiter(4)
+    const statusLimiter = new TaskPool(CONCURRENCY.overviewStatus)
     const encoder = new TextEncoder()
 
     const readOne = async ({ path, vcs, gitWorktrees }: typeof targets[number]): Promise<Record<string, unknown>> => {
@@ -657,8 +658,10 @@ export function createHandlers(ctx: AtelierHost, {
         }
         const run = async () => {
           send({ type: 'scope', cwd, repositories: targets.length })
-          const limiter = createLimiter(4)
-          await Promise.all(targets.map(target => limiter.run(async () => { send(await readOne(target)) })))
+          await mapLimited(targets, CONCURRENCY.repositories, async target => {
+            signal.throwIfAborted()
+            send(await readOne(target))
+          })
           send({ type: 'done' })
         }
         run().then(() => {

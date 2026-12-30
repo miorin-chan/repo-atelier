@@ -18,9 +18,6 @@ export const FOLD_LINES = 1000
 /** Changed lines expanded files may render before the remaining files stay folded. */
 export const STREAM_BUDGET = 20_000
 
-/** Diff requests in flight at once. */
-export const MAX_PARALLEL = 4
-
 /** Below this tree width the side-by-side layout renders as one column. */
 export const SPLIT_MIN_WIDTH = 640
 

@@ -23,6 +23,7 @@ import { mapLimited } from '@miorin/workspace-repositories/node'
 
 import type { AtelierHost } from './host.js'
 
+import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
 import { outputTooLarge, VcsError } from '../core/errors.js'
 import type {
   OverviewCheckout,
@@ -55,7 +56,7 @@ export const OVERVIEW_GRAPH_MAX = 50_000
 /** Pointers per `%(is-base:)` listing, keeping argv short. */
 const IS_BASE_BATCH = 64
 /** Concurrent fallback counts per repository. */
-const FALLBACK_CONCURRENCY = 4
+const FALLBACK_CONCURRENCY = CONCURRENCY.revisionCounts
 
 /** Git releases that added the two for-each-ref atoms. */
 const AHEAD_BEHIND_VERSION: GitVersion = [2, 41, 0]
@@ -78,32 +79,6 @@ export interface RefRecord {
   time: number | null
   subject: string
 }
-
-/** Bounded concurrency shared by the reads of one request. */
-export interface Limiter {
-  run<T>(task: () => Promise<T>): Promise<T>
-}
-
-/** A limiter that runs at most `size` tasks at once. */
-export function createLimiter(size: number): Limiter {
-  let active = 0
-  const waiting: Array<() => void> = []
-  return {
-    async run(task) {
-      if (active < size) active += 1
-      else await new Promise<void>(resolve => { waiting.push(resolve) })
-      try {
-        return await task()
-      } finally {
-        const next = waiting.shift()
-        if (next === undefined) active -= 1
-        else next()
-      }
-    },
-  }
-}
-
-export { mapLimited }
 
 /** Parse `git version` output. */
 export function parseGitVersion(stdout: string): GitVersion | null {
@@ -225,7 +200,7 @@ export interface OverviewReadOptions {
   registered: boolean
   signal: AbortSignal
   /** Shared bound for the per-checkout status reads of one request. */
-  statusLimiter?: Limiter
+  statusLimiter?: Pick<TaskPool, 'run'>
   gitWorktrees?: GitOverviewWorktrees
 }
 
@@ -420,7 +395,7 @@ async function* overviewTrees(options: GitOverviewOptions, common: string | null
 /** Read one Git repository's overview. */
 export async function readGitOverview(options: GitOverviewOptions): Promise<OverviewRepository> {
   const { ctx, git, root, registered, signal } = options
-  const statusLimiter = options.statusLimiter ?? createLimiter(4)
+  const statusLimiter = options.statusLimiter ?? new TaskPool(CONCURRENCY.overviewStatus)
   let truncated = false
 
   const common = options.gitWorktrees?.commonDir ?? await gitCommonDirAt(git, root, signal)
@@ -443,7 +418,7 @@ export async function readGitOverview(options: GitOverviewOptions): Promise<Over
     listStashes(git, root, signal),
     Promise.all(checkouts.map(tree => statusLimiter.run(async () => {
       Object.assign(tree, await occupancy(ctx, git, tree, common, signal))
-    }))),
+    }, signal))),
   ])
   const remotes = [...remoteList].sort()
   if (refsOut.lossy) throw outputTooLarge()

@@ -4,6 +4,7 @@ import { lstat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { mapLimited } from '@miorin/workspace-repositories/node'
 import { CONTENT_QUERY_MIN } from '../core/content-search.js'
+import { CONCURRENCY } from '../core/concurrency.js'
 import { badRequest, notFound, VcsError } from '../core/errors.js'
 import { parseTreeDir, SEARCH_QUERY_MAX } from '../core/tree.js'
 import type { TreeTarget } from '../core/tree.js'
@@ -55,7 +56,7 @@ export async function workingFiles(root: string, status: VcsStatus, signal: Abor
   const groups = Object.fromEntries(Object.entries(status.groups).map(([key, entries]) => [key,
     entries.filter(entry => visible(entry.path) && (!entry.origPath || visible(entry.origPath)))] as const))
   const paths = new Set(Object.values(groups).flat().filter(entry => !entry.directory).map(entry => entry.path))
-  const fileVersions = Object.fromEntries(await mapLimited([...paths], 8, async path =>
+  const fileVersions = Object.fromEntries(await mapLimited([...paths], CONCURRENCY.fileVersions, async path =>
     [path, await fileVersion(root, path, signal)] as const))
   return { groups, fileVersions }
 }

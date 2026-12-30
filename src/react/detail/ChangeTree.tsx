@@ -46,15 +46,14 @@ import type { ElementLike } from '../keys.js'
 import { Button, Chevron, LineStat, UntrackedStat } from '../ui.jsx'
 import { Bar, barWidth } from '../skeleton.jsx'
 import {
-  DIFF_CACHE_LIMIT, MAX_PARALLEL, changedLines, diffCacheKey, diffTargets, estimateHeight, isFolded, rememberLru, rowAt, wholeStreamLimits,
+  DIFF_CACHE_LIMIT, changedLines, diffCacheKey, diffTargets, estimateHeight, isFolded, rememberLru, rowAt, wholeStreamLimits,
 } from './detail.js'
 import type { FoldReason } from './detail.js'
 import { adoptComparison, keepsActiveFiles } from './comparison.js'
 import { cachedContent, canFillGaps, contentKey, contentTarget, isFileContent, rememberContent } from './content.js'
 import type { ContentFetch, ContentFetchResult } from './content.js'
 import type { ComparisonAnswer } from './comparison.js'
-import { createQueue } from './queue.js'
-import type { RequestQueue } from './queue.js'
+import { CONCURRENCY, TaskPool } from '../../core/concurrency.js'
 import { StageAction } from './StageAction.js'
 import { StageCheckbox } from './StageCheckbox.js'
 import { FileStageMenu } from './FileStageMenu.jsx'
@@ -919,7 +918,7 @@ export function ChangeTree({
   const selectionClearersRef = useRef(new Map<string, () => boolean>())
   const restoredRef = useRef(false)
   const lastInputRef = useRef<'scroll' | 'keyboard'>('scroll')
-  const queue = useMemo<RequestQueue>(() => createQueue(MAX_PARALLEL), [])
+  const queue = useMemo(() => new TaskPool(CONCURRENCY.diff), [])
   // Scrolling and the cursor change these marks without rendering the tree.
   const [observedFiles] = useState(() => (typeof IntersectionObserver === 'undefined' ? null : createRowSet()))
   const nearFiles = observedFiles ?? EVERY_ROW
@@ -1041,29 +1040,23 @@ export function ChangeTree({
     }
     const controller = new AbortController()
     let settled = false
-    const cancel = queue.enqueue(() => {
-      if (controller.signal.aborted) return Promise.resolve()
-      return api.diff(repo, target, controller.signal).then(diff => {
-        if (controller.signal.aborted) return
-        settled = true
-        if (!isValidDiff(diff)) {
-          onAnswer({ status: 'error', diff: null })
-          return
-        }
-        const result: DiffFetchResult = { status: 'ready', diff }
-        rememberLru(requestCache, key, result, DIFF_CACHE_LIMIT)
-        onAnswer(result)
-      }, (error: RequestFailure) => {
-        if (error?.name === 'AbortError' || controller.signal.aborted) return
-        settled = true
-        onAnswer({ status: error?.code === 'not-found' ? 'missing' : 'error', diff: null })
-      })
+    const { signal } = controller
+    void queue.run(() => api.diff(repo, target, signal), signal).then(diff => {
+      if (signal.aborted) return
+      settled = true
+      if (!isValidDiff(diff)) {
+        onAnswer({ status: 'error', diff: null })
+        return
+      }
+      const result: DiffFetchResult = { status: 'ready', diff }
+      rememberLru(requestCache, key, result, DIFF_CACHE_LIMIT)
+      onAnswer(result)
+    }, (error: RequestFailure) => {
+      if (error?.name === 'AbortError' || signal.aborted) return
+      settled = true
+      onAnswer({ status: error?.code === 'not-found' ? 'missing' : 'error', diff: null })
     })
-    return () => {
-      if (settled) return
-      cancel()
-      controller.abort()
-    }
+    return () => { if (!settled) controller.abort() }
   }, [api, queue, repo])
 
   /** Ask for one full text through the shared cache and the queue; returns a canceller. */
@@ -1076,28 +1069,22 @@ export function ChangeTree({
     }
     const controller = new AbortController()
     let settled = false
-    const cancel = queue.enqueue(() => {
-      if (controller.signal.aborted) return Promise.resolve()
-      return api.file(repo, target, controller.signal).then(content => {
-        if (controller.signal.aborted) return
-        settled = true
-        if (!isFileContent(content)) {
-          onAnswer({ status: 'error' })
-          return
-        }
-        if (!api.gitView) rememberContent(key, target, newOid, content)
-        onAnswer({ status: 'ready', content })
-      }, (error: RequestFailure) => {
-        if (error?.name === 'AbortError' || controller.signal.aborted) return
-        settled = true
+    const { signal } = controller
+    void queue.run(() => api.file(repo, target, signal), signal).then(content => {
+      if (signal.aborted) return
+      settled = true
+      if (!isFileContent(content)) {
         onAnswer({ status: 'error' })
-      })
+        return
+      }
+      if (!api.gitView) rememberContent(key, target, newOid, content)
+      onAnswer({ status: 'ready', content })
+    }, (error: RequestFailure) => {
+      if (error?.name === 'AbortError' || signal.aborted) return
+      settled = true
+      onAnswer({ status: 'error' })
     })
-    return () => {
-      if (settled) return
-      cancel()
-      controller.abort()
-    }
+    return () => { if (!settled) controller.abort() }
   }, [api, queue, repo])
 
   // The parent's callback may change every render; FileBody keeps one.

@@ -20,6 +20,7 @@ import type { AtelierHost } from './host.js'
 import { containPath } from './contain.js'
 import { CONTENT_MAX_BYTES, looksBinary } from './content.js'
 import { contentAnswer } from '../core/content-search.js'
+import { CONCURRENCY } from '../core/concurrency.js'
 import type { ContentSearchAnswer, RawHit } from '../core/content-search.js'
 import { DIFF_MAX_BYTES, isBinaryDiff } from '../core/diff.js'
 import { outputTooLarge, VcsError } from '../core/errors.js'
@@ -46,7 +47,7 @@ const LEVEL_MAX_BYTES = 1024 * 1024
 const SEARCH_MAX_BYTES = SEARCH_SCAN_MAX * 256
 
 /** Directories inspected at once in a working tree. */
-const FS_CONCURRENCY = 32
+const FS_CONCURRENCY = CONCURRENCY.directoryEntries
 
 /** The trees a revision scope reads, the first winning on a shared path. */
 async function revisionTrees(git: GitRunner, root: string, target: TreeVersion, signal: AbortSignal): Promise<string[]> {

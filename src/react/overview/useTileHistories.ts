@@ -5,6 +5,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
+import { CONCURRENCY } from '../../core/concurrency.js'
 
 import type { Api, CommitNode } from '../api.js'
 import { failureOf } from '../api.js'
@@ -17,7 +18,6 @@ export interface ColumnHistory {
 
 /** Commits per column, as one timeline page. */
 const COLUMN_PAGE = 300
-const CONCURRENCY = 4
 const IDLE: ColumnHistory = Object.freeze({ status: 'idle', commits: [] })
 
 export interface TileHistoryCacheOptions {
@@ -93,7 +93,7 @@ export function useTileHistories(
         }
       }
     }
-    void Promise.all(Array.from({ length: CONCURRENCY }, worker))
+    void Promise.all(Array.from({ length: CONCURRENCY.tileHistory }, worker))
     return () => { controller.abort() }
     // pathsKey stands for paths.
     // eslint-disable-next-line react-hooks/exhaustive-deps

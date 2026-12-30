@@ -1,8 +1,8 @@
 import type { FetchMode } from './protocol.js'
+import { CONCURRENCY } from './concurrency.js'
 
 const SUCCESS_TTL_MS = 3 * 60_000
 const BACKOFF_MS = [5, 15, 30].map(minutes => minutes * 60_000)
-const AUTO_LIMIT = 2
 
 export interface FetchAnswer {
   outcome: 'fetched' | 'skipped'
@@ -66,7 +66,7 @@ export function createFetchSchedule(now = Date.now) {
       if (state !== undefined && state.nextEligibleAt > now()) {
         return { outcome: 'skipped', remote, nextEligibleAt: state.nextEligibleAt }
       }
-      if (writing(keys) || conflicting.length > 0 || [...flights].filter(flight => flight.mode === 'auto').length >= AUTO_LIMIT) {
+      if (writing(keys) || conflicting.length > 0 || [...flights].filter(flight => flight.mode === 'auto').length >= CONCURRENCY.autoFetch) {
         return { outcome: 'skipped', remote }
       }
     } else {

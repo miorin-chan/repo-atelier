@@ -7,7 +7,7 @@ import type { Api, ApiFailure, StatusData } from './api.js'
 import { DetailPane } from './detail/DetailPane.jsx'
 import type { DetailPaneControl, FileLayer } from './detail/DetailPane.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
-import { MAX_PARALLEL } from './detail/detail.js'
+import { CONCURRENCY } from '../core/concurrency.js'
 import { buildRows, dirKey } from './detail/tree.js'
 import type { UntrackedChild } from './detail/tree.js'
 import { withContext } from './diff/context.js'
@@ -75,7 +75,7 @@ function useUntracked(api: Api, root: string, status: StatusData | null, revisio
     if (!entries?.length || !Object.values(dirs).some(Boolean)) return
     const rows = buildRows('untracked', entries, { dirs, collapsed, dirChildren: current.children }, { header: true })
     for (const row of rows) {
-      if (requests.current.size >= MAX_PARALLEL) break
+      if (requests.current.size >= CONCURRENCY.diff) break
       if (row.kind !== 'dir' || !row.loadable || !row.expanded || current.children[row.key] !== undefined) continue
       const { key, path } = row
       if (requests.current.has(key)) continue

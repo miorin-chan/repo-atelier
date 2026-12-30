@@ -1,6 +1,7 @@
 /** Read an overview from Jujutsu's recorded view, without snapshotting or merging operations. */
 
 import { isAbsolute, join } from 'node:path'
+import { mapLimited } from '@miorin/workspace-repositories/node'
 
 import type { AtelierHost } from './host.js'
 
@@ -10,10 +11,9 @@ import { GitRunner } from './git.js'
 import type { JujutsuRunner } from './jujutsu.js'
 import { parseJjRecords } from './jujutsu.js'
 import { discoverJjWorkspaces } from './jujutsu-worktrees.js'
-import type { Limiter, OverviewCheckout, OverviewPointer, OverviewRepository } from './overview.js'
-import {
-  createLimiter, fetchHeadTime, mapLimited, OVERVIEW_CHECKOUT_MAX, OVERVIEW_GRAPH_MAX, OVERVIEW_REF_MAX,
-} from './overview.js'
+import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
+import type { OverviewCheckout, OverviewPointer, OverviewReadOptions, OverviewRepository } from './overview.js'
+import { fetchHeadTime, OVERVIEW_CHECKOUT_MAX, OVERVIEW_GRAPH_MAX, OVERVIEW_REF_MAX } from './overview.js'
 import { isFullSha, repositoryName, sameRepoPath } from './paths.js'
 import { gitCommonDirAt } from './worktrees.js'
 import type { Worktree } from './worktrees.js'
@@ -22,7 +22,7 @@ const FALLBACK_BOOKMARKS = ['main', 'master', 'trunk']
 const PLACEHOLDERS = '((empty() & description(exact:"")) ~ merges())'
 const ANONYMOUS_HEADS = 'heads(mutable()) ~ ::(bookmarks() | remote_bookmarks() | working_copies())'
 const BATCH_SIZE = 64
-const COUNT_CONCURRENCY = 4
+const COUNT_CONCURRENCY = CONCURRENCY.revisionCounts
 /** Most operations scanned for the current head and the latest fetch. */
 const OPERATION_LOG_MAX = 2000
 
@@ -221,13 +221,10 @@ async function readColocatedFetch(
   return null
 }
 
-export interface JjOverviewOptions {
+export interface JjOverviewOptions extends OverviewReadOptions {
   ctx: AtelierHost
   runner: JujutsuRunner
   root: string
-  registered: boolean
-  signal: AbortSignal
-  statusLimiter?: Limiter
 }
 
 /** A repository-wide view at one operation, with counts shared by pointers at the same commit. */
@@ -310,7 +307,7 @@ export async function readJjOverview(options: JjOverviewOptions): Promise<Overvi
     const current = upstreams.get(bookmark.name)
     if (current === undefined || (current.target === null && bookmark.target !== null)) upstreams.set(bookmark.name, bookmark)
   }
-  const limiter = options.statusLimiter ?? createLimiter(COUNT_CONCURRENCY)
+  const limiter = options.statusLimiter ?? new TaskPool(CONCURRENCY.overviewStatus)
   const counts = new Map<string, Promise<number>>()
   function count(revset: string): Promise<number> {
     let pending = counts.get(revset)
@@ -319,7 +316,7 @@ export async function readJjOverview(options: JjOverviewOptions): Promise<Overvi
         const n = countDots(await log(read, `(${revset}) ~ ${PLACEHOLDERS}`, '"."', OVERVIEW_GRAPH_MAX + 1, OVERVIEW_GRAPH_MAX + 1))
         if (n > OVERVIEW_GRAPH_MAX) truncated = true
         return Math.min(n, OVERVIEW_GRAPH_MAX)
-      })
+      }, signal)
       counts.set(revset, pending)
     }
     return pending

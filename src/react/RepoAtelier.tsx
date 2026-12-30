@@ -134,11 +134,10 @@ import { clearMotionGhosts, copyTiles, enterTiles, fadeOutInPlace, leaveTiles, r
 import type { LeavingTile } from './overview/motion.js'
 import { buildTabTitleSnapshot } from './tab-title.js'
 import type { TabTitleSnapshot } from './tab-title.js'
+import { CONCURRENCY } from '../core/concurrency.js'
 
 /** Rows per history page. */
 const PAGE_SIZE = 300
-/** Limit concurrent reads for backends that don't snapshot into a shared store. */
-const STATUS_CONCURRENCY = 4
 /** Below this width the tiles draw one column of pointers at a time. */
 const NARROW_WIDTH = 760
 /** The width the tiled layout asks the Sidebar for before requesting fullscreen. */
@@ -1953,7 +1952,7 @@ export function RepoAtelier({
         }
       }
     }
-    const concurrency = snapshot ? 1 : STATUS_CONCURRENCY
+    const concurrency = snapshot ? 1 : CONCURRENCY.worktreeStatus
     Promise.all(Array.from({ length: Math.min(paths.length, concurrency) }, readStatus)).then(() => {
       if (controller.signal.aborted) return
       lastStatusScope.current = statusScope

@@ -21,7 +21,7 @@ import {
   commitSummary, comparisonBase, diffTarget, estimateHeight, expandedFileFolds, hasUnfoldedFile, isFolded,
   diffTargets, mergedWorktreeGroups, rememberLru, rowAt, streamSections, worktreeGroups,
 } from '../dist/react/detail/detail.js'
-import { createQueue } from '../dist/react/detail/queue.js'
+import { TaskPool } from '../dist/core/concurrency.js'
 import { counterpartKey, isStageable, mergedStageState, STAGE, stageFiles, UNSTAGE } from '../dist/react/detail/stage.js'
 import { graphInput, indexTimelineRows, nodeAt, rowOf, timelineRows, worktreeSummary } from '../dist/react/history/timeline-model.js'
 import { buildGraph } from '../dist/react/history/layout.js'
@@ -1572,37 +1572,60 @@ test('rowAt finds the row a scroll offset is reading', () => {
   assert.equal(rowAt([], 10), -1)
 })
 
-test('createQueue limits concurrency and drops cancelled waiting tasks', async () => {
-  const queue = createQueue(2)
+test('the shared pool limits concurrency and drops cancelled waiting tasks', async () => {
+  const queue = new TaskPool(2)
   const started = []
   const releases = []
   const task = name => () => {
     started.push(name)
     return new Promise(resolve => { releases.push(resolve) })
   }
-  queue.enqueue(task('a'))
-  queue.enqueue(task('b'))
-  const cancelC = queue.enqueue(task('c'))
-  queue.enqueue(task('d'))
+  const controller = new AbortController()
+  const a = queue.run(task('a'))
+  const b = queue.run(task('b'))
+  const c = assert.rejects(queue.run(task('c'), controller.signal), { name: 'AbortError' })
+  const d = queue.run(task('d'))
   await Promise.resolve()
   await Promise.resolve()
   assert.deepEqual(started, ['a', 'b'])
   assert.equal(queue.running, 2)
   assert.equal(queue.waiting, 2)
 
-  cancelC()
+  controller.abort()
   assert.equal(queue.waiting, 1)
   releases[0]()
-  await new Promise(resolve => { setTimeout(resolve, 0) })
+  await Promise.all([a, c])
   assert.deepEqual(started, ['a', 'b', 'd'], 'the cancelled task never starts')
+  releases[1]()
+  releases[2]()
+  await Promise.all([b, d])
+  assert.equal(queue.running, 0)
 
   // A failing task frees its slot too.
-  const failing = createQueue(1)
+  const failing = new TaskPool(1)
   const order = []
-  failing.enqueue(() => Promise.reject(new Error('boom')))
-  failing.enqueue(async () => { order.push('next') })
-  await new Promise(resolve => { setTimeout(resolve, 0) })
+  await Promise.all([
+    assert.rejects(failing.run(() => Promise.reject(new Error('boom'))), /boom/u),
+    failing.run(async () => { order.push('next') }),
+  ])
   assert.deepEqual(order, ['next'])
+})
+
+test('a cancelled handoff and a duplicate release cannot lose or multiply a slot', async () => {
+  const pool = new TaskPool(1)
+  const release = await pool.acquire()
+  const controller = new AbortController()
+  const cancelled = assert.rejects(pool.run(async () => assert.fail('started after cancellation'), controller.signal), { name: 'AbortError' })
+  const next = pool.acquire()
+  release()
+  release()
+  assert.equal(pool.waiting, 1)
+  controller.abort()
+  await cancelled
+  const finish = await next
+  assert.equal(pool.running, 1)
+  finish()
+  assert.equal(pool.running, 0)
 })
 
 test('summarizeEntries counts untracked paths separately from measured lines', () => {
