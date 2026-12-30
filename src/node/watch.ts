@@ -122,6 +122,8 @@ export interface WatchHub {
   repositoryConfigChanged(scopeId: string | null, origin: string | undefined, cwd?: string | null): void
   /** The coalesced Git status reader routes read through. */
   gitStatus: ReadFlight<VcsStatus>
+  /** Overlapping overviews can share just the changed-entry count for a validated checkout. */
+  gitDirty?: ReadFlight<number | null>
 }
 
 /** The shared state a hub is created with. */
@@ -149,6 +151,11 @@ export function createWatchHub(
 ): WatchHub {
   const streams = new Set<WatchStream>()
   const gitStatus = createReadFlight<VcsStatus>()
+  const gitDirty = createReadFlight<number | null>()
+  function invalidateStatus(root: string) {
+    gitStatus.invalidate(root)
+    gitDirty.invalidate(root)
+  }
   const writes = new Set<WriteInFlight>()
   const sessions = new Map<string, SessionState>()
   const lifetime = new AbortController()
@@ -183,7 +190,7 @@ export function createWatchHub(
       write.resolving = false
     }
     return (domains, origin) => {
-      if (repo.vcs === 'git') gitStatus.invalidate(repo.root)
+      if (repo.vcs === 'git') invalidateStatus(repo.root)
       writes.delete(write)
       for (const stream of streams) {
         if (domains !== undefined && (shared ? storeMatch(stream, write) : stream.roots.some(root => sameRepoPath(root, repo.root)))) {
@@ -502,7 +509,7 @@ export function createWatchHub(
       invalidate(changes, writer) {
         if (gitView && changes.includes(REPOSITORIES)) membershipChanged = true
         if (!gitView && repo?.vcs === 'git' && changes.includes(WORKING)) {
-          for (const root of roots) gitStatus.invalidate(root)
+          for (const root of roots) invalidateStatus(root)
         }
         if (domains.size === 0) origin = writer
         else if (origin !== writer) origin = undefined
@@ -560,5 +567,5 @@ export function createWatchHub(
     return new Response(body, { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store, no-transform', 'x-accel-buffering': 'no' } })
   }
 
-  return { signal: lifetime.signal, open, attach, beginWrite, repositoryConfigChanged, gitStatus }
+  return { signal: lifetime.signal, open, attach, beginWrite, repositoryConfigChanged, gitStatus, gitDirty }
 }

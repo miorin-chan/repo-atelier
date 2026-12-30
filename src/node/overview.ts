@@ -24,6 +24,7 @@ import { mapLimited } from '@miorin/workspace-repositories/node'
 import type { AtelierHost } from './host.js'
 
 import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
+import type { ReadFlight } from '../core/read-flight.js'
 import { outputTooLarge, VcsError } from '../core/errors.js'
 import type {
   OverviewCheckout,
@@ -202,6 +203,7 @@ export interface OverviewReadOptions {
   /** Shared bound for the per-checkout status reads of one request. */
   statusLimiter?: Pick<TaskPool, 'run'>
   gitWorktrees?: GitOverviewWorktrees
+  gitDirty?: ReadFlight<number | null>
 }
 
 /** What one Git overview read needs from its caller. */
@@ -228,15 +230,16 @@ export async function readGitVersion(git: GitRunner, cwd: string, signal: AbortS
 
 /** Count changed entries and find an unfinished operation in one checkout. */
 async function occupancy(
-  ctx: AtelierHost,
-  git: GitRunner,
+  { ctx, git, signal, gitDirty }: GitOverviewOptions,
   tree: OverviewCheckout,
   common: string | null,
-  signal: AbortSignal,
 ): Promise<{ dirty: number | null, operation: OverviewOperation | null }> {
   const { path } = tree
-  const status = await git.run(['status', '--porcelain=v2', '-z', '--untracked-files=normal'], { cwd: path, signal })
-  const dirty = status.exitCode === 0 && !status.lossy ? countStatusEntries(status.stdout) : null
+  const scan = async (signal: AbortSignal) => {
+    const status = await git.run(['status', '--porcelain=v2', '-z', '--untracked-files=normal'], { cwd: path, signal })
+    return status.exitCode === 0 && !status.lossy ? countStatusEntries(status.stdout) : null
+  }
+  const dirty = await (gitDirty ? gitDirty.read(path, scan, signal) : scan(signal))
   // A linked checkout has its own operation files even when it anchors this overview.
   const metadata = tree.primary && common !== null && sameRepoPath(common, join(path, '.git'))
     ? canonicalDirectory(ctx, common, signal)
@@ -394,7 +397,7 @@ async function* overviewTrees(options: GitOverviewOptions, common: string | null
 
 /** Read one Git repository's overview. */
 export async function readGitOverview(options: GitOverviewOptions): Promise<OverviewRepository> {
-  const { ctx, git, root, registered, signal } = options
+  const { git, root, registered, signal } = options
   const statusLimiter = options.statusLimiter ?? new TaskPool(CONCURRENCY.overviewStatus)
   let truncated = false
 
@@ -417,7 +420,7 @@ export async function readGitOverview(options: GitOverviewOptions): Promise<Over
     git.run(['for-each-ref', '--format=x', 'refs/tags'], { cwd: root, signal }),
     listStashes(git, root, signal),
     Promise.all(checkouts.map(tree => statusLimiter.run(async () => {
-      Object.assign(tree, await occupancy(ctx, git, tree, common, signal))
+      Object.assign(tree, await occupancy(options, tree, common))
     }, signal))),
   ])
   const remotes = [...remoteList].sort()

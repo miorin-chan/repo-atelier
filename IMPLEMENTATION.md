@@ -904,9 +904,11 @@ Host 从会话目录逐层列出目录，最深 6 层，最多 20,000 次列举�
 
 每个 Git 仓库按以下方式读取。
 
-- 每个检出用一次 `status --porcelain=v2 -z --untracked-files=normal` 计改动条目数（整次请求共用 4 路并发），
-  用其 Git 目录下的 `rebase-merge`、`rebase-apply`、`MERGE_HEAD`、`CHERRY_PICK_HEAD`、
-  `REVERT_HEAD`、`BISECT_LOG` 判断进行中操作。
+- 每个检出用一次 `status --porcelain=v2 -z --untracked-files=normal` 计改动条目数（整次请求共用 4 路并发）。
+  各请求独立校验路径后，同一刷新中心内相同工作树的全景读取仅共享正在计算的条目数。
+  最后一个请求退出时取消扫描，写入完成或工作树失效后新请求重新读取，已完成的计数不缓存。
+  每次用检出自己的 Git 目录下的 `rebase-merge`、`rebase-apply`、`MERGE_HEAD`、
+  `CHERRY_PICK_HEAD`、`REVERT_HEAD`、`BISECT_LOG` 判断进行中操作。
   主检出的共享目录恰好是根目录下的 `.git` 时直接解析该目录。
   关联检出和其他布局仍单独查询检出自己的 Git 目录。
   在 `default-workspace` 实测，51 棵工作树的状态读取共 526 ms（单棵最长 335 ms）。

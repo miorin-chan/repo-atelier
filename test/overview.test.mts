@@ -229,6 +229,36 @@ test('bulk overview reuses one worktree listing per root only within its discove
   assert.equal(listings.filter(path => path === fixture.local).length, 3)
 })
 
+test('overlapping overviews share the same checkout scan and the next refresh reads again', { timeout: 10_000 }, async t => {
+  const gate = Promise.withResolvers<void>()
+  t.after(() => gate.resolve())
+  let lists = 0
+  let scans = 0
+  const subprocess = fakeSubprocess()
+  const traced = createHandlers(host({ subprocess: {
+    ...subprocess,
+    spawn(spec) {
+      const handle = subprocess.spawn(spec)
+      // Stash and status are siblings in each overview. Let both issue their reads before returning status.
+      if (spec.argv.includes('stash') && ++lists === 2) setImmediate(gate.resolve)
+      if (!spec.argv.includes('status')) return handle
+      scans++
+      return { ...handle, done: Promise.all([handle.done, gate.promise]).then(([result]) => result) }
+    },
+  } }))
+  const read = async () => {
+    const { lines } = await overview({ scopeId: 's-overview', repo: fixture.local }, traced.overview)
+    return repositoryLines(lines)[0].checkouts[0].dirty
+  }
+  assert.deepEqual(await Promise.all([read(), read()]), [0, 0])
+  assert.equal(scans, 1)
+  const extra = join(fixture.local, 'new-untracked')
+  writeFileSync(extra, 'new')
+  t.after(() => rmSync(extra))
+  assert.equal(await read(), 1)
+  assert.equal(scans, 2)
+})
+
 test('interrupted and truncated discovery both fall back to a full worktree listing', async t => {
   const ctx = host()
   const backends = createBackends(testHost(ctx) as never)

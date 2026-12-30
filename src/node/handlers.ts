@@ -641,7 +641,9 @@ export function createHandlers(ctx: AtelierHost, {
       if (typeof backend?.overview !== 'function') return { type: 'repository', repository: unsupportedOverview(path, vcs, registered) }
       try {
         await backend.require(signal)
-        const repository: OverviewRepository = await backend.overview(path, { registered, statusLimiter, signal, gitWorktrees })
+        const repository: OverviewRepository = await backend.overview(path, {
+          registered, statusLimiter, signal, gitWorktrees, gitDirty: watchHub.gitDirty,
+        })
         return { type: 'repository', repository }
       } catch (error) {
         if (signal.aborted) throw error
