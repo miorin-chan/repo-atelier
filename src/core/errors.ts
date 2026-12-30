@@ -17,6 +17,7 @@ export const ERROR_STATUS = Object.freeze({
   'repository-config-conflict': 409,
   'repository-config-write-failed': 500,
   'vcs-missing': 503,
+  'git-capacity': 503,
   'not-found': 404,
   timeout: 503,
   'output-too-large': 413,

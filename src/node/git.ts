@@ -10,6 +10,7 @@ import type { AtelierHost } from './host.js'
 
 import { CommandRunner } from './command.js'
 import type { CommandResult, RunOptions } from './command.js'
+import { spawnGit } from './git-jobs.js'
 import { parseGitRead, readGitLocally } from './git-view-runner.js'
 
 // The subprocess service inherits the Host's environment unless a variable
@@ -51,9 +52,16 @@ export class GitRunner extends CommandRunner {
   }
 
   override run(args: string[], options: RunOptions): Promise<CommandResult> {
-    if (this.#local) return readGitLocally((argv, run) => super.run(argv, run), args, options)
+    const runRead = (argv: string[], opts: RunOptions) => this.execute(argv, opts, spec => spawnGit(this.ctx, spec, 'read'))
+    if (this.#local) return readGitLocally(runRead, args, options)
     // A passive index refresh must not start a daemon for every checkout we visit.
     const read = parseGitRead(args)
-    return super.run(read && read.command !== 'config' ? ['-c', 'core.fsmonitor=false', ...args] : args, options)
+    if (read?.command === 'config') return runRead(args, options)
+    // These additional queries belong to the ordinary panel only. Keep the temporary view's allowlist narrow.
+    if (read || (args[0] === 'stash' && args[1] === 'list') || (args[0] === 'remote' && args[1] === 'get-url')
+      || (args[0] === '--no-replace-objects' && args[1] === 'reflog' && args[2] === 'show')) {
+      return runRead(['-c', 'core.fsmonitor=false', ...args], options)
+    }
+    return this.execute(args, options, spec => spawnGit(this.ctx, spec, 'command'))
   }
 }

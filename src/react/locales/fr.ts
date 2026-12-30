@@ -663,6 +663,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.stagingFailed": "Git n’a pas pu mettre à jour l’index. Actualisez et réessayez.",
   "error.forbidden": "La requête a été refusée.",
   "error.busy": "Une autre écriture est déjà en cours pour ce dépôt.",
+  "error.gitCapacity": "Git ne peut pas lancer de nouvelle commande avant la fin des tâches précédentes.",
   "error.noUpstream": "Cette branche n’a pas d’upstream avec lequel se synchroniser.",
   "error.noRemote": "Ce dépôt n’a aucun dépôt distant configuré.",
   "error.multipleRemotes": "Ce dépôt a plusieurs dépôts distants et aucun dépôt par défaut pour pousser. Poussez depuis un terminal pour définir l’upstream.",

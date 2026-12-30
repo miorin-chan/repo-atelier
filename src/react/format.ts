@@ -243,6 +243,7 @@ const ERROR_KEYS: Readonly<Record<string, string>> = {
   internal: 'error.internal',
   forbidden: 'error.forbidden',
   busy: 'error.busy',
+  'git-capacity': 'error.gitCapacity',
   'stale-diff': 'error.staleDiff',
   'file-changed': 'error.fileChanged',
   'file-not-editable': 'error.fileNotEditable',

@@ -3273,7 +3273,7 @@ test('without the Jujutsu workspace template, the session still sees independent
       ...fakeSubprocess,
       spawn(spec) {
         if (spec.argv.includes('workspace') && spec.argv.includes('list')) {
-          return { done: Promise.resolve({ exitCode: 1 }), collected: {} }
+          return { done: Promise.resolve({ exitCode: 1 }), collected: {}, terminate() {}, waitForExit: async () => true }
         }
         return fakeSubprocess.spawn(spec)
       },
@@ -5312,7 +5312,7 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
     spawn(spec) {
       if (!spec.argv.includes('fetch')) return fakeSubprocess.spawn(spec)
       called.push(spec)
-      return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {} }
+      return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {}, terminate() {}, waitForExit: async () => true }
     },
   } })
   const { local, remote, handlers, scopeId, syncSessions } = fixture

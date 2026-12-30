@@ -632,6 +632,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.stagingFailed": "Git がインデックスを更新できませんでした。更新してやり直してください。",
   "error.forbidden": "リクエストは拒否されました。",
   "error.busy": "このリポジトリでは別の書き込みが実行中です。",
+  "error.gitCapacity": "前の Git ジョブの終了を確認できるまで、新しいコマンドを開始できません。",
   "error.noUpstream": "このブランチには同期先の上流ブランチがありません。",
   "error.noRemote": "このリポジトリには利用可能なリモートが設定されていません。",
   "error.multipleRemotes": "複数のリモートがあり、既定のプッシュ先が設定されていません。ターミナルでプッシュして上流ブランチを設定してください。",

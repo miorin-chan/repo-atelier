@@ -28,6 +28,7 @@
   `streamText`、`listDir` 与带新鲜度守卫、返回写入后 `version` 的 `writeText`）。
   路径授权与宿主/进程路径映射由端口实现承担，写入策略带作用域，供宿主归属写入。
 - **`subprocess`**：`resolveExecutable` 与 `spawn`。
+  句柄的接入要求见[接入面板](README.zh.md#接入面板)。
   argv 白名单、环境清洗、截止时间与输出上限留在 `CommandRunner`。
 - **`scopes`**：`get(id)` 把作用域身份解析成工作目录，`directories()` 列出仍在使用的目录，工作树移除据此拒绝删除。
 - **`activity`（可选）**：代理活动事件流，包括写文件调用与结果（带目标路径）、改动记录与回合结束，以及作用域释放。
@@ -406,6 +407,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `no-session` / `no-cwd` | 409 | 会话不存在或无工作目录 |
 | `output-too-large` | 413 | 子进程输出超出字节上限（`lossy`） |
 | `vcs-missing` / `timeout` | 503 | 宿主缺少 `git`/`jj` 可执行文件，或命令超时 |
+| `git-capacity` | 503 | Git 命令队列已满或所有作业名额均无法确认退出 |
 | `internal` | 500 | 未预期的后端失败 |
 | `forbidden` | 403 | 浏览器声明为跨站的写请求，或非生命周期写请求携带 `worktree` 参数 |
 | `busy` | 409 | 同一仓库已有写操作在进行 |
@@ -470,10 +472,30 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 - **Git**：固定 `-c core.quotepath=false`，环境设 `GIT_CONFIG_COUNT=0`、`GIT_TERMINAL_PROMPT=0`、
   `GIT_OPTIONAL_LOCKS=0`；比较命令加 `--no-pager`、`--no-ext-diff`、`--no-color`、`-U3`。
+  普通状态、差异与文件枚举等读取按命令传入 `-c core.fsmonitor=false`，避免扫描各检出时启动常驻监控。
+  配置查询保留实际值，临时 Git 视图继续使用自己的限制，写入沿用各操作原有策略。
 - **Jujutsu**：固定 `--color=never`、`--no-pager`，环境设 `JJ_EDITOR=true`；
   读取带 `--ignore-working-copy` 并指定 `--at-op`，防止 Jujutsu 自动合并分叉。
   单次命令可用 `@`，工作区选择与历史、提交元数据与原始字节等关联查询共用一个完整操作 ID。
   当前操作有多个头时，状态、历史、详情及明确快照返回 `409 diverged`。
+
+#### Git 作业的生命周期
+
+一次全景请求可以同时派发状态、引用和历史查询。直接命令返回后，宿主管理的子进程仍可能在运行。
+因此[作业调度器](src/node/git-jobs.ts)按 `subprocess` 对象共享名额，覆盖不同请求、后端实例和临时视图。
+每条 Git 命令启动前占用一个名额，按到达顺序排队。
+查询可执行文件和等待名额都计入命令期限。排队时取消会移除请求，交接名额后再检查取消。
+启动同步失败立即归还名额。
+
+读取收到结果即可返回，取消或超时可以停止等待结果。
+写入继续等直接命令结算，以免提前释放写锁。
+即使直接命令失败，仍需用独立于请求取消的 `waitForExit()` 确认整组退出。
+只有确认为空才归还名额。等待抛错或返回 `false` 时，请求宿主终止并复核一次。
+仍无法确认则记录告警，该名额在此服务实例内保持不可用。
+若等待一直未完成，取消后经过终止宽限期先标记名额不可用，之后收到退出确认仍可恢复。
+队列满或所有名额均不可用时返回 `git-capacity`，不自动重放命令。
+
+#### Jujutsu 读取与快照
 
 `vcs.snapshot` 只允许单选会话所在的共置工作区。`GET` 固定操作读取，禁止预演快照。
 `POST` 沿用下述 `vcs.change` 的会话检查与共享存储写锁，锁内重算预检结果。
@@ -1324,6 +1346,7 @@ type TurnSummary = {
 | 全部仓库的页边界 | Jujutsu 先取拓扑上的前 N 条，Host 再按时间排序；时间与拓扑不一致时是近似页。 Git 的 `--date-order` 同样将子提交排在父提交前，回拨时钟可能影响取样。 单个仓库同一秒超过 N 个提交时，游标会跳过未读到的同秒提交。 | Host Git / Jujutsu 后端与 `mergeActivity` |
 | 单会话保留的轮末头指针 / 客户端空闲轮次摘要缓存 | 2,000 轮 / 500 条 | Host `TurnTracker`、Client `turn-summary` |
 | 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/sync.js`、`node/branch-ops.js`、`node/tag-ops.js`、`node/commit-ops.js` |
+| 同一子进程服务上的 Git 作业 | 最多 8 个尚未确认退出的作业，另有 256 个排队名额 | `node/git-jobs.js` |
 | Jujutsu 快照频率 | 纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区。共置树两者均只读 | Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |

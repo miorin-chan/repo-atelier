@@ -632,6 +632,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.stagingFailed": "Git 无法更新索引，请刷新后重试。",
   "error.forbidden": "请求被拒绝。",
   "error.busy": "这个仓库正在执行另一项写入。",
+  "error.gitCapacity": "仍有 Git 作业未确认退出，暂时无法启动新命令。",
   "error.noUpstream": "当前分支没有可同步的上游。",
   "error.noRemote": "此仓库没有配置可用的远程。",
   "error.multipleRemotes": "此仓库有多个远程且未设置默认推送远程。请先在终端推送并设置上游。",

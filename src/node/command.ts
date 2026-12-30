@@ -7,7 +7,7 @@
  * every command has a deadline and a bound on captured stdout.
  */
 
-import type { AtelierHost, AtelierSubprocessHandle } from './host.js'
+import type { AtelierHost, AtelierSpawnSpec, AtelierSubprocessHandle } from './host.js'
 
 import { abortError, outputTooLarge, timeoutError, VcsError } from '../core/errors.js'
 
@@ -21,6 +21,18 @@ export const OUTPUT_MAX_BYTES = 8 * 1024 * 1024
 export const STDERR_TAIL_BYTES = 16 * 1024
 /** How long a terminated child gets to exit before being killed. */
 export const TERMINATE_GRACE_MS = 2_000
+
+type CommandHandle = Pick<AtelierSubprocessHandle, 'collected' | 'done'>
+
+/** Stop waiting even if a provider ignores cancellation. Still consume any late rejection. */
+export function untilAbort<T>(result: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const cancel = () => reject(signal.reason)
+    if (signal.aborted) cancel()
+    else signal.addEventListener('abort', cancel, { once: true })
+    void result.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel))
+  })
+}
 
 /** The executable and fixed prefix one runner starts every command from. */
 export interface CommandOptions {
@@ -92,7 +104,8 @@ export class CommandRunner {
   async resolve(signal?: AbortSignal): Promise<string | null> {
     if (this.#executable !== undefined) return this.#executable
     try {
-      this.#executable = await this.ctx.subprocess.resolveExecutable(this.#command, undefined, signal)
+      const lookup = this.ctx.subprocess.resolveExecutable(this.#command, undefined, signal)
+      this.#executable = await (signal ? untilAbort(lookup, signal) : lookup)
     } catch {
       // A canceled lookup says nothing about availability for later requests.
       if (signal?.aborted) throw abortError()
@@ -109,21 +122,27 @@ export class CommandRunner {
    * A capped stdout is reported through `lossy` instead of being silently
    * shortened, so a caller can answer with a stable "oversized" state.
    */
-  async run(args: string[], options: RunOptions): Promise<CommandResult> {
-    if (options.signal?.aborted) throw abortError()
-    const executable = this.#executable ?? await this.resolve(options.signal)
-    if (executable === null) {
-      throw new VcsError('vcs-missing', `${this.#command} is not available on this host.`)
-    }
+  run(args: string[], options: RunOptions): Promise<CommandResult> {
+    return this.execute(args, options, spec => this.ctx.subprocess.spawn(spec))
+  }
 
+  /** Backend admission shares the command's deadline and cancellation signal. */
+  protected async execute(
+    args: string[], options: RunOptions,
+    start: (spec: AtelierSpawnSpec) => CommandHandle | Promise<CommandHandle>,
+  ): Promise<CommandResult> {
+    if (options.signal?.aborted) throw abortError()
     const deadline = AbortSignal.timeout(options.timeoutMs ?? TIMEOUT_MS)
     const signal = options.signal === undefined
       ? deadline
       : AbortSignal.any([options.signal, deadline])
 
-    let handle: AtelierSubprocessHandle
+    let handle: CommandHandle
     try {
-      handle = this.ctx.subprocess.spawn({
+      const executable = this.#executable ?? await this.resolve(signal)
+      signal.throwIfAborted()
+      if (executable === null) throw new VcsError('vcs-missing', `${this.#command} is not available on this host.`)
+      handle = await start({
         argv: [executable, ...this.#prefixArgs, ...args],
         cwd: options.cwd,
         stdio: {
@@ -142,9 +161,10 @@ export class CommandRunner {
           ...options.env,
         },
       })
-    } catch {
+    } catch (error) {
       if (deadline.aborted) throw timeoutError()
       if (options.signal?.aborted) throw abortError()
+      if (error instanceof VcsError) throw error
       throw new VcsError('internal', `The ${this.#command} command could not be started.`)
     }
 

@@ -55,6 +55,10 @@ Other hosts can embed it in an editor extension.
 A host supplies three things.
 On the server, it implements `AtelierHost` (filesystem, subprocess, and scope lookup, plus optional agent activity,
 turn records, and logging) and serves the routes from `createAtelierRoutes(host, { signal })`.
+Reuse one `subprocess` object across requests so Git runners share capacity.
+Each handle must expose `done` for the direct result, idempotent `terminate()`
+and `waitForExit()` for the entire managed range.
+The spawn signal must request termination of that same range.
 In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
 and, optionally, its own primitives and theme token prefix.
 The host resolves each scope identity to the directory the panel may read.

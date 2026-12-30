@@ -44,9 +44,13 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 
 ## 接入面板
 
-宿主提供三样东西。 服务端实现 `AtelierHost`（文件系统、子进程与作用域查询，以及可选的代理活动、回合记录与日志），
-并提供 `createAtelierRoutes(host, { signal })` 返回的路由。 浏览器端注入 `atelierStyles(prefix)`，
-按需装入自己的原语与主题 token 前缀，再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
+宿主提供三样东西。 服务端实现 `AtelierHost`（文件系统、子进程与作用域查询，以及可选的代理活动、
+回合记录与日志），并提供 `createAtelierRoutes(host, { signal })` 返回的路由。
+各请求复用同一个 `subprocess` 对象以共享 Git 并发名额。
+每个句柄用 `done` 报告直接命令结果，用幂等的 `terminate()` 和 `waitForExit()` 终止并确认整组进程退出。
+启动时传入的信号取消后，宿主应请求终止同一组进程。
+浏览器端注入 `atelierStyles(prefix)`，按需装入自己的原语与主题 token 前缀，
+再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
 宿主将请求中的作用域身份解析成面板可读的目录。
 请原样转发[临时 Git 只读请求](IMPLEMENTATION.md#临时-git-只读请求)的查询参数及 `/api/vcs.watch` 事件流。
 

@@ -663,6 +663,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.stagingFailed": "Git no pudo actualizar el índice. Actualice y vuelva a intentarlo.",
   "error.forbidden": "La solicitud fue rechazada.",
   "error.busy": "Ya hay otra escritura en curso para este repositorio.",
+  "error.gitCapacity": "Git no puede iniciar otro comando hasta que terminen las tareas anteriores.",
   "error.noUpstream": "Esta rama no tiene upstream con el que sincronizar.",
   "error.noRemote": "Este repositorio no tiene ningún remoto configurado.",
   "error.multipleRemotes": "Este repositorio tiene varios remotos y ningún remoto de envío predeterminado. Haga push desde la terminal para configurar un upstream primero.",

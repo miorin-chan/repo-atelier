@@ -1,0 +1,209 @@
+import assert from 'node:assert/strict'
+import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises'
+import { test } from 'node:test'
+import { GitRunner } from '../dist/node/git.js'
+
+const limit = 8
+
+function fixture() {
+  const warnings: string[] = []
+  const jobs: Array<{
+    cwd: string, argv: string[], signal: AbortSignal, stopped: number, waits: number,
+    result: ReturnType<typeof Promise.withResolvers<{ exitCode: number }>>,
+    exit: ReturnType<typeof Promise.withResolvers<boolean>>,
+  }> = []
+  const subprocess = {
+    resolveExecutable: async () => '/git',
+    spawn({ cwd, signal, argv }: { cwd: string, signal: AbortSignal, argv: string[] }) {
+      if (cwd === 'missing') throw new Error('spawn failed')
+      const result = Promise.withResolvers<{ exitCode: number }>()
+      const exit = Promise.withResolvers<boolean>()
+      const job = { cwd, argv, signal, result, exit, stopped: 0, waits: 0 }
+      jobs.push(job)
+      if (!cwd.startsWith('pending')) result.resolve({ exitCode: 0 })
+      return {
+        collected: {}, done: result.promise,
+        terminate() { job.stopped++ },
+        waitForExit() { job.waits++; return exit.promise },
+      }
+    },
+  }
+  const runner = (local = false) => new GitRunner({
+    subprocess, logger: { warn: (message: string) => warnings.push(message) },
+  } as never, local ? 'git-readonly' : undefined)
+  const run = (cwd: string, opts = {}, local = false) => runner(local).run(['rev-parse', 'HEAD'], { cwd, ...opts })
+  const fill = () => Promise.all(Array.from({ length: limit }, (_, i) => run(String(i))))
+  return { jobs, warnings, run, fill, subprocess, runner }
+}
+
+test('direct results stay prompt while independent runners share exit capacity in FIFO order', async () => {
+  const { jobs, run, fill } = fixture()
+  await fill()
+  const first = run('temporary', {}, true)
+  const second = run('ordinary')
+  await turn()
+  assert.equal(jobs.length, limit)
+  const other = fixture()
+  await other.run('independent')
+  other.jobs[0].exit.resolve(true)
+  jobs[0].exit.resolve(true)
+  await first
+  assert.deepEqual(jobs.slice(limit).map(j => j.cwd), ['temporary'])
+  jobs[1].exit.resolve(true)
+  await second
+  assert.equal(jobs.at(-1)?.cwd, 'ordinary')
+  jobs.forEach(job => job.exit.resolve(true))
+})
+
+test('aborted and expired queue entries never spawn or steal the next grant', async () => {
+  const { jobs, run, fill } = fixture()
+  await fill()
+  const controller = new AbortController()
+  const cancelled = assert.rejects(run('cancelled', { signal: controller.signal }), { name: 'AbortError' })
+  const expired = assert.rejects(run('expired', { timeoutMs: 10 }), { code: 'timeout' })
+  await turn()
+  controller.abort()
+  await Promise.all([cancelled, expired, delay(20)])
+  const next = run('next')
+  jobs[0].exit.resolve(true)
+  await next
+  assert.deepEqual(jobs.slice(limit).map(j => j.cwd), ['next'])
+  jobs.forEach(job => job.exit.resolve(true))
+})
+
+test('a full queue rejects excess work and cancellation removes its entries immediately', async () => {
+  const { run, jobs, fill } = fixture()
+  await fill()
+  const controller = new AbortController()
+  const queue = Array.from({ length: 256 }, (_, i) =>
+    assert.rejects(run(`queued-${i}`, { signal: controller.signal }), { name: 'AbortError' }))
+  await turn()
+  await assert.rejects(run('excess'), { code: 'git-capacity' })
+  controller.abort()
+  const next = run('next')
+  await Promise.all(queue)
+  jobs[0].exit.resolve(true)
+  await next
+  assert.deepEqual(jobs.slice(limit).map(job => job.cwd), ['next'])
+  jobs.forEach(job => job.exit.resolve(true))
+})
+
+test('a failed spawn releases its reservation but a rejected direct outcome still needs exit confirmation', async () => {
+  const { jobs, run } = fixture()
+  await assert.rejects(run('missing'), { code: 'internal' })
+  const failed = assert.rejects(run('pending-error'), { code: 'internal' })
+  await turn()
+  jobs[0].result.reject(new Error('provider error'))
+  await failed
+  await Promise.all(Array.from({ length: limit - 1 }, (_, i) => run(String(i))))
+  const next = run('next')
+  await turn()
+  assert.equal(jobs.length, limit)
+  jobs[0].exit.resolve(true)
+  await next
+  jobs.forEach(job => job.exit.resolve(true))
+})
+
+test('a stuck read can be cancelled or time out without freeing a still-live job', { timeout: 2000 }, async () => {
+  const { jobs, run } = fixture()
+  const controller = new AbortController()
+  const cancelled = assert.rejects(run('pending-cancel', { signal: controller.signal }), { name: 'AbortError' })
+  const expired = assert.rejects(run('pending-timeout', { timeoutMs: 10 }), { code: 'timeout' })
+  await turn()
+  controller.abort()
+  await Promise.all([cancelled, expired, delay(20)])
+  assert.ok(jobs.every(job => job.signal.aborted))
+  assert.ok(jobs.every(job => job.waits === 1))
+  jobs[0].result.reject(new Error('late error'))
+  await Promise.all(Array.from({ length: limit - 2 }, (_, i) => run(String(i))))
+  const next = run('next')
+  await turn()
+  assert.equal(jobs.length, limit)
+  jobs[1].exit.resolve(true)
+  await next
+  jobs[1].result.resolve({ exitCode: 0 })
+  jobs.forEach(job => job.exit.resolve(true))
+})
+
+test('a stalled executable lookup cannot outlive the read deadline or poison later resolution', { timeout: 2000 }, async () => {
+  const { subprocess, runner, jobs } = fixture()
+  const lookup = Promise.withResolvers<string>()
+  subprocess.resolveExecutable = () => lookup.promise
+  const git = runner()
+  const expired = assert.rejects(git.run(['status'], { cwd: 'slow', timeoutMs: 10 }), { code: 'timeout' })
+  await Promise.all([expired, delay(20)])
+  subprocess.resolveExecutable = async () => '/new/git'
+  await git.run(['status'], { cwd: 'next' })
+  lookup.resolve('/old/git')
+  await turn()
+  assert.equal(git.executable, '/new/git')
+  assert.deepEqual(jobs.map(job => job.cwd), ['next'])
+  jobs[0].exit.resolve(true)
+})
+
+test('a cancelled write still waits for its direct outcome and retains the user monitor policy', async () => {
+  const { runner, jobs } = fixture()
+  const controller = new AbortController()
+  let ended = false
+  const command = runner().run(['switch', '--', 'status'], { cwd: 'pending-write', signal: controller.signal })
+  const cancelled = assert.rejects(command, { name: 'AbortError' }).then(() => { ended = true })
+  await turn()
+  controller.abort()
+  await turn()
+  assert.ok(!jobs[0].argv.includes('core.fsmonitor=false'))
+  assert.equal(ended, false)
+  jobs[0].result.resolve({ exitCode: 1 })
+  await cancelled
+  jobs[0].exit.resolve(true)
+})
+
+test('a late exit after the termination grace restores only the confirmed slot', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { run, jobs, warnings } = fixture()
+  const controller = new AbortController()
+  await Promise.all(Array.from({ length: limit }, (_, i) => run(String(i), { signal: controller.signal })))
+  controller.abort()
+  t.mock.timers.tick(2001)
+  await assert.rejects(run('blocked'), { code: 'git-capacity' })
+  assert.equal(warnings.length, limit)
+  jobs[0].exit.resolve(true)
+  await turn()
+  await run('recovered')
+  assert.equal(jobs.length, limit + 1)
+  jobs.forEach(job => job.exit.resolve(true))
+})
+
+test('a failed observation can recover through termination and a confirmed second wait', async () => {
+  const { subprocess, run, jobs, warnings } = fixture()
+  const spawn = subprocess.spawn
+  subprocess.spawn = spec => {
+    const handle = spawn(spec)
+    const wait = handle.waitForExit
+    handle.waitForExit = () => { handle.waitForExit = wait; throw new Error('temporary failure') }
+    return handle
+  }
+  for (let i = 0; i <= limit; i++) {
+    await run(String(i))
+    assert.equal(jobs[i].stopped, 1)
+    jobs[i].exit.resolve(true)
+    await turn()
+  }
+  assert.deepEqual(warnings, [])
+})
+
+test('lost observations never replenish capacity and exhaustion rejects queued and future commands', async () => {
+  const { jobs, warnings, run, fill } = fixture()
+  await fill()
+  const queued = assert.rejects(run('blocked'), { code: 'git-capacity' })
+  await turn()
+  for (const [i, job] of jobs.entries()) {
+    if (i % 2) job.exit.reject(new Error('private details'))
+    else job.exit.resolve(false)
+  }
+  await queued
+  await assert.rejects(run('still blocked'), { code: 'git-capacity' })
+  assert.equal(jobs.length, limit)
+  assert.ok(jobs.every(job => job.stopped === 1 && job.waits === 2))
+  assert.ok(warnings.length > 0)
+  assert.doesNotMatch(warnings.join(' '), /private details/u)
+})

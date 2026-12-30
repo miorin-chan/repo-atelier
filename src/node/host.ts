@@ -5,8 +5,7 @@
  * own filesystem, process launcher, and scope lookup. Path authorization and
  * host-to-process path mapping belong to the filesystem port; argv
  * allowlisting, environment scrubbing, deadlines, and output bounds stay in the
- * engine's `CommandRunner`, which only asks the subprocess port to start a
- * process.
+ * engine. The subprocess port owns process creation, termination and exit observation.
  */
 
 import type { VcsHead } from './vcs/index.js'
@@ -104,6 +103,10 @@ export interface AtelierOutputReader {
 export interface AtelierSubprocessHandle {
   readonly collected: { readonly stdout?: AtelierOutputReader; readonly stderr?: AtelierOutputReader }
   readonly done: Promise<{ exitCode: number | null }>
+  /** Idempotently start termination of the managed range, also triggered by the spawn signal. */
+  terminate(): void
+  /** Only true confirms the entire managed range is empty, independently of direct command completion. */
+  waitForExit(): Promise<boolean>
 }
 
 /** What the engine asks the subprocess port to start. */
