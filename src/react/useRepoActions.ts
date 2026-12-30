@@ -377,6 +377,7 @@ export interface UseRepoActionsParams {
   /** The active BCP 47 locale. */
   locale?: string
   onFetched: (repo: string) => void
+  onIndexChange: (repo: string) => void
   /** Ask the panel to re-read after a write. */
   refresh: (requester: string, repo: string | null, keepNotice?: boolean) => void
   /** Repositories a batch sync or fetch runs at once. */
@@ -486,7 +487,7 @@ export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees, newChangeHead, selectChangedTarget,
   naming, locateName, pinReading, revisionHead, snapshotHead, followRevision,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
-  refresh, batchConcurrency, onBatchMode, onFetched, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
+  refresh, batchConcurrency, onBatchMode, onFetched, onIndexChange, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
   const [inFlight, setInFlight] = useState<ReadonlyMap<string, RepoWrite>>(new Map())
   const inFlightRef = useRef<Map<string, RepoWrite>>(new Map())
@@ -1073,14 +1074,18 @@ export function useRepoActions({
     )
     setNotice(null, repo)
     const result = await runRepoWrite(repo, 'stage', action, () => execute(repo), run => {
-      if (sessionRef.current !== scopeId || writeRootRef.current !== repo) return
-      if (needsRefresh(run)) refresh('stage', repo)
+      if (sessionRef.current !== scopeId) return
+      // The row belongs to the written checkout even if the user has moved on.
+      const reread = needsRefresh(run)
+      if (reread) onIndexChange(repo)
+      if (writeRootRef.current !== repo) return
+      if (reread) refresh('stage', repo)
       setNotice(run.ok
         ? { tone: 'info', text: t(successKey) }
         : { tone: 'error', text: errorMessage(t, run.error) }, repo)
     })
     return result.started && needsRefresh(result)
-  }, [capabilities, refresh, runRepoWrite, scopeId, sessionRef, setNotice, t])
+  }, [capabilities, onIndexChange, refresh, runRepoWrite, scopeId, sessionRef, setNotice, t])
 
   const stage = useCallback((target: StageRequest): Promise<boolean> => runStageWrite(target.scope, repo => api.stage(repo, target),
     target.scope === 'staged' ? 'stage.unstaged' : 'stage.staged'), [api, runStageWrite])

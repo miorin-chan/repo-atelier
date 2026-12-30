@@ -546,17 +546,25 @@ export function RepoAtelier({
     })
   }, [])
   const [overviewWriteRevision, setOverviewWriteRevision] = useState(0)
+  const [editRevision, setEditRevision] = useState(0)
+  const [overviewUpdates, setOverviewUpdates] = useState<ReadonlyMap<string, symbol>>(() => new Map(initial.entry?.pendingOverview))
+  const invalidateRepo = useCallback((repo: string) => {
+    const entry = workspaceEntryRef.current
+    const cached = entry?.repos.get(repo)
+    if (cached) cached.statusSettledAt = Number.NEGATIVE_INFINITY
+    const revision = Symbol()
+    entry?.pendingOverview.set(repo, revision)
+    setOverviewUpdates(previous => new Map(previous).set(repo, revision))
+  }, [])
   const [fetchUpdates, setFetchUpdates] = useState<ReadonlyMap<string, number>>(() => new Map())
   const fetchUpdatesRef = useRef(fetchUpdates)
   fetchUpdatesRef.current = fetchUpdates
   const onFetched = useCallback((repo: string) => {
+    invalidateRepo(repo)
     const cached = workspaceEntryRef.current?.repos.get(repo)
-    if (cached) {
-      cached.historySettledAt = Number.NEGATIVE_INFINITY
-      cached.statusSettledAt = Number.NEGATIVE_INFINITY
-    }
+    if (cached) cached.historySettledAt = Number.NEGATIVE_INFINITY
     setFetchUpdates(previous => new Map(previous).set(repo, (previous.get(repo) ?? 0) + 1))
-  }, [])
+  }, [invalidateRepo])
   const [settledRepositoriesKey, setSettledRepositoriesKey] = useState<string | null>(initial.settledRepositoriesKey)
   const [settledHistoryKey, setSettledHistoryKey] = useState<string | null>(initial.settledHistoryKey)
   const [detailInteracting, setDetailInteracting] = useState(false)
@@ -928,7 +936,7 @@ export function RepoAtelier({
   /** Refresh the domains affected by the explicit action. */
   const refresh = useCallback((requester = 'refresh', targetRepo = stateRef.current.repo, keepNotice = false): void => {
     if (!keepNotice) setNotice(null, targetRepo)
-    if (workspaceEntryRef.current !== null && cacheRef.current !== undefined) {
+    if (requester !== 'stage' && workspaceEntryRef.current !== null && cacheRef.current !== undefined) {
       cacheRef.current.markDirty(workspaceEntryRef.current.cwd)
     }
     if (targetRepo !== stateRef.current.repo) {
@@ -944,6 +952,7 @@ export function RepoAtelier({
       return
     }
     // An edit of a Jujutsu working copy also moves its commit.
+    if (requester === 'edit') setEditRevision(previous => previous + 1)
     const domains = requester === 'stage' || (requester === 'edit' && baseCapabilities?.workingCopy !== 'commit') ? ['working']
       : historyOnlyRefresh(requester) ? ['history']
         : requester === 'repositories' ? ['repositories']
@@ -1087,6 +1096,7 @@ export function RepoAtelier({
     batchConcurrency: repositories.batchConcurrency,
     onBatchMode: batchMode => { update({ batchMode }) },
     onFetched,
+    onIndexChange: invalidateRepo,
     onWorktreeChange,
     resetReadingForNewHead,
     setNotice,
@@ -1407,13 +1417,18 @@ export function RepoAtelier({
 
   const overviewData = useOverview(api, {
     active: reposShown && !waitingForSnapshots && !showingGitView,
-    reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, manual.working, overviewWriteRevision]),
+    reloadKey: JSON.stringify([scopeId, manual.repositories, background.repositories, manual.history, editRevision, overviewWriteRevision]),
     repo: state.repo,
     repoKey: JSON.stringify([state.repo, background.history, background.working]),
-    fetchUpdates,
+    repoUpdates: overviewUpdates,
     cached: workspaceEntryRef.current?.overview ?? null,
-    onCache: data => {
-      if (workspaceEntryRef.current !== null) workspaceEntryRef.current.overview = data
+    onCache: (data, covered) => {
+      const entry = workspaceEntryRef.current
+      if (!entry) return
+      entry.overview = data
+      for (const [path, revision] of covered) {
+        if (entry.pendingOverview.get(path) === revision) entry.pendingOverview.delete(path)
+      }
     },
   })
   const overviewCwd = repositories.cwd ?? overviewData.cwd ?? null
@@ -1934,7 +1949,7 @@ export function RepoAtelier({
         try {
           const data = snapshot
             ? await reader.status(path, controller.signal, { readOnly: known[path]?.data?.workingCopy?.colocated === true })
-            : await sharedRead(JSON.stringify(['status', state.repo, path, snapshots]), controller.signal,
+            : await sharedRead(JSON.stringify(['status', state.repo, path, snapshots, manual.working]), controller.signal,
               signal => reader.status(path, signal, { readOnly: snapshots }))
           if (controller.signal.aborted) return
           const next: StatusEntry = { status: 'ready', data, error: null }
@@ -1977,7 +1992,7 @@ export function RepoAtelier({
       }
     })
     return () => { controller.abort() }
-  }, [api, background.working, cacheStatuses, repositoryReady, settledStatusKey, sharedRead, siblingApi, snapshots, state.repo, statusKey, statusReadPathsKey, statusScope, waitingForRepositories])
+  }, [api, background.working, cacheStatuses, manual.working, repositoryReady, settledStatusKey, sharedRead, siblingApi, snapshots, state.repo, statusKey, statusReadPathsKey, statusScope, waitingForRepositories])
 
   useEffect(() => {
     if (!repositoryReady || detailInteracting || allScope) return
@@ -2178,6 +2193,7 @@ export function RepoAtelier({
     resetActionsUi()
     setNotices(new Map())
     setFetchUpdates(new Map())
+    setOverviewUpdates(new Map(nextHydrated.entry?.pendingOverview))
     setRepositoryManagement(null)
     setTurnGraphs([])
     setTurnGraphUnavailable(false)

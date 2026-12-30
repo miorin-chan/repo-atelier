@@ -1,7 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { JSDOM } from 'jsdom'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
+import { RepoAtelier, createWorkspaceCache } from '../dist/react/index.js'
+import { defaultState, saveState, worktreeNode } from '../dist/react/state.js'
 import { loadClientModule, t, withHarness } from './.helpers/keyboard-harness.mts'
 import type { WorkspaceCacheOptions } from '../dist/react/index.js'
 
@@ -360,6 +365,183 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       es.restore()
       cache.dispose()
     }
+  })
+})
+
+// Keep the real panel effects and the host's response ordering independent. No watch
+// events are needed to refresh the originating panel after its own index write.
+async function stagingPanel(context, run) {
+  const { window } = new JSDOM('<main></main>', { url: 'http://localhost', pretendToBeVisual: true })
+  const { document } = window
+  const es = installEventSources()
+  const cache = createWorkspaceCache({ createStore, now: () => 10_000 })
+  const a = makeRepo('linked'), b = makeRepo('other'), primary = '/ws/main'
+  const tree = (path, primary) => ({ path, name: path.split('/').at(-1), primary, branch: primary ? 'main' : 'topic', head: '1'.repeat(40) })
+  const repositories = [{ ...a, worktrees: [tree(a.path, false), tree(primary, true)] }, b]
+  const reads = [], writes = [], statuses = []
+  const hold = { overview: null, stage: null }
+  let staged = false
+  let dirty = 1
+  const fetch = async (url, init) => {
+    const query = new URL(url, window.location.href)
+    const repo = query.searchParams.get('repo')
+    switch (query.pathname) {
+      case '/api/vcs.repositories': return Response.json({ cwd: '/ws', repositories })
+      case '/api/vcs.log': return Response.json({ commits: [], truncated: false })
+      case '/api/vcs.status': {
+        statuses.push(repo)
+        const status = makeStatus(repo === a.path ? a : b)
+        if (repo === a.path && staged) status.groups.staged = status.groups.unstaged.splice(0)
+        return Response.json(status)
+      }
+      case '/api/vcs.stage': {
+        const body = JSON.parse(init.body)
+        writes.push([body.repo, body.scope])
+        await hold.stage
+        staged = body.scope === 'unstaged'
+        dirty++
+        return Response.json({})
+      }
+      case '/api/vcs.overview': {
+        reads.push(repo)
+        const linked = makeOverviewRepo(a.path, a.name)
+        linked.checkouts = [{ ...tree(a.path, false), dirty }, { ...tree(primary, true), dirty: 7 }]
+        const rows = [linked, makeOverviewRepo(b.path, b.name)].filter(row => !repo || row.path === repo)
+        await hold.overview // Deliberately let superseded responses arrive after cancellation.
+        return new Response([...rows.map(repository => ({ type: 'repository', repository })), { type: 'done' }]
+          .map(line => JSON.stringify(line)).join('\n'))
+      }
+      default: throw new Error(query.pathname)
+    }
+  }
+  const globals = { window, document, fetch, IS_REACT_ACT_ENVIRONMENT: true }
+  for (const key of ['sessionStorage', 'HTMLElement', 'Element', 'Node', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+    globals[key] = window[key]
+  }
+  Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 1600 })
+  window.HTMLElement.prototype.scrollIntoView = () => {}
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    context.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous)
+      else delete globalThis[key]
+    })
+  }
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  const root = createRoot(document.querySelector('main'))
+  const scopeId = 'stage'
+  saveState(scopeId, { ...defaultState(), repo: a.path, node: worktreeNode(a.path), nodeChosen: true, reposFolded: false })
+  const render = refresh => act(async () => { root.render(createElement(RepoAtelier, { scopeId, t, cache, workspaceKey: '/ws', refresh })) })
+  const click = selector => act(async () => {
+    const button = document.querySelector(selector)
+    assert.ok(button, selector)
+    button.click()
+  })
+  try {
+    await render(null)
+    assert.deepEqual(reads.splice(0), [null])
+    const entry = cache.resolve(scopeId, '/ws')
+    await run({ a: a.path, b: b.path, primary, entry, reads, writes, statuses, hold, render,
+      toggle: () => click('.vcs-stage-file'), select: path => click(`[data-repository="${path}"]`),
+      remount: async () => {
+        await act(async () => { root.render(null) })
+        await render(null)
+      },
+      ready: () => act(async () => { es.latest().dispatchEvent(new Event('ready')) }),
+      tick: () => act(async () => { context.mock.timers.tick(500) }),
+    })
+  } finally {
+    await act(async () => { root.unmount() })
+    cache.dispose()
+    es.restore()
+    window.close()
+  }
+}
+
+test('stage and unstage refresh the linked entry and its checkouts without sweeping other repositories', async context => {
+  await stagingPanel(context, async ({ a, primary, entry, reads, writes, toggle, tick }) => {
+    for (const [scope, dirty] of [['unstaged', 2], ['staged', 3]]) {
+      await toggle()
+      await tick()
+      assert.deepEqual(writes.splice(0), [[a, scope]])
+      assert.deepEqual(reads.splice(0), [a])
+      assert.deepEqual(entry.overview.repositories.get(a).checkouts.map(tree => [tree.path, tree.dirty]), [[a, dirty], [primary, 7]])
+    }
+  })
+})
+
+test('switching away during staging still updates the written repository and expires its cached status', async context => {
+  await stagingPanel(context, async ({ a, b, entry, reads, statuses, hold, toggle, select, tick }) => {
+    const write = Promise.withResolvers<void>()
+    hold.stage = write.promise
+    await toggle()
+    await select(b)
+    await tick()
+    assert.deepEqual(reads.splice(0), [b])
+    statuses.length = 0
+    await act(async () => { write.resolve() })
+    await tick()
+    assert.deepEqual(reads, [a])
+    assert.deepEqual(statuses, [])
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].dirty, 2)
+    await select(a)
+    assert.deepEqual(statuses, [a])
+    assert.equal(entry.repos.get(a).statuses[a].data.groups.staged.length, 1)
+  })
+})
+
+test('switching before the overview debounce preserves both targets without making the workspace stale', async context => {
+  await stagingPanel(context, async ({ a, b, entry, reads, toggle, select, ready, tick }) => {
+    await toggle()
+    await select(b)
+    await ready()
+    await tick()
+    await tick()
+    assert.deepEqual(reads.sort(), [a, b].sort())
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].dirty, 2)
+  })
+})
+
+test('a warm remount resumes only outstanding index reads and forgets settled ones', async context => {
+  await stagingPanel(context, async ({ a, entry, reads, toggle, remount, tick }) => {
+    await toggle()
+    await remount()
+    await tick()
+    assert.deepEqual(reads.splice(0), [a])
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].dirty, 2)
+    await remount()
+    await tick()
+    assert.deepEqual(reads, [])
+  })
+})
+
+test('a pending manual sweep is followed by a targeted read and supersedes a late single-row response', async context => {
+  await stagingPanel(context, async ({ a, entry, reads, hold, render, toggle, tick }) => {
+    const sweep = Promise.withResolvers<void>()
+    hold.overview = sweep.promise
+    await render({ revision: 1, reason: 'manual' })
+    await toggle()
+    await tick()
+    assert.deepEqual(reads, [null])
+    hold.overview = null
+    await act(async () => { sweep.resolve() })
+    await tick()
+    assert.deepEqual(reads.splice(0), [null, a])
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].dirty, 2)
+
+    const late = Promise.withResolvers<void>()
+    hold.overview = late.promise
+    await toggle()
+    await tick()
+    assert.deepEqual(reads, [a])
+    hold.overview = null
+    await toggle()
+    await render({ revision: 2, reason: 'manual' })
+    await act(async () => { late.resolve() })
+    await tick()
+    assert.deepEqual(reads, [a, null])
+    assert.equal(entry.overview.repositories.get(a).checkouts[0].dirty, 4)
   })
 })
 

@@ -91,6 +91,8 @@ export interface WorkspaceCacheEntry {
   repositories: CachedRepositoryListing | null
   sweptAt: number
   overview: OverviewData | null
+  /** Rows still owed a read if the panel closes during the debounce. */
+  pendingOverview: Map<string, symbol>
   activity: ActivityAnswer | null
   tileHistories: ReadonlyMap<string, ColumnHistory>
   repos: Map<string, CachedRepoEntry>
@@ -168,6 +170,7 @@ function emptyEntry(cwd: string): WorkspaceCacheEntry {
     repositories: null,
     sweptAt: 0,
     overview: null,
+    pendingOverview: new Map(),
     activity: null,
     tileHistories: new Map(),
     repos: new Map(),

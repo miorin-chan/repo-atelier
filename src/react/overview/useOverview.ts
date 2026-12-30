@@ -40,12 +40,12 @@ export interface UseOverviewOptions {
   /** The current repository and a key that changes when only it should be read again. */
   repo: string | null
   repoKey: string
-  /** Fetch updates by repository, including those outside the active timeline. */
-  fetchUpdates: ReadonlyMap<string, number>
+  /** Fetch and index updates by repository, including those outside the active timeline. */
+  repoUpdates: ReadonlyMap<string, symbol>
   /** Cached ready snapshot for frame-0 hydration across mounts. */
   cached?: OverviewData | null
   /** Persist each completed full or single-repository overview update. */
-  onCache?: (data: OverviewData) => void
+  onCache?: (data: OverviewData, covered: Iterable<readonly [string, symbol]>) => void
 }
 
 function isAbort(error: unknown): boolean {
@@ -69,7 +69,7 @@ function mergeRepository(data: OverviewData, line: RepositoryLine): OverviewData
 /** Read and keep the overview. */
 export function useOverview(
   api: Api,
-  { active, reloadKey, repo, repoKey, fetchUpdates, cached = null, onCache }: UseOverviewOptions,
+  { active, reloadKey, repo, repoKey, repoUpdates, cached = null, onCache }: UseOverviewOptions,
 ): OverviewData {
   const hydrated = cached?.status === 'ready' ? cached : null
   const [data, setData] = useState<OverviewData>(() => hydrated ?? EMPTY)
@@ -83,16 +83,16 @@ export function useOverview(
   const effectiveData = ownerApi === api ? data : (hydrated ?? EMPTY)
   const effectiveLoaded = ownerApi === api ? loaded : (hydrated !== null ? { reloadKey, repoKey } : null)
   const loadedForApi = effectiveLoaded?.reloadKey === reloadKey
-  const readInputs = useRef({ repoKey, fetchUpdates, onCache })
-  readInputs.current = { repoKey, fetchUpdates, onCache }
-  const readFetchUpdates = useRef<ReadonlyMap<string, number>>(new Map())
+  const readInputs = useRef({ repoKey, repoUpdates, onCache })
+  readInputs.current = { repoKey, repoUpdates, onCache }
+  const readRepoUpdates = useRef<ReadonlyMap<string, symbol>>(new Map())
 
   useEffect(() => {
     if (ownerApi === api) return
     setOwnerApi(api)
     setData(hydrated ?? EMPTY)
     setLoaded(hydrated !== null ? { reloadKey, repoKey } : null)
-    readFetchUpdates.current = new Map()
+    readRepoUpdates.current = new Map()
     // Reset only when the enclosing scope replaces `api`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api])
@@ -117,18 +117,18 @@ export function useOverview(
         const repositories = new Map([...previous.repositories].filter(([path]) => seen.has(path)))
         const failures = new Map([...previous.failures].filter(([path]) => seen.has(path)))
         const next: OverviewData = { ...previous, repositories, failures, status: 'ready' }
-        readInputs.current.onCache?.(next)
+        readInputs.current.onCache?.(next, startedWith.repoUpdates)
         return next
       })
     }
     api.overview(apply, { signal: controller.signal }).then(() => {
       if (controller.signal.aborted) return
-      readFetchUpdates.current = startedWith.fetchUpdates
+      readRepoUpdates.current = startedWith.repoUpdates
       setLoaded({ reloadKey, repoKey: startedWith.repoKey })
       setData(previous => {
         if (previous.status !== 'loading') return previous
         const next: OverviewData = { ...previous, status: 'ready' }
-        readInputs.current.onCache?.(next)
+        readInputs.current.onCache?.(next, startedWith.repoUpdates)
         return next
       })
     }, error => {
@@ -142,7 +142,7 @@ export function useOverview(
 
   useEffect(() => {
     if (!active || loaded === null || loaded.reloadKey !== reloadKey) return undefined
-    const paths = new Set([...fetchUpdates].filter(([path, revision]) => readFetchUpdates.current.get(path) !== revision).map(([path]) => path))
+    const paths = new Set([...repoUpdates].filter(([path, revision]) => readRepoUpdates.current.get(path) !== revision).map(([path]) => path))
     if (repo !== null && loaded.repoKey !== repoKey) paths.add(repo)
     if (paths.size === 0) return undefined
     const controller = new AbortController()
@@ -153,13 +153,14 @@ export function useOverview(
         if ((line.type === 'repository' && line.repository.path === path) || (line.type === 'error' && line.path === path)) {
           setData(previous => {
             const next = mergeRepository(previous, line)
-            if (next.status === 'ready') readInputs.current.onCache?.(next)
+            const revision = repoUpdates.get(path)
+            if (next.status === 'ready') readInputs.current.onCache?.(next, revision === undefined ? [] : [[path, revision]])
             return next
           })
         }
       }, { repo: path, signal: controller.signal }).catch(() => {}))).then(() => {
         if (controller.signal.aborted) return
-        readFetchUpdates.current = fetchUpdates
+        readRepoUpdates.current = repoUpdates
         if (loaded.repoKey !== repoKey) setLoaded(previous => previous === null ? previous : { ...previous, repoKey })
       })
     }, 400)
@@ -167,7 +168,7 @@ export function useOverview(
       clearTimeout(timer)
       controller.abort()
     }
-  }, [active, api, fetchUpdates, loaded, reloadKey, repo, repoKey])
+  }, [active, api, repoUpdates, loaded, reloadKey, repo, repoKey])
 
   return effectiveData
 }
