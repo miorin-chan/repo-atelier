@@ -245,6 +245,8 @@ export function GitViewPanel(props: Props) {
   if (confirming) return null
   const historyWidth = Math.max(COLUMN_MIN.history, Math.min(initial.sidebarWidth, width - COLUMN_MIN.step))
   const working = node === WORKING_TREE_NODE
+  const pending = working && !memory.checked
+  const refreshLabel = t(pending ? 'gitView.inspect' : 'top.refresh')
   const canUpdate = status?.gitUpdate === 'ready' && snapshotHead && snapshotHead === status.updateHead
   const hint = status?.gitUpdate === 'ready' && !canUpdate ? 'unavailable' : status?.gitUpdate
   const inspect = () => request.current(true)
@@ -255,11 +257,16 @@ export function GitViewPanel(props: Props) {
         <strong><LockIcon />{t('gitView.title')}</strong>
         <div className="vcs-git-checkout">
           <Tooltip label={root} side="bottom" delayMs={350} maxWidth={400}><span>{name}</span></Tooltip>
-          <button type="button" className="vcs-icon-button" data-git-view-refresh="" aria-label={t('top.refresh')}
-            aria-disabled={loading || undefined} onClick={inspect}><Turning turning={loading}><RefreshIcon /></Turning></button>
+          <Tooltip label={refreshLabel} side="bottom" delayMs={350}>
+            <button type="button" className="vcs-icon-button" data-git-view-refresh="" aria-label={refreshLabel}
+              aria-disabled={loading || undefined} onClick={() => {
+                if (narrow && pending) select(node)
+                inspect()
+              }}><Turning turning={loading}><RefreshIcon /></Turning></button>
+          </Tooltip>
         </div>
       </div>
-      <div className="vcs-note vcs-snapshot-note" role="status">
+      {(narrow && detailOpen || loading || error || hint || manual || missing) && <div className="vcs-note vcs-snapshot-note" role="status">
         {narrow && detailOpen && <Button size="sm" data-git-view-history="" ref={backToHistory} onClick={leaveDetail}
           onKeyDown={event => {
             if (event.key === 'Escape' || event.key === 'ArrowLeft') { event.preventDefault(); leaveDetail() }
@@ -275,18 +282,10 @@ export function GitViewPanel(props: Props) {
             setLoading(true)
             onUpdate(snapshotHead)
           }}>{t('gitView.update')}</Button>}
-        </> : <>
-          {t('gitView.pending')}
-          <Button size="sm" variant="outline" data-git-view-inspect="" onClick={() => {
-            select(WORKING_TREE_NODE)
-            // The prompt disappears as soon as checking starts. Narrow panels focus the newly revealed detail.
-            if (!narrow) history.current?.querySelector<HTMLElement>('.vcs-worktree-row')?.focus({ preventScroll: true })
-            inspect()
-          }}>{t('gitView.inspect')}</Button>
-        </>}
+        </> : null}
         {manual && <span>{t('gitView.manual')}</span>}
         {missing && <span>{t('gitView.missing')}</span>}
-      </div>
+      </div>}
       <div className="vcs-columns">
         <section ref={history} className="vcs-column vcs-sidebar" data-column="history" hidden={narrow && detailOpen}
           data-flex={narrow ? '' : undefined} style={narrow ? undefined : { width: historyWidth }}>
@@ -295,7 +294,16 @@ export function GitViewPanel(props: Props) {
         </section>
         {!narrow && <span className="vcs-divider" aria-hidden="true" />}
         <section className="vcs-column vcs-content" data-column="step" data-flex="" hidden={narrow && !detailOpen}>
-          {working && !memory.checked ? <p className="vcs-note">{t('gitView.pendingRow')}</p> : (
+          {pending ? (
+            <div className="vcs-worktree-mask">
+              <p>{t('gitView.pending')}</p>
+              <Button size="sm" variant="outline" data-git-view-inspect="" onClick={() => {
+                const target = narrow ? backToHistory.current : history.current?.querySelector<HTMLElement>('.vcs-worktree-row')
+                target?.focus({ preventScroll: true })
+                inspect()
+              }}>{t('gitView.inspect')}</Button>
+            </div>
+          ) : (
             <GitViewDetail api={working ? workingApi : api} root={root} node={node} status={status} loading={loading}
               error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale} onSelect={select}
               onBack={leaveDetail} onMissing={onMissing} memory={memory.detail} initial={initial} showStaged={staged} />

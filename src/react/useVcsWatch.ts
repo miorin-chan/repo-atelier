@@ -74,13 +74,15 @@ export interface VcsWatchOptions {
   catchUpDomains?: (reason: CatchUpReason) => readonly WatchDomain[]
   /** Run the reads for the domains that settled. */
   onRefresh: (domains: WatchDomain[], worktrees?: string[]) => void
+  /** A working change from the stream, before merging it with routine catch-up reads. */
+  onWorkingChange?: (() => void) | undefined
   onReconnect?: () => void
 }
 
 /** Merge invalidations while reads or writes are in flight, with one trailing batch. */
 export function useVcsWatch({
   api, repo, vcs, pathsKey, visible, blocked, working, history, repositories, activity = false, catchUpDomains, onRefresh, onReconnect,
-  refresh,
+  refresh, onWorkingChange,
 }: VcsWatchOptions): void {
   const [documentVisible, setDocumentVisible] = useState(() => document.visibilityState === 'visible')
   const [queued, setQueued] = useState<WatchQueue | null>(null)
@@ -133,13 +135,16 @@ export function useVcsWatch({
     // The view serializes the selected checkout paths for the subscription scope.
     const paths = JSON.parse(pathsKey) as string[]
     const worktrees = paths.length === 1 && paths[0] === repo ? [] : paths
-    const close = api.watch(repo, worktrees, () => { catchUp('mount') }, queue, handleReconnect)
+    const close = api.watch(repo, worktrees, () => { catchUp('mount') }, (domains, paths) => {
+      if (domains.includes('working')) onWorkingChange?.()
+      queue(domains, paths)
+    }, handleReconnect)
     if (!managed) window.addEventListener('focus', onFocus)
     return () => {
       close()
       if (!managed) window.removeEventListener('focus', onFocus)
     }
-  }, [active, api, managed, onReconnect, pathsKey, queue, repo, vcs])
+  }, [active, api, managed, onReconnect, onWorkingChange, pathsKey, queue, repo, vcs])
 
   useEffect(() => {
     if (!active || blocked || queued?.api !== api || queued.scope !== scope) return undefined

@@ -8,10 +8,10 @@ import { loadClientModule, t } from './keyboard-harness.mts'
 const { act } = react
 const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', { react, jsxRuntime })
 
-export async function mountPanel(context, scopeId, fetch) {
+export async function mountPanel(context, scopeId, fetch, width = 1000) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { document } = window
-  Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 1000 })
+  Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => width })
   Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', { get: () => 640 })
   window.HTMLElement.prototype.scrollIntoView = () => {}
   // The keyboard harness replaces only CodeMirror, whose layout jsdom cannot measure.
@@ -19,7 +19,10 @@ export async function mountPanel(context, scopeId, fetch) {
   const globals = { window, document, fetch, IS_REACT_ACT_ENVIRONMENT: true, sessionStorage: window.sessionStorage,
     // Keep the watch stream idle. The no-EventSource fallback queues a
     // separate catch-up read 160 ms after mount, racing slow dialog tests.
-    EventSource: class extends window.EventTarget { close() {} },
+    EventSource: class extends window.EventTarget {
+      constructor() { super(); stream = this }
+      close() {}
+    },
     __TEST_EDITOR__(options) {
       editors.push({ text: options.text, readOnly: options.readOnly })
       return { text: () => options.text, position: () => ({ line: 1, top: 0 }), focus: () => options.parent.focus(),
@@ -27,6 +30,7 @@ export async function mountPanel(context, scopeId, fetch) {
     },
     HTMLElement: window.HTMLElement, Node: window.Node, Element: window.Element, requestAnimationFrame: window.requestAnimationFrame,
     cancelAnimationFrame: window.cancelAnimationFrame }
+  let stream
   const saved = Object.getOwnPropertyDescriptors(globalThis)
   Object.assign(globalThis, globals)
   const { createRoot } = await import('react-dom/client')
@@ -70,5 +74,8 @@ export async function mountPanel(context, scopeId, fetch) {
     await click(query('.vcs-checkout-button'))
   }
   const notice = () => query('.vcs-panel-result')?.textContent
-  return { mount, query, click, action, choose, fill, escape, checkboxes, toggleWorkspaces, notice, editors }
+  const invalidate = domains => act(async () => {
+    stream.dispatchEvent(new window.MessageEvent('invalidate', { data: JSON.stringify({ domains }) }))
+  })
+  return { mount, query, click, action, choose, fill, escape, checkboxes, toggleWorkspaces, notice, editors, invalidate }
 }

@@ -3904,8 +3904,40 @@ select.vcs-dialog-input {
   line-height: 16px;
 }
 
-.vcs-git-view .vcs-snapshot-note .vcs-button,
-.vcs-snapshot-note .vcs-button[data-snapshot] {
+.vcs-worktree-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  background: color-mix(in srgb, var(--atelier-alias-bg-base) 90%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.vcs-worktree-mask {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 8px;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.vcs-worktree-mask p {
+  max-width: 32ch;
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vcs-worktree-mask .vcs-button,
+.vcs-git-view .vcs-snapshot-note .vcs-button {
+  flex-shrink: 0;
   min-width: 0;
   max-width: 100%;
   height: auto;

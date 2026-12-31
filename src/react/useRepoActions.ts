@@ -352,6 +352,7 @@ export interface UseRepoActionsParams {
   revisionHead: string | null
   /** The recorded head of the session's single selected colocated workspace. */
   snapshotHead: string | null
+  onSnapshotRecorded: (head: string) => void
   naming: NameScope | null
   locateName: (sha: string) => void
   pinReading: (sha: string) => void
@@ -417,7 +418,7 @@ export interface RepoActions {
   dialogWriting: boolean
   onGuardRefusal: (error: ApiFailure) => void
   newChange: (element: HTMLButtonElement) => void
-  openSnapshot: (element: HTMLButtonElement) => void
+  openSnapshot: (element: HTMLButtonElement | null) => void
   confirmSnapshot: (impact: SnapshotImpact) => void
   confirmChange: () => void
   openChangeActions: (sha: string, point: MenuPoint, element: HTMLElement | null, reference?: ChangeReference) => void
@@ -485,7 +486,7 @@ function expectedCheckout(status: StatusData | null, repo: string): ExpectedChec
 /** Manage repository writes, shared ref/commit menus, and action dialogs. */
 export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees, newChangeHead, selectChangedTarget,
-  naming, locateName, pinReading, revisionHead, snapshotHead, followRevision,
+  naming, locateName, pinReading, revisionHead, snapshotHead, onSnapshotRecorded, followRevision,
   commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, batchConcurrency, onBatchMode, onFetched, onIndexChange, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
@@ -1750,7 +1751,7 @@ export function useRepoActions({
     confirmSnapshot: impact => {
       if (dialog?.domain !== 'change' || dialog.kind !== 'snapshot' || dialog.repo !== repo
         || dialog.head !== snapshotHead || impact.head !== snapshotHead) return
-      writeTarget(dialog, root => api.writeSnapshot(root, impact), () => {}, result => ({
+      writeTarget(dialog, root => api.writeSnapshot(root, impact), result => onSnapshotRecorded(result.head), result => ({
         domain: 'change', tone: 'info', text: t(result.changed ? 'snapshot.done' : 'snapshot.unchanged'),
       }))
     },

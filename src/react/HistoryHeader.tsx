@@ -161,6 +161,7 @@ export interface HistoryHeaderProps {
   /** The panel's layout control, when this is the rightmost shown column. */
   layout?: ReactNode
   gitView?: ReactNode
+  onSnapshot?: ((trigger: HTMLButtonElement) => void) | undefined
   repository: Pick<RepositoryInfo, 'name' | 'path'> | null
   cwd: string | null | undefined
   status: StatusData | null
@@ -647,9 +648,10 @@ function CheckoutPicker({
 
 /** Manual refresh, operation history and repository management when Repositories is folded. */
 function HistoryMoreMenu({
-  refreshLabel, refreshing, onRefresh, refreshShortcut, onManageRepositories, onRestoreFocus, onOperations, onRelated, t,
+  refreshLabel, refreshing, onRefresh, onSnapshot, refreshShortcut, onManageRepositories, onRestoreFocus, onOperations, onRelated, t,
 }: {
   refreshLabel: string
+  onSnapshot: HistoryHeaderProps['onSnapshot']
   onOperations?: (() => void) | undefined
   onRelated?: (() => void) | undefined
   refreshing: boolean
@@ -748,6 +750,13 @@ function HistoryMoreMenu({
               )}
             </button>
           </Tooltip>
+          {onSnapshot && (
+            <button type="button" role="menuitem" className="vcs-menu-item" tabIndex={-1} data-snapshot-menu=""
+              onClick={() => { close('none'); if (triggerRef.current) onSnapshot(triggerRef.current) }}>
+              <RefreshIcon />
+              <span className="vcs-menu-item-name">{t('snapshot.action')}</span>
+            </button>
+          )}
           {onOperations && (
             <button type="button" role="menuitem" className="vcs-menu-item" tabIndex={-1} data-operations=""
               onClick={() => { close('none'); onOperations() }}>
@@ -788,7 +797,7 @@ function HistoryMoreMenu({
 export function HistoryHeader({
   folded = [],
   layout = null,
-  gitView,
+  gitView, onSnapshot,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshSnapshots, refreshing, refreshShortcut, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
   onNewChange, onSync, onSyncMenu, branches = [], branchesStatus = 'idle', branchesError = null,
@@ -838,6 +847,7 @@ export function HistoryHeader({
       refreshLabel={refreshLabel}
       refreshing={refreshing}
       onRefresh={onRefresh}
+      onSnapshot={onSnapshot}
       refreshShortcut={refreshShortcut}
       onManageRepositories={onManageRepositories}
       onOperations={repoBusy ? undefined : onOperations}

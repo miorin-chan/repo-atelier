@@ -1028,12 +1028,17 @@ export function RepoAtelier({
   const workingCopyId = workingCopy?.commitId
   const sessionWorkspace = sessionScope === true && visible && !allScope && !tiled && repositoryReady && commitBased
     && repoInfo.enclosing === true && state.repo !== null
-  const sessionHead = sessionWorkspace && checkedPaths.length === 1 && checkedPaths[0] === state.repo && status.status === 'ready'
+  const sessionCheckout = sessionWorkspace && checkedPaths.length === 1 && checkedPaths[0] === state.repo
+  const sessionHead = sessionCheckout && status.status === 'ready'
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
   const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
   const revisionHead = repoInfo?.capabilities?.revisionOps === true ? sessionHead : null
   const snapshotHead = workingCopy?.colocated === true ? sessionHead : null
+  // Reading @ does not inspect disk. Remember the version the reader accepted in this checkout.
+  const [reviewedCopy, setReviewedCopy] = useState<string | null>(null)
+  const invalidateCopy = useCallback(() => setReviewedCopy(null), [])
+  const copyKey = (head: string) => JSON.stringify([scopeId, state.repo, head])
   // A failed or pending read cannot establish that the conflicts were resolved.
   useEffect(() => {
     if (!conflicts || !sessionHead || !workingCopy || notice?.domain !== 'change') return
@@ -1063,6 +1068,7 @@ export function RepoAtelier({
     newChangeHead,
     revisionHead,
     snapshotHead,
+    onSnapshotRecorded: head => setReviewedCopy(copyKey(head)),
     naming,
     locateName,
     pinReading: sha => {
@@ -1136,6 +1142,10 @@ export function RepoAtelier({
   const confirmingGit = gitPage?.mode === 'confirming' || gitPage?.mode === 'stale'
   const showingGitView = !!gitCurrent && !confirmingGit
   const snapshotOpen = actions.dialog?.domain === 'change' && actions.dialog.kind === 'snapshot'
+  const openSnapshot = (trigger: HTMLButtonElement) => {
+    pendingReadyFocusRef.current = false
+    actions.openSnapshot(trigger)
+  }
   useEffect(() => {
     if (gitPage && (confirmingGit ? !snapshotOpen : !gitCurrent)) setGitPage(null)
   }, [gitPage, gitCurrent, confirmingGit, snapshotOpen])
@@ -2168,6 +2178,7 @@ export function RepoAtelier({
     history: activityBusy || repositoryReady && validHistoryRange && settledHistoryKey !== historyKey,
     activity: activityBusy,
     catchUpDomains,
+    onWorkingChange: commitBased ? invalidateCopy : undefined,
     onRefresh: (domains, paths) => {
       // A partial read is valid only for the next revision of this exact selection.
       if (domains.includes('working')) {
@@ -3224,17 +3235,10 @@ export function RepoAtelier({
           <button type="button" className="vcs-button" onClick={() => advanceBackground(['working'])}>{t('error.retry')}</button>
         </p>
       ) : null}
-      {colocatedCount > 0 ? (
-        <div className="vcs-note vcs-snapshot-note">
-          <span>{t('snapshot.note')}{mixed ? ` ${t('snapshot.mixed')}` : null}</span>
-          {snapshotHead ? (
-            <Button size="sm" variant="outline" data-snapshot="" aria-disabled={actions.repoBusy || undefined}
-              onClick={event => {
-                pendingReadyFocusRef.current = false
-                actions.openSnapshot(event.currentTarget)
-              }}>{t('snapshot.action')}</Button>
-          ) : null}
-        </div>
+      {colocatedCount > 0 && !sessionCheckout ? (
+        <p className="vcs-note vcs-snapshot-note">
+          {t('snapshot.note')}{mixed ? ` ${t('snapshot.mixed')}` : null}
+        </p>
       ) : null}
       {!tiled && notice?.domain === 'worktree' ? (
         <p className="vcs-note vcs-worktree-path" role="status">{notice.text}</p>
@@ -3419,6 +3423,7 @@ export function RepoAtelier({
         refMode={state.ref}
         onRefMode={ref => { update({ ref }) }}
         onRefresh={refreshPanel}
+        onSnapshot={snapshotHead && !actions.repoBusy ? openSnapshot : undefined}
         refreshSnapshots={divergedOperations ? 'none' : mixed ? 'pure' : colocatedCount ? 'none' : 'all'}
         refreshing={panelRefreshing}
         refreshShortcut={refreshShortcut}
@@ -3510,6 +3515,16 @@ export function RepoAtelier({
         worktree={selectedWorktree}
         workingCopies={summary?.workingCopies ?? (commitBased && selectedTree !== null ? [selectedTree] : NO_WORKTREE_ROWS)}
         snapshotError={commitBased && selectedTree !== null && detailStatus.status === 'error' ? detailStatus.error : null}
+        worktreePrompt={sessionCheckout && workingCopy?.colocated && status.status !== 'error'
+          && selectedTree?.path === state.repo && detailNode === workingCopyId && reviewedCopy !== copyKey(workingCopyId) && <>
+            <p role="status">{t('snapshot.note')}</p>
+            <Button size="sm" variant="outline" data-snapshot-read="" onClick={() => {
+              setReviewedCopy(copyKey(workingCopyId))
+              pendingRestoreFocusRef.current = true
+            }}>{t('snapshot.read')}</Button>
+            <Button size="sm" data-snapshot="" disabled={!snapshotHead || actions.repoBusy}
+              onClick={event => openSnapshot(event.currentTarget)}>{t('snapshot.action')}</Button>
+          </>}
         showCurrentHead={showCurrentHead}
         summary={summary}
         stashEntry={selectedStash ?? null}
@@ -3636,10 +3651,9 @@ export function RepoAtelier({
           }}
           onInvalidate={() => setGitPage(current => current?.mode === 'confirming' ? { ...current, mode: 'stale' } : current)}
           onUpdate={head => {
-            const opener = rootRef.current?.querySelector<HTMLButtonElement>('[data-snapshot]')
-            if (!opener || actions.repoBusy || snapshotHead !== head || gitRoot !== state.repo) return closeGitView(true)
+            if (actions.repoBusy || snapshotHead !== head || gitRoot !== state.repo) return closeGitView(true)
             setGitPage({ ...gitCurrent, mode: 'confirming' })
-            actions.openSnapshot(opener)
+            actions.openSnapshot(rootRef.current?.querySelector<HTMLButtonElement>('[data-git-view-open]') ?? null)
           }} />
       )}
       {showingOperations && operationRoot && operationKind && (

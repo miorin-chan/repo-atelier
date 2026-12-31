@@ -19,7 +19,7 @@ const gitCommit = { sha: base, parents: [], subject: 'Git base', refs: [], autho
 const commits = [{ ...gitCommit, sha: head, parents: [base], subject: 'Current work', workingCopy: true, changeId },
   { ...gitCommit, subject: 'Earlier work', changeId: 'q'.repeat(32) }]
 
-async function panel(context, { colocated = [repo], update = 'staged', indexOnly = false, status = (_signal, answer) => answer } = {}) {
+async function panel(context, { width, colocated = [repo], update = 'staged', indexOnly = false, status = (_signal, answer) => answer } = {}) {
   const reads = []
   const inspections = []
   const posts = []
@@ -83,7 +83,7 @@ async function panel(context, { colocated = [repo], update = 'staged', indexOnly
     }
     unexpected.push([init.method, pathname, params])
     return new Response(null, { status: 404 })
-  })
+  }, width)
   context.after(() => {
     assert.deepEqual(unexpected, [])
     assert.ok(reads.every(read => read.name !== 'status' || read.view || read.readOnly === '1'))
@@ -140,6 +140,28 @@ test('a pure anchor offers Git only when its colocated sibling is selected alone
   assert.deepEqual([...inspections, ...posts], [])
 })
 
+test('the initial narrow Git refresh reveals the selected worktree', async context => {
+  const { query, press } = await panel(context, { width: 360 })
+  await press('open')
+  assert.equal(query('[data-git-view-refresh]').getAttribute('aria-label'), 'gitView.inspect')
+  await press('refresh')
+  assert.ok(query('[data-git-view] .vcs-content:not([hidden]) [data-file-key="unstaged|story"]'))
+})
+
+test('narrow Git opens the pending worktree from history and returns focus to its row', async context => {
+  const { query, click, press } = await panel(context, { width: 360 })
+  await press('open')
+  const row = () => query('[data-git-view] .vcs-worktree-row')
+  assert.match(row().textContent, /gitView.pendingRow/u)
+  assert.ok(query('[data-git-view] .vcs-content').hidden)
+  await click(row())
+  assert.ok(query('[data-git-view] .vcs-content:not([hidden]) [data-git-view-inspect]'))
+  await press('inspect')
+  assert.ok(document.activeElement === query('[data-git-view-history]'))
+  await press('history')
+  assert.ok(document.activeElement === row())
+})
+
 test('manual host refresh reads two Git comparisons and returning restores the Jujutsu selection', async context => {
   const { query, click, mount, press, expand, reads, inspections, posts } = await panel(context)
   const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent.includes('Earlier work'))
@@ -147,9 +169,11 @@ test('manual host refresh reads two Git comparisons and returning restores the J
   assert.ok(reads.every(read => !read.view || read.probe === '1'))
   reads.length = 0
   await press('open')
-  assert.ok(query('[data-git-view-inspect]'))
+  assert.ok(query('[data-git-view] .vcs-worktree-mask [data-git-view-inspect]'))
+  assert.ok(!query('[data-git-view] .vcs-snapshot-note'))
   assert.ok(reads.every(read => read.probe === '1' || read.name === 'log'))
   await mount({ refresh: { reason: 'manual', revision: 1 } })
+  assert.ok(!query('[data-git-view] .vcs-worktree-mask'))
   assert.ok(!query('[data-git-view-update]'))
   await press('staged')
   assert.match(query('[data-git-view] [data-file-key="staged|story"]').textContent, /10.*30/su)

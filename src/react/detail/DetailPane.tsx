@@ -446,6 +446,7 @@ export interface DetailPaneProps {
   onInteractionChange?: (interacting: boolean) => void
   worktree?: DetailWorktree | null
   workingCopies?: readonly WorkingCopyLabel[]
+  worktreePrompt?: ReactNode
   snapshotError?: ApiFailure | null
   showCurrentHead?: boolean
   /** Plain context before the node's name in the title row, such as the repository an activity row belongs to. */
@@ -477,7 +478,7 @@ export function DetailPane({
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
   onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
-  subjectStart, toolsStart,
+  subjectStart, toolsStart, worktreePrompt,
 }: DetailPaneProps) {
   const isWorktree = worktree !== null
   const selectedStash = capabilities?.stashOps === true ? stashSha(node) : null
@@ -627,7 +628,9 @@ export function DetailPane({
   // saved tree, or a commit's tree; its marks come from the node's changes.
   const canOpenFiles = files !== undefined && capabilities?.browse === true && capabilities.contentRead === true
   const openFile = canOpenFiles ? files.open : null
-  const covered = openFile !== null
+  const prompt = useRef<HTMLDivElement>(null)
+  const masked = openFile === null && !!worktreePrompt
+  const covered = openFile !== null || masked
   const index = openFile?.index === true
   // A result can open the file before this working copy's new commit has loaded.
   // Never use the previous commit's paths or permissions for the new version.
@@ -762,20 +765,27 @@ export function DetailPane({
   useLayoutEffect(() => {
     control.current = {
       focusNav() {
+        if (prompt.current) return focusPrompt()
         if (paneControl.current === null) return treeControl.current?.focusReading() || focusConflict()
         paneControl.current.focus()
         return true
       },
       restoreFocus() {
+        if (prompt.current) return focusPrompt()
         return paneControl.current?.restoreFocus() ?? (treeControl.current?.restoreFocus() || focusConflict())
       },
       handleKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
+        if (prompt.current) return false
         if (paneControl.current !== null) return paneControl.current.handleKeyDown(event)
         return runOpenKey.current(event) || treeControl.current?.handleKeyDown(event) === true
       },
       isSettled() {
         return settled || covered
       },
+    }
+    function focusPrompt() {
+      prompt.current?.querySelector('button')?.focus({ preventScroll: true })
+      return true
     }
     return () => { control.current = null }
   }, [control, covered, focusConflict, settled])
@@ -1059,6 +1069,10 @@ export function DetailPane({
         locale={locale}
       />
       </div>
+      {masked && <div className="vcs-worktree-layer">
+        <ColumnHeader column="step" folded={folded} layout={layout} subject={null} />
+        <div ref={prompt} className="vcs-worktree-mask">{worktreePrompt}</div>
+      </div>}
       {openFile === null || files === undefined ? null : (
         <FilePane
           api={api}

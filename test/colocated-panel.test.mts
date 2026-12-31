@@ -69,16 +69,24 @@ async function panel(context, { colocated = [repo], diverged = () => false,
     await click(item)
   }
   const button = () => query('button[data-snapshot]')
+  const fromMenu = async () => {
+    await click(query('.vcs-history-more'))
+    await click(query('[data-snapshot-menu]'))
+  }
   const submit = () => query('[role="dialog"] [type="submit"]')
   const alert = () => query('[role="dialog"] [role="alert"]')?.textContent
-  return { ...view, reads, inspections, posts, button, submit, alert, refresh }
+  return { ...view, reads, inspections, posts, button, submit, alert, refresh, fromMenu }
 }
 
 test('manual refresh reads colocated @ and keeps pure Jujutsu snapshot behavior in mixed selections', async context => {
   const { query, reads, inspections, posts, refresh, toggleWorkspaces, button } = await panel(context)
-  assert.match(query('.vcs-snapshot-note').textContent, /snapshot.note/u)
+  assert.ok(!query('.vcs-sidebar .vcs-snapshot-note'))
+  assert.match(query('.vcs-content .vcs-worktree-mask').textContent, /snapshot.note/u)
+  assert.ok(query('.vcs-detail-changes[inert]'))
   assert.deepEqual(reads, [[repo, '1']])
+  const prompt = button()
   await refresh('top.refresh')
+  assert.ok(prompt && button() === prompt)
   assert.deepEqual(reads, [[repo, '1'], [repo, '1']])
   await toggleWorkspaces('review')
   assert.ok(!button())
@@ -89,6 +97,17 @@ test('manual refresh reads colocated @ and keeps pure Jujutsu snapshot behavior 
   assert.ok(!query('.vcs-snapshot-note'))
   await refresh('top.refreshSnapshots')
   assert.deepEqual(reads.at(-1), ['/review', undefined])
+  assert.deepEqual([...inspections, ...posts], [])
+})
+
+test('reading the recorded copy dismisses only its prompt and never inspects or writes disk', async context => {
+  const { query, click, refresh, inspections, posts, invalidate } = await panel(context)
+  await click(query('[data-snapshot-read]'))
+  assert.ok(!query('.vcs-worktree-mask, .vcs-detail-changes[inert]'))
+  await refresh('top.refresh')
+  assert.ok(!query('.vcs-worktree-mask'))
+  await invalidate(['working', 'history'])
+  assert.ok(query('.vcs-worktree-mask'))
   assert.deepEqual([...inspections, ...posts], [])
 })
 
@@ -141,14 +160,15 @@ test('Escape aborts a pending inspection and late answers cannot submit', async 
 })
 
 test('confirmation uses a fresh inspection once and rereads @ without losing the selected revision', async context => {
-  const { button, submit, click, query, reads, inspections, posts, notice, alert } = await panel(context)
+  const { fromMenu, submit, click, query, reads, inspections, posts, notice, alert } = await panel(context)
   const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent.includes('Earlier work'))
   await click(earlier())
-  await click(button())
+  assert.ok(!query('.vcs-worktree-mask'))
+  await fromMenu()
   assert.ok(document.activeElement === query('.vcs-dialog-actions [type="button"]'))
   await click(document.activeElement)
   assert.deepEqual(posts, [])
-  await click(button())
+  await fromMenu()
   assert.deepEqual(inspections, Array(2).fill({ scopeId, repo, selected: [repo], head }))
   assert.match(query('[role="dialog"]').textContent, /default.*pppppppp.*aaaaaaa/u)
   await act(async () => { submit().click(); submit().click() })
@@ -157,7 +177,9 @@ test('confirmation uses a fresh inspection once and rereads @ without losing the
   assert.equal(notice(), 'snapshot.done')
   assert.deepEqual(reads, [[repo, '1'], [repo, '1']])
   assert.equal(earlier().getAttribute('aria-current'), 'true')
-  await click(button())
+  await click(query('.vcs-working-copy-row'))
+  assert.ok(!query('.vcs-worktree-mask'))
+  await fromMenu()
   assert.equal(inspections.at(-1).head, updated)
   assert.equal(alert(), 'snapshot.stale')
 })
@@ -173,13 +195,14 @@ test('losing the session scope invalidates an open inspection even if the sessio
 })
 
 test('an unchanged snapshot reports no change and stays on the same working copy', async context => {
-  const { button, submit, click, notice, inspections } = await panel(context, {
+  const { button, submit, click, notice, inspections, fromMenu } = await panel(context, {
     write: () => Response.json({ workspace, head, changeId, changed: false }),
   })
   await click(button())
   await click(submit())
   assert.equal(notice(), 'snapshot.unchanged')
-  await click(button())
+  assert.ok(!button())
+  await fromMenu()
   assert.equal(inspections.at(-1).head, head)
 })
 
