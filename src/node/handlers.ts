@@ -214,8 +214,8 @@ interface RunWriteOptions {
   domains?: readonly string[]
   /** Canonical owning store for a lifecycle request that already resolved it. */
   common?: string
-  /** Some operations can change files or refs before returning an error. */
-  changed?: () => boolean
+  /** Override the usual success rule for partial writes and verified no-ops. */
+  changed?: (succeeded: boolean) => boolean
 }
 
 /** Whether a parsed value is a changed line address. */
@@ -1089,7 +1089,8 @@ export function createHandlers(ctx: AtelierHost, {
     } finally {
       lock.release()
       // A partially successful write must invalidate the initiator too.
-      finish?.(succeeded || changed?.() ? domains : undefined, succeeded ? watchClientId(request.headers.get('X-VCS-Client')) : undefined)
+      const notify = changed?.(succeeded) ?? succeeded
+      finish?.(notify ? domains : undefined, succeeded ? watchClientId(request.headers.get('X-VCS-Client')) : undefined)
     }
   }
 
@@ -1329,7 +1330,7 @@ export function createHandlers(ctx: AtelierHost, {
     return runWrite(repo, request, () => runBranchOp.call(backend, repo.root, target, request.signal), {
       considerHistory: BRANCH_HISTORY_ACTIONS.has(target.action) || (target.action === 'create-local' && target.checkout),
       domains: target.action === 'delete' ? [HISTORY] : REFS,
-      changed: () => target.action === 'pull-remote',
+      changed: succeeded => succeeded || target.action === 'pull-remote',
     })
   }
 
@@ -1464,7 +1465,7 @@ export function createHandlers(ctx: AtelierHost, {
           && (error.code === 'stash-conflict' || error.code === 'stash-failed')
         throw error
       }
-    }, { domains: action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: () => changed })
+    }, { domains: action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: succeeded => succeeded || changed })
   }
 
   async function sessionTarget(query: URLSearchParams, signal: AbortSignal) {
@@ -1536,7 +1537,7 @@ export function createHandlers(ctx: AtelierHost, {
     const { repo: { root, backend }, head } = session
     if (!backend.recordSnapshot) throw badRequest('Snapshotting is unavailable.')
     return sessionWrite(request, query, session, changed => backend.recordSnapshot!(
-      { root, head, context: session.context, workspace, fingerprint }, signal, changed, changed.recheck))
+      { root, head, context: session.context, workspace, fingerprint }, signal, changed, changed.recheck), result => result.changed)
   }
 
   function changeRequest(body: Record<string, unknown>): ChangeWrite {
@@ -1594,7 +1595,7 @@ export function createHandlers(ctx: AtelierHost, {
     }
     // A jj preview may create a detached candidate. Serialize it with writes but
     // do not report a successful dry run as a change to the visible repository.
-    return sessionWrite(request, query, session, () => backend.previewRecovery!(root, input, request.signal), true)
+    return sessionWrite(request, query, session, () => backend.previewRecovery!(root, input, request.signal), 'preview')
   }
 
   async function revisionImpact(request: Request): Promise<Response> {
@@ -1647,11 +1648,12 @@ export function createHandlers(ctx: AtelierHost, {
       { ...input, workspace, head, fingerprint }, request.signal, changed))
   }
 
-  async function sessionWrite(request: Request, query: URLSearchParams, session: Awaited<ReturnType<typeof sessionTarget>>,
-    execute: (changed: WorktreeChange & { recheck: RecheckTarget }) => Promise<unknown>, preview = false) {
+  async function sessionWrite<T>(request: Request, query: URLSearchParams, session: Awaited<ReturnType<typeof sessionTarget>>,
+    execute: (changed: WorktreeChange & { recheck: RecheckTarget }) => Promise<T>,
+    effect: 'write' | 'preview' | ((result: T) => boolean) = 'write') {
     const { signal } = request
     const { repo, cwd, scopeId } = session
-    let changed = false
+    let changed: boolean | undefined
     return runWrite(repo, request, async store => {
       if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
       const recheck = async () => {
@@ -1663,15 +1665,19 @@ export function createHandlers(ctx: AtelierHost, {
       }
       await recheck()
       try {
-        return await execute(Object.assign(() => {
+        const result = await execute(Object.assign(() => {
           const scope = ctx.scopes.get(scopeId)
           if (scope?.kind !== 'session' || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The session workspace has changed.')
           changed = true
         }, { recheck }))
+        // Dispatch may already have changed the checkout if execute throws. Only a
+        // verified result can retract that signal without clearing queued external events.
+        if (typeof effect === 'function') changed = effect(result)
+        return result
       } finally {
         if (changed) await invalidateDiscovery(cwd, signal)
       }
-    }, { domains: preview ? [] : [REPOSITORIES, ...REFS], changed: () => changed })
+    }, { domains: effect === 'preview' ? [] : [REPOSITORIES, ...REFS], changed: succeeded => changed ?? succeeded })
   }
 
   /** Handle `POST /api/vcs.worktree` with a session-authorized repository as anchor. */
@@ -1701,7 +1707,7 @@ export function createHandlers(ctx: AtelierHost, {
       discoveryFlight.invalidate(cwd)
       if (canonicalCwd !== null && canonicalCwd !== cwd) discoveryFlight.invalidate(canonicalCwd)
     }
-    const options = { common, domains: [REPOSITORIES, ...REFS], changed: () => mutated }
+    const options = { common, domains: [REPOSITORIES, ...REFS], changed: (succeeded: boolean) => succeeded || mutated }
     const recheckRepository = async () => {
       const fresh = await requireRepository(query, signal)
       const dir = await backend.commonDir(repo.root, signal)

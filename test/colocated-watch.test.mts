@@ -3,12 +3,13 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
+import { VcsError } from '../dist/core/errors.js'
 import { createBackends, createHandlers, createWatchHub, type AtelierActivityEvent } from '../dist/node/index.js'
-import { createFakeFs, createFakeSubprocess, git, route } from './.helpers/host-harness.mts'
+import { callJson, createFakeFs, createFakeSubprocess, git, postJson, route } from './.helpers/host-harness.mts'
 import { jujutsuFixture } from './.helpers/jujutsu.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'
 
-/** Only turn events can invalidate these streams. Snapshot calls still run real jj. */
+/** Disable filesystem events to isolate the notifications produced by turns and writes. */
 function fixture(t: TestContext, kind: 'jujutsu' | 'colocated') {
   const lifetime = new AbortController()
   t.after(() => lifetime.abort())
@@ -23,11 +24,12 @@ function fixture(t: TestContext, kind: 'jujutsu' | 'colocated') {
     turns: { summary: () => ({ turn: 1, cwd: repo, total: paths.length, added: 1, deleted: 0, files: paths.map(path => ({ path })) }) },
   } as never
   const backends = createBackends(host)
-  const snapshots = t.mock.method(backends.get('jujutsu')!, 'snapshot')
+  const backend = backends.get('jujutsu')!
+  const snapshots = t.mock.method(backend, 'snapshot')
   const files = { directory: () => null, tree: async () => () => {} }
   const watchHub = createWatchHub(host, { signal: lifetime.signal, files })
   t.after(watchHub.attach())
-  const { watch } = createHandlers(host, { backends, watchHub, signal: lifetime.signal })
+  const { watch, snapshotImpact, recordSnapshot } = createHandlers(host, { backends, watchHub, signal: lifetime.signal })
   function finish(...roots: string[]) {
     paths.push(...roots.map(root => join(root, 'story')))
     emit({ kind: 'workspace-changed', scope: 'agent', turn: 1, seq: 1 })
@@ -54,10 +56,39 @@ function fixture(t: TestContext, kind: 'jujutsu' | 'colocated') {
       return [...domains].sort()
     }
   }
-  return { ...context, finish, open, calls: () => snapshots.mock.calls.map(call => call.arguments[0]) }
+  return { ...context, finish, open, backend, watchHub, snapshotImpact, recordSnapshot,
+    calls: () => snapshots.mock.calls.map(call => call.arguments[0]) }
 }
 
 const options = { skip: !HAS_JJ, timeout: 15_000 }
+
+for (const outcome of ['no-op', 'external change during no-op', 'recorded', 'partial failure'] as const) {
+  test(`snapshot notifications for another panel's reading: ${outcome}`, options, async t => {
+    const { repo, field, open, finish, backend, watchHub, snapshotImpact, recordSnapshot } = fixture(t, 'colocated')
+    const changed = outcome === 'recorded' || outcome === 'partial failure'
+    if (changed) writeFileSync(join(repo, 'story'), 'edit')
+    const observer = await open('observer')
+    const record = backend.recordSnapshot!.bind(backend)
+    t.mock.method(backend, 'recordSnapshot', async (...args: Parameters<typeof record>) => {
+      const result = await record(...args)
+      if (outcome === 'partial failure') throw new VcsError('worktree-partial', 'Verification failed after dispatch.')
+      if (outcome === 'external change during no-op') watchHub.repositoryConfigChanged('observer', undefined)
+      return result
+    })
+    const path = '/api/vcs.snapshot'
+    const target = { scopeId: 'session', repo, head: field('commit_id') }
+    const preview = await callJson(snapshotImpact, route(path, { ...target, selected: repo }))
+    assert.equal(preview.status, 200, JSON.stringify(preview.body))
+    const { workspace, fingerprint } = preview.body
+    const answer = await postJson(recordSnapshot, path, { ...target, selected: [repo], workspace, fingerprint })
+    if (outcome === 'partial failure') assert.deepEqual([answer.status, answer.body.error.code], [409, 'worktree-partial'])
+    else assert.deepEqual([answer.status, answer.body.changed], [200, changed])
+    // A turn outside this repository supplies a deterministic end marker without a timer.
+    finish()
+    assert.deepEqual(await observer(), changed ? ['activity', 'history', 'repositories', 'working']
+      : outcome === 'no-op' ? ['activity'] : ['activity', 'repositories'])
+  })
+}
 
 test('a turn completed before subscribing invalidates a stale colocated checkout without touching its index', options, async t => {
   const { repo, env, op, jj, field, open, finish, calls } = fixture(t, 'colocated')
