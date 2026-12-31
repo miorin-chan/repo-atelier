@@ -43,12 +43,14 @@ export function messageBody(message: unknown): string {
 }
 
 /**
- * Whether the loaded commits name more than one author; with a single author
- * the per-row author column repeats one name and is left out.
+ * The rows whose commit has another author than the commit listed before it,
+ * given each row's author, or null for a row that is no commit. A name on every
+ * row would repeat itself, and with a single author there is nothing to tell.
  */
-export function hasSeveralAuthors(commits: readonly { readonly author?: string }[]): boolean {
-  const first = commits[0]?.author
-  return commits.some(commit => commit.author !== first)
+export function authorChanges(authors: readonly (string | null)[]): ReadonlySet<number> {
+  const commits = authors.flatMap((author, row) => author === null ? [] : [{ author, row }])
+  const changes = commits.filter(({ author }, at) => author !== commits[at - 1]?.author)
+  return new Set(changes.length > 1 ? changes.map(({ row }) => row) : [])
 }
 
 /**

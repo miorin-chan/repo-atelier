@@ -221,6 +221,24 @@ export function formatCommitTime(ms: number, now = Date.now(), locale?: string):
   return formatDateTime(ms, locale)
 }
 
+/** Format an instant with the fields given, and with its year unless that is this one. */
+function formatThisYear(ms: number, now: number, locale: string | undefined, fields: Intl.DateTimeFormatOptions): string {
+  if (!Number.isFinite(ms)) return ''
+  const date = new Date(ms)
+  const year = date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' as const }
+  return new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', ...year, ...fields }).format(date)
+}
+
+/** The time at the end of a closed row: how long ago for a week, and then the day. */
+export function formatRowTime(ms: number, now = Date.now(), locale?: string): string {
+  return now - ms < 7 * 86_400_000 ? formatCommitTime(ms, now, locale) : formatThisYear(ms, now, locale, {})
+}
+
+/** The exact time an open row gives, as short as it can be. */
+export function formatExactTime(ms: number, now = Date.now(), locale?: string): string {
+  return formatThisYear(ms, now, locale, { hour: 'numeric', minute: '2-digit' })
+}
+
 /** The number of changed lines a file row states, or nulls when unknown. */
 export function lineCounts(entry: { added?: number; deleted?: number } | null | undefined): { added: number | null; deleted: number | null } {
   if (entry === null || entry === undefined) return { added: null, deleted: null }

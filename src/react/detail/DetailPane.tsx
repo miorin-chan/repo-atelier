@@ -25,7 +25,7 @@ import { stashSaveReason, stashSha } from '../stash.js'
 import { useElementWidth } from '../useElementWidth.js'
 import { joinRefs } from '../refs.js'
 import { sharedRefs } from '../worktrees.js'
-import { errorMessage, formatCount, formatDateTime, formatPlural, shortSha } from '../format.js'
+import { errorMessage, formatCount, formatExactTime, formatPlural, shortSha } from '../format.js'
 import { messageBody } from '../history/commits.js'
 import {
   Button, CopyIdButton, FoldIcon, IconButton, JoinedRefBadge, StashIcon,
@@ -174,6 +174,11 @@ function CommitConflicts({ paths, onOpenConflict, t, locale }: Pick<CommitHeader
   )
 }
 
+/** The notes the open row cuts off. */
+function CutNotes({ notes }: { notes: readonly string[] }) {
+  return notes.map(note => <UnlessInRow key={note} part="fact">{note}</UnlessInRow>)
+}
+
 /** Refs the open row leaves out behind its `+N`, or cuts off. */
 function RemainingRefs({ refs, sha, remoteBookmarks, onRefActions }: {
   refs: readonly RefView[]
@@ -194,8 +199,8 @@ function RemainingRefs({ refs, sha, remoteBookmarks, onRefActions }: {
 }
 
 /**
- * What a commit's row cannot show: its exact date and the message below its
- * title. Whatever the row leaves out or cuts off joins them.
+ * What a commit's row cannot show: the message below its title, and whatever
+ * the row had to leave out or cut off.
  */
 function CommitHeader({
   reading, summary, node, refs, repository, capabilities, onRefActions, onOpenConflict, onRetry, t, locale,
@@ -204,9 +209,6 @@ function CommitHeader({
   const commit = detail ?? summary ?? null
   const body = messageBody(detail?.message)
   const emptyMessage = detail?.conflict && detail.parents.length > 1 ? 'change.noExtraChanges' : 'commit.noFiles'
-  // An amend moves the commit time by minutes; only a commit made on another day is worth a word.
-  const committedLater = detail !== null && Number.isFinite(detail.committerTime)
-    && new Date(detail.committerTime).toDateString() !== new Date(detail.authorTime).toDateString()
   return (
     <header className="vcs-node-header">
       {commit === null ? null : <UnlessInRow as="h2" part="title" className="vcs-node-title">{commit.subject === '' ? t('commit.noDescription') : commit.subject}</UnlessInRow>}
@@ -217,12 +219,10 @@ function CommitHeader({
       </div>
       {commit === null ? null : (
         <div className="vcs-node-facts">
-          {/* The row turns to exact dates once a commit is older than a week. */}
-          <UnlessInRow part="time">{formatDateTime(commit.authorTime, locale)}</UnlessInRow>
-          <UnlessInRow part="author">{commit.author}</UnlessInRow>
-          {detail === null || detail.committer === detail.author ? null : <span>{t('commit.committer')} {detail.committer}</span>}
-          {committedLater ? <span>{t('commit.committedAt', { time: formatDateTime(detail.committerTime, locale) })}</span> : null}
           <UnlessInRow part="id"><CopyIdButton kind="commit" id={commit.sha} t={t} /></UnlessInRow>
+          <UnlessInRow part="author">{commit.author}</UnlessInRow>
+          <UnlessInRow part="time">{formatExactTime(commit.authorTime, undefined, locale)}</UnlessInRow>
+          {reading.detail === null ? null : <CutNotes notes={revisionNotes(reading.detail, t, locale)} />}
         </div>
       )}
       {reading.status === 'error' ? (
@@ -243,12 +243,11 @@ function CommitHeader({
   )
 }
 
-/** What a stash's row cannot show, above its read-only file tree. */
+/** What a stash's row had to leave out or cut off, above its read-only file tree. */
 function StashHeader({ reading, entry, repository, onRetry, t, locale }: Pick<CommitHeaderProps,
   'reading' | 'repository' | 'onRetry' | 't' | 'locale'> & { entry: StashEntry | null }) {
   const detail = reading.detail?.kind === 'stash' ? reading.detail.stash : null
   const stash = detail ?? entry
-  const untracked = detail?.files.filter(file => file.untracked === true).length ?? 0
   const branch = stash?.branch ?? t('stash.detached')
   return (
     <header className="vcs-node-header">
@@ -257,10 +256,9 @@ function StashHeader({ reading, entry, repository, onRetry, t, locale }: Pick<Co
           <UnlessInRow as="h2" part="title" className="vcs-node-title">{stash.message || t('stash.untitled')}</UnlessInRow>
           {repository === undefined ? null : <div className="vcs-node-rest"><UnlessInRow part="repository">{repository}</UnlessInRow></div>}
           <div className="vcs-node-facts">
-            <UnlessInRow part="time">{formatDateTime(stash.time * 1_000, locale)}</UnlessInRow>
             <UnlessInRow part="author" text={branch}>{t('stash.madeOn', { branch })}</UnlessInRow>
-            {detail !== null && detail.staged > 0 ? <span>{formatPlural(t, 'stash.staged', detail.staged, locale)}</span> : null}
-            {untracked > 0 ? <span>{formatPlural(t, 'stash.untrackedCount', untracked, locale)}</span> : null}
+            <UnlessInRow part="time">{formatExactTime(stash.time * 1_000, undefined, locale)}</UnlessInRow>
+            {reading.detail === null ? null : <CutNotes notes={revisionNotes(reading.detail, t, locale)} />}
           </div>
         </>
       )}
@@ -331,8 +329,32 @@ export interface DetailPaneControl {
   toggleStageLayout(): boolean
 }
 
-/** How much a step changed, once all its files are known. */
-export type StepStat = ReturnType<typeof commitSummary>
+/** What reading a commit or a stash adds to the row the history listed. */
+export interface StepFacts {
+  /** How much it changed; null where its list of files was cut short, which would give too small a total. */
+  stat: ReturnType<typeof commitSummary> | null
+  /** What is unusual about it, in the reader's words. */
+  notes: readonly string[]
+}
+
+/** The rare facts of a revision: who else made it or when, and what a stash also holds. */
+function revisionNotes(detail: RevisionDetail, t: Translate, locale?: string): string[] {
+  if (detail.kind === 'stash') {
+    const { staged, files } = detail.stash
+    const untracked = files.filter(file => file.untracked === true).length
+    return [
+      ...staged > 0 ? [formatPlural(t, 'stash.staged', staged, locale)] : [],
+      ...untracked > 0 ? [formatPlural(t, 'stash.untrackedCount', untracked, locale)] : [],
+    ]
+  }
+  const { author, authorTime, committer, committerTime } = detail.commit
+  // An amend moves the commit time by minutes; only a commit made on another day is worth a word.
+  const later = Number.isFinite(committerTime) && new Date(committerTime).toDateString() !== new Date(authorTime).toDateString()
+  return [
+    ...committer === author ? [] : [`${t('commit.committer')} ${committer}`],
+    ...later ? [t('commit.committedAt', { time: formatExactTime(committerTime, undefined, locale) })] : [],
+  ]
+}
 
 /** The file layer over the frame, whose state lives above the node so that it outlives a node that changes under it. */
 export interface FileLayer {
@@ -380,8 +402,8 @@ export interface DetailPaneProps {
   onToggleWrap: (wrap: boolean) => void
   /** Hear whether the step is wide enough for a side-by-side diff. */
   onSplitFits?: (fits: boolean) => void
-  /** Hear how much a commit or a stash changed, for its row to say; null while that is unknown. */
-  onStat?: (stat: StepStat | null) => void
+  /** Hear what a commit or a stash adds to its row; null while it is read. */
+  onFacts?: (facts: StepFacts | null) => void
   /** The file layer; absent where the panel opens no files. */
   files?: FileLayer | undefined
   /** The frame an open file takes. */
@@ -437,7 +459,7 @@ interface Return {
 export function DetailPane({
   api, repo, node, summary, stashEntry, status, statusState, statusError,
   dirChildren, loadingDirs, dirs, collapsed, onToggleDir,
-  folds, onToggleFold, onSetFolds, context, onSetContext, display, onToggleWrap, onSplitFits, onStat,
+  folds, onToggleFold, onSetFolds, context, onSetContext, display, onToggleWrap, onSplitFits, onFacts,
   mergeStaging = true, onToggleStageLayout, files, frame,
   folded = [], layout, onLeaveNav, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
@@ -526,15 +548,16 @@ export function DetailPane({
   const showSplit = split && splitFits
   const canWhole = capabilities?.contentRead === true
   useLayoutEffect(() => { onSplitFits?.(splitFits) }, [onSplitFits, splitFits])
-  // A list cut short would give the row a total that is too small.
-  const stat = useMemo(() => {
-    const detail = reading.detail?.kind === 'commit' ? reading.detail.commit : reading.detail?.stash
-    return detail === undefined || reading.truncated ? null : commitSummary(detail.files)
-  }, [reading.detail, reading.truncated])
+  const facts = useMemo<StepFacts | null>(() => {
+    const { detail, truncated } = reading
+    if (detail === null) return null
+    const { files } = detail.kind === 'commit' ? detail.commit : detail.stash
+    return { stat: truncated ? null : commitSummary(files), notes: revisionNotes(detail, t, locale) }
+  }, [locale, reading.detail, reading.truncated, t])
   useLayoutEffect(() => {
-    onStat?.(stat)
-    return () => { onStat?.(null) }
-  }, [onStat, stat])
+    onFacts?.(facts)
+    return () => { onFacts?.(null) }
+  }, [facts, onFacts])
 
   /** Collapse or expand one row: file folds, group and directory expansion. */
   const toggleRow = useCallback((row: NavRow, nextExpanded: boolean) => {

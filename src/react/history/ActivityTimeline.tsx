@@ -5,7 +5,7 @@ import type { CSSProperties } from 'react'
 import type { Translate } from '../translate.js'
 import type { ActivityEntry, ActivityFailure } from '../../core/activity.js'
 import type { RepositoryInfo } from '../api.js'
-import { errorMessage, formatCount, formatDateTime, formatPlural, sessionRelativePath, shortSha } from '../format.js'
+import { errorMessage, formatCount, formatDateTime, formatPlural, sessionRelativePath } from '../format.js'
 import { findAncestor } from '../keys.js'
 import { usePreviewMenu } from '../usePreviewMenu.jsx'
 import { Tooltip } from '../primitives.js'
@@ -14,9 +14,10 @@ import { Button, Chevron, CopyIdButton, RefBadge, RefBadgeList } from '../ui.jsx
 import { ACTIVITY_GUTTER, activityLayout } from './activity-layout.js'
 import { localActivityDay } from './activity-model.js'
 import type { ActivityModel, ActivityStop } from './activity-model.js'
-import { hasSeveralAuthors } from './commits.js'
+import { AuthorAvatar, AuthorName } from './AuthorAvatar.jsx'
+import { authorChanges } from './commits.js'
 import { DEFAULT_ROW_HEIGHT as ROW_HEIGHT, resolveColor } from './layout.js'
-import { RevisionStat, RowTitle, TimelineRows } from './TimelineRows.jsx'
+import { RevisionStat, RowLine, RowTime, StepNotes, TimelineRows } from './TimelineRows.jsx'
 import type { OpenStep } from './TimelineRows.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
 import type { TimelineControl, TimelineKeyEvent } from './useTimelineNavigation.js'
@@ -109,7 +110,7 @@ export function ActivityTimeline({
   const { rows, rowIndex, selectable } = model
   const actions = usePreviewMenu(t, onCopy)
   const layout = useMemo(() => activityLayout(rows, [...repositories.keys()]), [repositories, rows])
-  const severalAuthors = useMemo(() => hasSeveralAuthors(entries.flatMap(entry => entry.kind === 'commit' ? [entry.commit] : [])), [entries])
+  const newAuthors = useMemo(() => authorChanges(rows.map(row => row.kind !== 'day' && row.entry.kind === 'commit' ? row.entry.commit.author : null)), [rows])
   const clock = useMemo(() => new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }), [locale])
   const today = new Date()
   const todayKey = localActivityDay(today.getTime() / 1000)
@@ -211,7 +212,22 @@ export function ActivityTimeline({
     )
     const from = clockText(clock, row.kind === 'burst' ? row.from : entry.time)
     const to = clockText(clock, entry.time)
-    const fullTime = formatDateTime(entry.time * 1_000, locale)
+    const open = index === navigation.openRow
+    const refs = row.kind === 'batch' && !open ? null : entry.kind === 'stash'
+      ? <RefBadge reference={{ kind: 'stash', name: entry.stash.selector }} />
+      : <RefBadgeList refs={entry.commit.refs} limit={ROW_REFS} separator={separator} t={t} />
+    /** Which repositories the row is about. */
+    const place = (
+      <>
+        {row.kind === 'single' || row.kind === 'burst' ? repoLabel : null}
+        {toggle}
+        {row.kind === 'batch' ? (
+          <Tooltip label={row.repos.map(repositoryName).join(separator)} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
+            <span className="vcs-activity-names">{row.repos.map(repositoryName).join(separator)}</span>
+          </Tooltip>
+        ) : null}
+      </>
+    )
     return (
       <div
         className="vcs-timeline-row vcs-activity-row" data-kind={row.kind} role="button"
@@ -228,44 +244,39 @@ export function ActivityTimeline({
         }}
         onDoubleClick={() => { onReveal(entry, false) }}
       >
-        <RowTitle stat={index === navigation.openRow ? <RevisionStat stat={step!.stat} t={t} locale={locale} /> : null}>
+        <RowLine stat={open ? <RevisionStat facts={step!.facts} t={t} locale={locale} /> : null} aside={open ? undefined : (
+          <>
+            {refs}
+            {place}
+            {entry.kind === 'commit' && newAuthors.has(index) ? <AuthorAvatar name={entry.commit.author} /> : null}
+            {row.kind === 'batch' ? null : (
+              <Tooltip label={formatDateTime(entry.time * 1_000, locale)} side="top" delayMs={350}>
+                <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>
+              </Tooltip>
+            )}
+          </>
+        )}>
           <Tooltip label={row.kind === 'member' ? undefined : subject} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
             <span className="vcs-timeline-title">
               {row.kind === 'member' ? repoLabel : subject}
             </span>
           </Tooltip>
-        </RowTitle>
-        <span className="vcs-timeline-meta">
-          {row.kind === 'single' || row.kind === 'burst' ? repoLabel : null}
-          {toggle}
-          {row.kind === 'batch' ? (
-            <Tooltip label={row.repos.map(repositoryName).join(separator)} side="top" delayMs={350} onlyWhenClipped maxWidth={360}>
-              <span className="vcs-activity-names">{row.repos.map(repositoryName).join(separator)}</span>
-            </Tooltip>
-          ) : entry.kind === 'stash' ? (
-            <>
-              <RefBadge reference={{ kind: 'stash', name: entry.stash.selector }} />
-              <span className="vcs-timeline-author">{entry.stash.branch ?? t('stash.detached')}</span>
-              <Tooltip label={fullTime} side="top" delayMs={350}>
-                <span className="vcs-timeline-time">{to}</span>
-              </Tooltip>
-            </>
-          ) : (
-            <>
-              <RefBadgeList refs={entry.commit.refs} limit={ROW_REFS} separator={separator} t={t} />
-              {/* Like the toggle, it stays out of the tab order; the row's menu copies the id from the keyboard. */}
-              {index === navigation.openRow ? <CopyIdButton kind="commit" id={entry.commit.sha} tabIndex={-1} t={t} /> : (
-                <Tooltip label={entry.commit.sha} side="top" delayMs={300}>
-                  <code className="vcs-timeline-sha">{shortSha(entry.commit.sha)}</code>
-                </Tooltip>
-              )}
-              {severalAuthors ? <span className="vcs-timeline-author">{entry.commit.author}</span> : null}
-              <Tooltip label={fullTime} side="top" delayMs={350}>
-                <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>
-              </Tooltip>
-            </>
-          )}
-        </span>
+        </RowLine>
+        {open ? (
+          <span className="vcs-timeline-meta">
+            {place}
+            {refs}
+            {entry.kind === 'commit' ? (
+              <>
+                {/* Like the toggle, it stays out of the tab order; the row's menu copies the id from the keyboard. */}
+                <CopyIdButton kind="commit" id={entry.commit.sha} tabIndex={-1} t={t} />
+                <AuthorName name={entry.commit.author} />
+              </>
+            ) : <span className="vcs-timeline-author">{entry.stash.branch ?? t('stash.detached')}</span>}
+            <RowTime exact ms={entry.kind === 'commit' ? entry.commit.authorTime : entry.stash.time * 1_000} now={today.getTime()} locale={locale} />
+            <StepNotes facts={step!.facts} />
+          </span>
+        ) : null}
       </div>
     )
   }

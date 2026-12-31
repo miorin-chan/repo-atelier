@@ -12,6 +12,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createApi } from '../dist/react/api.js'
+import { DEFAULT_ROW_HEIGHT } from '../dist/react/history/layout.js'
 import { buildNodeRows } from '../dist/react/detail/tree.js'
 import { budgetFolds, mergedWorktreeGroups, streamSections } from '../dist/react/detail/detail.js'
 import { storageKey } from '../dist/react/state.js'
@@ -1991,6 +1992,13 @@ test('a step says only what its open row leaves out or cuts off', async () => {
     // The line itself ends before its last items.
     await resize(inRow('.vcs-timeline-meta')[0], 0, 500)
     assert.deepEqual(shown(), ['v1', 'v2', 'v3', 'Stashed on main'])
+    await resize(inRow('.vcs-timeline-meta')[0], 0, 1000)
+    await resize(inRow('.vcs-ref')[1], 80, 80)
+    assert.deepEqual(shown(), ['v3'])
+    // What finds no room wraps below the line, out of sight.
+    inRow('.vcs-timeline-author')[0].offsetTop = 40
+    await resize(inRow('.vcs-timeline-author')[0], 0, 1000)
+    assert.deepEqual(shown(), ['v3', 'Stashed on main'])
     harness.unmount()
 
     mount('alpha')
@@ -2311,7 +2319,7 @@ async function withGitPanel(repositories, {
         const skip = Number(query.searchParams.get('skip') ?? 0)
         const limit = Number(query.searchParams.get('limit') ?? commits.length)
         return json({
-          commits: commits.slice(skip, skip + limit).map(sha => ({ sha, parents: [], refs: [], subject: sha })),
+          commits: commits.slice(skip, skip + limit).map(sha => ({ sha, parents: [], refs: [], author: 'Ada', authorTime: 1, subject: sha })),
           ...(skip === 0 && stashes.has(path) ? { stashes: stashes.get(path) } : {}),
         })
       }
@@ -3115,7 +3123,8 @@ test('overview navigation restores each repository’s worktrees, commit, range,
     const timelineRow = index => q(`[data-timeline-index="${index}"]`)
     const worktreeRows = () => body.querySelectorAll('.vcs-worktree-row').map(row => row.attributes.get('title'))
     const timeline = () => q('.vcs-timeline-scroll')
-    async function setReading(tree, ref, index, scrollTop) {
+    /** Open a row a little below the top of the view, and return where the view then is. */
+    async function setReading(tree, ref, index) {
       harness.mouseClick(q('.vcs-checkout-button'))
       const menu = q('.vcs-checkout-menu')
       const [primary, sibling] = menu.querySelectorAll('[role="menuitemcheckbox"]')
@@ -3129,23 +3138,25 @@ test('overview navigation restores each repository’s worktrees, commit, range,
         harness.mouseClick(q('.vcs-load-more'))
         await harness.settle()
       }
-      timeline().scrollTop = scrollTop
+      timeline().scrollTop = index * DEFAULT_ROW_HEIGHT - 72
       timeline().props.onScroll({ currentTarget: timeline() })
       harness.mouseClick(timelineRow(index))
+      return timeline().scrollTop
     }
 
     await chooseLayout(harness, body, 'repos')
     assert.equal(shownColumns(body), 'repos history', 'a wide panel shows both columns')
     assert.ok(harness.document.activeElement === repoRow(tileAlpha))
-    await setReading(alphaTree, 'HEAD', 5, 148)
+    const alphaOffset = await setReading(alphaTree, 'HEAD', 5)
     harness.mouseClick(repoRow(tileBeta))
     await harness.settle()
     assert.deepEqual(worktreeRows(), [tileBeta], 'a new repository starts with its own entry worktree')
     assert.equal(timeline().scrollTop, 0)
-    await setReading(betaTree, 'all', 308, 13380)
+    const betaOffset = await setReading(betaTree, 'all', 308)
+    assert.ok(alphaOffset > 0 && betaOffset > alphaOffset)
 
     for (const [path, tree, ref, index, offset] of [
-      [tileAlpha, alphaTree, 'HEAD', 5, 148], [tileBeta, betaTree, 'all', 308, 13380],
+      [tileAlpha, alphaTree, 'HEAD', 5, alphaOffset], [tileBeta, betaTree, 'all', 308, betaOffset],
     ]) {
       const row = repoRow(path)
       row.focus()
@@ -3242,7 +3253,7 @@ test('the overview switches to pending and failed repositories and follows the f
       case '/api/vcs.log':
         timelineReads.push(path)
         return path === failedPath ? Response.json({ error: { code: 'not-a-repo' } }, { status: 400 })
-          : Response.json({ commits: [{ sha: tileMain, subject: path, parents: [], refs: [] }] })
+          : Response.json({ commits: [{ sha: tileMain, subject: path, author: 'Ada', authorTime: 1, parents: [], refs: [] }] })
       default:
         return Response.json({})
     }
@@ -8153,7 +8164,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     row1.focus()
     const graph = () => scrollEl.querySelector('.vcs-timeline-rows').querySelector('.vcs-graph')
     assert.ok(graph(), 'the browser scrolls the graph together with the rows before onScroll runs')
-    scrollEl.scrollTop = 1800
+    scrollEl.scrollTop = 41 * ROW_HEIGHT
     scrollEl.props.onScroll({ currentTarget: scrollEl })
     const svg = graph()
     const dots = svg.querySelectorAll('.vcs-graph-dot')
@@ -8398,7 +8409,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
   }
 })
 
-test('a step names a committer or a commit time only where they say something new', async () => {
+test('the open row names a committer or a commit time only where they say something new', async () => {
   const day = 86_400_000
   const made = { [tileMain]: ['Ada', 5 * 60_000], [tileTopic]: ['Grace', 2 * day], [tileLoose]: ['Ada', 2 * day] }
   await withGitPanel([tileRepo(tileAlpha, [])], {
@@ -8407,19 +8418,54 @@ test('a step names a committer or a commit time only where they say something ne
       if (pathname !== '/api/vcs.commit') return {}
       const sha = searchParams.get('sha')
       const [committer, later] = made[sha]
-      return { commit: { sha, parents: [tileMain, tileLoose], refs: [], author: 'Ada', authorTime: 10.5 * day, committer, committerTime: 10.5 * day + later, subject: sha, message: '', files: [] } }
+      return { commit: { sha, parents: [tileMain, tileLoose], refs: [], author: 'Ada', authorTime: 1, committer, committerTime: 1 + later, subject: sha, message: '', files: [] } }
     },
   }, async ({ harness, body }) => {
     const facts = async index => {
       const row = body.querySelector(`[data-timeline-index="${index}"]`)
       if (row.attributes.get('aria-expanded') !== 'true') harness.mouseClick(row)
       await harness.settle()
-      return body.querySelector('.vcs-node-facts').children.filter(item => item.props.hidden !== true).map(textOf)
-        .map(text => /^commit\.\w+( Grace)?/u.exec(text)?.[0]).filter(Boolean)
+      assert.deepEqual(body.querySelector('.vcs-node-facts').children.filter(item => item.props.hidden !== true).map(textOf), [], 'the row says it all')
+      return body.querySelectorAll('.vcs-timeline-fact').map(fact => /^commit\.\w+( Grace)?/u.exec(textOf(fact))[0])
     }
     assert.deepEqual(await facts(1), [], 'an amended commit is not news')
     assert.deepEqual(await facts(2), ['commit.committer Grace', 'commit.committedAt'])
     assert.deepEqual(await facts(3), ['commit.committedAt'])
+  })
+})
+
+test('a closed row is one line, and the open row names its revision in full', async () => {
+  await withHarness({}, async harness => {
+    const { Timeline } = await loadClientModule('src/react/history/Timeline.tsx', harness)
+    const authors = ['Ada', 'Ada', 'Grace Hopper', 'Grace Hopper']
+    const now = Date.now()
+    const rows = authors.map((author, index) => ({ kind: 'commit', node: `c${index}`, commit: {
+      sha: String(index).repeat(40), parents: [], author, authorTime: now - 3_600_000, subject: `Change ${index}`,
+      refs: index === 0 ? ['main', 'next', 'later'].map(name => ({ kind: 'branch', name })) : [],
+    } }))
+    const render = (open, facts = null) => harness.mount(harness.react.createElement(Timeline, {
+      rows, layout: { paths: [], links: [], dots: rows.map((_, y) => ({ center: { x: 10, y: y + 0.5 }, color: 0, type: 'default' })) },
+      selectedRow: open, selection: rows[open].node, step: { row: open, content: null, facts, onClose() {} },
+      onSelectRow() {}, onMove() {}, onOpen() {}, t, locale: 'en-US',
+      loading: false, loadingMore: false, error: null, hasMore: false, truncated: false, onLoadMore() {}, onRetry() {},
+    }))
+    const entry = index => harness.document.body.querySelector(`[data-timeline-index="${index}"]`).parentElement
+    const lines = index => entry(index).querySelectorAll('.vcs-timeline-line, .vcs-timeline-meta-open').length
+    const said = (index, selector) => entry(index).querySelectorAll(selector).map(textOf)
+
+    render(3, { stat: { count: 1, added: 2, deleted: 0 }, notes: ['Committed by Ada'] })
+    assert.deepEqual([0, 1, 2, 3].map(lines), [1, 1, 1, 2])
+    assert.deepEqual([0, 1, 2].map(index => said(index, '.vcs-avatar')), [['A'], [], ['GH']], 'an author is named where they take over')
+    assert.deepEqual([0, 1, 2].flatMap(index => said(index, '.vcs-timeline-author, .vcs-copy-id, .vcs-timeline-sha')), [])
+    assert.deepEqual(said(0, '.vcs-ref'), ['main', 'next', '+1'])
+    assert.match(said(1, '.vcs-timeline-time')[0], /1 hr/u)
+    assert.deepEqual(said(3, '.vcs-avatar, .vcs-timeline-author, .vcs-timeline-fact'), ['GH', 'Grace Hopper', 'Committed by Ada'])
+    assert.match(said(3, '.vcs-copy-id')[0], /3333333/u)
+    assert.match(said(3, '.vcs-timeline-time')[0], /\d:\d\d/u, 'the open row gives the exact time')
+
+    render(0)
+    assert.deepEqual(said(0, '.vcs-ref'), ['main', 'next', 'later'], 'the open row has room for more refs')
+    assert.deepEqual(said(3, '.vcs-avatar'), [], 'the closed row goes back to the run of its author')
   })
 })
 
@@ -8533,12 +8579,13 @@ test('a timeline row opens its changes below itself, and closes them again', asy
 test('rows keep their place on screen while steps open, close, and grow around them', async () => {
   await withHarness(async harness => {
     const { Timeline, ROW_HEIGHT } = await loadClientModule('src/react/history/Timeline.tsx', harness)
+    const { OPEN_ROW_EXTRA } = await loadClientModule('src/react/history/rows.ts', harness)
     const row = index => ({ kind: 'commit', node: `c${index}`, commit: { sha: `c${index}`, parents: [], refs: [], author: 'Ada', authorTime: 0, subject: `c-${index}` } })
     let rows = Array.from({ length: 40 }, (_, index) => row(index))
     const render = open => harness.mount(harness.react.createElement(Timeline, {
       rows, layout: { paths: [], links: [], dots: rows.map((_, y) => ({ center: { x: 10, y: y + 0.5 }, color: 0, type: 'default' })) },
       selectedRow: open, selection: rows[open].node,
-      step: { row: open, content: harness.react.createElement('p'), stat: null, onClose() {} },
+      step: { row: open, content: harness.react.createElement('p'), facts: null, onClose() {} },
       onSelectRow() {}, onMove() {}, onOpen() {}, t, locale: 'en-US',
       loading: false, loadingMore: false, error: null, hasMore: false, truncated: false, onLoadMore() {}, onRetry() {},
     }))
@@ -8552,14 +8599,14 @@ test('rows keep their place on screen while steps open, close, and grow around t
     }
     grow(400)
 
-    // Pressing row 6 closes the step above it, so the list scrolls up by that step.
+    // Pressing row 6 closes the step above it, so the list scrolls up by that step and its row's second line.
     scroll.scrollByUser(500)
     render(6)
-    assert.equal(scroll.scrollTop, 100, 'the pressed row stays under the pointer')
+    assert.equal(scroll.scrollTop, 500 - 400 - OPEN_ROW_EXTRA, 'the pressed row stays under the pointer')
 
     // A step that grows below the first visible row moves nothing; one above it does.
     grow(700)
-    assert.equal(scroll.scrollTop, 100)
+    assert.equal(scroll.scrollTop, 500 - 400 - OPEN_ROW_EXTRA)
     scroll.scrollByUser(ROW_HEIGHT * 10 + 700)
     grow(500)
     assert.equal(scroll.scrollTop, ROW_HEIGHT * 10 + 500)

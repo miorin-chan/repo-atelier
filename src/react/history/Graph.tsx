@@ -53,6 +53,8 @@ export interface GraphProps {
   width?: number
   selectedIndex?: number
   highlightStash?: boolean
+  /** The height of a row, where it is not the timeline's; such a list has no open row. */
+  rowHeight?: number
 }
 
 /** Timeline lane graph. */
@@ -64,8 +66,8 @@ export function Graph({
   width = 120,
   selectedIndex = -1,
   highlightStash = false,
+  rowHeight = DEFAULT_ROW_HEIGHT,
 }: GraphProps) {
-  const rowHeight = DEFAULT_ROW_HEIGHT
   const paths = layout?.paths ?? []
   const links = layout?.links ?? []
   const dots = layout?.dots ?? []
@@ -143,9 +145,9 @@ export function Graph({
   if (visibleEndRow <= visibleStartRow || width <= 0) return null
 
   /** How far one row's marks sit below where they would without an open step. */
-  const shift = (row: number) => rowTop(row, gap) - row * rowHeight
-  const top = rowTop(visibleStartRow, gap)
-  const height = rowTop(visibleEndRow, gap) - top
+  const shift = (row: number) => rowTop(row, gap, rowHeight) - row * rowHeight
+  const top = rowTop(visibleStartRow, gap, rowHeight)
+  const height = rowTop(visibleEndRow, gap, rowHeight) - top
 
   return (
     <svg

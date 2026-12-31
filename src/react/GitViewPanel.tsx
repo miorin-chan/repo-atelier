@@ -8,7 +8,7 @@ import type { DetailPaneControl } from './detail/DetailPane.jsx'
 import { errorMessage } from './format.js'
 import { GIT_VIEW_CAPABILITIES } from '../core/capabilities.js'
 import { createGitDetailMemory, GitViewDetail } from './GitViewDetail.jsx'
-import type { StepStat } from './detail/DetailPane.jsx'
+import type { StepFacts } from './detail/DetailPane.jsx'
 import { DiffRenderMenu } from './detail/DiffRenderMenu.jsx'
 import type { DiffDisplay } from './detail/DiffRenderMenu.jsx'
 import { createGitHistoryMemory, GitViewHistory } from './GitViewHistory.jsx'
@@ -95,7 +95,7 @@ export function GitViewPanel(props: Props) {
   const detail = useRef<DetailPaneControl | null>(null)
   const [frame] = useState(createCodeFrame)
   const [splitFits, setSplitFits] = useState(true)
-  const [stat, setStat] = useState<StepStat | null>(null)
+  const [facts, setFacts] = useState<StepFacts | null>(null)
   // This visit starts from the panel's preferences and leaves them as they are.
   const [display, setDisplay] = useState<DiffDisplay>(() => {
     const { split, wrap, diffStyle, cursorInView, wholeFile } = initial
@@ -298,7 +298,7 @@ export function GitViewPanel(props: Props) {
       error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale}
       onBack={leaveStep} onMissing={onMissing} onSettled={onSettled} control={detail} frame={frame}
       memory={memory.detail} showStaged={staged}
-      display={display} onToggleWrap={wrap => { changeDisplay({ wrap }) }} onSplitFits={setSplitFits} onStat={setStat} />
+      display={display} onToggleWrap={wrap => { changeDisplay({ wrap }) }} onSplitFits={setSplitFits} onFacts={setFacts} />
   )
   return (
     <div className="vcs-git-view" data-git-view="">
@@ -333,7 +333,7 @@ export function GitViewPanel(props: Props) {
         <CodeFrame slot={frame}>
           <GitViewHistory api={api} root={root} name={name} node={node} status={status} revision={historyRevision}
             loading={loading} t={t} locale={locale} onSelect={choose} onOpen={openStep} onClose={() => { expand(false) }}
-            step={step} stat={stat} control={timeline} memory={memory.history}
+            step={step} facts={facts} control={timeline} memory={memory.history}
             render={<DiffRenderMenu display={display} onDisplay={changeDisplay} canWhole={GIT_VIEW_CAPABILITIES.contentRead}
               splitFits={splitFits} step={detail} t={t} />} />
         </CodeFrame>

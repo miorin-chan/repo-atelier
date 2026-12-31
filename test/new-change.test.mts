@@ -664,7 +664,7 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
   const view = await panel(context, { changeTargets: true, naming: { inspect, movesHead }, write, ...options })
   const { click, query, calls } = view
   const row = sha => [...document.querySelectorAll('.vcs-timeline-row')]
-    .find(node => line(node).querySelector('.vcs-timeline-sha, .vcs-copy-id').textContent === revisions[sha].changeId.slice(0, 8))
+    .find(node => node.title.includes(revisions[sha].changeId))
   const trigger = sha => row(sha) && line(row(sha)).querySelector('.vcs-change-actions')
   const menu = async sha => {
     assert.ok(trigger(sha), 'a concrete revision has an actions menu')

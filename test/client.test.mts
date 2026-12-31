@@ -7,7 +7,7 @@ import {
   storageKey, WORKING_COPY, WORKTREE, worktreeNode,
 } from '../dist/react/state.js'
 import {
-  branchOpMessage, commitOpMessage, errorMessage, formatCommitTime, formatCount, formatDateTime, lineCounts,
+  branchOpMessage, commitOpMessage, errorMessage, formatCommitTime, formatCount, formatDateTime, formatExactTime, formatRowTime, lineCounts,
   repositoryTitle, sessionRelativePath, shortChangeId, shortSha, splitPath, statusKey, switchMessage, syncMessage, tagOpMessage,
 } from '../dist/react/format.js'
 import { branchActionMeta, branchActions, remoteBranchActions, validNewBranchName } from '../dist/react/branch.js'
@@ -26,10 +26,11 @@ import { TaskPool } from '../dist/core/concurrency.js'
 import { counterpartKey, isStageable, mergedStageState, STAGE, stageFiles, UNSTAGE } from '../dist/react/detail/stage.js'
 import { graphInput, indexTimelineRows, nodeAt, rowOf, timelineRows, worktreeSummary } from '../dist/react/history/timeline-model.js'
 import { buildGraph } from '../dist/react/history/layout.js'
+import { authorColor, authorInitials } from '../dist/react/history/AuthorAvatar.js'
 import { attachWorkingCopies, checkedWorktrees, preferredViewNode, sharedRefs, toggleWorktree } from '../dist/react/worktrees.js'
 import { ApiError, createApi, queryString } from '../dist/react/api.js'
 import {
-  commitBranchRelation, hasSeveralAuthors, indexCommits, messageBody, reachableCommits,
+  commitBranchRelation, authorChanges, indexCommits, messageBody, reachableCommits,
 } from '../dist/react/history/commits.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
 import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX } from '../dist/react/diff/context.js'
@@ -1314,10 +1315,30 @@ test('messageBody drops the subject paragraph and keeps the body verbatim', () =
   assert.equal(messageBody(undefined), '')
 })
 
-test('hasSeveralAuthors is false for one author or none', () => {
-  assert.equal(hasSeveralAuthors([]), false)
-  assert.equal(hasSeveralAuthors([{ author: 'Ada' }, { author: 'Ada' }]), false)
-  assert.equal(hasSeveralAuthors([{ author: 'Ada' }, { author: 'Ada' }, { author: 'Bob' }]), true)
+test('authorChanges finds the rows where another author takes over, and none for a single author', () => {
+  const rows = (...authors) => [...authorChanges(authors)]
+  assert.deepEqual(rows(), [])
+  assert.deepEqual(rows(null, 'Ada', 'Ada'), [], 'one author needs no introduction')
+  assert.deepEqual(rows(null, 'Ada', 'Ada', 'Bob', null, 'Bob', 'Ada'), [1, 3, 6], 'a row that is no commit interrupts nobody')
+})
+
+test('an avatar takes the first and last initial of any name, and one color per name', () => {
+  assert.deepEqual(['Grace Hopper', 'ada', 'Jean-Luc  de la Cruz', '王小明', 'dependabot[bot]', '  ', '🙂 Émile'].map(authorInitials),
+    ['GH', 'A', 'JC', '王', 'D', '?', 'É'])
+  assert.equal(authorColor('Ada'), authorColor('Ada'))
+  assert.notEqual(authorColor('Ada'), authorColor('Grace Hopper'))
+})
+
+test('row times are rough on a closed row and exact on the open one, and name a year only when it is another', () => {
+  const now = new Date(2026, 11, 31, 12).getTime()
+  const at = (...date) => new Date(...date).getTime()
+  const plain = text => text.replaceAll(/\s/gu, ' ')
+  assert.match(formatRowTime(now - 3 * 3_600_000, now, 'en-US'), /3 hr/u)
+  assert.equal(formatRowTime(at(2026, 8, 18, 7, 5), now, 'en-US'), 'Sep 18')
+  assert.equal(formatRowTime(at(2025, 8, 18, 7, 5), now, 'en-US'), 'Sep 18, 2025')
+  assert.equal(plain(formatExactTime(at(2026, 8, 18, 7, 5), now, 'en-US')), 'Sep 18, 7:05 AM')
+  assert.equal(plain(formatExactTime(at(2025, 8, 18, 7, 5), now, 'en-US')), 'Sep 18, 2025, 7:05 AM')
+  assert.deepEqual([formatRowTime(NaN, now), formatExactTime(NaN, now)], ['', ''])
 })
 
 test('indexCommits answers which commits are loaded and where', () => {

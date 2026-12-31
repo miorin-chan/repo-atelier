@@ -30,7 +30,7 @@ import type { ReadingLines } from './detail/reading-line.js'
 import { withContext } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import type { DirRow, GroupRow, UntrackedChild } from './detail/tree.js'
-import type { RevisionState, DetailPaneControl, DetailStatusState, FileLayer, StepStat } from './detail/DetailPane.jsx'
+import type { RevisionState, DetailPaneControl, DetailStatusState, FileLayer, StepFacts } from './detail/DetailPane.jsx'
 import { DiffRenderMenu } from './detail/DiffRenderMenu.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
 import type { CommitActionsHandler, RefActionsHandler, StashActionsHandler } from './history/Timeline.jsx'
@@ -708,7 +708,7 @@ export function RepoAtelier({
   const detailControl = useRef<DetailPaneControl | null>(null)
   /** What the open step tells the frame around it. */
   const [splitFits, setSplitFits] = useState(true)
-  const [stepStat, setStepStat] = useState<StepStat | null>(null)
+  const [stepFacts, setStepFacts] = useState<StepFacts | null>(null)
   const navZoneRef = useRef<'timeline' | 'tree'>('timeline')
   const panelOwnsFocusRef = useRef(false)
   const pendingReadyFocusRef = useRef(false)
@@ -3357,7 +3357,7 @@ export function RepoAtelier({
       : <ActivityDetail
         key={selectedActivity.key} row={selectedActivity} repository={activityRepo} memory={activityReading.current}
         onReveal={revealActivity} api={api}
-        display={state} onToggleWrap={wrap => { update({ wrap }) }} onSplitFits={setSplitFits} onStat={setStepStat}
+        display={state} onToggleWrap={wrap => { update({ wrap }) }} onSplitFits={setSplitFits} onFacts={setStepFacts}
         frame={codeFrame} folded={fileContext} layout={layoutMenu} onLeaveNav={leaveDetail}
         onSettled={onDetailSettled}
         revision={activity.revision} cache={activityDiffCache.current} detailCache={activityDetailCache.current}
@@ -3407,7 +3407,7 @@ export function RepoAtelier({
         display={state}
         onToggleWrap={wrap => { update({ wrap }) }}
         onSplitFits={setSplitFits}
-        onStat={setStepStat}
+        onFacts={setStepFacts}
         files={files}
         mergeStaging={state.mergeStaging}
         onToggleStageLayout={(mergeStaging, anchor, folds) => {
@@ -3439,7 +3439,7 @@ export function RepoAtelier({
       />
     )
 
-  const step: OpenStep | null = stepOpen ? { row: activeSelectedRow, content: stepBody, stat: stepStat, onClose: closeStep } : null
+  const step: OpenStep | null = stepOpen ? { row: activeSelectedRow, content: stepBody, facts: stepFacts, onClose: closeStep } : null
   const activeTimeline = allScope ? (
     <ActivityTimeline
       onCopy={actions.copyText}

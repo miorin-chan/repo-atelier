@@ -4,7 +4,7 @@ import { ApiError, type Api } from './api.js'
 import { ColumnHeader } from './ColumnHeader.jsx'
 import { formatDateTime, shortChangeId, shortSha } from './format.js'
 import { Graph, graphWidth } from './history/Graph.jsx'
-import { buildGraph, DEFAULT_ROW_HEIGHT } from './history/layout.js'
+import { buildGraph, TWO_LINE_ROW_HEIGHT } from './history/layout.js'
 import { isRootOperation, selectionOf, viewLabel, viewsFor, type OperationFocus } from './OperationActions.jsx'
 import { OperationPageEnd, PAGE_SIZE, useOperationPages } from './OperationPages.jsx'
 import { Tooltip } from './primitives.js'
@@ -38,14 +38,14 @@ function CommitRows({ commits, focus, onCopy, onLocate, onRecover, writable, t }
   return (
     <div className="vcs-operation-commits">
       {actions.menu}
-      {layout && <Graph layout={layout} first={0} last={commits.length} width={width} />}
+      {layout && <Graph layout={layout} first={0} last={commits.length} width={width} rowHeight={TWO_LINE_ROW_HEIGHT} />}
       {commits.map(commit => {
         const { sha, subject, changeId, names, workingCopy, conflict } = commit
         const canBookmark = writable && entry.kind === 'jj' && preview && !/^0+$/u.test(sha)
         return (
           <div key={sha} className="vcs-operation-commit" data-sha={sha}
             tabIndex={-1} {...actions.handlers(commit, () => onLocate(sha))}
-            style={{ height: DEFAULT_ROW_HEIGHT, paddingLeft: width + 8 }}>
+            style={{ height: TWO_LINE_ROW_HEIGHT, paddingLeft: width + 8 }}>
             <div className="vcs-operation-summary">
               <Tooltip label={subject} onlyWhenClipped maxWidth={420}>
                 <span className="vcs-timeline-title">{subject || shortSha(sha)}</span>

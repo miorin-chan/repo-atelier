@@ -13,19 +13,17 @@ const ROW_PARTS = {
   id: '.vcs-copy-id',
   author: '.vcs-timeline-author',
   time: '.vcs-timeline-time',
+  fact: '.vcs-timeline-fact',
 } as const
 
-const rightOf = (element: Element) => {
-  const { left, width } = element.getBoundingClientRect()
-  return left + width
-}
-
-/** Whether nothing of an element is cut off, by itself or by the line of the row that holds it. */
+/** Whether nothing of an element is cut off, by itself or by the line of the row that holds it, and it has not wrapped off that line. */
 function whole(element: Element): boolean {
   if (element.scrollWidth > element.clientWidth && element.clientWidth > 0) return false
   if (![...element.querySelectorAll('.vcs-ref')].every(whole)) return false
   const line = findAncestor(element, null, node => hasClass(node, 'vcs-timeline-meta') || hasClass(node, 'vcs-timeline-title')) as Element | null
-  return line === null || rightOf(element) <= rightOf(line) + 1
+  if (line === null) return true
+  const [part, room] = [element, line].map(item => item.getBoundingClientRect())
+  return part.left + part.width <= room.left + room.width + 1 && part.top <= room.top + room.height
 }
 
 /**

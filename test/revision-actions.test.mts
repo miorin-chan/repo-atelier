@@ -84,7 +84,7 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
   })
   const { query, click, choose } = view
   const row = revision => [...document.querySelectorAll('.vcs-timeline-row')]
-    .find(node => node.closest('.vcs-timeline-head').querySelector('.vcs-timeline-sha, .vcs-copy-id').textContent === revision.changeId.slice(0, 8))
+    .find(node => node.title.includes(revision.changeId))
   const open = async (action, opened = false) => {
     if (opened) await click(row(source))
     const menu = row(source).closest('.vcs-timeline-head').querySelector('.vcs-change-actions')

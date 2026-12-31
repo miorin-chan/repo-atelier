@@ -33,7 +33,7 @@ export function createGitDetailMemory(): GitDetailMemory {
   return { readings: new Map(), showStaged: 0 }
 }
 
-interface Props extends Pick<DetailPaneProps, 'display' | 'onToggleWrap' | 'onSplitFits' | 'onStat'> {
+interface Props extends Pick<DetailPaneProps, 'display' | 'onToggleWrap' | 'onSplitFits' | 'onFacts'> {
   api: Api
   root: string
   node: string
@@ -177,7 +177,7 @@ function GitNode(props: Props) {
   ))
   return (
     <DetailPane
-      display={props.display} onToggleWrap={props.onToggleWrap} onSplitFits={props.onSplitFits} onStat={props.onStat} api={api} repo={root} node={node} stashEntry={null} t={t} locale={locale}
+      display={props.display} onToggleWrap={props.onToggleWrap} onSplitFits={props.onSplitFits} onFacts={props.onFacts} api={api} repo={root} node={node} stashEntry={null} t={t} locale={locale}
       worktree={working ? { path: root, label: t('timeline.worktree') } : null}
       status={status} statusError={error} statusState={loading ? 'loading' : status ? 'ready' : error ? 'error' : 'idle'}
       capabilities={GIT_VIEW_CAPABILITIES} stageDisabled mergeStaging={false}

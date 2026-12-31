@@ -1564,13 +1564,16 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   虚线按 `kind` 区分工作区与贮藏，止于各自的 `HEAD` 或基底；同一基底的相邻贮藏共用一条虚线并画成菱形。
   提交第二父等真实祖先边只复用实线。
   分页追加时重算整图并按提交锚点恢复位置。
-- **展开的一步**：行高固定为 `ROW_HEIGHT`，列表里唯一的例外是展开行下面的空位，
-  由 `history/rows.ts` 的 `RowGap`（哪一行、多高）表示。 `rowTop`、`rowAt` 与 `stretchLane` 是仅有的换算：
-  行号到像素、像素到行号，以及把经过空位的 lane 拉长；lane 在空位里直行，转向留在下一行，所以两行都与相邻时画法相同。
+- **展开的一步**：一个列表里行高固定，时间线是一行的 `DEFAULT_ROW_HEIGHT`（28px），
+  操作历史仍是两行的 `TWO_LINE_ROW_HEIGHT`（44px），由 `useTimelineNavigation` 的 `rowHeight` 选定，
+  `TimelineRows` 再写进 `--vcs-timeline-row`，样式表里不另记一份。 唯一的例外是展开的行：
+  它的第二行（`OPEN_ROW_EXTRA`，16px）与下面的一步合成一段空位，由 `history/rows.ts` 的 `RowGap`（哪一行、多高）表示。
+  圆点因此始终画在行的头 28px 里，与说明齐平。 `rowTop`、`rowAt` 与 `stretchLane` 是仅有的换算：行号到像素、
+  像素到行号，以及把经过空位的 lane 拉长；lane 在空位里直行，转向留在下一行，所以两行都与相邻时画法相同。
   `Timeline` 与 `ActivityTimeline` 都用 `history/TimelineRows.tsx` 画行、展开的一步与图，
   用 `useTimelineNavigation` 管理窗口、滚动与按键。
-  - `ResizeObserver` 量出这一步的高度，同一帧写进列表的 `--vcs-step-height`，后面的行用 `calc()` 跟着下移，
-    React 随后才用同一高度重画图与窗口，所以 diff 载入或折叠时行不会先错位再归位。
+  - `ResizeObserver` 量出这一步的高度，加上第二行，同一帧写进列表的 `--vcs-open-room`，
+    后面的行用 `calc()` 跟着下移，React 随后才用同一高度重画图与窗口，所以 diff 载入或折叠时行不会先错位再归位。
   - 行序或空位变化时，`useTimelineNavigation` 保住读者的位置：刚选中且看得见的行留在原处，
     否则保住视口第一行与行内偏移；读者正读着的一步收起时，它的行停在顶端；列表原本就在最顶端时留在顶端，
     新来的行因此直接可见。
@@ -1581,9 +1584,15 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
     它量出自己的宽度写进列表的 `--vcs-step-tools`，行的文字据此提前截断。
   - 展开的提交行与贮藏行把第二行（`.vcs-timeline-meta-open`）放在行按钮旁边而不是里面，
     徽标与 `CopyIdButton` 才能是真正的按钮；其余位置的单击与右键仍转给行。
-  - `detail/UnlessInRow.tsx` 包住可能与行重复的事实：它在展开的行里找写着同样文字的元素，
-    并看那里有没有被截断，行已写全就把自己设为 `hidden`。 每次渲染后都重新比较，
+  - `history/TimelineRows.tsx` 的 `RowLine` 画第一行，没有展开的行把右端的内容放进它的 `aside`。
+    历史列表里没有增删行数、提交者与提交时间，`DetailPane` 读到后经 `onFacts` 以 `StepFacts` 交给展开的行。
+  - 第二行允许换行，但高度只有一行，
+    所以放不下的整项换到看不见的下一行。 `detail/UnlessInRow.tsx` 包住行下可能与行重复的事实：
+    它在展开的行里找写着同样文字的元素，看那里有没有被截断或换走，
+    行已写全就把自己设为 `hidden`，全部隐藏时头部不占高度。 每次渲染后都重新比较，
     行变宽变窄时由观察第一行（`.vcs-timeline-line`）的 `ResizeObserver` 触发。
+  - `history/commits.ts` 的 `authorChanges` 找出作者变化的行；`history/AuthorAvatar.tsx` 用姓名算出首字母，
+    颜色取自图的调色板，不发网络请求。
   - 变更树没有自己的滚动容器。 `detail/tree-view.ts` 的 `treeView` 给出它看出去的窗口：
     滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行。
     `ChangeTree` 的定位、翻页、锚点与光标跟随都只经这个窗口读写滚动。
@@ -1592,8 +1601,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   `Timeline` 在虚拟窗口 `[first, last)` 之外额外保留 `focusRow` 挂载以防止大幅滚动丢焦，
   通过 `useLayoutEffect` 同步滚入选中行，并支持 `PageUp`/`PageDown`/`Home`/`End`；
   `.vcs-ref` 使用 `inline-block` 以保证长引用省略号生效，
-  时间线 `.vcs-timeline-meta` 让非 `HEAD` 徽标与作者/时间优先收缩以保住 `HEAD`（上限 110px）、
-  `+N` 与短 SHA，行里收缩或收进 `+N` 的徽标由 `.vcs-node-rest` 完整写出；
+  没有展开的行右端（`.vcs-timeline-aside`）让非 `HEAD` 徽标优先收缩，以保住 `HEAD`（上限 110px）、
+  `+N` 与时间；行里收缩、换走或收进 `+N` 的徽标在展开后由 `.vcs-node-rest` 完整写出；
   `refs.ts` 的 `joinRefs` 把本地分支与指向同一提交的同名远程分支合成一组，`+N` 按组计数；
   对话框 `<select>` 采用 `appearance: none` 单行截断并配 `.vcs-dialog-select-caret` 居中箭头与右缘渐隐遮罩。
   `DetailPane` 用 `${repo}|${node}|${revision}` 键缓存提交与贮藏详情（`detailCache`，

@@ -7,7 +7,7 @@ import type { GitViewApi, StatusData } from './api.js'
 import { Dialog } from './Dialog.jsx'
 import { errorMessage, shortSha } from './format.js'
 import { readGitViewLog, type GitViewLog } from './git-view-log.js'
-import type { StepStat } from './detail/DetailPane.jsx'
+import type { StepFacts } from './detail/DetailPane.jsx'
 import { buildGraph } from './history/layout.js'
 import { Timeline } from './history/Timeline.jsx'
 import { graphInput, nodeAt, timelineRows } from './history/timeline-model.js'
@@ -49,8 +49,8 @@ interface Props {
   onClose: () => void
   /** The selected node's step while it is open. */
   step: ReactNode
-  /** How much the open step changed. */
-  stat: StepStat | null
+  /** What the open step adds to its row. */
+  facts: StepFacts | null
   /** The Render menu, at the end of the tools. */
   render: ReactNode
   control: { current: TimelineControl | null }
@@ -152,7 +152,7 @@ function LocalRefs({ api, root, revision, memory, t, onLocate, close }: RefProps
 }
 
 export function GitViewHistory(props: Props) {
-  const { api, root, name, node, status, revision, loading, t, locale, memory, onSelect, onOpen, onClose, step, stat, render, control } = props
+  const { api, root, name, node, status, revision, loading, t, locale, memory, onSelect, onOpen, onClose, step, facts, render, control } = props
   const [range, setRange] = useState(memory.range)
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
   const pendingFocus = useRef(false)
@@ -229,7 +229,7 @@ export function GitViewHistory(props: Props) {
           statusState: status ? 'ready' : loading ? 'loading' : 'idle', pendingLabel: !loading ? t('gitView.pendingRow') : undefined,
         }]}
         onSelectRow={index => { const target = nodeAt(rows, index); if (target !== null) onSelect(target, 'press') }}
-        onMove={move} onOpen={onOpen} step={step === null ? null : { row: selectedRow, content: step, stat, onClose }}
+        onMove={move} onOpen={onOpen} step={step === null ? null : { row: selectedRow, content: step, facts, onClose }}
         loading={history.loading} loadingMore={history.loadingMore} error={history.error}
         hasMore={log?.next != null} canLoadMore={!history.loading && !history.error}
         truncated={log?.truncated ?? false} stashesTruncated={false} onLoadMore={history.more} onRetry={history.retry}

@@ -133,6 +133,7 @@ test('Git reads the reflog on demand and returns to the selected commit after a 
   assert.deepEqual(pages, [])
   await open()
   assert.ok(query('.vcs-operations[data-kind="git"]'))
+  assert.equal(query('.vcs-operation-list .vcs-timeline-rows').style.height, '44px', 'an operation keeps the room for its two lines')
   assert.equal(pages[0].filter ?? 'HEAD', 'HEAD')
   assert.equal(pages[0].search ?? '', '')
   assert.match(row().textContent, /reset: moving to main/u)

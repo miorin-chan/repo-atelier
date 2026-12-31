@@ -116,8 +116,11 @@ export const ROW_UNIT = 1
 /** Half of {@link ROW_UNIT}: the vertical dot radius in row units. */
 export const HALF_ROW_UNIT = 0.5
 
-/** Row height used by the timeline (two lines of text), in pixels. */
-export const DEFAULT_ROW_HEIGHT = 44
+/** Row height used by the timeline (one line of text), in pixels. */
+export const DEFAULT_ROW_HEIGHT = 28
+
+/** The height of a row with two lines: the open row of a timeline, and every row of an operation log. */
+export const TWO_LINE_ROW_HEIGHT = 44
 
 /**
  * Map a lane-space color index onto the palette, recycling when the index is

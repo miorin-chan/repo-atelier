@@ -5,7 +5,7 @@ import type { Api } from './api.js'
 import { ColumnHeader } from './ColumnHeader.jsx'
 import { formatCommitTime, formatDateTime, shortSha } from './format.js'
 import { graphWidth } from './history/Graph.jsx'
-import { buildGraph } from './history/layout.js'
+import { buildGraph, TWO_LINE_ROW_HEIGHT } from './history/layout.js'
 import { TimelineRows } from './history/TimelineRows.jsx'
 import { useTimelineNavigation, type TimelineControl } from './history/useTimelineNavigation.js'
 import { anchorMenuPoint, BACK, isContextMenuKey, isEditableTarget, movement, unmodified } from './keys.js'
@@ -152,6 +152,7 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
   const focusRow = entries.length ? cursor : -1
   const keys = useMemo(() => entries.map(entry => entry.id), [entries])
   const navigation = useTimelineNavigation({
+    rowHeight: TWO_LINE_ROW_HEIGHT,
     keys, focusRow, selectedRow: focusRow, selection: keys[focusRow], control: timeline, readyToRestore: !!page,
     initialScrollTop: 0,
     onMove: delta => {

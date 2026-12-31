@@ -94,7 +94,7 @@ export function TimelineSkeleton({ rows = 12, rowHeight, gutter = 24, label }: T
         >
           <span className="vcs-skeleton-shape vcs-skeleton-dot" />
           <Bar width={barWidth(index)} className="vcs-skeleton-title" />
-          <Bar width={barWidth(index + 3, 0.45)} className="vcs-skeleton-meta" />
+          <Bar width="48px" className="vcs-skeleton-meta" />
         </div>
       ))}
     </Skeleton>

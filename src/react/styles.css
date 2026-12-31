@@ -87,10 +87,6 @@
   pointer-events: none;
 }
 
-.vcs-timeline-row::before {
-  inset: 2px 4px;
-}
-
 @media (hover: hover) {
   .vcs-timeline-row:hover::before,
   .vcs-tree-row:hover::before {
@@ -1842,7 +1838,6 @@ select.vcs-dialog-input {
 }
 
 .vcs-timeline-rows {
-  --vcs-timeline-row: 44px;
   position: relative;
   min-width: 100%;
 }
@@ -1857,7 +1852,7 @@ select.vcs-dialog-input {
 }
 
 .vcs-timeline-entry[data-open] {
-  height: calc(var(--vcs-timeline-row) + var(--vcs-step-height));
+  height: calc(var(--vcs-timeline-row) + var(--vcs-open-room));
 }
 
 .vcs-timeline-head {
@@ -1871,13 +1866,14 @@ select.vcs-dialog-input {
   position: sticky;
   top: 0;
   z-index: 6;
+  height: var(--vcs-timeline-open-row);
   background: linear-gradient(to right, transparent var(--vcs-graph-width), var(--atelier-alias-bg-base) var(--vcs-graph-width));
 }
 
 .vcs-timeline-step {
   position: absolute;
   inset-inline: var(--vcs-graph-width) 0;
-  padding-top: var(--vcs-timeline-row);
+  padding-top: var(--vcs-timeline-open-row);
   pointer-events: none;
 }
 
@@ -1892,8 +1888,8 @@ select.vcs-dialog-input {
 
 .vcs-activity-day {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  gap: 8px;
+  align-items: center;
   box-sizing: border-box;
   height: 100%;
   padding: 0 10px 0 calc(var(--vcs-graph-width) + 8px);
@@ -2009,8 +2005,12 @@ select.vcs-dialog-input {
   --vcs-row-end: 36px;
 }
 
-/* The open row's text ends where the tools of its step start. */
+/* The open row's text ends where the tools of its step start, and its title
+   stays where the closed row has it, level with the row's mark in the graph. */
 .vcs-timeline-entry[data-open] .vcs-timeline-row {
+  justify-content: flex-start;
+  gap: 0;
+  padding-top: 5px;
   padding-right: calc(var(--vcs-row-end) + var(--vcs-step-tools, 0px));
 }
 
@@ -2045,6 +2045,7 @@ select.vcs-dialog-input {
   flex: none;
   gap: 6px;
   font-size: 12px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -2065,12 +2066,57 @@ select.vcs-dialog-input {
   flex: none;
 }
 
-/* The open row's second line lies beside its button, on the same baseline. The
-   padding leaves room for focus rings, which the line would cut off. */
-.vcs-timeline-row:has(+ .vcs-timeline-meta-open) {
-  padding-bottom: 17px;
+/* A closed row has one line, which ends with what the second line starts with. */
+.vcs-timeline-aside {
+  flex: none;
+  align-self: center;
+  max-width: 60%;
+  margin-inline-start: auto;
 }
 
+.vcs-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  color: color-mix(in srgb, var(--vcs-avatar-color) 40%, var(--atelier-alias-label-primary));
+  background: color-mix(in srgb, var(--vcs-avatar-color) 32%, transparent);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.vcs-timeline-meta > .vcs-timeline-byline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.vcs-timeline-byline > .vcs-avatar {
+  flex: none;
+}
+
+.vcs-timeline-byline > .vcs-timeline-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The open row's second line shows each part whole or not at all: what finds
+   no room wraps out of sight, and the step says it. */
+.vcs-timeline-entry[data-open] .vcs-timeline-meta {
+  flex-wrap: wrap;
+  row-gap: 16px;
+  height: 18px;
+  margin-top: -1px;
+}
+
+/* A row's second line can lie beside its button, so that its parts have actions of
+   their own. The padding leaves room for focus rings, which the line would cut off. */
 .vcs-timeline-meta-open {
   position: absolute;
   inset: 20px calc(var(--vcs-row-end) + var(--vcs-step-tools, 0px)) auto calc(var(--vcs-graph-width) + 5px);
@@ -2078,13 +2124,12 @@ select.vcs-dialog-input {
   cursor: pointer;
 }
 
-/* The repository name identifies an activity row: it keeps its width up to its
-   45% cap, and the author and then the SHA (still in the detail) yield first. */
+/* The repository name identifies an activity row: it keeps its width up to its 45% cap. */
 .vcs-timeline-meta > .vcs-activity-repo {
   flex: none;
 }
 
-/* Let non-HEAD ref pills yield before pushing the +N counter and SHA off the row;
+/* Let non-HEAD ref pills yield before pushing the +N counter off the row;
    the checked-out HEAD pill keeps its width (capped) so current branch stays readable. */
 .vcs-timeline-meta > .vcs-ref:not(.vcs-ref-more, .vcs-ref-head) {
   flex: 0 1 auto;
@@ -2108,7 +2153,7 @@ select.vcs-dialog-input {
   max-width: 110px;
 }
 
-/* The open row names its refs in full as far as the line has room. */
+/* The open row names its refs in full. */
 .vcs-timeline-meta-open :is(.vcs-ref, .vcs-ref-group):not(.vcs-ref-more) {
   flex: 0 1 auto;
   max-width: 100%;
@@ -2121,22 +2166,18 @@ select.vcs-dialog-input {
   text-overflow: ellipsis;
 }
 
-.vcs-timeline-meta > :is(.vcs-timeline-author, .vcs-timeline-time) {
+.vcs-timeline-meta > :is(.vcs-timeline-author, .vcs-timeline-time, .vcs-timeline-fact) {
   flex: 0 100 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.vcs-activity-row .vcs-timeline-meta > .vcs-timeline-time {
+/* Times form a column at the end of the closed rows, so there the names yield instead. */
+.vcs-timeline-aside > .vcs-timeline-time {
   flex: none;
-}
-
-.vcs-activity-row .vcs-timeline-meta > .vcs-timeline-sha {
-  flex: 0 10 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  min-width: 60px;
+  text-align: end;
 }
 
 .vcs-timeline-sha {
@@ -2329,7 +2370,7 @@ select.vcs-dialog-input {
 .vcs-step-bar {
   container: vcs-step-bar / inline-size;
   position: sticky;
-  top: var(--vcs-timeline-row);
+  top: var(--vcs-timeline-open-row);
   z-index: 7;
   height: 0;
 }
@@ -2342,7 +2383,7 @@ select.vcs-dialog-input {
   align-items: center;
   gap: 2px;
   box-sizing: border-box;
-  height: var(--vcs-timeline-row);
+  height: var(--vcs-timeline-open-row);
   padding: 0 8px;
   white-space: nowrap;
 }
@@ -2419,9 +2460,19 @@ select.vcs-dialog-input {
 
 /* Node header (inside the stream, scrolls away) --------------------------- */
 
+/* It takes no room while the row says everything. */
 .vcs-node-header {
+  display: flow-root;
   max-width: 820px;
-  padding: 8px 16px 4px 8px;
+  padding: 0 16px 0 8px;
+}
+
+.vcs-node-header:not(.vcs-node-empty) > :not([hidden]) {
+  margin-top: 8px;
+}
+
+:is(.vcs-node-rest, .vcs-node-facts):not(:has(> :not([hidden]))) {
+  display: none;
 }
 
 .vcs-node-header:not(.vcs-node-empty) > .vcs-note {
@@ -2464,7 +2515,7 @@ select.vcs-dialog-input {
   margin-bottom: 6px;
 }
 
-.vcs-node-rest .vcs-ref {
+.vcs-node-rest :is(.vcs-ref, .vcs-activity-repo) {
   max-width: 100%;
 }
 
@@ -2666,7 +2717,7 @@ select.vcs-dialog-input {
 
 .vcs-tree-group-head-wrap {
   position: sticky;
-  top: var(--vcs-timeline-row);
+  top: var(--vcs-timeline-open-row);
   z-index: 3;
   border-bottom: 0.5px solid var(--atelier-alias-border-l1);
   background: var(--atelier-alias-bg-base);
@@ -2692,7 +2743,7 @@ select.vcs-dialog-input {
    height. */
 .vcs-tree-file-head-wrap {
   position: sticky;
-  top: var(--vcs-timeline-row);
+  top: var(--vcs-timeline-open-row);
   z-index: 2;
   background: var(--atelier-alias-bg-base);
 }
@@ -2970,7 +3021,7 @@ select.vcs-dialog-input {
 }
 
 .vcs-tree[data-grouped] .vcs-tree-file-head-wrap {
-  top: calc(var(--vcs-timeline-row) + var(--vcs-row-height));
+  top: calc(var(--vcs-timeline-open-row) + var(--vcs-row-height));
 }
 
 /* File layer -----------------------------------------------------------------
@@ -4112,8 +4163,8 @@ select.vcs-dialog-input {
 .vcs-timeline-skeleton-row {
   position: relative;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
   box-sizing: border-box;
   padding-right: 16px;
