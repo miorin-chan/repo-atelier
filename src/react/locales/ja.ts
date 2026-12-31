@@ -548,6 +548,8 @@ const dictionary: LocaleDict = Object.freeze({
   "top.workingCopyTitle": "作業コピーのコミット（@）",
   "top.refreshSnapshots": "更新して選択した作業コピーのスナップショットを作成",
   "timeline.workingCopy": "作業コピー",
+  "timeline.pictures": "作者の画像をウェブから取得",
+  "timeline.picturesNotice": "作者のメールアドレスまたはコミット ID を GitHub、GitLab、Gravatar に送信します。すべてのリポジトリに適用されます。",
   "commit.noDescription": "（説明なし）",
   "error.vcsMissing": "このホストにはバージョン管理コマンドがありません。",
   "error.toolMissing": "{tool} を実行できません。インストールしてからパネルを更新してください。",

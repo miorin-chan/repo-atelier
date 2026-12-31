@@ -629,6 +629,8 @@ const dictionary: LocaleDict = Object.freeze({
   "top.workingCopyTitle": "Коммит рабочей копии (@)",
   "top.refreshSnapshots": "Обновить и создать снимки выбранных рабочих копий",
   "timeline.workingCopy": "Рабочая копия",
+  "timeline.pictures": "Фото авторов из интернета",
+  "timeline.picturesNotice": "Отправляет адреса авторов или идентификаторы коммитов на GitHub, GitLab или Gravatar. Действует для всех репозиториев.",
   "commit.noDescription": "(описание не задано)",
   "error.vcsMissing": "Команда системы контроля версий недоступна на этом хосте.",
   "error.toolMissing": "Не удалось запустить {tool}. Установите программу и обновите панель.",

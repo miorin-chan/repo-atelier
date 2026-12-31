@@ -48,6 +48,7 @@ export const ATELIER_ROUTES: readonly (readonly [string, RouteHandlers])[] = [
   ['/api/vcs.operation', { GET: 'operationDetail' }],
   ['/api/vcs.recovery', { POST: 'recovery' }],
   ['/api/vcs.commit', { GET: 'commit' }],
+  ['/api/vcs.avatar', { GET: 'avatar' }],
   ['/api/vcs.stash', { GET: 'stash', POST: 'stashOp' }],
   ['/api/vcs.stash-check', { GET: 'stashCheck' }],
   ['/api/vcs.turn', { GET: 'turn' }],

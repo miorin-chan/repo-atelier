@@ -13,6 +13,7 @@
  */
 
 import type { AtelierHost } from '../host.js'
+import type { AuthorOrigin } from '../avatars.js'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
 import type {
@@ -263,6 +264,10 @@ export interface VcsBackend {
   activity?(root: string, request: ActivityRequest, signal: AbortSignal): Promise<ActivityRepositoryAnswer>
   /** One commit's metadata and changed files. */
   commit(root: string, rawSha: string | null, signal: AbortSignal): Promise<CommitAnswer>
+  /** The author email of one commit, exactly as recorded. */
+  authorEmail?(root: string, sha: string, signal: AbortSignal): Promise<string>
+  /** The main remote, and the author's newest commit that was pushed to it. */
+  authorOrigin?(root: string, email: string, signal: AbortSignal): Promise<AuthorOrigin | null>
   /** The staging history's undo and redo tips. */
   stageHistoryTips?(root: string): unknown
   /** Move files or selected lines into the index, or out of it. */

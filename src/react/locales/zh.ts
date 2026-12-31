@@ -548,6 +548,8 @@ const dictionary: LocaleDict = Object.freeze({
   "top.workingCopyTitle": "工作副本提交（@）",
   "top.refreshSnapshots": "刷新并快照已选工作副本",
   "timeline.workingCopy": "工作副本",
+  "timeline.pictures": "从网上取作者头像",
+  "timeline.picturesNotice": "会把作者邮箱或提交号发给 GitHub、GitLab 或 Gravatar，对所有仓库生效。",
   "commit.noDescription": "（未设置描述）",
   "error.vcsMissing": "此主机上没有可用的版本控制命令。",
   "error.toolMissing": "无法运行 {tool}，请安装后刷新。",

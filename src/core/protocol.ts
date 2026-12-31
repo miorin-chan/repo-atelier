@@ -414,6 +414,11 @@ export interface SyncAnswer {
   published?: boolean
 }
 
+/** One author's picture as a data URL, or null for an author without one. */
+export interface AvatarAnswer {
+  image: string | null
+}
+
 /** First push creates the same branch on this remote and sets its upstream. */
 export interface PublishTarget {
   branch: string

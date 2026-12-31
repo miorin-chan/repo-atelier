@@ -21,6 +21,7 @@ import { graphWidth } from './Graph.jsx'
 import type { GraphLayout } from './layout.js'
 import { DEFAULT_ROW_HEIGHT } from './layout.js'
 import { AuthorAvatar, AuthorName } from './AuthorAvatar.jsx'
+import type { AuthoredCommit } from './author-pictures.js'
 import { authorChanges } from './commits.js'
 import { worktreeSummary } from './timeline-model.js'
 import type { TimelineRow, WorktreeStatus } from './timeline-model.js'
@@ -165,6 +166,8 @@ export interface TimelineProps {
   onStashActions?: StashActionsHandler | undefined
   /** Whether remote Jujutsu bookmarks have a menu. */
   remoteBookmarks?: boolean
+  /** The authors' pictures and the repository they are looked up in, or null while they are off. */
+  pictures?: Omit<AuthoredCommit, 'sha'> | null
   control?: { current: TimelineControl | null } | undefined
   t: Translate
   locale?: string
@@ -213,7 +216,7 @@ function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStat
 /** Render the timeline. */
 export function Timeline({
   rows: timelineRows, layout, worktrees = [], selectedRow, selection, onSelectRow, onMove, onOpen, step = null,
-  onRefActions, onCommitActions, onChangeActions, onStashActions, remoteBookmarks = false, control, t, locale,
+  onRefActions, onCommitActions, onChangeActions, onStashActions, remoteBookmarks = false, pictures = null, control, t, locale,
   loading, loadingMore, error, hasMore, truncated, stashesTruncated, onLoadMore, onRetry,
   initialScrollTop = 0, onScrollOffset, canLoadMore = true,
 }: TimelineProps) {
@@ -228,6 +231,7 @@ export function Timeline({
     onMove, onOpen, onClose: step?.onClose, control,
   })
   const { scrollRef, viewport, onScroll, onKeyDown } = navigation
+  const authored = (sha: string): AuthoredCommit | null => pictures && { ...pictures, sha }
   const now = Date.now()
 
   const renderRow = (index: number) => {
@@ -375,7 +379,7 @@ export function Timeline({
                 <>
                   {names}
                   {state}
-                  {newAuthors.has(index) ? <AuthorAvatar name={commit.author} /> : null}
+                  {newAuthors.has(index) ? <AuthorAvatar name={commit.author} commit={authored(commit.sha)} /> : null}
                   <RowTime ms={commit.authorTime} now={now} locale={locale} />
                 </>
               )}
@@ -390,7 +394,7 @@ export function Timeline({
             <CopyIdButton {...id} t={t} />
             {id.kind === 'change' ? <CopyIdButton kind="commit" id={commit.sha} t={t} /> : null}
             {state}
-            <AuthorName name={commit.author} />
+            <AuthorName name={commit.author} commit={authored(commit.sha)} />
             <RowTime exact ms={commit.authorTime} now={now} locale={locale} />
             <StepNotes facts={step!.facts} />
           </OpenRowMeta>

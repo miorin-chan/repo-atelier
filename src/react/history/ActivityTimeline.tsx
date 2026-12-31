@@ -15,6 +15,7 @@ import { ACTIVITY_GUTTER, activityLayout } from './activity-layout.js'
 import { localActivityDay } from './activity-model.js'
 import type { ActivityModel, ActivityStop } from './activity-model.js'
 import { AuthorAvatar, AuthorName } from './AuthorAvatar.jsx'
+import type { AuthoredCommit, AuthorPictures } from './author-pictures.js'
 import { authorChanges } from './commits.js'
 import { DEFAULT_ROW_HEIGHT as ROW_HEIGHT, resolveColor } from './layout.js'
 import { RevisionStat, RowLine, RowTime, StepNotes, TimelineRows } from './TimelineRows.jsx'
@@ -60,6 +61,8 @@ interface ActivityTimelineProps {
   step: OpenStep | null
   onReveal: (entry: ActivityEntry, keyboard: boolean) => void
   onCopy: (text: string) => void
+  /** The authors' pictures, or null while they are off. */
+  pictures: AuthorPictures | null
   onToggle: (eventKey: string, returnToEvent: boolean) => void
   control: { current: TimelineControl | null }
   t: Translate
@@ -103,7 +106,7 @@ function rowLabel(row: ActivityStop, repo: string, subject: string, t: Translate
 }
 
 export function ActivityTimeline({
-  onCopy,
+  onCopy, pictures,
   model, entries, repositories, selectedRow, onSelect, onMove, onOpen, step, onReveal, onToggle, control, t, locale,
   loading, loadingMore, error, failures, hasMore, capped, onLoadMore, onRetry, initialScrollTop, onScrollOffset, scrollRequest,
 }: ActivityTimelineProps) {
@@ -212,6 +215,7 @@ export function ActivityTimeline({
     )
     const from = clockText(clock, row.kind === 'burst' ? row.from : entry.time)
     const to = clockText(clock, entry.time)
+    const authored = (sha: string): AuthoredCommit | null => pictures && { pictures, repo: entry.repo, sha }
     const open = index === navigation.openRow
     const refs = row.kind === 'batch' && !open ? null : entry.kind === 'stash'
       ? <RefBadge reference={{ kind: 'stash', name: entry.stash.selector }} />
@@ -248,7 +252,7 @@ export function ActivityTimeline({
           <>
             {refs}
             {place}
-            {entry.kind === 'commit' && newAuthors.has(index) ? <AuthorAvatar name={entry.commit.author} /> : null}
+            {entry.kind === 'commit' && newAuthors.has(index) ? <AuthorAvatar name={entry.commit.author} commit={authored(entry.commit.sha)} /> : null}
             {row.kind === 'batch' ? null : (
               <Tooltip label={formatDateTime(entry.time * 1_000, locale)} side="top" delayMs={350}>
                 <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>
@@ -270,7 +274,7 @@ export function ActivityTimeline({
               <>
                 {/* Like the toggle, it stays out of the tab order; the row's menu copies the id from the keyboard. */}
                 <CopyIdButton kind="commit" id={entry.commit.sha} tabIndex={-1} t={t} />
-                <AuthorName name={entry.commit.author} />
+                <AuthorName name={entry.commit.author} commit={authored(entry.commit.sha)} />
               </>
             ) : <span className="vcs-timeline-author">{entry.stash.branch ?? t('stash.detached')}</span>}
             <RowTime exact ms={entry.kind === 'commit' ? entry.commit.authorTime : entry.stash.time * 1_000} now={today.getTime()} locale={locale} />

@@ -1,7 +1,10 @@
-/** Who wrote a commit, as initials on a color of their own. No picture is fetched: that would tell an outside service who wrote what. */
+/** Who wrote a commit: their picture where the reader allowed looking it up, or their initials on a color of their own. */
 
+import { useState } from 'react'
 import type { CSSProperties } from 'react'
 import { Tooltip } from '../primitives.js'
+import { useAuthorPicture } from './author-pictures.js'
+import type { AuthoredCommit } from './author-pictures.js'
 import { resolveColor } from './layout.js'
 
 /** The first letters of a name's first and last words. */
@@ -15,22 +18,40 @@ export function authorColor(name: string): string {
   return resolveColor([...name].reduce((hash, char) => (hash * 31 + char.codePointAt(0)!) % 9973, 7))
 }
 
-const colored = (name: string) => ({ '--vcs-avatar-color': authorColor(name) }) as CSSProperties
+interface AuthorProps {
+  name: string
+  /** The commit to look the author up by, or null while pictures are off. */
+  commit: AuthoredCommit | null
+}
+
+/** The picture or the initials; `label` names the author where nothing beside it does. */
+function Face({ name, commit, label }: AuthorProps & { label?: string }) {
+  const picture = useAuthorPicture(name, commit)
+  const [broken, setBroken] = useState<string | null>(null)
+  const naming = label === undefined ? { 'aria-hidden': true } : { role: 'img', 'aria-label': label }
+  return picture !== null && picture !== broken ? (
+    <span className="vcs-avatar" data-picture="" {...naming}>
+      <img src={picture} alt="" draggable={false} onError={() => { setBroken(picture) }} />
+    </span>
+  ) : (
+    <span className="vcs-avatar" style={{ '--vcs-avatar-color': authorColor(name) } as CSSProperties} {...naming}>{authorInitials(name)}</span>
+  )
+}
 
 /** An author by the avatar alone, where another one takes over. */
-export function AuthorAvatar({ name }: { name: string }) {
+export function AuthorAvatar({ name, commit }: AuthorProps) {
   return (
     <Tooltip label={name} side="top" delayMs={250}>
-      <span className="vcs-avatar" role="img" aria-label={name} style={colored(name)}>{authorInitials(name)}</span>
+      <span className="vcs-avatar-frame"><Face name={name} commit={commit} label={name} /></span>
     </Tooltip>
   )
 }
 
 /** An author in full, which introduces the avatar. */
-export function AuthorName({ name }: { name: string }) {
+export function AuthorName({ name, commit }: AuthorProps) {
   return (
     <span className="vcs-timeline-byline">
-      <span className="vcs-avatar" aria-hidden="true" style={colored(name)}>{authorInitials(name)}</span>
+      <Face name={name} commit={commit} />
       <span className="vcs-timeline-author">{name}</span>
     </span>
   )

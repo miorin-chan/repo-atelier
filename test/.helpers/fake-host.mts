@@ -42,6 +42,7 @@ export function testHost(ctx: any, turnTracker?: any) {
         return typeof workspaceChanges?.summary === 'function' ? workspaceChanges.summary(scope, seq) : undefined
       },
     },
+    ...(ctx.web === undefined ? {} : { web: ctx.web }),
     ...(ctx.logger === undefined ? {} : { logger: { warn: (message: string) => ctx.logger?.warn?.(message) } }),
   }
 }

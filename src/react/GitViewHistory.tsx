@@ -10,6 +10,7 @@ import { readGitViewLog, type GitViewLog } from './git-view-log.js'
 import type { StepFacts } from './detail/DetailPane.jsx'
 import { buildGraph } from './history/layout.js'
 import { Timeline } from './history/Timeline.jsx'
+import type { TimelineProps } from './history/Timeline.jsx'
 import { graphInput, nodeAt, timelineRows } from './history/timeline-model.js'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
 import { Input, SearchIcon, SegmentedControl, Tooltip } from './primitives.js'
@@ -51,6 +52,8 @@ interface Props {
   step: ReactNode
   /** What the open step adds to its row. */
   facts: StepFacts | null
+  /** The authors' pictures and the repository they are looked up in, or null while they are off. */
+  pictures: TimelineProps['pictures']
   /** The Render menu, at the end of the tools. */
   render: ReactNode
   control: { current: TimelineControl | null }
@@ -152,7 +155,7 @@ function LocalRefs({ api, root, revision, memory, t, onLocate, close }: RefProps
 }
 
 export function GitViewHistory(props: Props) {
-  const { api, root, name, node, status, revision, loading, t, locale, memory, onSelect, onOpen, onClose, step, facts, render, control } = props
+  const { api, root, name, node, status, revision, loading, t, locale, memory, onSelect, onOpen, onClose, step, facts, pictures, render, control } = props
   const [range, setRange] = useState(memory.range)
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
   const pendingFocus = useRef(false)
@@ -222,7 +225,7 @@ export function GitViewHistory(props: Props) {
           {render}
         </div>
       </div>
-      <Timeline key={range} rows={rows} layout={layout} selectedRow={selectedRow} selection={node} control={control} t={t} locale={locale}
+      <Timeline key={range} rows={rows} layout={layout} selectedRow={selectedRow} selection={node} control={control} pictures={pictures} t={t} locale={locale}
         worktrees={[{
           id, path: root, name, head, label: t('timeline.worktreeNamed', { name }), status,
           refLabel,

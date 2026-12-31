@@ -222,6 +222,13 @@ export interface AtelierLogger {
   warn?(message: string): void
 }
 
+/** Reads from the web. Without this port the panel offers nothing that needs one. */
+export interface AtelierWeb {
+  fetch(url: string, init: { headers: Record<string, string>, signal: AbortSignal }): Promise<Response>
+  /** A private directory for answers worth keeping between runs; without one they last as long as the engine. */
+  readonly cacheDirectory?: string
+}
+
 /** The services one engine instance runs on. */
 export interface AtelierHost {
   readonly fs: AtelierFileSystem
@@ -229,5 +236,6 @@ export interface AtelierHost {
   readonly scopes: AtelierScopes
   readonly activity?: AtelierActivity
   readonly turns?: AtelierTurns
+  readonly web?: AtelierWeb
   readonly logger?: AtelierLogger
 }

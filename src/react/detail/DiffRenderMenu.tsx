@@ -1,5 +1,5 @@
 /**
- * How every diff of a timeline is drawn, and the Render menu that sets it.
+ * How a timeline and its diffs are drawn, and the Render menu that sets it.
  *
  * The preferences hold for all steps, so the menu stands in the header above
  * the timeline, where the file layer has its own. A change goes through the
@@ -20,6 +20,8 @@ export interface DiffRenderMenuProps {
   onDisplay: (patch: Partial<DiffDisplay>) => void
   /** Whether staged and unstaged changes show as one; absent where nothing is staged. */
   staging?: { merged: boolean; onMerged: (merged: boolean) => void } | undefined
+  /** Whether authors show with their pictures from the web; absent where the host cannot look them up. */
+  pictures?: { on: boolean; onToggle: () => void } | undefined
   /** Whether the backend can read whole files. */
   canWhole: boolean
   /** Whether the step last read is wide enough for a side-by-side diff. */
@@ -29,7 +31,7 @@ export interface DiffRenderMenuProps {
   t: Translate
 }
 
-export function DiffRenderMenu({ display, onDisplay, staging, canWhole, splitFits, step, t }: DiffRenderMenuProps) {
+export function DiffRenderMenu({ display, onDisplay, staging, pictures, canWhole, splitFits, step, t }: DiffRenderMenuProps) {
   const { split, wrap, diffStyle, cursorInView, wholeFile } = display
   /** Apply a change that moves lines, around the line being read. */
   const reflow = (patch: Partial<DiffDisplay>) => {
@@ -60,6 +62,9 @@ export function DiffRenderMenu({ display, onDisplay, staging, canWhole, splitFit
           id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
           onToggle: () => { onDisplay({ cursorInView: !cursorInView }) },
         },
+        ...pictures === undefined ? [] : [{
+          id: 'pictures' as const, label: t('timeline.pictures'), notice: t('timeline.picturesNotice'), checked: pictures.on, onToggle: pictures.onToggle,
+        }],
       ]}
       rewritten={{
         diffStyle, sideBySide: split && splitFits,

@@ -53,9 +53,9 @@ Other hosts can embed it in an editor extension.
 
 ## Hosting the panel
 
-A host supplies three things.
-On the server, it implements `AtelierHost` (filesystem, subprocess, and scope lookup, plus optional agent activity,
-turn records, and logging) and serves the routes from `createAtelierRoutes(host, { signal })`.
+A host supplies three things. On the server, it implements `AtelierHost` (filesystem,
+subprocess, and scope lookup, plus optional agent activity, turn records, web access for author pictures,
+and logging) and serves the routes from `createAtelierRoutes(host, { signal })`.
 Reuse one `subprocess` object across requests so Git runners share capacity.
 Each handle must expose `done` for the direct result, idempotent `terminate()`
 and `waitForExit()` for the entire managed range.

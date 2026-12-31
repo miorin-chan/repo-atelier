@@ -575,6 +575,8 @@ const dictionary: LocaleDict = Object.freeze({
   "top.workingCopyTitle": "The working-copy commit (@)",
   "top.refreshSnapshots": "Refresh and snapshot selected working copies",
   "timeline.workingCopy": "Working copy",
+  "timeline.pictures": "Author pictures from the web",
+  "timeline.picturesNotice": "Sends author emails or commit IDs to GitHub, GitLab, or Gravatar. Applies to every repository.",
   "commit.noDescription": "(no description set)",
   "error.vcsMissing": "The version control command is not available on this host.",
   "error.toolMissing": "Cannot run {tool}. Install it, then refresh the panel.",

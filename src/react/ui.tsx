@@ -844,6 +844,16 @@ export function WholeFileIcon() {
   )
 }
 
+/** A person: the pictures of commit authors. */
+export function AuthorIcon() {
+  return (
+    <Icon stroke="currentColor" strokeWidth="1.1" strokeLinecap="round">
+      <circle cx="8" cy="5.4" r="2.6" />
+      <path d="M2.9 13.4c.6-2.5 2.6-3.9 5.1-3.9s4.5 1.4 5.1 3.9" />
+    </Icon>
+  )
+}
+
 /** A paintbrush: how the reading is rendered, gathered in one menu. */
 export function RenderIcon() {
   return (

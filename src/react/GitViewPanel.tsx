@@ -10,8 +10,9 @@ import { GIT_VIEW_CAPABILITIES } from '../core/capabilities.js'
 import { createGitDetailMemory, GitViewDetail } from './GitViewDetail.jsx'
 import type { StepFacts } from './detail/DetailPane.jsx'
 import { DiffRenderMenu } from './detail/DiffRenderMenu.jsx'
-import type { DiffDisplay } from './detail/DiffRenderMenu.jsx'
+import type { DiffDisplay, DiffRenderMenuProps } from './detail/DiffRenderMenu.jsx'
 import { createGitHistoryMemory, GitViewHistory } from './GitViewHistory.jsx'
+import type { TimelineProps } from './history/Timeline.jsx'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
 import { Tooltip } from './primitives.js'
 import type { PanelState } from './state.js'
@@ -66,6 +67,10 @@ interface Props {
   snapshotHead: string | null
   confirming: boolean
   reviewStaged: boolean
+  /** The authors' pictures and the repository they are looked up in, or null while they are off. */
+  pictures: TimelineProps['pictures']
+  /** The choice of pictures, where the host can look them up. */
+  picturesChoice: DiffRenderMenuProps['pictures']
   t: Translate
   locale?: string
   onBack: () => void
@@ -76,7 +81,7 @@ interface Props {
 
 export function GitViewPanel(props: Props) {
   const { selection: { target, memory }, scopeId, name, initial, visible, refresh, hostRefresh,
-    snapshotHead, confirming, reviewStaged, t, locale, onBack, onUpdate } = props
+    snapshotHead, confirming, reviewStaged, pictures, picturesChoice, t, locale, onBack, onUpdate } = props
   const { root } = target
   const latest = useRef(props)
   latest.current = props
@@ -333,9 +338,9 @@ export function GitViewPanel(props: Props) {
         <CodeFrame slot={frame}>
           <GitViewHistory api={api} root={root} name={name} node={node} status={status} revision={historyRevision}
             loading={loading} t={t} locale={locale} onSelect={choose} onOpen={openStep} onClose={() => { expand(false) }}
-            step={step} facts={facts} control={timeline} memory={memory.history}
+            step={step} facts={facts} pictures={pictures} control={timeline} memory={memory.history}
             render={<DiffRenderMenu display={display} onDisplay={changeDisplay} canWhole={GIT_VIEW_CAPABILITIES.contentRead}
-              splitFits={splitFits} step={detail} t={t} />} />
+              splitFits={splitFits} step={detail} pictures={picturesChoice} t={t} />} />
         </CodeFrame>
       </section>
     </div>

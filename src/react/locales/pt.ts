@@ -575,6 +575,8 @@ const dictionary: LocaleDict = Object.freeze({
   "top.workingCopyTitle": "Commit da cópia de trabalho (@)",
   "top.refreshSnapshots": "Atualizar e criar instantâneos das cópias de trabalho selecionadas",
   "timeline.workingCopy": "Cópia de trabalho",
+  "timeline.pictures": "Fotos dos autores da web",
+  "timeline.picturesNotice": "Envia e-mails dos autores ou IDs de commits ao GitHub, GitLab ou Gravatar. Aplica-se a todos os repositórios.",
   "commit.noDescription": "(sem descrição)",
   "error.vcsMissing": "O comando de controle de versão não está disponível neste host.",
   "error.toolMissing": "Não é possível executar {tool}. Instale-o e atualize o painel.",

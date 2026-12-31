@@ -42,6 +42,7 @@ import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
 import { unsupportedOverview } from './overview.js'
 import type { GitOverviewWorktrees, OverviewRepository } from './overview.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
+import { createAvatars } from './avatars.js'
 import { isFullSha, repositoryName, sameRepoPath, validateRelPath, validateSha } from './paths.js'
 import { RESET_MODES } from './ref-utils.js'
 import { requireStashSha } from './stash.js'
@@ -120,6 +121,7 @@ export interface VcsRouteHandlers {
   operationDetail: RouteHandler
   recovery: RouteHandler
   commit: RouteHandler
+  avatar: RouteHandler
   stash: RouteHandler
   stashCheck: RouteHandler
   stashOp: RouteHandler
@@ -500,7 +502,7 @@ export function createHandlers(ctx: AtelierHost, {
       if (signal.aborted || isAbortError(error)) throw error
       return { directories: [] }
     })
-    return json({ ...listing, unlistedHint: hint.directories })
+    return json({ ...listing, unlistedHint: hint.directories, avatars: avatars !== null })
   }
 
   /** Handle `GET /api/vcs.activity` without taking a write lock or snapshot. */
@@ -1022,6 +1024,22 @@ export function createHandlers(ctx: AtelierHost, {
 
     const answer = await repo.backend.commit(repo.root, query.get('sha'), request.signal)
     return json(answer)
+  }
+
+  const avatars = ctx.web === undefined ? null : createAvatars(ctx.web, { signal: lifetime, warn })
+
+  /** Handle `GET /api/vcs.avatar`: the picture of one commit's author, which only a panel whose reader allowed it asks for. */
+  async function avatar(request: Request): Promise<Response> {
+    const query = new URL(request.url).searchParams
+    const { backend, root } = await requireRepository(query, request.signal)
+    if (avatars === null || backend.authorEmail === undefined || backend.authorOrigin === undefined) {
+      throw badRequest('Author pictures are not available here.')
+    }
+    const sha = query.get('sha')
+    if (!isFullSha(sha)) throw badRequest('sha must be a full commit id.')
+    await backend.require(request.signal)
+    const email = await backend.authorEmail(root, sha, request.signal)
+    return json(await avatars.read({ email, origin: signal => backend.authorOrigin!(root, email, signal) }))
   }
 
   async function stash(request: Request): Promise<Response> {
@@ -1959,7 +1977,7 @@ export function createHandlers(ctx: AtelierHost, {
   const raw: VcsRouteHandlers = {
     repositories, repositoryConfig, repositoryPreview, repositoryScan, saveRepositoryConfig,
     saveBatchScope,
-    overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, stash, stashCheck, stashOp,
+    overview, activity, watch, status, untracked, diff, file, editFile, saveFile, organizeFiles, tree, treeSearch, contentSearch, compare, log, commit, avatar, stash, stashCheck, stashOp,
     turn, fetch, sync, branches, refs, remoteTags, remotes, switchBranch, branchOp, tagOp, commitOp, changeImpact, changeOp, nameImpact, nameOp,
     operations, operationDetail, recovery, revisionImpact, revisionOp, snapshotImpact, recordSnapshot, worktreeOp,
     stage, stageHistory,

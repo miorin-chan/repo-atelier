@@ -35,6 +35,8 @@
   刷新中心据此只刷新受影响的工作树，回合结束后只为纯 Jujutsu 工作区安排快照。
 - **`turns`（可选）**：`head(scope, turn)` 读回合头指针，`summary(scope, seq)` 读回合改动汇总，供 `vcs.turn` 路由回答。
   汇总可带 `files`（按记录顺序的路径与增删行数），路由据此归属提交图并分出作用域之外的改动。
+- **`web`（可选）**：`fetch(url, init)` 读网页，`cacheDirectory` 是只属于本引擎的目录，用来跨次保存答案，
+  不给时只存在内存里。 目前只有[作者头像](#取作者头像)用它；没有这个端口时面板不出现对应的选项。
 - **`logger`（可选）**：引擎日志不带宿主前缀，前缀由宿主加。
 
 ### 浏览器接口
@@ -94,7 +96,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 | 路由 | 查询参数 | 应答字段 |
 | --- | --- | --- |
-| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`pendingGitMigration?`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?` |
+| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`pendingGitMigration?`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?`、`avatars`（宿主能否取作者头像） |
 | `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`migration?`（含 `gitPaths: string[]`）、`batchScope`（`all`、`active` 或 `clean`）、`batchConcurrency`（1–6 的整数）、`error?` |
 | `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
 | `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, migrate?: true, batchConcurrency? }`（上限和并发数分别默认为 50 与 4，保留已存批量范围。`migrate: true` 确认移除旧字段） | 同配置 GET |
@@ -123,6 +125,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.operation` | `scopeId`、`repo`、`worktree?` 与 `OperationView` | `OperationDetail`，含比较两端、原生差异或历史图节点 |
 | `POST /api/vcs.recovery` | JSON `{ scopeId, repo, selected: [repo], ...RecoveryQuery, fingerprint? }` | 省略指纹时预演并返回 `RecoveryImpact`，带指纹时执行并返回 `RecoveryResult` |
 | `GET /api/vcs.commit` | `scopeId`、`repo`、`worktree?`、`sha` | `commit`（`CommitDetail`，不含 patch；`refs` 含 `current`、分离 `head` 及 `remote`/`branch` 标注）、`truncated` |
+| `GET /api/vcs.avatar` | `scopeId`、`repo`、`sha`（完整提交号） | `{ image }`，图片的 data URL 或 `null`，见[取作者头像](#取作者头像) |
 | `GET /api/vcs.stash` | `scopeId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
 | `GET /api/vcs.stash-check` | `scopeId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
 | `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`）、`outside?`（`{ files, added, deleted }`，`files` 是记录列表中的下标） |
@@ -905,6 +908,25 @@ Git 原生命令遇到这些占用时可能已经恢复了 U，或直接覆盖�
 应用失败且发现未合并条目时报告冲突而不回滚，也不丢弃。 存放、应用或从贮藏创建分支成功后清空该树暂存撤销与重做；
 丢弃只刷新历史，不清空暂存记录。
 
+### 取作者头像
+
+时间线用提交号请求 `vcs.avatar`，邮箱只在引擎这一侧读取，不进入应答。
+[avatars.ts](src/node/avatars.ts) 按下面的顺序找，找到为止：
+
+1. GitHub 的隐私邮箱（`…@users.noreply.github.com`）自己写着账号，直接取该账号的头像。
+2. 主远端（`origin`，没有时取第一个）在 github.com 上时，用这位作者最近一次已推送的提交查 GitHub API，
+   得到提交关联的账号。 本地提交服务器没有，所以后端的 `authorOrigin` 只在远程分支或书签里找。
+3. 主远端在 gitlab.com 上时，用邮箱查 GitLab 的公开头像接口。 没有上传头像的账号会得到 Gravatar 的占位图，不采用。
+4. 其余情况用邮箱的 SHA-256 查 Gravatar，没有就是 `null`。
+
+`.local`、`.internal` 等本机或保留域名的邮箱不会有账号，不发请求。
+自建的 GitHub 或 GitLab 不在上面两项之内，直接查 Gravatar。
+
+答案按邮箱的 SHA-256 保存：头像 14 天，没有头像 4 天，过期的文件在写入时清理。
+服务拒绝（403、429、5xx）、连不上或用尽匿名额度时，这个服务暂停到它给出的时间，
+没给时暂停 5 分钟，并写一行日志；期间的答案不保存，先用旧头像，没有就画首字母。
+只接受 PNG、JPEG、GIF 与 WebP，单张至多 256 KiB；GitHub 与 GitLab 应答里的地址须在它们各自存放头像的域名上。
+
 ### 全景读取
 
 `vcs.overview` 为[仓库栏与平铺](DESIGN.md#仓库栏)提供每个指针的基线、领先 / 落后、独有与占用。
@@ -1592,7 +1614,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
     行已写全就把自己设为 `hidden`，全部隐藏时头部不占高度。 每次渲染后都重新比较，
     行变宽变窄时由观察第一行（`.vcs-timeline-line`）的 `ResizeObserver` 触发。
   - `history/commits.ts` 的 `authorChanges` 找出作者变化的行；`history/AuthorAvatar.tsx` 用姓名算出首字母，
-    颜色取自图的调色板，不发网络请求。
+    颜色取自图的调色板，取到照片后换成照片。 照片由 `history/author-pictures.ts` 按仓库与姓名各取一次，
+    读者的选择存在 `localStorage` 的 `repo-atelier.author-pictures`，对所有面板与窗口生效；关着时不发请求。
   - 变更树没有自己的滚动容器。 `detail/tree-view.ts` 的 `treeView` 给出它看出去的窗口：
     滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行。
     `ChangeTree` 的定位、翻页、锚点与光标跟随都只经这个窗口读写滚动。

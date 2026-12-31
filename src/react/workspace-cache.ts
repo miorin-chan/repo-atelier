@@ -60,6 +60,8 @@ export interface CachedRepositoryListing {
   truncation: DiscoveryTruncation | null
   unlistedHint?: readonly string[]
   worktreesTruncated: boolean
+  /** Whether the host can look up author pictures. */
+  avatars?: boolean
   error: ApiFailure | null
   cwd?: string | null
   configError?: string | null

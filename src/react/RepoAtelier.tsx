@@ -35,6 +35,7 @@ import { DiffRenderMenu } from './detail/DiffRenderMenu.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
 import type { CommitActionsHandler, RefActionsHandler, StashActionsHandler } from './history/Timeline.jsx'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
+import { allowPictures, createAuthorPictures, usePicturesAllowed } from './history/author-pictures.js'
 import type { MenuPoint, Notice, RepoWrite } from './useRepoActions.js'
 import type { WorktreeChoice } from './worktrees.js'
 import {
@@ -709,6 +710,11 @@ export function RepoAtelier({
   /** What the open step tells the frame around it. */
   const [splitFits, setSplitFits] = useState(true)
   const [stepFacts, setStepFacts] = useState<StepFacts | null>(null)
+  const canPicture = repositories.avatars === true
+  const picturesOn = usePicturesAllowed()
+  const pictures = useMemo(() => (canPicture && picturesOn ? createAuthorPictures((repo, sha) => api.avatar(repo, sha)) : null), [api, canPicture, picturesOn])
+  const repoPictures = pictures !== null && state.repo !== null ? { pictures, repo: state.repo } : null
+  const picturesChoice = canPicture ? { on: picturesOn, onToggle: () => { allowPictures(!picturesOn) } } : undefined
   const navZoneRef = useRef<'timeline' | 'tree'>('timeline')
   const panelOwnsFocusRef = useRef(false)
   const pendingReadyFocusRef = useRef(false)
@@ -1920,6 +1926,7 @@ export function RepoAtelier({
         status: 'ready', list, truncation: parseDiscoveryTruncation(answer?.truncation),
         unlistedHint: Array.isArray(answer?.unlistedHint) ? answer.unlistedHint.filter((d): d is string => typeof d === 'string' && d !== '') : [],
         worktreesTruncated: answer?.worktreesTruncated === true,
+        avatars: answer?.avatars === true,
         error: null, cwd: typeof answer?.cwd === 'string' ? answer.cwd : null,
         configError: typeof answer?.configError === 'string' ? answer.configError : null,
         batchScope: isBatchScope(answer?.batchScope) ? answer.batchScope : 'all',
@@ -3442,7 +3449,7 @@ export function RepoAtelier({
   const step: OpenStep | null = stepOpen ? { row: activeSelectedRow, content: stepBody, facts: stepFacts, onClose: closeStep } : null
   const activeTimeline = allScope ? (
     <ActivityTimeline
-      onCopy={actions.copyText}
+      onCopy={actions.copyText} pictures={pictures}
       key={scopeId} model={activityModel} entries={activityEntries} repositories={activityRepos} selectedRow={activityIndex}
       onSelect={pressActivity} onMove={moveActivity} onOpen={openDetail} step={step} onReveal={revealActivity} onToggle={toggleActivity}
       control={timelineControl} t={t} locale={locale}
@@ -3464,6 +3471,7 @@ export function RepoAtelier({
       onMove={moveTimeline}
       onOpen={openDetail}
       step={step}
+      pictures={repoPictures}
       control={timelineControl}
       t={t}
       locale={locale}
@@ -3509,6 +3517,7 @@ export function RepoAtelier({
               canWhole={allScope ? [...activityRepos.values()].some(repo => repo.capabilities?.contentRead === true)
                 : capabilities?.contentRead === true}
               splitFits={splitFits}
+              pictures={picturesChoice}
               step={detailControl}
               t={t}
             />
@@ -3624,7 +3633,7 @@ export function RepoAtelier({
       {gitSelection && gitCurrent && (
         <GitViewPanel key={gitSelection.target.viewKey} selection={gitSelection} scopeId={scopeId}
           name={[...new Set([repoInfo?.name, checkedTrees[0].name])].filter(Boolean).join(' · ')}
-          initial={state} visible={visible} t={t} locale={locale}
+          initial={state} visible={visible} pictures={repoPictures} picturesChoice={picturesChoice} t={t} locale={locale}
           refresh={gitCurrent.refresh} hostRefresh={hostRefresh} confirming={confirmingGit} reviewStaged={gitCurrent.mode === 'review'}
           snapshotHead={actions.repoBusy || refreshing !== null ? null : snapshotHead}
           onBack={() => closeGitView(false)}

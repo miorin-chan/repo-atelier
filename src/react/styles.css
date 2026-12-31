@@ -527,6 +527,29 @@
   white-space: nowrap;
 }
 
+.vcs-menu-item:has(.vcs-menu-item-notice) {
+  align-items: flex-start;
+  height: auto;
+  padding-block: 5px;
+  line-height: 18px;
+}
+
+.vcs-menu-item:has(.vcs-menu-item-notice) .vcs-icon {
+  margin-top: 1px;
+}
+
+/* What an item does beyond the panel, in full below its name. */
+.vcs-menu-item-notice {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: normal;
+}
+
 .vcs-menu-item .vcs-icon {
   width: 12px;
   height: 12px;
@@ -2087,6 +2110,22 @@ select.vcs-dialog-input {
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
+}
+
+.vcs-avatar-frame {
+  display: inline-flex;
+}
+
+.vcs-avatar[data-picture] {
+  background: none;
+}
+
+.vcs-avatar > img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  corner-shape: round;
+  object-fit: cover;
 }
 
 .vcs-timeline-meta > .vcs-timeline-byline {

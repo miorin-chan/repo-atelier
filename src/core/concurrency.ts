@@ -18,6 +18,7 @@ export const CONCURRENCY = {
   tileHistory: 4,
   diff: 4,
   listings: 4,
+  avatars: 2,
 } as const
 
 interface Waiter {

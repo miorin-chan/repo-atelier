@@ -24,6 +24,7 @@ import type {
   RemoteTagListing, TagRequest, TagResult, TagType,
 } from '../core/refs.js'
 import type {
+  AvatarAnswer,
   BranchListing as BranchesAnswer,
   ChangeImpact,
   ChangeTargetImpact,
@@ -264,6 +265,8 @@ export interface RepositoriesAnswer {
   /** Unconfigured depth-1 folders that hold at least one unlisted depth-2 repository. */
   unlistedHint?: string[]
   worktreesTruncated: boolean
+  /** Whether this host can look up author pictures on the web. */
+  avatars?: boolean
   /** Set when the discovery configuration could not be read. */
   configError?: string
 }
@@ -583,6 +586,8 @@ export interface Api {
   activity(page?: Partial<Pick<ActivityRequest, 'until' | 'limit'>>, signal?: AbortSignal): Promise<ActivityAnswer>
   /** One commit's metadata and changed files. */
   commit(repo: string, sha: string, signal?: AbortSignal): Promise<CommitAnswer>
+  /** The picture of one commit's author, which the engine looks up on the web. */
+  avatar(repo: string, sha: string, signal?: AbortSignal): Promise<AvatarAnswer>
   stash(repo: string, sha: string, signal?: AbortSignal): Promise<StashDetailAnswer>
   stashCheck(repo: string, sha: string, mode: StashMode, index: boolean, signal?: AbortSignal): Promise<StashCheck>
   stashOp<T extends StashRequest>(repo: string, request: T): Promise<StashResult<T>>
@@ -1197,6 +1202,10 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
 
     activity({ until, limit } = {}, signal) {
       return get('/api/vcs.activity', { until, limit }, signal)
+    },
+
+    avatar(repo, sha, signal) {
+      return get<AvatarAnswer>('/api/vcs.avatar', { repo, sha }, signal)
     },
 
     async commit(repo, sha, signal) {

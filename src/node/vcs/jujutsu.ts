@@ -65,6 +65,8 @@ import { unrecordedOnDisk, withEmptyDirs } from '../worktree-files.js'
 import { discoverJjWorkspaces, hasGitMarker, jjCommonDirAt, readWorkspaces, WORKSPACE_LIST } from '../jujutsu-worktrees.js'
 import { createJjWorkspace, deleteJjWorkspace, supportsJjWorkspaceRemove } from '../jujutsu-worktree-ops.js'
 import { readJjOverview } from '../jujutsu-overview.js'
+import { mainRemote } from '../avatars.js'
+import type { AuthorOrigin } from '../avatars.js'
 import { currentJjOperation, jjOperations, jjOperationDetail, rejectDiverged } from '../jj-operations.js'
 import { verifyFiles } from '../jj-recovery-checkout.js'
 import { guardCheckout } from '../jj-checkout.js'
@@ -458,6 +460,32 @@ export class JujutsuBackend {
     if (result.lossy) throw outputTooLarge()
     if (result.exitCode !== 0) throw new VcsError('internal', 'The history could not be read.')
     return parseJjRecords(result.stdout).map(parseJjCommit).filter(commit => commit !== undefined)
+  }
+
+  /** The author email of one commit, exactly as recorded. */
+  async authorEmail(root: string, sha: string, signal: AbortSignal): Promise<string> {
+    const result = await this.#read(['log', '--no-graph', '-r', sha, '-T', 'author.email()'], { cwd: root, signal })
+    if (result.lossy || result.exitCode !== 0) throw notFound('That commit is not available.')
+    return result.stdout
+  }
+
+  /** The main remote, and the author's newest commit among the bookmarks fetched from it or pushed to it. */
+  async authorOrigin(root: string, email: string, signal: AbortSignal): Promise<AuthorOrigin | null> {
+    const listed = await this.#read(['git', 'remote', 'list'], { cwd: root, signal })
+    if (listed.lossy || listed.exitCode !== 0) return null
+    const urls = new Map(listed.stdout.split('\n').flatMap(line => {
+      const match = /^(\S+) (\S+)/u.exec(line)
+      return match === null ? [] : [[match[1], match[2]] as const]
+    }))
+    const remote = mainRemote([...urls.keys()])
+    const url = remote === undefined ? undefined : urls.get(remote)
+    if (url === undefined) return null
+    const pushed = await this.#read([
+      'log', '--no-graph', '--limit', '1', '-T', 'commit_id',
+      '-r', `author_email(exact-i:${JSON.stringify(email)}) & ::remote_bookmarks(remote=exact:${JSON.stringify(remote)})`,
+    ], { cwd: root, signal })
+    const sha = pushed.stdout.trim()
+    return { url, sha: pushed.exitCode === 0 && isFullSha(sha) ? sha : null }
   }
 
   /** One commit's metadata and changed files. */

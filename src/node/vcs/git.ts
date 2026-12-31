@@ -49,6 +49,8 @@ import { gitFileFacts } from '../git-files.js'
 import { gitCompare, gitContentSearch, gitTree, gitTreeSearch } from '../git-tree.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import { GitRunner } from '../git.js'
+import { mainRemote } from '../avatars.js'
+import type { AuthorOrigin } from '../avatars.js'
 import { gitOperations, gitOperationDetail, previewGitRecovery, runGitRecovery } from '../git-operations.js'
 import type { OperationQuery, OperationView, RecoveryQuery, RecoveryWrite } from '../../core/operations.js'
 import { annotateRemoteRefs, LOG_FORMAT, LOG_SKIP_MAX, parseLog, parseRefNames } from '../log.js'
@@ -1023,6 +1025,29 @@ export class GitBackend {
     return refs.some(ref => ref.kind === 'remote')
       ? annotateRemoteRefs([{ refs }], await remoteNames(this.git, root, signal))[0].refs
       : refs
+  }
+
+  /** The author email of one commit, exactly as recorded. */
+  async authorEmail(root: string, sha: string, signal: AbortSignal): Promise<string> {
+    const result = await this.git.run(['--no-pager', 'show', '-s', '--no-color', '--format=%ae', sha, '--'], { cwd: root, signal })
+    if (result.lossy || result.exitCode !== 0) throw notFound('That commit is not available.')
+    return result.stdout.replace(/\n$/u, '')
+  }
+
+  /** The main remote, and the author's newest commit among the branches fetched from it or pushed to it. */
+  async authorOrigin(root: string, email: string, signal: AbortSignal): Promise<AuthorOrigin | null> {
+    const remote = mainRemote((await listGitRemotes(this.git, root, signal)).remotes)
+    if (remote === undefined) return null
+    const [url, pushed] = await Promise.all([
+      this.git.run(['remote', 'get-url', '--', remote], { cwd: root, signal }),
+      this.git.run([
+        '--no-pager', 'log', '--no-color', '--no-show-signature', '--max-count=1', '--format=%H', '--fixed-strings', `--author=<${email}>`,
+        '--regexp-ignore-case', `--remotes=${remote}`, '--',
+      ], { cwd: root, signal }),
+    ])
+    if (url.lossy || url.exitCode !== 0) return null
+    const sha = pushed.stdout.trim()
+    return { url: url.stdout.trim(), sha: pushed.exitCode === 0 && isFullSha(sha) ? sha : null }
   }
 
   /** One commit's metadata and changed files. */

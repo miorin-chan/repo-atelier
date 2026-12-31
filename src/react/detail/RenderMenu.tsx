@@ -14,13 +14,13 @@ import type { Translate } from '../translate.js'
 import { Tooltip } from '../primitives.js'
 import { useFloatingMenu } from '../useFloatingMenu.js'
 import {
-  CheckIcon, CompareSplitIcon, CursorInViewIcon, RenderIcon, RewrittenLinesIcon, ShowHiddenIcon, StagingLayersIcon, WholeFileIcon, WrapLinesIcon,
+  AuthorIcon, CheckIcon, CompareSplitIcon, CursorInViewIcon, RenderIcon, RewrittenLinesIcon, ShowHiddenIcon, StagingLayersIcon, WholeFileIcon, WrapLinesIcon,
 } from '../ui.jsx'
 import { DIFF_STYLES } from '../diff/inline.js'
 import type { DiffStyle } from '../diff/inline.js'
 
 /** The rendering preferences the menu offers. */
-export type RenderOptionId = 'staging' | 'whole' | 'split' | 'wrap' | 'cursor' | 'ignored'
+export type RenderOptionId = 'staging' | 'whole' | 'split' | 'wrap' | 'cursor' | 'ignored' | 'pictures'
 
 /** The icon each option leads with. */
 const OPTION_ICON: Record<RenderOptionId, ComponentType> = {
@@ -30,6 +30,7 @@ const OPTION_ICON: Record<RenderOptionId, ComponentType> = {
   wrap: WrapLinesIcon,
   cursor: CursorInViewIcon,
   ignored: ShowHiddenIcon,
+  pictures: AuthorIcon,
 }
 
 /** One display option. */
@@ -39,6 +40,8 @@ export interface RenderOption {
   checked: boolean
   /** What limits the option right now, when something does. */
   description?: string | undefined
+  /** What choosing it does beyond the panel, which shows before it is chosen. */
+  notice?: string | undefined
   onToggle: () => void
 }
 
@@ -112,12 +115,15 @@ export function RenderMenu({ options, rewritten, t }: RenderMenuProps) {
                   role="menuitemcheckbox"
                   tabIndex={-1}
                   aria-checked={option.checked}
-                  aria-description={option.description}
+                  aria-description={option.notice ?? option.description}
                   data-render-option={option.id}
                   onClick={option.onToggle}
                 >
                   <OptionIcon />
-                  <span className="vcs-menu-item-name">{option.label}</span>
+                  <span className="vcs-menu-item-name">
+                    {option.label}
+                    {option.notice === undefined ? null : <span className="vcs-menu-item-notice" aria-hidden="true">{option.notice}</span>}
+                  </span>
                   {option.checked ? <CheckIcon /> : null}
                 </button>
               </Tooltip>
