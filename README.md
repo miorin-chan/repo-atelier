@@ -71,7 +71,10 @@ or its description, and creating a two-parent merge.
 Register `GET` and `POST` on `/api/vcs.revision` for duplicate, insert before or after,
 rebase, squash, file-level split, revert and abandon.
 Both routes require selecting only the session workspace.
-Register `GET` and `POST` on `/api/vcs.snapshot` to review and record disk changes in a colocated session checkout.
+Register `GET` and `POST` on `/api/vcs.snapshot` for both automatic and manual snapshots.
+When the session panel opens or becomes visible again with only its own colocated Jujutsu workspace selected,
+it checks the checkout and records changes in `@` if safe.
+Manual recording also asks for confirmation.
 Refreshing that checkout or ending a turn reads the recorded `@` even when the working files have changed.
 Forward the `action=describe` query and the `error.snapshotRecorded` flag to the panel.
 Writes that can replace a colocated checkout check its entire Git index.

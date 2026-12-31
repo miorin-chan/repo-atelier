@@ -8,7 +8,7 @@ import { loadClientModule, t } from './keyboard-harness.mts'
 const { act } = react
 const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', { react, jsxRuntime })
 
-export async function mountPanel(context, scopeId, fetch, width = 1000) {
+export async function mountPanel(context, scopeId, fetch, width = 1000, initial = {}) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost/', pretendToBeVisual: true })
   const { document } = window
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => width })
@@ -46,7 +46,7 @@ export async function mountPanel(context, scopeId, fetch, width = 1000) {
   const mount = (props = {}) => act(async () => {
     root.render(react.createElement(RepoAtelier, { scopeId, sessionScope: true, locale: 'en', t, ...props }))
   })
-  await mount()
+  await mount(initial)
   const query = selector => document.querySelector(selector)
   const click = element => act(async () => element.click())
   const action = id => query(`[data-change-action="${id}"]`)

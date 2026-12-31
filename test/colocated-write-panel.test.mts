@@ -35,6 +35,7 @@ async function panel(context, { preview, write = () => refusal('worktree-dirty')
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{ path: repo, name: 'source tree',
         enclosing: true, capabilities, worktrees: [{ path: repo, name: workspace, head }] }] })
+      case '/api/vcs.snapshot': return refusal('worktree-dirty')
       case '/api/vcs.status':
         reads.push(params.readOnly)
         return Response.json({ capabilities, defaultNode: '@', workingCopy: { node: '@', commitId: head, colocated: true,

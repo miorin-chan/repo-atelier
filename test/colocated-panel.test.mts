@@ -15,10 +15,13 @@ const base = 'c'.repeat(40)
 const fingerprint = '1'.repeat(64)
 const impact = { workspace, head, changeId, fingerprint }
 const success = { workspace, head: updated, changeId, changed: true }
+const unchanged = { workspace, head, changeId, changed: false }
+const request = { scopeId, repo, selected: [repo], head }
+const record = { ...request, workspace, fingerprint }
 const reject = code => Response.json({ error: { code } }, { status: 409 })
 
-async function panel(context, { colocated = [repo], diverged = () => false,
-  inspect = () => Response.json(impact), write = () => Response.json(success) } = {}) {
+async function panel(context, { initial, colocated = [repo], diverged = () => false,
+  inspect = () => Response.json(impact), write = () => Response.json(unchanged) } = {}) {
   const reads = []
   const inspections = []
   const posts = []
@@ -32,7 +35,7 @@ async function panel(context, { colocated = [repo], diverged = () => false,
       subject: i ? 'Earlier work' : 'Current work', workingCopy: !i, refs: [], author: 'Ada', authorTime: 1700000000000 }))
     if (pathname === '/api/vcs.snapshot' && init.method === 'POST') {
       posts.push(JSON.parse(init.body))
-      const result = await write()
+      const result = await write(posts.at(-1).head)
       if (result.ok) current = (await result.clone().json()).head
       return result
     }
@@ -45,18 +48,19 @@ async function panel(context, { colocated = [repo], diverged = () => false,
         if (diverged()) return reject('diverged')
         const copy = commits[path === repo ? 0 : 1]
         return Response.json({ capabilities, defaultNode: '@', workingCopy: { node: '@', commitId: copy.sha,
-          changeId: copy.changeId, refs: [], conflict: false, summary: { changed: 0, added: 0, deleted: 0 },
+          changeId: copy.changeId, refs: [], conflict: false,
+          summary: copy.sha === updated ? { changed: 1, added: 1, deleted: 0 } : { changed: 0, added: 0, deleted: 0 },
           colocated: colocated.includes(path) || undefined } })
       }
       case '/api/vcs.log': return diverged() ? reject('diverged') : Response.json({ commits })
       case '/api/vcs.commit': return Response.json({ commit: { ...commits.find(row => row.sha === params.sha), files: [] } })
       case '/api/vcs.snapshot':
         inspections.push({ ...params, selected: searchParams.getAll('selected') })
-        return inspect(init.signal)
+        return inspect(init.signal, params.head)
     }
     unexpected.push([init.method, pathname])
     return new Response(null, { status: 404 })
-  })
+  }, undefined, initial)
   context.after(() => {
     assert.deepEqual(unexpected, [])
     assert.ok(reads.every(([path, readOnly]) => !colocated.includes(path) || readOnly === '1'))
@@ -75,19 +79,103 @@ async function panel(context, { colocated = [repo], diverged = () => false,
   }
   const submit = () => query('[role="dialog"] [type="submit"]')
   const alert = () => query('[role="dialog"] [role="alert"]')?.textContent
-  return { ...view, reads, inspections, posts, button, submit, alert, refresh, fromMenu }
+  return { ...view, reads, inspections, posts, button, submit, alert, refresh, fromMenu,
+    moveHead: sha => { current = sha } }
 }
 
+// Make the opening request distinct from any later manual confirmation.
+async function manualPanel(context, { inspect = () => Response.json(impact), write = () => Response.json(success) } = {}) {
+  let opened = false
+  const view = await panel(context, {
+    inspect: signal => opened ? inspect(signal) : Response.json(impact),
+    write: () => opened ? write() : Response.json(unchanged),
+  })
+  assert.deepEqual(view.inspections, [request])
+  assert.deepEqual(view.posts, [record])
+  opened = true
+  view.inspections.length = view.posts.length = 0
+  context.mock.timers.enable({ apis: ['setTimeout'] })
+  try {
+    await view.invalidate(['working'])
+    await act(async () => context.mock.timers.tick(500))
+  } finally { context.mock.timers.reset() }
+  view.reads.length = 0
+  return view
+}
+
+test('opening records disk once, follows the new @ and silently checks it again on reopen', async context => {
+  const pending = Promise.withResolvers()
+  const { mount, query, notice, inspections, posts, fromMenu } = await panel(context, {
+    inspect: (_signal, sha) => sha === head ? pending.promise : Response.json({ ...impact, head: sha }),
+    write: sha => Response.json(sha === head ? success : { ...unchanged, head: sha }),
+  })
+  assert.deepEqual(inspections, [request])
+  assert.deepEqual(posts, [])
+  assert.ok(!query('[data-snapshot], [data-snapshot-read], [role="dialog"]'))
+  await act(async () => pending.resolve(Response.json(impact)))
+  assert.deepEqual(posts, [record])
+  assert.ok(!query('.vcs-worktree-mask, .vcs-detail-changes[inert]'))
+  assert.equal(notice(), undefined)
+  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /timeline[.]changes/u)
+  await mount({ visible: false })
+  assert.equal(inspections.length, 1)
+  assert.equal(posts.length, 1)
+  await mount()
+  assert.deepEqual(inspections, [request, { ...request, head: updated }])
+  assert.deepEqual(posts, [record, { ...record, head: updated }])
+  assert.ok(!query('.vcs-worktree-mask, .vcs-detail-changes[inert]'))
+  assert.equal(notice(), undefined)
+  await fromMenu()
+  assert.equal(inspections.at(-1).head, updated)
+})
+
+test('reopening after an external jj command checks the new working copy, not the hidden one', async context => {
+  const { mount, moveHead, inspections, posts, query } = await panel(context, {
+    inspect: (_signal, sha) => Response.json({ ...impact, head: sha }),
+    write: sha => Response.json({ ...unchanged, head: sha }),
+  })
+  await mount({ visible: false })
+  moveHead(updated)
+  await mount()
+  assert.deepEqual(inspections, [request, { ...request, head: updated }])
+  assert.deepEqual(posts, [record, { ...record, head: updated }])
+  assert.match(query('.vcs-working-copy-row').textContent, /timeline[.]changes/u)
+  assert.ok(!query('.vcs-worktree-mask'))
+})
+
+test('a rejected opening write rereads @ once and offers a choice without resubmitting', async context => {
+  const { query, inspections, posts, reads } = await panel(context, { write: () => reject('worktree-dirty') })
+  assert.deepEqual(inspections, [request])
+  assert.deepEqual(posts, [record])
+  assert.deepEqual(reads, [[repo, '1'], [repo, '1']])
+  assert.ok(query('.vcs-worktree-mask')?.textContent.includes('snapshot.dirty'))
+  assert.ok(query('[data-snapshot-read]'))
+})
+
+test('an opening inspection cannot write after the session becomes hidden', async context => {
+  const pending = Promise.withResolvers()
+  let signal
+  const { mount, posts, inspections } = await panel(context, {
+    initial: { visible: false }, inspect: s => { signal = s; return pending.promise },
+  })
+  assert.deepEqual([...inspections, ...posts], [])
+  await mount()
+  assert.deepEqual(inspections, [request])
+  await mount({ visible: false })
+  assert.ok(signal.aborted)
+  await act(async () => pending.resolve(Response.json(impact)))
+  assert.deepEqual(posts, [])
+})
+
 test('manual refresh reads colocated @ and keeps pure Jujutsu snapshot behavior in mixed selections', async context => {
-  const { query, reads, inspections, posts, refresh, toggleWorkspaces, button } = await panel(context)
+  const { query, reads, inspections, posts, refresh, toggleWorkspaces, button } = await manualPanel(context)
   assert.ok(!query('.vcs-sidebar .vcs-snapshot-note'))
   assert.match(query('.vcs-content .vcs-worktree-mask').textContent, /snapshot.note/u)
   assert.ok(query('.vcs-detail-changes[inert]'))
-  assert.deepEqual(reads, [[repo, '1']])
   const prompt = button()
   await refresh('top.refresh')
   assert.ok(prompt && button() === prompt)
-  assert.deepEqual(reads, [[repo, '1'], [repo, '1']])
+  assert.deepEqual(reads, [[repo, '1']])
   await toggleWorkspaces('review')
   assert.ok(!button())
   assert.match(query('.vcs-snapshot-note').textContent, /snapshot.mixed/u)
@@ -101,7 +189,7 @@ test('manual refresh reads colocated @ and keeps pure Jujutsu snapshot behavior 
 })
 
 test('reading the recorded copy dismisses only its prompt and never inspects or writes disk', async context => {
-  const { query, click, refresh, inspections, posts, invalidate } = await panel(context)
+  const { query, click, refresh, inspections, posts, invalidate } = await manualPanel(context)
   await click(query('[data-snapshot-read]'))
   assert.ok(!query('.vcs-worktree-mask, .vcs-detail-changes[inert]'))
   await refresh('top.refresh')
@@ -112,16 +200,16 @@ test('reading the recorded copy dismisses only its prompt and never inspects or 
 })
 
 test('a global panel and a sibling preview show the recorded-state note without offering a write', async context => {
-  const { query, button, mount, toggleWorkspaces, inspections } = await panel(context, { colocated: [repo, '/review'] })
-  await mount({ sessionScope: false })
+  const { query, button, mount, toggleWorkspaces, inspections, posts } = await panel(context, {
+    initial: { sessionScope: false }, colocated: [repo, '/review'],
+  })
   assert.ok(query('.vcs-snapshot-note'))
   assert.ok(!button())
-  await mount()
-  assert.ok(button())
   await toggleWorkspaces('review', 'default')
+  await mount()
   assert.ok(query('.vcs-snapshot-note'))
   assert.ok(!button())
-  assert.deepEqual(inspections, [])
+  assert.deepEqual([...inspections, ...posts], [])
 })
 
 test('diverged reads explain the operation heads and never suggest a branch merge', async context => {
@@ -147,7 +235,9 @@ test('pure Jujutsu resumes manual snapshots after a read confirms the fork was r
 test('Escape aborts a pending inspection and late answers cannot submit', async context => {
   const pending = Promise.withResolvers()
   let signal
-  const { query, escape, button, submit, posts, click } = await panel(context, { inspect: s => { signal = s; return pending.promise } })
+  const { query, escape, button, submit, posts, click } = await manualPanel(context, {
+    inspect: s => { signal = s; return pending.promise },
+  })
   await click(button())
   assert.equal(submit().getAttribute('aria-disabled'), 'true')
   await click(submit())
@@ -160,7 +250,7 @@ test('Escape aborts a pending inspection and late answers cannot submit', async 
 })
 
 test('confirmation uses a fresh inspection once and rereads @ without losing the selected revision', async context => {
-  const { fromMenu, submit, click, query, reads, inspections, posts, notice, alert } = await panel(context)
+  const { fromMenu, submit, click, query, reads, inspections, posts, notice, alert } = await manualPanel(context)
   const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent.includes('Earlier work'))
   await click(earlier())
   assert.ok(!query('.vcs-worktree-mask'))
@@ -169,13 +259,13 @@ test('confirmation uses a fresh inspection once and rereads @ without losing the
   await click(document.activeElement)
   assert.deepEqual(posts, [])
   await fromMenu()
-  assert.deepEqual(inspections, Array(2).fill({ scopeId, repo, selected: [repo], head }))
+  assert.deepEqual(inspections, [request, request])
   assert.match(query('[role="dialog"]').textContent, /default.*pppppppp.*aaaaaaa/u)
   await act(async () => { submit().click(); submit().click() })
-  assert.deepEqual(posts, [{ scopeId, repo, selected: [repo], head, workspace, fingerprint }])
+  assert.deepEqual(posts, [record])
   assert.ok(!submit())
   assert.equal(notice(), 'snapshot.done')
-  assert.deepEqual(reads, [[repo, '1'], [repo, '1']])
+  assert.deepEqual(reads, [[repo, '1']])
   assert.equal(earlier().getAttribute('aria-current'), 'true')
   await click(query('.vcs-working-copy-row'))
   assert.ok(!query('.vcs-worktree-mask'))
@@ -185,7 +275,7 @@ test('confirmation uses a fresh inspection once and rereads @ without losing the
 })
 
 test('losing the session scope invalidates an open inspection even if the session returns', async context => {
-  const { button, submit, click, mount, alert, posts } = await panel(context)
+  const { button, submit, click, mount, alert, posts } = await manualPanel(context)
   await click(button())
   await mount({ sessionScope: false })
   await mount()
@@ -195,8 +285,8 @@ test('losing the session scope invalidates an open inspection even if the sessio
 })
 
 test('an unchanged snapshot reports no change and stays on the same working copy', async context => {
-  const { button, submit, click, notice, inspections, fromMenu } = await panel(context, {
-    write: () => Response.json({ workspace, head, changeId, changed: false }),
+  const { button, submit, click, notice, inspections, fromMenu } = await manualPanel(context, {
+    write: () => Response.json(unchanged),
   })
   await click(button())
   await click(submit())
@@ -209,7 +299,10 @@ test('an unchanged snapshot reports no change and stays on the same working copy
 for (const [code, message] of [['worktree-dirty', 'snapshot.dirty'], ['worktree-protected', 'snapshot.protected'],
   ['diverged', 'snapshot.diverged'], ['busy', 'error.busy']]) {
   test(`preflight ${code} does not permit a snapshot`, async context => {
-    const { click, button, submit, alert, posts } = await panel(context, { inspect: () => reject(code) })
+    const { query, click, button, submit, alert, posts, inspections } = await panel(context, { inspect: () => reject(code) })
+    assert.deepEqual(inspections, [request])
+    assert.deepEqual(posts, [])
+    assert.ok(query('.vcs-worktree-mask')?.textContent.includes(message))
     await click(button())
     assert.equal(alert(), message)
     assert.equal(submit().getAttribute('aria-disabled'), 'true')
@@ -227,13 +320,13 @@ for (const [name, write, message] of [
   ['mismatched result', () => Response.json({ ...success, changeId: 's'.repeat(32) }), 'change.unknown'],
 ]) {
   test(`${name} retires the confirmation and rereads without retrying`, async context => {
-    const { click, button, submit, alert, reads, posts } = await panel(context, { write })
+    const { click, button, submit, alert, reads, posts } = await manualPanel(context, { write })
     await click(button())
     await click(submit())
     assert.equal(alert(), message)
     assert.equal(submit().getAttribute('aria-disabled'), 'true')
     await click(submit())
     assert.equal(posts.length, 1)
-    assert.deepEqual(reads, [[repo, '1'], [repo, '1']])
+    assert.deepEqual(reads, [[repo, '1']])
   })
 }

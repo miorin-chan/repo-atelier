@@ -511,6 +511,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 #### Jujutsu 读取与快照
 
+会话面板打开或从隐藏恢复时，单选会话所在的共置 Jujutsu 工作区才自动调用 `vcs.snapshot`。
+面板用 `GET` 检查当前版本，通过后带回工作区和指纹发一次 `POST`。
+手动记录在两步之间等待用户确认。普通状态查询、订阅补查和从临时 Git 页返回都不触发这次写入。
+
 `vcs.snapshot` 只允许单选会话所在的共置工作区。`GET` 固定操作读取，禁止预演快照。
 `POST` 沿用下述 `vcs.change` 的会话检查与共享存储写锁，锁内重算预检结果。
 `jj-snapshot` 检查工作区依赖和保护规则，复用[检出检查](src/node/jj-checkout.ts)核对存储、
@@ -1375,7 +1379,7 @@ type TurnSummary = {
 | 单会话保留的轮末头指针 / 客户端空闲轮次摘要缓存 | 2,000 轮 / 500 条 | Host `TurnTracker`、Client `turn-summary` |
 | 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/sync.js`、`node/branch-ops.js`、`node/tag-ops.js`、`node/commit-ops.js` |
 | 同一子进程服务上的 Git 作业 | 最多 8 个尚未确认退出的作业，另有 256 个排队名额 | `node/git-jobs.js` |
-| Jujutsu 快照频率 | 纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区。共置树两者均只读 | Jujutsu 后端与 Host 订阅 |
+| Jujutsu 快照频率 | 单选会话所在共置树时每次打开面板检查并尝试记录一次，手动刷新和回合结束只读。纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | 会话面板、Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
 | 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |

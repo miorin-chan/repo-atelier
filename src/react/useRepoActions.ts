@@ -418,6 +418,7 @@ export interface RepoActions {
   dialogWriting: boolean
   onGuardRefusal: (error: ApiFailure) => void
   newChange: (element: HTMLButtonElement) => void
+  snapshotOnOpen: (root: string, head: string, signal: AbortSignal) => Promise<{ result: RepoWriteResult<string | null>; submitted: boolean }>
   openSnapshot: (element: HTMLButtonElement | null) => void
   confirmSnapshot: (impact: SnapshotImpact) => void
   confirmChange: () => void
@@ -632,6 +633,22 @@ export function useRepoActions({
       })
     }
   }, [])
+
+  // Leaving the checkout cancels the inspection, never a submitted write.
+  const snapshotOnOpen = useCallback(async (root: string, head: string, signal: AbortSignal) => {
+    let submitted = false
+    const result = await runRepoWrite(root, 'change', 'snapshot', async () => {
+      const impact = await api.snapshotImpact(root, head, signal)
+      if (signal.aborted || root !== writeRootRef.current || scopeId !== sessionRef.current) return null
+      submitted = true
+      return (await api.writeSnapshot(root, impact)).head
+    }, run => {
+      if (submitted && scopeId === sessionRef.current && (!run.ok || run.value !== head)) {
+        refresh('readback', root, true)
+      }
+    })
+    return { result, submitted }
+  }, [api, refresh, runRepoWrite, scopeId, sessionRef])
 
   const browseRefs = useCallback((options: BrowseRefs, element?: HTMLElement | null) => {
     const root = stateRef.current.repo
@@ -1742,6 +1759,7 @@ export function useRepoActions({
     dialogWriting,
     onGuardRefusal,
     newChange: element => { runChange({ element }) },
+    snapshotOnOpen,
     openSnapshot: element => {
       if (!repo || !snapshotHead || isRepoWriting(repo)) return
       menuReturnRef.current = { domain: 'change', element }

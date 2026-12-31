@@ -81,7 +81,8 @@ import { RefOperationDialog } from './RefOperationDialog.jsx'
 import { CommitDialog } from './CommitDialog.jsx'
 import { ChangeTargetDialog } from './ChangeTargetDialog.jsx'
 import { RevisionDialog } from './RevisionDialog.jsx'
-import { SnapshotDialog } from './SnapshotDialog.jsx'
+import { SnapshotDialog, snapshotFailure } from './SnapshotDialog.jsx'
+import { withSnapshot } from './writeProtection.js'
 import { GitViewPanel, useGitSelection } from './GitViewPanel.jsx'
 import { NameDialog } from './NameDialog.jsx'
 import { NameBrowser } from './NameBrowser.jsx'
@@ -301,10 +302,21 @@ export interface RepoAtelierProps {
   workspaceKey?: string | null | undefined
   /** Latest known activity timestamp across sessions sharing this workspace. */
   activityAt?: number | null | undefined
-  /** null opts into host-managed visibility and refresh. Only manual requests may snapshot Jujutsu. */
+  /** null opts into host-managed visibility and refresh. Background refreshes stay read-only. */
   refresh?: PanelRefresh | null
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
+
+type CopyReview =
+  | { kind: 'opening'; cached: boolean }
+  | { kind: 'checking'; repo: string; head: string; config: string | null }
+  | { kind: 'reviewed'; repo: string; head: string }
+  | { kind: 'prompt' }
+  | { kind: 'blocked'; repo: string; head: string; error: ApiFailure; submitted: boolean }
+
+const OPENING: CopyReview = { kind: 'opening', cached: false }
+const REOPENING: CopyReview = { kind: 'opening', cached: true }
+const PROMPT: CopyReview = { kind: 'prompt' }
 
 /** Where the tiled layout's state traversal stands. */
 interface TileTraversal {
@@ -1035,10 +1047,11 @@ export function RepoAtelier({
   const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
   const revisionHead = repoInfo?.capabilities?.revisionOps === true ? sessionHead : null
   const snapshotHead = workingCopy?.colocated === true ? sessionHead : null
-  // Reading @ does not inspect disk. Remember the version the reader accepted in this checkout.
-  const [reviewedCopy, setReviewedCopy] = useState<string | null>(null)
-  const invalidateCopy = useCallback(() => setReviewedCopy(null), [])
-  const copyKey = (head: string) => JSON.stringify([scopeId, state.repo, head])
+  const [review, setReview] = useState<CopyReview>(initial.settledStatusKey ? REOPENING : OPENING)
+  const invalidateCopy = useCallback(() => setReview(PROMPT), [])
+  const acceptCopy = (head: string) => {
+    if (state.repo !== null) setReview({ kind: 'reviewed', repo: state.repo, head })
+  }
   // A failed or pending read cannot establish that the conflicts were resolved.
   useEffect(() => {
     if (!conflicts || !sessionHead || !workingCopy || notice?.domain !== 'change') return
@@ -1068,7 +1081,7 @@ export function RepoAtelier({
     newChangeHead,
     revisionHead,
     snapshotHead,
-    onSnapshotRecorded: head => setReviewedCopy(copyKey(head)),
+    onSnapshotRecorded: acceptCopy,
     naming,
     locateName,
     pinReading: sha => {
@@ -1156,6 +1169,48 @@ export function RepoAtelier({
     setFocusTick(value => value + 1)
   }
   const hasOpenOverlay = showingGitView || showingOperations || actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
+
+  // Consume one opening, even if it lands in Git or a read-only selection.
+  // Returning from those views and background reads must never arm another write.
+  const { snapshotOnOpen } = actions
+  useLayoutEffect(() => {
+    if (!visible || sessionRef.current !== scopeId) {
+      if (review !== REOPENING) setReview(REOPENING)
+      return
+    }
+    if (review.kind !== 'opening' && review.kind !== 'checking') return
+    if (gitPage || hasOpenOverlay || graphRevision || !sessionScope) return setReview(PROMPT)
+    if (review.kind === 'checking') {
+      if (!sessionCheckout || state.repo !== review.repo || workingCopyId !== review.head
+        || repositories.configRevision !== review.config || repositories.configError) setReview(PROMPT)
+      return
+    }
+    if (settledRepositoriesKey !== repositoriesKey || repositories.status === 'loading') return
+    if (!sessionCheckout || !state.repo || repositories.configError || repositories.error) return setReview(PROMPT)
+    // A terminal may have moved @ while the panel was hidden. Never authorize
+    // an opening snapshot against a cached working copy or backend preference.
+    if (review.cached && workingCopy?.colocated) {
+      setReview(OPENING)
+      advanceBackground(['repositories', 'working', 'history'])
+      return
+    }
+    if (settledStatusKey !== statusKey) return
+    if (!snapshotHead || actions.repoBusy) return setReview(PROMPT)
+    setReview({ kind: 'checking', repo: state.repo, head: snapshotHead, config: repositories.configRevision })
+  })
+  useEffect(() => {
+    if (review.kind !== 'checking') return
+    const controller = new AbortController()
+    const { repo, head } = review
+    void snapshotOnOpen(repo, head, controller.signal).then(({ result, submitted }) => {
+      if (controller.signal.aborted) return
+      if (!result.started) return setReview({ kind: 'blocked', repo, head, error: { code: 'busy' }, submitted })
+      if (!result.ok) return setReview({ kind: 'blocked', repo, head, error: result.error, submitted })
+      setReview(result.value ? { kind: 'reviewed', repo, head: result.value } : PROMPT)
+    })
+    return () => controller.abort()
+  }, [review, snapshotOnOpen])
+
   // The timeline hands over its structural row and anchor types; the actions
   // controller holds the same objects as the panel's rows.
   const openChangeActions = (sha: string, point: MenuPoint, element: HTMLElement | null) => {
@@ -3479,6 +3534,13 @@ export function RepoAtelier({
     </section>
   )
 
+  const currentCopy = sessionCheckout && workingCopy?.colocated && status.status !== 'error'
+    && selectedTree?.path === state.repo && detailNode === workingCopyId
+  const reviewed = review.kind === 'reviewed' && review.repo === state.repo
+  const openingCopy = review.kind === 'opening' || review.kind === 'checking'
+    || (reviewed && review.head !== workingCopyId && settledStatusKey !== statusKey)
+  const blockedCopy = review.kind === 'blocked' && review.repo === state.repo && review.head === workingCopyId ? review : null
+
   const stepBody = repositories.status === 'loading' ? (
     <>{bareStepHeader}<TreeSkeleton /></>
   ) : repositories.status === 'error' || state.repo === null ? bareStepHeader : allScope ? (
@@ -3498,6 +3560,7 @@ export function RepoAtelier({
         />
   ) : missingTool ? <>{bareStepHeader}{showTimeline ? null : missingToolMessage}</>
     : detailNode === null || state.node === WORKTREE || state.node === WORKING_COPY
+    || (currentCopy && openingCopy && !openFile)
     || (selectedStashSha !== null && baseCapabilities?.stashOps !== true)
     || (worktreePath(state.node) !== null && selectedTree === null) ? (
       <>
@@ -3515,11 +3578,11 @@ export function RepoAtelier({
         worktree={selectedWorktree}
         workingCopies={summary?.workingCopies ?? (commitBased && selectedTree !== null ? [selectedTree] : NO_WORKTREE_ROWS)}
         snapshotError={commitBased && selectedTree !== null && detailStatus.status === 'error' ? detailStatus.error : null}
-        worktreePrompt={sessionCheckout && workingCopy?.colocated && status.status !== 'error'
-          && selectedTree?.path === state.repo && detailNode === workingCopyId && reviewedCopy !== copyKey(workingCopyId) && <>
-            <p role="status">{t('snapshot.note')}</p>
+        worktreePrompt={currentCopy && (!reviewed || review.head !== workingCopyId) && <>
+            {blockedCopy ? <p role="alert">{withSnapshot(t, blockedCopy.error,
+              snapshotFailure(blockedCopy.error, blockedCopy.submitted, t, locale))}</p> : <p role="status">{t('snapshot.note')}</p>}
             <Button size="sm" variant="outline" data-snapshot-read="" onClick={() => {
-              setReviewedCopy(copyKey(workingCopyId))
+              acceptCopy(workingCopyId)
               pendingRestoreFocusRef.current = true
             }}>{t('snapshot.read')}</Button>
             <Button size="sm" data-snapshot="" disabled={!snapshotHead || actions.repoBusy}

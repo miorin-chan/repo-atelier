@@ -1,4 +1,4 @@
-/** Only confirmation of this inspection may record the selected workspace. */
+/** Explicit recording after the opening snapshot still requires confirmation. */
 import { useCallback } from 'react'
 import type { SnapshotImpact } from '../core/protocol.js'
 import type { Api, ApiFailure } from './api.js'
@@ -24,7 +24,7 @@ interface Props {
   locale?: string
 }
 
-function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
+export function snapshotFailure(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
   switch (error.code) {
     case 'worktree-dirty': return t('snapshot.dirty')
     case 'worktree-stale': return t('snapshot.stale')
@@ -52,7 +52,7 @@ export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, o
         <code>{shortChangeId(impact.changeId)} · {shortSha(impact.head)}</code></p>}
       <p className="vcs-dialog-text">{t('snapshot.effect')}</p>
       {failure ? <p className="vcs-dialog-error" role="alert">{invalidated && !error && result.status !== 'error'
-        ? t('gitView.stale') : withSnapshot(t, error, failureText(failure, !!error, t, locale))}</p>
+        ? t('gitView.stale') : withSnapshot(t, error, snapshotFailure(failure, !!error, t, locale))}</p>
         : result.status === 'loading' ? <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p> : null}
       {onReviewGit && failure?.code && !busy && ['worktree-stale', 'worktree-protected', 'worktree-dirty'].includes(failure.code) && (
         <Button size="sm" variant="outline" data-git-view-staged="" onClick={onReviewGit}>{t('gitView.showStaged')}</Button>

@@ -308,12 +308,6 @@ export interface BackendRegistry {
   list(): VcsBackend[]
 }
 
-/** Markers discovery tests, in precedence order. */
-export const VCS_MARKERS: readonly { vcs: string, marker: string }[] = Object.freeze([
-  Object.freeze({ vcs: 'jujutsu', marker: '.jj' }),
-  Object.freeze({ vcs: 'git', marker: '.git' }),
-])
-
 /** Instantiate every backend once for one Host context. */
 export function createBackends(ctx: AtelierHost): BackendRegistry {
   const instances = new Map<string, VcsBackend>([

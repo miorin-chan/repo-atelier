@@ -19,7 +19,7 @@ const gitCommit = { sha: base, parents: [], subject: 'Git base', refs: [], autho
 const commits = [{ ...gitCommit, sha: head, parents: [base], subject: 'Current work', workingCopy: true, changeId },
   { ...gitCommit, subject: 'Earlier work', changeId: 'q'.repeat(32) }]
 
-async function panel(context, { width, colocated = [repo], update = 'staged', indexOnly = false, status = (_signal, answer) => answer } = {}) {
+async function panel(context, { width, initial, colocated = [repo], update = 'staged', indexOnly = false, status = (_signal, answer) => answer } = {}) {
   const reads = []
   const inspections = []
   const posts = []
@@ -75,6 +75,7 @@ async function panel(context, { width, colocated = [repo], update = 'staged', in
         case 'commit': return Response.json({ commit: { ...commits.find(row => row.sha === params.sha), files: [] } })
         case 'snapshot':
           inspections.push({ ...params, selected: searchParams.getAll('selected') })
+          if (update === 'staged') return Response.json({ error: { code: 'worktree-dirty' } }, { status: 409 })
           return Response.json({ workspace, head, changeId, fingerprint: String(inspections.length).repeat(64) })
       }
     } else if (!params.view && init.method === 'POST' && name === 'snapshot') {
@@ -83,7 +84,14 @@ async function panel(context, { width, colocated = [repo], update = 'staged', in
     }
     unexpected.push([init.method, pathname, params])
     return new Response(null, { status: 404 })
-  }, width)
+  }, width, initial)
+  // Only count traffic from the temporary reader and its handoff below.
+  if (colocated.includes(repo) && initial?.sessionScope !== false) {
+    const request = { scopeId, repo, selected: [repo], head }
+    assert.deepEqual(inspections, [request])
+    assert.deepEqual(posts, update === 'staged' ? [] : [{ ...request, workspace, fingerprint: '1'.repeat(64) }])
+    inspections.length = posts.length = 0
+  }
   context.after(() => {
     assert.deepEqual(unexpected, [])
     assert.ok(reads.every(read => read.name !== 'status' || read.view || read.readOnly === '1'))
@@ -271,8 +279,9 @@ for (const gesture of ['f', 'double click']) test(`${gesture} opens a staged add
 })
 
 test('a global reader cannot act on a ready hint and does not refresh while hidden', async context => {
-  const { query, mount, press, reads, inspections, posts } = await panel(context, { update: 'ready' })
-  await mount({ sessionScope: false })
+  const { query, mount, press, reads, inspections, posts } = await panel(context, {
+    initial: { sessionScope: false }, update: 'ready',
+  })
   await press('open')
   await press('inspect')
   assert.ok(query('[data-git-view] [data-file-key="unstaged|story"]'))
@@ -347,8 +356,10 @@ test('revoking the current checkout clears the displayed Git state and reruns di
 })
 
 test('return is read-only and only the latest Jujutsu inspection can authorize a snapshot', async context => {
-  const { query, press, escape, submit, inspections, posts } = await panel(context, { update: 'ready' })
+  const { query, press, escape, mount, submit, inspections, posts } = await panel(context, { update: 'ready' })
   await press('open')
+  await mount({ visible: false })
+  await mount()
   await press('inspect')
   assert.ok(query('[data-git-view-update]'))
   await press('back')
