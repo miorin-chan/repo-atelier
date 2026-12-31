@@ -315,8 +315,9 @@ for (const retainBookmarks of [false, true]) {
   })
 }
 
-test('abandoning @ removes its file from disk and checks out a fresh change on the same parent', { skip: !HAS_JJ }, async t => {
-  const { repo, jj, id, record, field, parents, query, preview, apply } = fixture(t)
+test('a clone protects its trunk but allows abandoning @ on the same parent', { skip: !HAS_JJ }, async t => {
+  const { repo, jj, id, record, field, parents, query, preview, apply } = fixture(t, 'clone')
+  await preview(query('abandon', id('trunk()')), 'immutable')
   const base = record('base', { base: 'keep\n' })
   jj('new')
   const target = record('discard', { discard: 'remove\n' })
@@ -332,6 +333,8 @@ test('abandoning @ removes its file from disk and checks out a fresh change on t
   assert.equal(readFileSync(join(repo, 'base'), 'utf8'), 'keep\n')
   jj('status')
   assert.equal(id(), result.head)
+  jj('config', 'set', '--repo', 'revset-aliases."trunk()"', 'main@origin | bookmarks()')
+  await preview(query('abandon'), 'unknown')
 })
 
 test('abandon rejects bookmark retention when the merge has two possible parent targets', { skip: !HAS_JJ }, async t => {

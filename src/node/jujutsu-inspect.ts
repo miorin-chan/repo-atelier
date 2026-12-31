@@ -25,6 +25,9 @@ export function records(data: string) {
   return data ? data.split('\n').map(recordOf) : []
 }
 
+// `jj git clone` pins trunk() to a remote bookmark. Only @git follows local Git exports.
+const remoteBookmark = /^(?:[\w/]+(?:[.+-][\w/]+)*|"[^"\\]+")@(?!git$)\w+(?:[.-]\w+)*$/u
+
 // For unions of positive selectors, a strict advance preserves every old
 // protected ancestor. The only possible additions are the target's mutable
 // ancestors. Reject expressions (e.g. latest, difference, custom aliases)
@@ -37,6 +40,7 @@ function protects(data: string, effective: string, input?: NameQuery): boolean |
     const key = name.slice('revset-aliases.'.length).replace(/^"|"$/gu, '')
     if (aliases[key] !== value) return undefined
     delete aliases[key]
+    if (key === 'trunk()' && source === 'repo' && remoteBookmark.test(value)) continue
     if (name === 'revset-aliases."immutable_heads()"') expression = value
     else if (source !== 'default' && /^revset-aliases\."?\s*(?:trunk|builtin_immutable_heads|bookmarks|tags|root|none|visible_heads|commit_id|exactly|working_copies|present|immutable_heads|at_operation|remote_bookmarks|remote_tags|empty|description|untracked_remote_bookmarks|untracked_remote_tags|latest)\s*\(/u.test(name)) return undefined
   }

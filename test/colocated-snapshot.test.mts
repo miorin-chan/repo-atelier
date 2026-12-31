@@ -10,7 +10,7 @@ import { HAS_JJ } from './.helpers/working-tree.mts'
 const path = '/api/vcs.snapshot'
 const options = { skip: !HAS_JJ }
 
-function fixture(t: TestContext, vcs: 'colocated' | 'linked' | 'jujutsu' | 'unborn' = 'colocated') {
+function fixture(t: TestContext, vcs: 'colocated' | 'linked' | 'jujutsu' | 'unborn' | 'clone' = 'colocated') {
   let attempts = 0
   let injecting: ((argv: string[]) => void) | undefined
   const context = jujutsuFixture(t, vcs === 'unborn' ? 'colocated' : vcs, ({ argv }) => {
@@ -52,8 +52,8 @@ function refused(answer: { status: number, body: any }, code: string, status = 4
   assert.deepEqual([answer.status, answer.body.error?.code], [status, code], JSON.stringify(answer.body))
 }
 
-test('explicit recording keeps disk, Git HEAD and change id, then refuses replay and verifies a no-op', options, async t => {
-  const { repo, state, preview, post, field, read, git, attempts } = fixture(t)
+test('recording in a clone keeps disk, Git HEAD and change id, then refuses replay and verifies a no-op', options, async t => {
+  const { repo, state, preview, post, field, read, git, attempts } = fixture(t, 'clone')
   writeFileSync(join(repo, 'new'), 'new\n')
   git('add', '-N', 'new')
   const before = state(), id = field('change_id')
@@ -79,7 +79,7 @@ test('explicit recording keeps disk, Git HEAD and change id, then refuses replay
 
 for (const when of ['before preview', 'after preview', 'during confirmation'] as const) {
   test(`recording preserves content staged ${when}`, options, async t => {
-    const { state, stage, git, get, preview, post, inject, attempts } = fixture(t)
+    const { state, stage, git, get, preview, post, inject, attempts } = fixture(t, 'clone')
     const form = when === 'before preview' ? undefined : await preview()
     let expected: ReturnType<typeof state> | undefined
     const interrupt = () => { inject(undefined); stage(); expected = state() }
