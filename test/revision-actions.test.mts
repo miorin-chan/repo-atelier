@@ -61,7 +61,7 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
       case '/api/vcs.commit': {
         const sha = searchParams.get('sha')
         details.push(sha)
-        return Response.json({ commit: { ...commits.find(row => row.sha === sha), files: [] } })
+        return Response.json({ commit: { parents: [], ...commits.find(row => row.sha === sha), files: [] } })
       }
       case '/api/vcs.revision': {
         const request = { method: 'GET', ...Object.fromEntries(searchParams) }
@@ -84,11 +84,10 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
   })
   const { query, click, choose } = view
   const row = revision => [...document.querySelectorAll('.vcs-timeline-row')]
-    .find(node => node.querySelector('.vcs-timeline-sha')?.textContent === revision.changeId.slice(0, 8))
-  const open = async (action, detail = false) => {
-    if (detail) await click(row(source))
-    const container = detail ? query('.vcs-detail') : row(source).closest('.vcs-timeline-head')
-    const menu = container?.querySelector('.vcs-change-actions')
+    .find(node => node.closest('.vcs-timeline-head').querySelector('.vcs-timeline-sha, .vcs-copy-id').textContent === revision.changeId.slice(0, 8))
+  const open = async (action, opened = false) => {
+    if (opened) await click(row(source))
+    const menu = row(source).closest('.vcs-timeline-head').querySelector('.vcs-change-actions')
     assert.ok(menu, 'expected a revision menu')
     await click(menu)
     assert.deepEqual(calls, [], 'opening the menu does not inspect or write')
@@ -115,7 +114,7 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
 }
 
 for (const action of ['duplicate', 'revert']) {
-  test(`${action} from the detail menu selects the new change and leaves @ in place`, async context => {
+  test(`${action} from the open row’s menu selects the new change and leaves @ in place`, async context => {
     const copy = action === 'duplicate' ? point('e', 't', source.description, [base]) : point('e', 't', 'Revert search', [working])
     const { open, calls, dialog, submit, cancel, checkResult } = await panel(context, {
       inspect: () => ({ affected: 0, source: { ...source, immutable: true } }),

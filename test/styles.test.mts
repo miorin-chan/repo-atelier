@@ -143,7 +143,7 @@ test('the change tree exposes disclosure semantics and one tab stop', () => {
   // Hunk jumps locate the markers the diff renderer already writes.
   assert.match(tree, /data-diff-hunk-header/u)
   // The file head sticks below the group head, so at most two rows hold the top.
-  assert.match(css, /\.vcs-tree\[data-grouped\] \.vcs-tree-file-head-wrap \{\s*top: calc\(var\(--vcs-step-inset\) \+ var\(--vcs-row-height\)\);/u)
+  assert.match(css, /\.vcs-tree\[data-grouped\] \.vcs-tree-file-head-wrap \{\s*top: calc\(var\(--vcs-timeline-row\) \+ var\(--vcs-row-height\)\);/u)
 })
 
 test('a long branch list leaves the worktree list its height in the checkout menu', () => {
@@ -153,7 +153,6 @@ test('a long branch list leaves the worktree list its height in the checkout men
 
 test('sizes set on host buttons outrank the single class of the host button', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  assert.match(read('styles.css'), /\.vcs-button\.vcs-sha-button \{[^}]*gap: 6px;/u)
   assert.match(read('diff/FileDiff.css'), /\.vcs-diff-selection-bar \.vcs-diff-selection-btn \{[^}]*height: 24px;/u)
 })
 
@@ -172,11 +171,9 @@ test('long refs, menu items, and dialog selects keep single-line ellipsis and st
   // visible caret instead of wrapping out of the fixed-height control.
   assert.match(css, /select\.vcs-dialog-input \{[\s\S]*?appearance: none;[\s\S]*?padding-right: 26px;[\s\S]*?overflow: hidden;[\s\S]*?text-overflow: ellipsis;[\s\S]*?white-space: nowrap;/u)
 
-  // Timeline ref pills shrink before pushing +N and SHA offscreen, while detail
-  // toolbar ref pills keep their width inside a horizontally scrollable strip.
+  // Timeline ref pills shrink before pushing +N and SHA offscreen; the step shows those in full.
   assert.match(css, /\.vcs-timeline-meta > \.vcs-ref:not\(\.vcs-ref-more, \.vcs-ref-head\) \{\s*flex: 0 1 auto;/u)
-  assert.match(css, /\.vcs-detail-refs \{[\s\S]*?overflow-x: auto;/u)
-  assert.match(css, /\.vcs-detail-refs > \.vcs-ref \{\s*flex: none;/u)
+  assert.match(css, /\.vcs-node-rest \.vcs-ref \{\s*max-width: 100%;/u)
 
   // Worktree and branch menus keep the shared range toggle pinned in their top
   // header row, mark the active trigger button with a compact filter icon when
@@ -208,9 +205,9 @@ test('every column header has the same two rows: a title row that yields its nam
   assert.match(css, /\.vcs-repo-base \{[^}]*flex: none;[^}]*max-width: 100%;/u)
   // The progress sweep runs along the bottom of both rows.
   assert.match(css, /\.vcs-progress \{[^}]*top: calc\(var\(--vcs-header-height, 44px\) \+ var\(--vcs-tools-height, 36px\) - 2px\);/u)
-  // A step's bar is one more tools row, pinned under its timeline row.
-  assert.match(read('detail/DetailPane.tsx'), /className="vcs-column-tools vcs-step-bar"/u)
-  assert.doesNotMatch(css, /\.vcs-step-bar \{[^}]*[^-]height:/u)
+  // A step's tools take no row of their own: they lie over the end of its timeline row, whose text stops before them.
+  assert.match(css, /\.vcs-step-bar \{[^}]*top: var\(--vcs-timeline-row\);[^}]*[^-]height: 0;/u)
+  assert.match(css, /\.vcs-timeline-entry\[data-open\] \.vcs-timeline-row \{\s*padding-right: calc\([^;]*var\(--vcs-step-tools, 0px\)\);/u)
   // Crumbs and title jumps are gone: names in the headers are text.
   assert.doesNotMatch(css, /\.vcs-crumb|\.vcs-title-jump|\.vcs-column-fold|\.vcs-column-actions/u)
   // A column never paints past its width, so an overflowing header cannot scroll the panel sideways.

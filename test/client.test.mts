@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import { joinRefs } from '../dist/react/refs.js'
 import {
   defaultState, isNode, loadState, nodePatch, preferredNode, saveState, sanitizeState,
   storageKey, WORKING_COPY, WORKTREE, worktreeNode,
@@ -1645,15 +1646,30 @@ test('row keys, body ids, and the row key predicate agree', () => {
   assert.doesNotMatch(rowBodyId('staged|src/a b.js'), /\s/u, 'a DOM id cannot contain spaces')
 })
 
+test('joinRefs makes one badge of a branch and the remotes that agree with it', () => {
+  const names = refs => joinRefs(refs).map(({ reference, remotes }) => [reference.name, ...remotes.map(({ remote }) => remote)])
+  const remote = (remote, branch) => ({ kind: 'remote', name: `${remote}/${branch}`, remote, branch })
+  assert.deepEqual(names([
+    remote('origin', 'main'), { kind: 'branch', name: 'main' }, remote('fork/me', 'main'), { kind: 'tag', name: 'v1' },
+  ]), [['main', 'origin', 'fork/me'], ['v1']])
+  assert.deepEqual(names([
+    { kind: 'bookmark', name: 'main' }, { kind: 'remote', name: 'main@origin' }, { kind: 'remote', name: 'main-2@origin' },
+    { kind: 'remote', name: 'main@git' }, { kind: 'remote', name: 'gone@git' },
+  ]), [['main', 'origin'], ['main-2@origin'], ['gone@git']])
+  // Rejected: another branch, a tag of the same name, and a ref whose remote is unknown.
+  const apart = [{ kind: 'branch', name: 'topic' }, { kind: 'tag', name: 'main' }, remote('origin', 'main'), { kind: 'remote', name: 'gone/topic' }]
+  assert.deepEqual(names(apart), apart.map(({ name }) => [name]))
+})
+
 test('comparisonBase names the comparison each commit kind uses', () => {
   const sha = 'a'.repeat(40)
-  assert.deepEqual(comparisonBase({ parents: [sha] }, {}), { kind: 'parent', parent: sha })
-  assert.deepEqual(comparisonBase({ parents: [sha, 'b'.repeat(40)] }, {}), { kind: 'merge', parent: sha })
-  assert.deepEqual(comparisonBase({ parents: [] }, {}), { kind: 'root' })
-  assert.deepEqual(comparisonBase(null, null), { kind: 'root' })
-  // A backend with change ids compares against the parents' automatic merge.
-  assert.deepEqual(comparisonBase({ parents: [sha] }, { changeId: true }), { kind: 'autoMerge', parent: sha })
-  assert.deepEqual(comparisonBase({ parents: [] }, { changeId: true }), { kind: 'root' })
+  const other = 'b'.repeat(40)
+  assert.deepEqual(comparisonBase([sha], {}), { kind: 'parent', parent: sha })
+  assert.deepEqual(comparisonBase([sha, other], {}), { kind: 'merge', parent: sha, merged: [other] })
+  assert.deepEqual(comparisonBase([], null), { kind: 'root' })
+  // A backend with change ids compares a merge against its parents' automatic merge.
+  assert.deepEqual(comparisonBase([sha, other], { changeId: true }), { kind: 'autoMerge', parents: [sha, other] })
+  assert.deepEqual(comparisonBase([sha], { changeId: true }), { kind: 'parent', parent: sha })
 })
 
 test('commitSummary counts the files and lines of a commit toolbar', () => {

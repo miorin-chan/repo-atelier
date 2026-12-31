@@ -281,7 +281,7 @@ test('decodeFileContent distinguishes text, NUL, and invalid UTF-8', () => {
   assert.deepEqual(decodeFileContent(Buffer.from([0xff, 0xfe])), { binary: true })
 })
 
-test('annotateRemoteRefs splits remote refs with the longest configured remote', () => {
+test('annotateRemoteRefs splits remote refs with the longest configured remote and drops its symbolic HEAD', () => {
   const commits = [{
     sha: SHA,
     refs: [
@@ -297,7 +297,6 @@ test('annotateRemoteRefs splits remote refs with the longest configured remote',
     { name: 'main', kind: 'branch', current: true },
     { name: 'origin/main', kind: 'remote', remote: 'origin', branch: 'main' },
     { name: 'upstream/feature/x', kind: 'remote', remote: 'upstream', branch: 'feature/x' },
-    { name: 'origin/HEAD', kind: 'remote' },
     { name: 'v1', kind: 'tag' },
   ])
   assert.equal(commits[0].refs[1].remote, undefined, 'the parsed commits are not mutated')
@@ -313,8 +312,9 @@ test('annotateRemoteRefs splits remote refs with the longest configured remote',
     branch: 'topic',
   })
 
-  const unknown = annotateRemoteRefs([{ refs: [{ name: 'other/topic', kind: 'remote' }] }], ['origin'])
-  assert.deepEqual(unknown[0].refs[0], { name: 'other/topic', kind: 'remote' })
+  // Without its remote's configuration a ref cannot be split, so nothing tells a symbolic HEAD from a branch.
+  const unknown = [{ name: 'other/topic', kind: 'remote' }, { name: 'other/HEAD', kind: 'remote' }]
+  assert.deepEqual(annotateRemoteRefs([{ refs: unknown }], ['origin'])[0].refs, unknown)
 })
 
 test('parseDecoration reads full HEAD, branch, remote, and annotated tag refs', () => {

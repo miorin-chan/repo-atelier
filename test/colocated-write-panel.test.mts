@@ -195,6 +195,9 @@ for (const [code, message] of [['worktree-dirty', 'change.checkoutDirty'], ['wor
 
 test('a lost file creation response keeps a copyable name without resubmitting on Enter', async context => {
   const { query, click, fill, posts } = await panel(context, { write: () => { throw new Error('connection closed') } })
+  // The row offers no actions on files until its working copy is read.
+  assert.ok(query('.vcs-files-button') === null)
+  await click(query('[data-snapshot-read]'))
   await click(query('.vcs-files-button'))
   await click(query('.vcs-finder-create'))
   const input = () => query('.vcs-finder-naming input')

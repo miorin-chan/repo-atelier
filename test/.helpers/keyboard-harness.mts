@@ -27,7 +27,7 @@ export class FakeElement {
     this.offsetParent = null
     this.offsetTop = 0
     this.offsetHeight = 0
-    this.style = { setProperty() {} }
+    this.style = { setProperty() {}, removeProperty() {} }
     this.clientWidth = 1000
     this.scrollWidth = 0
     this.clientHeight = 500
@@ -162,6 +162,11 @@ export class FakeElement {
 
   removeEventListener(type, listener) {
     this.listeners.get(type)?.delete(listener)
+  }
+
+  get previousElementSibling() {
+    const siblings = this.parentElement?.children.filter(child => child instanceof FakeElement) ?? []
+    return siblings[siblings.indexOf(this) - 1] ?? null
   }
 
   getBoundingClientRect() {

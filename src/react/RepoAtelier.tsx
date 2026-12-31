@@ -111,7 +111,7 @@ import type {
   WorkspaceCacheEntry,
 } from './workspace-cache.js'
 import { TimelineSkeleton, TreeSkeleton } from './skeleton.jsx'
-import { Button, ChangeActionsButton, PaneResizer } from './ui.jsx'
+import { Button, PaneResizer } from './ui.jsx'
 import { onPanelCommand } from './commands.js'
 import type { OpenStep } from './history/TimelineRows.jsx'
 import {
@@ -2337,7 +2337,6 @@ export function RepoAtelier({
   const selectedRow = foundRow >= 0 || historySettled ? foundRow : Math.min(heldRow.current.row, rows.length - 1)
   const summaryIndex = detailNode === null ? undefined : commitIndex.get(detailNode)
   const summary = summaryIndex === undefined ? null : commits[summaryIndex] ?? null
-  const detailChange = revisionMenus ? summary : null
   const hasTimelineRows = rows.length > 0
   const activeSelectedRow = allScope ? activityIndex : selectedRow
   /** Whether the selected row shows its step. */
@@ -3188,7 +3187,6 @@ export function RepoAtelier({
   )
   // The layout button ends the rightmost shown title row: History's, or Repositories' while it shows alone.
   const layoutAt = (id: ColumnId) => (columns[columns.length - 1]?.id === id ? layoutMenu : null)
-  const bareStepBar = <div className="vcs-column-tools vcs-step-bar" />
 
   const colocatedCount = !allScope && commitBased
     ? checkedPaths.filter(path => statuses[path]?.data?.workingCopy?.colocated === true).length : 0
@@ -3396,12 +3394,9 @@ export function RepoAtelier({
     || (currentCopy && openingCopy && !openFile)
     || (selectedStashSha !== null && baseCapabilities?.stashOps !== true)
     || (worktreePath(state.node) !== null && selectedTree === null) ? (
-      <>
-        {bareStepBar}
-        {commitBased && selectedTree !== null && detailStatus.status === 'error'
-          ? <p className="vcs-note" role="alert">{t('changes.error')} {errorMessage(t, detailStatus.error)}</p>
-          : <TreeSkeleton label={t('changes.loading')} />}
-      </>
+      commitBased && selectedTree !== null && detailStatus.status === 'error'
+        ? <p className="vcs-note" role="alert">{t('changes.error')} {errorMessage(t, detailStatus.error)}</p>
+        : <TreeSkeleton label={t('changes.loading')} />
     ) : (
       <DetailPane
         key={`${state.repo}|${state.node}|${handoff.current}`}
@@ -3472,12 +3467,7 @@ export function RepoAtelier({
         onStage={canStage ? actions.stage : undefined}
         onStageHistory={canStage ? actions.stageHistory : undefined}
         onSaveStash={canStage && capabilities?.stashOps === true ? actions.openStashSave : undefined}
-        onStashActions={timelineStashActions}
         stageDisabled={actions.repoBusy || refreshing !== null || detailStatus.status !== 'ready'}
-        toolsStart={detailChange?.changeId ? (
-          <ChangeActionsButton label={t('change.actions', { id: shortChangeId(detailChange.changeId) })}
-            open={(point, element) => openChangeActions(detailChange.sha, point, element)} />
-        ) : undefined}
         onRefActions={timelineRefActions}
         t={t}
         locale={locale}
@@ -3524,6 +3514,7 @@ export function RepoAtelier({
       onRefActions={timelineRefActions}
       onCommitActions={timelineCommitActions}
       onChangeActions={timelineChangeActions}
+      remoteBookmarks={naming !== null}
       onStashActions={timelineStashActions}
       initialScrollTop={timelineScrollRef.current}
       onScrollOffset={top => {

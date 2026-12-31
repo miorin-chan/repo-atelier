@@ -10,7 +10,7 @@ import { findAncestor } from '../keys.js'
 import { usePreviewMenu } from '../usePreviewMenu.jsx'
 import { Tooltip } from '../primitives.js'
 import { TimelineSkeleton } from '../skeleton.jsx'
-import { Button, Chevron, RefBadge, RefBadgeList } from '../ui.jsx'
+import { Button, Chevron, CopyIdButton, RefBadge, RefBadgeList } from '../ui.jsx'
 import { ACTIVITY_GUTTER, activityLayout } from './activity-layout.js'
 import { localActivityDay } from './activity-model.js'
 import type { ActivityModel, ActivityStop } from './activity-model.js'
@@ -251,9 +251,12 @@ export function ActivityTimeline({
           ) : (
             <>
               <RefBadgeList refs={entry.commit.refs} limit={ROW_REFS} separator={separator} t={t} />
-              <Tooltip label={entry.commit.sha} side="top" delayMs={300}>
-                <code className="vcs-timeline-sha">{shortSha(entry.commit.sha)}</code>
-              </Tooltip>
+              {/* Like the toggle, it stays out of the tab order; the row's menu copies the id from the keyboard. */}
+              {index === navigation.openRow ? <CopyIdButton kind="commit" id={entry.commit.sha} tabIndex={-1} t={t} /> : (
+                <Tooltip label={entry.commit.sha} side="top" delayMs={300}>
+                  <code className="vcs-timeline-sha">{shortSha(entry.commit.sha)}</code>
+                </Tooltip>
+              )}
               {severalAuthors ? <span className="vcs-timeline-author">{entry.commit.author}</span> : null}
               <Tooltip label={fullTime} side="top" delayMs={350}>
                 <span className="vcs-timeline-time">{from === to ? to : `${from}–${to}`}</span>

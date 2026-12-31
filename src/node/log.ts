@@ -82,7 +82,8 @@ export function parseDecoration(value: string): Ref[] {
 }
 
 /**
- * Attach the configured remote and branch to remote-tracking refs.
+ * Attach the configured remote and branch to remote-tracking refs, and leave
+ * out each remote's symbolic `HEAD`.
  *
  * A remote-tracking ref's short name is `remote/branch`, but a remote name may
  * itself contain slashes. Matching configured remote names longest-first keeps
@@ -95,18 +96,14 @@ export function annotateRemoteRefs<T extends { refs: Ref[] }>(commits: T[], remo
     if (!commit.refs.some(ref => ref.kind === 'remote')) return commit
     return {
       ...commit,
-      refs: commit.refs.map(ref => {
-        if (ref.kind !== 'remote') return ref
-        for (const remote of ordered) {
-          if (!ref.name.startsWith(`${remote}/`)) continue
-          const branch = ref.name.slice(remote.length + 1)
-          // `refs/remotes/<remote>/HEAD` is a symbolic convenience ref, not
-          // a deletable branch, so it stays a plain display ref. An empty
-          // branch means the ref is exactly a remote name; try a shorter one.
-          if (branch === '' || branch === 'HEAD') continue
-          return { ...ref, remote, branch }
-        }
-        return ref
+      refs: commit.refs.flatMap(ref => {
+        if (ref.kind !== 'remote') return [ref]
+        // An empty branch means the ref is exactly a remote name; try a shorter one.
+        const remote = ordered.find(name => ref.name.startsWith(`${name}/`) && ref.name.length > name.length + 1)
+        if (remote === undefined) return [ref]
+        const branch = ref.name.slice(remote.length + 1)
+        // `refs/remotes/<remote>/HEAD` names the remote's default branch, which carries its own ref.
+        return branch === 'HEAD' ? [] : [{ ...ref, remote, branch }]
       }),
     }
   })

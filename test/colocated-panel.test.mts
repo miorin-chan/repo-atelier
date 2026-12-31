@@ -118,7 +118,7 @@ test('opening records disk once, follows the new @ and silently checks it again 
   assert.deepEqual(posts, [record])
   assert.ok(!query('.vcs-worktree-mask, .vcs-detail-changes[inert]'))
   assert.equal(notice(), undefined)
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /timeline[.]changes/u)
+  assert.match(query('.vcs-working-copy-row[aria-current="true"]').closest('.vcs-timeline-head').textContent, /timeline[.]changes/u)
   await mount({ visible: false })
   assert.equal(inspections.length, 1)
   assert.equal(posts.length, 1)
@@ -141,7 +141,7 @@ test('reopening after an external jj command checks the new working copy, not th
   await mount()
   assert.deepEqual(inspections, [request, { ...request, head: updated }])
   assert.deepEqual(posts, [record, { ...record, head: updated }])
-  assert.match(query('.vcs-working-copy-row').textContent, /timeline[.]changes/u)
+  assert.match(query('.vcs-working-copy-row').closest('.vcs-timeline-head').textContent, /timeline[.]changes/u)
   assert.ok(!query('.vcs-worktree-mask'))
 })
 

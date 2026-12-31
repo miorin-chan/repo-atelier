@@ -1649,15 +1649,13 @@ test('RepoAtelier lands keyboard focus on the timeline and completes deferred de
         harness.keyDown(harness.document.activeElement, 'ArrowRight')
         await harness.settle()
         assert.notEqual(resolveCommit2, null, 'sha2 commit request is still pending')
-        // While the commit is on its way, the detail draws the outline of its
-        // facts and files: one named status region, no spinner sentence.
-        const facts = harness.document.body.querySelector('.vcs-meta-skeleton')
-        assert.ok(facts != null, 'the commit facts draw their outline while loading')
-        assert.equal(facts.attributes.get('role'), 'status')
-        assert.equal(facts.attributes.get('aria-busy'), 'true')
+        // While the commit is on its way, the step says what the history already
+        // knows and draws the outline of the files: one named status region, no spinner sentence.
+        assert.ok(harness.document.body.querySelector('.vcs-node-facts') != null)
         const files = harness.document.body.querySelector('.vcs-tree-skeleton')
         assert.ok(files != null, 'the commit files draw tree rows while loading')
-        assert.equal(files.attributes.get('aria-hidden'), 'true', 'the file outline does not repeat the status')
+        assert.equal(files.attributes.get('role'), 'status')
+        assert.equal(files.attributes.get('aria-busy'), 'true')
         assert.ok(harness.document.body.querySelector('.vcs-spinner') == null)
         if (width < 760) {
           const root = harness.document.body.querySelector('.vcs-root')
@@ -1959,33 +1957,44 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
   })
 })
 
-test('a step repeats its title only while its row cuts it off or names something else', async () => {
+test('a step says only what its open row leaves out or cuts off', async () => {
   await withHarness({}, async harness => {
-    const { NodeTitle } = await loadClientModule('src/react/detail/NodeTitle.tsx', harness)
+    const { UnlessInRow } = await loadClientModule('src/react/detail/UnlessInRow.tsx', harness)
     const h = harness.react.createElement
-    const mount = rowTitle => {
-      harness.mount(h('div', { className: 'vcs-timeline-rows' },
-        h('div', { className: 'vcs-timeline-entry' }, h('span', { className: 'vcs-timeline-title' }, 'Another commit')),
-        h('div', { className: 'vcs-timeline-entry', 'data-open': '' }, h('span', { className: 'vcs-timeline-title' }, rowTitle)),
-        h('div', { className: 'vcs-timeline-step' }, h(NodeTitle, { title: 'Tune the parser' }))))
-      const row = harness.document.body.querySelector('.vcs-timeline-entry[data-open]').querySelector('.vcs-timeline-title')
-      const resize = async (scrollWidth, clientWidth) => {
-        Object.assign(row, { scrollWidth, clientWidth })
-        for (const observer of harness.resizes) if (observer.observed.size > 0) observer.callback([])
-        await harness.settle()
-      }
-      return { resize, hidden: () => harness.document.body.querySelector('.vcs-node-title').props.hidden }
+    const row = (open, title, refs) => h('div', { className: 'vcs-timeline-entry', ...open && { 'data-open': '' } },
+      h('span', { className: 'vcs-timeline-title' }, title),
+      h('span', { className: 'vcs-timeline-meta' }, ...refs.map(name => h('span', { key: name, className: 'vcs-ref' }, name)),
+        h('span', { className: 'vcs-timeline-author' }, 'main')))
+    const body = harness.document.body
+    const mount = title => {
+      harness.mount(h('div', { className: 'vcs-timeline-rows' }, row(false, 'Another commit', ['v3']), row(true, title, ['v1', 'v2']),
+        h('div', { className: 'vcs-timeline-step' },
+          h(UnlessInRow, { as: 'h2', part: 'title' }, 'Tune the parser'),
+          ...['v1', 'v2', 'v3'].map(name => h(UnlessInRow, { key: name, part: 'ref' }, name)),
+          h(UnlessInRow, { part: 'author', text: 'main' }, 'Stashed on main'))))
+    }
+    const shown = () => body.querySelector('.vcs-timeline-step').children.filter(item => item.props.hidden !== true).map(textOf)
+    const inRow = selector => body.querySelector('.vcs-timeline-entry[data-open]').querySelectorAll(selector)
+    const resize = async (element, scrollWidth, clientWidth) => {
+      Object.assign(element, { scrollWidth, clientWidth })
+      for (const observer of harness.resizes) if (observer.observed.size > 0) observer.callback([])
+      await harness.settle()
     }
 
-    const same = mount('Tune the parser')
-    assert.equal(same.hidden(), true)
-    await same.resize(400, 300)
-    assert.equal(same.hidden(), false, 'a row too narrow for the title leaves it to the step')
-    await same.resize(400, 400)
-    assert.equal(same.hidden(), true)
+    mount('Tune the parser')
+    assert.deepEqual(shown(), ['v3'], 'another row does not speak for the open one')
+    await resize(inRow('.vcs-timeline-title')[0], 400, 300)
+    assert.deepEqual(shown(), ['Tune the parser', 'v3'], 'a row too narrow for the title leaves it to the step')
+    await resize(inRow('.vcs-timeline-title')[0], 400, 400)
+    await resize(inRow('.vcs-ref')[1], 80, 40)
+    assert.deepEqual(shown(), ['v2', 'v3'], 'so does one that shortens a badge')
+    // The line itself ends before its last items.
+    await resize(inRow('.vcs-timeline-meta')[0], 0, 500)
+    assert.deepEqual(shown(), ['v1', 'v2', 'v3', 'Stashed on main'])
     harness.unmount()
 
-    assert.equal(mount('alpha').hidden(), false, 'a row that names its repository leaves the title to the step')
+    mount('alpha')
+    assert.deepEqual(shown(), ['Tune the parser', 'v3'], 'a row that names its repository leaves the title to the step')
   })
 })
 
@@ -3486,14 +3495,15 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
   })
 })
 
-test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref badges and restores focus', async () => {
+test('the open row opens the menus of its refs, and its step takes the refs behind +N', async () => {
   await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const sha = 'e'.repeat(40)
-  const fourRefs = [
+  const refs = [
     { name: 'main', kind: 'branch', current: true },
     { name: 'origin/main', kind: 'remote', remote: 'origin', branch: 'main' },
     { name: 'v1.0', kind: 'tag' },
     { name: 'v2.0', kind: 'tag' },
+    { name: 'v3.0', kind: 'tag' },
   ]
   const json = body => ({ ok: true, status: 200, async json() { return body } })
   globalThis.fetch = async url => {
@@ -3521,13 +3531,13 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
       return json({
         truncated: false,
         nextSkip: null,
-        commits: [{ sha, parents: [], refs: fourRefs, author: 'Ada', authorTime: 1_700_000_000_000, subject: 'release' }],
+        commits: [{ sha, parents: [], refs, author: 'Ada', authorTime: 1_700_000_000_000, subject: 'release' }],
       })
     }
     if (parsed.pathname === '/api/vcs.commit') {
       return json({
         truncated: false,
-        commit: { sha, parents: [], refs: fourRefs, author: 'Ada', authorTime: 1_700_000_000_000, committer: 'Ada', committerTime: 1_700_000_000_000, subject: 'release', message: '', files: [] },
+        commit: { sha, parents: [], refs, author: 'Ada', authorTime: 1_700_000_000_000, committer: 'Ada', committerTime: 1_700_000_000_000, subject: 'release', message: '', files: [] },
       })
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
@@ -3542,31 +3552,35 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     assert.ok(timeline != null)
     assert.ok(detail != null)
 
-    // A row keeps its refs as spans (no button tab stops) and summarizes the 4th as +1.
+    // The badges lie beside the row's button, not inside it, and a pushed branch is one badge of two parts.
     const row = timeline.querySelector('[data-timeline-index="1"]')
-    assert.equal(row.querySelectorAll('.vcs-ref-button').length, 0)
-    const more = row.querySelector('.vcs-ref-more')
-    assert.ok(more != null)
+    assert.equal(row.querySelectorAll('.vcs-ref').length, 0)
+    const meta = timeline.querySelector('.vcs-timeline-meta-open')
+    const badges = meta.querySelectorAll('.vcs-ref-button')
+    assert.deepEqual(badges.map(textOf), ['main', 'origin', 'v1.0', 'v2.0'])
+    assert.equal(badges[1].attributes.get('aria-label'), 'origin/main')
+    const more = meta.querySelector('.vcs-ref-more')
     assert.equal(textOf(more), '+1')
-    assert.ok(more.attributes.get('title').includes('v2.0'))
+    assert.ok(more.attributes.get('title').includes('v3.0'))
+    const below = detail.querySelector('.vcs-node-rest').children.filter(item => item.props.hidden !== true)
+    assert.deepEqual(below.map(textOf), ['v3.0'], 'the step repeats no badge that the row shows')
 
-    // DetailPane toolbar renders all 4 refs as interactive buttons; clicking v2.0 opens tag menu
-    // and Escape restores focus back to that RefBadge button.
-    const badges = detail.querySelectorAll('.vcs-ref-button')
-    assert.equal(badges.length, 4)
-    assert.equal(textOf(badges[3]), 'v2.0')
-    badges[3].props.onClick({ currentTarget: badges[3], preventDefault() {}, stopPropagation() {} })
-    await harness.settle()
+    // A badge opens its own menu without closing the row, and Escape restores focus to it.
+    for (const [badge, kind, name] of [[badges[1], 'remote', 'origin/main'], [below[0].querySelector('.vcs-ref-button'), 'tag', 'v3.0']]) {
+      harness.mouseClick(badge)
+      await harness.settle()
+      const menu = body.querySelector('.vcs-ref-ops')
+      assert.deepEqual([menu.attributes.get('data-ref-kind'), textOf(menu.querySelector('.vcs-ref-ops-name'))], [kind, name])
+      harness.keyDown(harness.document.activeElement, 'Escape')
+      await harness.settle()
+      assert.ok(body.querySelector('.vcs-ref-ops') == null)
+      assert.ok(harness.document.activeElement === badge)
+      assert.equal(row.attributes.get('aria-expanded'), 'true')
+    }
 
-    const menu = body.querySelector('.vcs-ref-ops')
-    assert.ok(menu != null)
-    assert.equal(menu.attributes.get('data-ref-kind'), 'tag')
-    assert.equal(textOf(menu.querySelector('.vcs-ref-ops-name')), 'v2.0')
-
-    harness.keyDown(harness.document.activeElement, 'Escape')
-    await harness.settle()
-    assert.ok(body.querySelector('.vcs-ref-ops') == null)
-    assert.ok(harness.document.activeElement === badges[3])
+    // Rejected: Enter on a badge is the badge's, not the timeline's.
+    const enter = harness.keyDown(badges[0], 'Enter')
+    assert.notEqual(enter?.defaultPrevented, true)
   })
 })
 
@@ -3833,12 +3847,13 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
       harness.mouseClick(body.querySelector('[data-timeline-index="1"]'))
       await harness.settle()
       assert.ok(body.querySelector('.vcs-sha-jump') == null)
-      const shaButton = body.querySelector('.vcs-timeline-step').querySelector('.vcs-sha-button')
+      const shaButton = body.querySelector('.vcs-timeline-meta-open').querySelector('.vcs-copy-id')
       assert.match(textOf(shaButton), new RegExp(sha.slice(0, 7), 'u'))
       harness.mouseClick(shaButton)
       await harness.settle()
       assert.deepEqual(copied, [sha])
       assert.equal(jumps.length, 1)
+      assert.equal(body.querySelector('[data-timeline-index="1"]').attributes.get('aria-expanded'), 'true', 'nor does it close the row')
     })
   } finally {
     if (savedClipboard === undefined) delete globalThis.navigator.clipboard
@@ -7122,10 +7137,10 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.notEqual(harness.document.activeElement?.attributes?.get('data-diff-hunk-header'), undefined)
 
     // Copy SHA keeps tree hunk focus.
-    harness.mouseClick(body.querySelector('.vcs-sha-button'))
+    harness.mouseClick(body.querySelector('.vcs-copy-id'))
     await harness.settle()
     assert.equal(copiedText, commits[0].sha)
-    assert.equal(body.querySelector('.vcs-sha-button').attributes.get('title'), 'status.copied')
+    assert.equal(body.querySelector('.vcs-copy-id').attributes.get('title'), 'status.copied')
     assert.notEqual(harness.document.activeElement?.attributes?.get('data-diff-hunk-header'), undefined)
 
     // Every rendering preference is in the one Render menu, at every width; only collapse-all stands beside it.
@@ -7135,13 +7150,10 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.ok(body.querySelector('.vcs-diff-whole') == null)
     assert.ok((body.querySelector('[aria-label="diff.wrapAria"]')) == null, 'no display toggle stands in the header')
     assert.ok((body.querySelector('[aria-label="tree.collapseAll"]')) != null)
-    // The tools row starts with collapse-all, and ends with the way into the files and the Render menu.
-    const toolbar = body.querySelector('.vcs-step-bar')
-    const toolsStart = toolbar.querySelector('.vcs-column-tools-start')
-    const toolsEnd = toolbar.querySelector('.vcs-column-tools-end')
-    assert.ok(toolsStart.contains(body.querySelector('[aria-label="tree.collapseAll"]')))
-    assert.ok(toolsEnd.contains(body.querySelector('.vcs-files-button')))
-    assert.ok(toolsEnd.contains(display()))
+    // The row ends with collapse-all, the way into the files, and the Render menu.
+    const tools = body.querySelector('.vcs-step-tools').children
+    assert.deepEqual([body.querySelector('[aria-label="tree.collapseAll"]'), body.querySelector('.vcs-files-button'), display()]
+      .map(tool => tools.findIndex(item => item.contains(tool))), [0, 1, 2])
     assert.equal(display().attributes.get('aria-haspopup'), 'menu')
     harness.mouseClick(display())
     await harness.settle()
@@ -8389,6 +8401,32 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
   }
 })
 
+test('a step names a committer or a commit time only where they say something new', async () => {
+  const day = 86_400_000
+  const made = { [tileMain]: ['Ada', 5 * 60_000], [tileTopic]: ['Grace', 2 * day], [tileLoose]: ['Ada', 2 * day] }
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits: Object.keys(made),
+    read: ({ pathname, searchParams }) => {
+      if (pathname !== '/api/vcs.commit') return {}
+      const sha = searchParams.get('sha')
+      const [committer, later] = made[sha]
+      return { commit: { sha, parents: [tileMain, tileLoose], refs: [], author: 'Ada', authorTime: 10.5 * day, committer, committerTime: 10.5 * day + later, subject: sha, message: '', files: [] } }
+    },
+  }, async ({ harness, body }) => {
+    const facts = async index => {
+      const row = body.querySelector(`[data-timeline-index="${index}"]`)
+      if (row.attributes.get('aria-expanded') !== 'true') harness.mouseClick(row)
+      await harness.settle()
+      return body.querySelector('.vcs-node-facts').children.filter(item => item.props.hidden !== true).map(textOf)
+        .map(text => /^commit\.\w+( Grace)?/u.exec(text)?.[0]).filter(Boolean)
+    }
+    const parents = ['commit.baseMerge', 'commit.mergedParent']
+    assert.deepEqual(await facts(1), parents, 'an amended commit is not news')
+    assert.deepEqual(await facts(2), ['commit.committer Grace', 'commit.committedAt', ...parents])
+    assert.deepEqual(await facts(3), ['commit.committedAt', ...parents])
+  })
+})
+
 test('a timeline row opens its changes below itself, and closes them again', async () => {
   const commits = [tileMain, tileTopic, tileLoose]
   const file = { path: 'a.js', status: 'M', added: 1, deleted: 0 }
@@ -8409,6 +8447,10 @@ test('a timeline row opens its changes below itself, and closes them again', asy
     assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['1'], 1], 'the first selection starts open')
     assert.ok(step().querySelector('[data-row-key="commit|a.js"]') != null)
     assert.equal(step().querySelector('.vcs-node-title').props.hidden, true, 'the row already says the title')
+    // The open row's second line lies beside its button and still acts as the row.
+    await click(body.querySelector('.vcs-timeline-meta-open'))
+    assert.deepEqual([open(), active() === row(1)], [[], true])
+    await click(row(1))
     await click(row(2))
     assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['2'], 1], 'one step is open at a time')
     // Rejected: the second click of a double click does not close what the first one opened.
@@ -8732,7 +8774,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
     const initial = persisted().activitySelected
     assert.match(initial, new RegExp(tileTopic))
     assert.deepEqual(details.at(-1), [tileAlpha, tileTopic])
-    assert.equal(q('.vcs-detail-refs button'), null, 'aggregate ref badges never open menus')
+    assert.ok(q('.vcs-ref-button') === null, 'aggregate ref badges never open menus')
     assert.equal(q('.vcs-stash-save'), null)
     harness.keyDown(selected(), 'ContextMenu')
     await harness.settle()
@@ -8805,7 +8847,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
     harness.mouseClick(stashRow)
     await harness.settle()
     assert.match(button().attributes.get('title'), /beta/)
-    assert.equal(q('.vcs-step-bar').querySelector('[data-kind="stash"]').tagName, 'SPAN')
+    assert.equal(selected().querySelector('[data-kind="stash"]').tagName, 'SPAN')
     harness.mouseClick(button())
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')

@@ -83,7 +83,7 @@ export function ActivityDetail({ row, repository, memory, onReveal, ...props }: 
       onReading={ignoreReading}
       backgroundDiffRevision={undefined}
       stageDisabled
-      subjectStart={<ActivityRepositoryName repo={repository} />}
+      repository={<ActivityRepositoryName repo={repository} />}
       toolsStart={(
         <IconButton className="vcs-diff-tool vcs-activity-open" label={title} onClick={() => { onReveal(entry, false) }}>
           <OpenRepositoryIcon />

@@ -857,7 +857,7 @@ Git 工作树预览保留 Git 的读取能力。
   预检与 Git 写入之间，外部进程仍可能修改工作树。
 - **Git 远程引用标注**：`log` 与 `commit` 在解析 `refs/remotes/...` 后，
   若有远程引用则通过 `remoteNames` 复用最长远程名匹配，给每个引用补上 `remote` 与 `branch`；
-  `origin/HEAD` 这类符号引用不标注。
+  `origin/HEAD` 这类符号引用只重复远程的默认分支，在这里去掉。
   前端据此只对带这两个字段的远程徽标开放菜单，服务端仍会再次校验。
 - **Jujutsu 多工作区与快照**。手动刷新串行请求勾选工作区的 `status`，完成后再读历史。
   每次按实际工作树检查 Git 标记，共置工作区直接读已有记录，既不启动快照也不加入在途快照。
@@ -1539,7 +1539,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 同步结果的提示带 `domain: 'sync'`，供仓库行认出。
 提交菜单打开前由 `reachableCommits` 与 `commitBranchRelation` 按已加载祖先关系裁剪不适用动作；
 提交历史中的分支/远程分支/标签徽标与提交行、
-历史栏头部的分支控件及这一步的工具行里可交互的引用按钮（`RefBadge` `onRefActivate`，
+历史栏头部的分支控件及展开的行里可交互的引用按钮（`RefBadge` `onRefActivate`，
 补充时间线每行最多 3 个徽标、超出展示 `+N` 的限制）均只上报目标与焦点归还元素。
 历史写入对话框从所选工作树的状态固定 `expected`，远程删除从时间线、详情或平铺入口固定所见的 `expectedTip` 和 `remote`。
 确认失效时刷新并禁止旧对话框重发。切换重置模式只清除硬重置路径冲突，不解除接收方已变化的限制。
@@ -1575,11 +1575,16 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
     否则保住视口第一行与行内偏移；读者正读着的一步收起时，它的行停在顶端；列表原本就在最顶端时留在顶端，
     新来的行因此直接可见。
   - `.vcs-timeline-step` 按空位绝对定位，与行是兄弟而不是子元素，所以历史重读时它不卸载。
-    展开行 `.vcs-timeline-entry[data-open]` 与这一步的高度相同，行与工具行（`.vcs-step-bar`）在其中 `sticky`。
-  - `detail/NodeTitle.tsx` 让展开的行充当标题：它比较行里的文字与自己的标题，并看行里的文字有没有被截断，
-    行已写全就把自己设为 `hidden`。 这一步的宽度变化时由 `ResizeObserver` 重新比较。
+    展开行 `.vcs-timeline-entry[data-open]` 与这一步的高度相同，行在其中 `sticky`。
+  - 行右端的操作由 `detail/StepBar.tsx` 画。 它们要用 `DetailPane` 的状态，所以留在这一步里而不进行的 DOM：
+    `.vcs-step-bar` 高度为 0，吸在行的下沿，操作从那里向上盖住行的右端，变更树因此紧接着行。
+    它量出自己的宽度写进列表的 `--vcs-step-tools`，行的文字据此提前截断。
+  - 展开的提交行与贮藏行把第二行（`.vcs-timeline-meta-open`）放在行按钮旁边而不是里面，
+    徽标与 `CopyIdButton` 才能是真正的按钮；其余位置的单击与右键仍转给行。
+  - `detail/UnlessInRow.tsx` 包住可能与行重复的事实：它在展开的行里找写着同样文字的元素，
+    并看那里有没有被截断，行已写全就把自己设为 `hidden`。 每次渲染后都重新比较，行变宽变窄时由 `ResizeObserver` 触发。
   - 变更树没有自己的滚动容器。 `detail/tree-view.ts` 的 `treeView` 给出它看出去的窗口：
-    滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行与工具行。
+    滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行。
     `ChangeTree` 的定位、翻页、锚点与光标跟随都只经这个窗口读写滚动。
   - 恢复滚动时，时间线只恢复到展开的行为止，行内的位置由变更树按自己的锚点恢复，两者不争同一个 `scrollTop`。
 - **时间线、详情缓存与变更树请求调度**：
@@ -1587,7 +1592,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   通过 `useLayoutEffect` 同步滚入选中行，并支持 `PageUp`/`PageDown`/`Home`/`End`；
   `.vcs-ref` 使用 `inline-block` 以保证长引用省略号生效，
   时间线 `.vcs-timeline-meta` 让非 `HEAD` 徽标与作者/时间优先收缩以保住 `HEAD`（上限 110px）、
-  `+N` 与短 SHA，这一步的工具行里 `.vcs-detail-refs` 仅在有引用时渲染并横向滚动不压缩徽标；
+  `+N` 与短 SHA，行里收缩或收进 `+N` 的徽标由 `.vcs-node-rest` 完整写出；
+  `refs.ts` 的 `joinRefs` 把本地分支与指向同一提交的同名远程分支合成一组，`+N` 按组计数；
   对话框 `<select>` 采用 `appearance: none` 单行截断并配 `.vcs-dialog-select-caret` 居中箭头与右缘渐隐遮罩。
   `DetailPane` 用 `${repo}|${node}|${revision}` 键缓存提交与贮藏详情（`detailCache`，
   上限 `DETAIL_CACHE_LIMIT = 200`），避免反复切换节点重复请求。
@@ -1609,7 +1615,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   卡片头框 `.vcs-card-head::before` 与 `.vcs-card-body` 的左右边距都取这组变量，
   因此展开不改动行本身的几何，卡片头框只在行下方绘制，不参与布局；
   变更树窄于 640 px（`SPLIT_MIN_WIDTH`）时将 `FileDiff` 的 `split` 置为 `false` 单栏渲染。
-  这一步的工具行只外露全部收起；暂存分组、整文件、左右对比、
+  行右端只外露全部收起；暂存分组、整文件、左右对比、
   自动换行与光标留在视口始终是 `RenderMenu`（「渲染」）的复选项（`menuitemcheckbox`，
   `data-render-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
   改写行的画法是其后的一组单选项（`menuitemradio`，`data-diff-style`），写入 `diffStyle`。
@@ -1678,7 +1684,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   通过默认透明滑块与 `:hover` / `data-h-scrolling` 仅在悬停或横滚时显露滚动条。
   键盘匹配排除 `AltGraph`，保证需要 AltGr 输入括号的键盘布局可用。
 - **打开入口**：`DetailPane` 收到 `files`（`FileLayer`）且仓库声明 `browse` 与 `contentRead` 时，
-  才提供卡片的「打开」、工具行的「文件」、`f`、`/` 与双击。 `canOpen` 排除删除的文件与目录。
+  才提供卡片的「打开」、行右端的「文件」、`f`、`/` 与双击。 `canOpen` 排除删除的文件与目录。
   `ChangeTree` 的 `openTarget()` 给出光标所在的文件与新一侧行号：diff 行取 `data-diff-new`，
   空隙取第一条隐藏行，删除行取它上方最近的一行。
   `DetailPane` 先把这一行记进阅读行，再打开文件，所以打开与换到另一个版本走同一条定位路径。
@@ -1773,7 +1779,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 
 详情用选中条目的仓库与能力调用 `DetailPane`，不绑定写入或引用菜单回调。
 目录、文件折叠与详情锚点按活动行键保存在内存，左右对比与换行仍共用面板偏好。
-单击行与仓库时间线一样在行下展开它的改动，「在仓库中打开」由这一步的工具行里的仓库按钮、`o` 或双击行发起。
+单击行与仓库时间线一样在行下展开它的改动，「在仓库中打开」由行右端的打开按钮、`o` 或双击行发起。
 打开条目和仓库栏的指针共用 `revealInRepository`：回到仓库、设定节点与提交范围，必要时续载该仓库的历史。
 
 ### 仓库栏与平铺

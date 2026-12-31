@@ -18,7 +18,9 @@ import type { DiffStyle } from './diff/inline.js'
 import { BATCH_MODE_KEYS } from './sync.js'
 import type { BatchSyncMode } from './sync.js'
 
-import { formatCount } from './format.js'
+import { formatCount, shortChangeId, shortSha } from './format.js'
+import { joinRefs } from './refs.js'
+import type { JoinedRef } from './refs.js'
 import { anchorMenuPoint, isContextMenuKey } from './keys.js'
 import {
   Button as PrimitiveButton,
@@ -149,6 +151,8 @@ export interface RefBadgeProps {
   onRefActivate?: (reference: RefView, point: RefActivation, target: HTMLElement) => void
   /** Preferred tooltip placement side (default `'top'`). */
   tooltipSide?: TooltipSide
+  /** What the badge says where the full name would repeat its neighbor. */
+  label?: string
 }
 
 /** The cancellation hooks an action receives alongside the pointer origin. */
@@ -390,7 +394,7 @@ export function ModeGlyph({ mode, working }: { mode: BatchSyncMode, working: boo
  * The prop is `reference`, not `ref`: this client runs on React 18, where
  * `ref` is reserved and never reaches a function component's props.
  */
-export function RefBadge({ reference, remoteBookmarks, onRefContextMenu, onRefActivate, tooltipSide = 'top' }: RefBadgeProps) {
+export function RefBadge({ reference, remoteBookmarks, onRefContextMenu, onRefActivate, tooltipSide = 'top', label }: RefBadgeProps) {
   const current = reference.current === true
   const remote = reference.kind === 'remote' && (remoteBookmarks
     || (typeof reference.remote === 'string' && typeof reference.branch === 'string'))
@@ -415,16 +419,19 @@ export function RefBadge({ reference, remoteBookmarks, onRefContextMenu, onRefAc
           type="button"
           className={`vcs-ref vcs-ref-button vcs-ref-${tone}`}
           data-kind={dataKind}
+          aria-label={label === undefined ? undefined : reference.name}
           aria-haspopup="menu"
           data-ref-actions="true"
           onClick={event => { openFrom(event.currentTarget, event) }}
           onContextMenu={event => { onRefActivate(reference, event, event.currentTarget) }}
           onKeyDown={event => {
+            // The timeline around an open row's badge would take these keys for the row.
+            if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
             if (!isContextMenuKey(event)) return
             openFrom(event.currentTarget, event)
           }}
         >
-          {reference.name}
+          {label ?? reference.name}
         </button>
       </Tooltip>
     )
@@ -440,7 +447,7 @@ export function RefBadge({ reference, remoteBookmarks, onRefContextMenu, onRefAc
           ? event => { onRefContextMenu(reference, event) }
           : undefined}
       >
-        {reference.name}
+        {label ?? reference.name}
       </span>
     </Tooltip>
   )
@@ -469,32 +476,67 @@ export function ChangeActionsButton({ label, open, tabIndex }: {
   )
 }
 
+/** A revision's short id that copies the full one. */
+export function CopyIdButton({ kind, id, tabIndex, t }: { kind: 'commit' | 'change'; id: string; tabIndex?: number; t: Translate }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return undefined
+    const timer = setTimeout(() => { setCopied(false) }, 1600)
+    return () => { clearTimeout(timer) }
+  }, [copied])
+  const label = t(kind === 'change' ? 'commit.copyChangeId' : 'commit.copySha')
+  return (
+    <Tooltip label={copied ? t('status.copied') : label} side="bottom" delayMs={250}>
+      <button type="button" className="vcs-copy-id" aria-label={label} tabIndex={tabIndex}
+        onClick={event => {
+          event.stopPropagation()
+          if (navigator.clipboard?.writeText === undefined) return
+          navigator.clipboard.writeText(id).then(() => { setCopied(true) }).catch(() => { setCopied(false) })
+        }}
+        onDoubleClick={event => { event.stopPropagation() }}>
+        <code>{kind === 'change' ? shortChangeId(id) : shortSha(id)}</code>
+        {copied ? <CheckIcon /> : <CopyIcon />}
+      </button>
+    </Tooltip>
+  )
+}
+
+/** One branch as a badge that its remotes continue; every part keeps its own menu. */
+export function JoinedRefBadge({ joined: { reference, remotes }, ...badge }: { joined: JoinedRef } & Omit<RefBadgeProps, 'reference' | 'label'>) {
+  const own = <RefBadge reference={reference} {...badge} />
+  if (remotes.length === 0) return own
+  return (
+    <span className="vcs-ref-group">
+      {own}
+      {remotes.map(({ reference: copy, remote }) => <RefBadge key={copy.name} reference={copy} label={remote} {...badge} />)}
+    </span>
+  )
+}
+
 /** Bounded ref badge row with a `+N` overflow indicator. */
 export function RefBadgeList({
-  refs, limit, separator = ', ', remoteBookmarks, onRefContextMenu, t,
+  refs, limit, separator = ', ', t, ...badge
 }: {
   refs: readonly RefView[]
   limit: number
   separator?: string
-  remoteBookmarks?: boolean
-  onRefContextMenu?: RefBadgeProps['onRefContextMenu']
   t: Translate
-}) {
+} & Omit<RefBadgeProps, 'reference' | 'label'>) {
+  const joined = joinRefs(refs)
   return (
     <>
-      {refs.slice(0, limit).map(reference => (
-        <RefBadge key={`${reference.kind}:${reference.name}`} reference={reference} remoteBookmarks={remoteBookmarks}
-          onRefContextMenu={onRefContextMenu} />
+      {joined.slice(0, limit).map(entry => (
+        <JoinedRefBadge key={`${entry.reference.kind}:${entry.reference.name}`} joined={entry} {...badge} />
       ))}
-      {refs.length > limit ? (
+      {joined.length > limit ? (
         <Tooltip
-          label={t('timeline.moreRefs', { refs: refs.slice(limit).map(reference => reference.name).join(separator) })}
+          label={t('timeline.moreRefs', { refs: joined.slice(limit).map(({ reference }) => reference.name).join(separator) })}
           side="top"
           delayMs={250}
           maxWidth={320}
         >
           <span className="vcs-ref vcs-ref-more">
-            +{refs.length - limit}
+            +{joined.length - limit}
           </span>
         </Tooltip>
       ) : null}

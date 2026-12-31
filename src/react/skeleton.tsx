@@ -3,7 +3,7 @@
  *
  * While an answer is on its way the panel draws the outline of what will
  * arrive, in the place it will arrive: timeline rows with their lane, tree
- * rows, commit facts. The layout does not jump when the answer lands, and the
+ * rows, code lines. The layout does not jump when the answer lands, and the
  * eye already knows where to look. Every shape fades in only after a short
  * delay (`--vcs-skeleton-delay` in `styles.css`), so an answer that comes back
  * quickly never flashes. A labelled shape is one status region carrying its
@@ -127,27 +127,3 @@ export function TreeSkeleton({ rows = TREE_DEPTHS.length, label }: TreeSkeletonP
   )
 }
 
-/**
- * Commit facts: label/value lines like the author, committer, and parents
- * list, then two lines of message.
- */
-export interface MetaSkeletonProps {
-  label?: string
-}
-
-export function MetaSkeleton({ label }: MetaSkeletonProps) {
-  return (
-    <Skeleton label={label} className="vcs-meta-skeleton">
-      {[0, 1, 2].map(index => (
-        <div key={index} className="vcs-meta-skeleton-row">
-          <Bar className="vcs-skeleton-label" />
-          <Bar width={barWidth(index + 5, 0.5)} />
-        </div>
-      ))}
-      <div className="vcs-meta-skeleton-message">
-        <Bar width="72%" />
-        <Bar width="48%" />
-      </div>
-    </Skeleton>
-  )
-}

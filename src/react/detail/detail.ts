@@ -55,11 +55,14 @@ export interface Section {
 /** Why the folding budget kept a file closed. */
 export type FoldReason = 'large' | 'budget'
 
-/** The comparison a commit's toolbar states. */
-export interface ComparisonBase {
-  kind: 'parent' | 'merge' | 'root' | 'autoMerge'
-  parent?: string
-}
+/** What a commit's changes are compared against. */
+export type ComparisonBase =
+  | { kind: 'root' }
+  | { kind: 'parent'; parent: string }
+  /** The first parent alone, with the parents merged into it. */
+  | { kind: 'merge'; parent: string; merged: readonly string[] }
+  /** The automatic merge of all parents. */
+  | { kind: 'autoMerge'; parents: readonly string[] }
 
 /**
  * File groups of the working tree.
@@ -286,17 +289,13 @@ export function expandedFileFolds(
 }
 
 /** The comparison a commit row states in its toolbar. */
-export function comparisonBase(
-  commit: { parents?: readonly string[] } | null,
-  capabilities: { changeId?: boolean } | null,
-): ComparisonBase {
-  const parents = commit?.parents ?? []
-  if (parents.length === 0) return { kind: 'root' }
+export function comparisonBase(parents: readonly string[], capabilities: { changeId?: boolean } | null): ComparisonBase {
+  const [parent, ...merged] = parents
+  if (parent === undefined) return { kind: 'root' }
+  if (merged.length === 0) return { kind: 'parent', parent }
   // Jujutsu compares a merge against its parents' automatic merge, not
   // against the first parent alone; a backend with change ids works that way.
-  if (capabilities?.changeId === true) return { kind: 'autoMerge', parent: parents[0] }
-  if (parents.length > 1) return { kind: 'merge', parent: parents[0] }
-  return { kind: 'parent', parent: parents[0] }
+  return capabilities?.changeId === true ? { kind: 'autoMerge', parents } : { kind: 'merge', parent, merged }
 }
 
 /**

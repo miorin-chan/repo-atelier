@@ -32,6 +32,9 @@ const revisions = {
   [target]: { sha: target, changeId: 't'.repeat(32), subject: 'Title', parents: [] },
   [child]: { sha: child, changeId: 'n'.repeat(32), subject: '', parents: [head] },
 }
+/** A row's whole line: its button and what lies beside it. */
+const line = row => row.closest('.vcs-timeline-head')
+const openLine = () => document.querySelector('.vcs-timeline-entry[data-open]').querySelector('.vcs-timeline-head')
 const draft = { name: 'draft', commit: target, changeId: revisions[target].changeId, subject: 'Title' }
 
 function namedHistory(current, historical, landed) {
@@ -122,7 +125,7 @@ async function panel(context, {
       case '/api/vcs.log': return Response.json({ commits })
       case '/api/vcs.commit': {
         const revision = commits.find(row => row.sha === searchParams.get('sha'))
-        return Response.json({ commit: { ...revision, files: [], conflictFiles: revision?.conflict ? current.conflictFiles : undefined } })
+        return Response.json({ commit: { parents: [], ...revision, files: [], conflictFiles: revision?.conflict ? current.conflictFiles : undefined } })
       }
       case '/api/vcs.tree': {
         const path = searchParams.get('path') ?? ''
@@ -171,7 +174,7 @@ test('new change inspects and writes once, then selects the child without taking
   assert.deepEqual(reads, ['1', '1'])
   assert.ok(!query('.vcs-dialog'))
   assert.match(notice(), /change.created.*newchild/u)
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
 })
 
 test('without change capabilities revisions still have a read-only menu', async context => {
@@ -203,7 +206,7 @@ test('right-clicking history in the global workbench pins the chosen repository 
     { method: 'POST', scopeId, repo, selected: [repo], head, target, workspace: 'default',
       action: 'describe', fingerprint: selected.fingerprint, description },
   ])
-  assert.match(query('.vcs-timeline-row[aria-current="true"]').textContent, /From the workbench/u)
+  assert.match(line(query('.vcs-timeline-row[aria-current=\"true\"]')).textContent, /From the workbench/u)
 })
 
 test('an unchecked workspace at risk blocks even the conflict prompt and sends no write', async context => {
@@ -324,7 +327,7 @@ test('Shift+F10 in an outer session opens a pinned description editor and follow
     workspace: 'default', action: 'describe', fingerprint: selected.fingerprint, description }])
   assert.ok(!query('.vcs-dialog'))
   assert.match(notice(), /change.saved.*eeeeeee.*3/u)
-  assert.match(query('.vcs-timeline-row[aria-current="true"]').textContent, /Updated title/u)
+  assert.match(line(query('.vcs-timeline-row[aria-current=\"true\"]')).textContent, /Updated title/u)
   assert.ok(!query('.vcs-working-copy-row[aria-current="true"]'))
 })
 
@@ -366,10 +369,10 @@ test('the row menu can start at a protected parent after one confirmation includ
     workspace: 'default', action: 'new', fingerprint: selected.fingerprint }])
   assert.ok(!query('.vcs-dialog'))
   assert.match(notice(), /change.created.*newchild/u)
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
 })
 
-test('bookmark and tag actions use the attached revision and expose the same detail menu', async context => {
+test('bookmark and tag actions use the attached revision and expose the same menu on the open row', async context => {
   const { calls, click, query, row, choose } = await targetPanel(context, { description: '' })
   await act(async () => {
     row().querySelector('.vcs-ref-bookmark').dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
@@ -377,11 +380,11 @@ test('bookmark and tag actions use the attached revision and expose the same det
   assert.equal(row().getAttribute('aria-current'), 'true')
   assert.match(query('.vcs-ref-ops-name').textContent, /original/u)
   await act(async () => { query('.vcs-ref-ops').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
-  await click(query('.vcs-detail .vcs-ref-tag'))
+  await click(openLine().querySelector('.vcs-ref-tag'))
   await choose('describe')
   assert.equal(calls[0].target, target)
   await click(query('.vcs-change-dialog .vcs-dialog-actions button'))
-  await click(query('.vcs-detail .vcs-change-actions'))
+  await click(openLine().querySelector('.vcs-change-actions'))
   await choose('new')
   assert.equal(calls[1].target, target)
   assert.match(query('.vcs-change-dialog').textContent, /commit.noDescription/u)
@@ -448,15 +451,15 @@ test('editing an original revision warns about leaving an unnamed empty merge an
   assert.deepEqual(reads, ['1', '1'])
   assert.ok(!query('.vcs-dialog'))
   assert.match(notice(), /change.edited.*original.*ddddddd/u)
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /Title.*draft/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /Title.*draft/u)
 })
 
-test('the detail menu merges an empty @ with a protected shared ancestor and keeps both parents', async context => {
+test('the open row’s menu merges an empty @ with a protected shared ancestor and keeps both parents', async context => {
   const { query, click, row, choose, submit, calls, reads, notice } = await targetPanel(context, {
     headEmpty: true, targetImmutable: true, rewriteWorkspaces: ['review'],
   })
   await click(row())
-  await click(query('.vcs-detail .vcs-change-actions'))
+  await click(openLine().querySelector('.vcs-change-actions'))
   assert.ok(query('[data-change-action="edit"]'))
   await choose('merge')
   const dialog = query('.vcs-change-dialog')
@@ -473,9 +476,9 @@ test('the detail menu merges an empty @ with a protected shared ancestor and kee
   assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }])
   assert.deepEqual(reads, ['1', '1'])
   assert.match(notice(), /change.merged.*newchild.*bbbbbbb/u)
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
   assert.equal(document.querySelectorAll('.vcs-timeline-row').length, 3)
-  assert.equal(query('.vcs-timeline-row .vcs-ref-bookmark').textContent, 'draft')
+  assert.equal(query('.vcs-timeline-head .vcs-ref-bookmark').textContent, 'draft')
 })
 
 for (const reference of [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', name: 'v1' }]) {
@@ -489,7 +492,7 @@ for (const reference of [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', nam
     if (reference.kind === 'bookmark') await openBookmark(row(target))
     else {
       await click(row(target))
-      await click(query('.vcs-detail .vcs-ref-tag'))
+      await click(openLine().querySelector('.vcs-ref-tag'))
     }
     assert.ok(!action('edit'))
     await choose('merge')
@@ -500,7 +503,7 @@ for (const reference of [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', nam
     assert.deepEqual(posts(), [{ ...targetWrite, action: 'merge', reference }])
     assert.match(notice(), /change.merged/u)
     assert.equal(row(child).getAttribute('aria-current'), 'true')
-    assert.equal(row(target).querySelector(`.vcs-ref-${reference.kind}`).textContent, reference.name)
+    assert.equal(line(row(target)).querySelector(`.vcs-ref-${reference.kind}`).textContent, reference.name)
   })
 }
 
@@ -517,7 +520,7 @@ test('a zero-diff merge opens its conflict read-only at the merged SHA and clear
   await choose('merge')
   await click(submit())
   assert.match(notice(), /change.merged.*change.conflictFiles.one.*1/u)
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
   assert.ok(!query('.vcs-tree-file'))
   const path = () => query('.vcs-commit-conflicts .vcs-conflict-path')
   assert.equal(path().textContent, conflictPath)
@@ -544,7 +547,7 @@ test('a zero-diff merge opens its conflict read-only at the merged SHA and clear
   await act(async () => context.mock.timers.tick(500))
   assert.deepEqual(reads, ['1', '1', '1'])
   assert.ok(!query('.vcs-commit-conflicts, [data-change-conflicts]'))
-  assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
   assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }, { ...targetRead, head: child }])
 })
 
@@ -661,8 +664,8 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
   const view = await panel(context, { changeTargets: true, naming: { inspect, movesHead }, write, ...options })
   const { click, query, calls } = view
   const row = sha => [...document.querySelectorAll('.vcs-timeline-row')]
-    .find(node => node.querySelector('.vcs-timeline-sha').textContent === revisions[sha].changeId.slice(0, 8))
-  const trigger = sha => row(sha).closest('.vcs-timeline-head')?.querySelector('.vcs-change-actions')
+    .find(node => line(node).querySelector('.vcs-timeline-sha, .vcs-copy-id').textContent === revisions[sha].changeId.slice(0, 8))
+  const trigger = sha => row(sha) && line(row(sha)).querySelector('.vcs-change-actions')
   const menu = async sha => {
     assert.ok(trigger(sha), 'a concrete revision has an actions menu')
     await click(trigger(sha))
@@ -713,19 +716,19 @@ test('multiple workspaces allow a safe bookmark on review@ without enabling chan
   assert.deepEqual(posts(), [{ method: 'POST', ...request, head, workspace: 'default', fingerprint: selected.fingerprint }])
   assert.ok(!dialog())
   assert.match(query('[data-name-result]').textContent, /name.bookmarkResult.*feature\/search/u)
-  assert.equal(row(review).querySelector('.vcs-ref-bookmark').textContent, request.name)
+  assert.equal(line(row(review)).querySelector('.vcs-ref-bookmark').textContent, request.name)
   assert.equal(row(target).getAttribute('aria-current'), 'true')
-  assert.match(row(review).textContent, /review@/u)
-  assert.match(row(head).textContent, /default@/u)
+  assert.match(line(row(review)).textContent, /review@/u)
+  assert.match(line(row(head)).textContent, /default@/u)
   await click(query('.vcs-checkout-button'))
   assert.deepEqual(checkboxes().map(item => item.getAttribute('aria-checked')), ['true', 'true'])
 })
 
-test('previewing only review advances a chosen bookmark to the concrete revision from the detail menu', async context => {
+test('previewing only review advances a chosen bookmark to the concrete revision from the open row’s menu', async context => {
   const { toggleWorkspaces, click, row, query, action, choose, field, submit, calls, dialog, input, posts } = await namePanel(context)
   await toggleWorkspaces('review', 'default')
   assert.equal(row(review).getAttribute('aria-expanded'), 'true')
-  await click(query('.vcs-detail .vcs-change-actions'))
+  await click(openLine().querySelector('.vcs-change-actions'))
   assert.ok(!query('.vcs-new-change') && !action('new') && !action('describe') && !action('advance-head'))
   assert.ok(!action('edit') && !action('merge'))
   assert.ok(action('bookmark') && action('tag'))
@@ -738,8 +741,8 @@ test('previewing only review advances a chosen bookmark to the concrete revision
   assert.match(dialog().textContent, /name.from.*ddddddd.*Title.*name.to.*ccccccc.*Review/u)
   await click(submit())
   assert.deepEqual(posts(), [{ method: 'POST', ...request, name: 'draft', head, workspace: 'default', fingerprint: selected.fingerprint }])
-  assert.ok(!row(target).querySelector('.vcs-ref-bookmark'))
-  assert.equal(row(review).querySelector('.vcs-ref-bookmark').textContent, 'draft')
+  assert.ok(!line(row(target)).querySelector('.vcs-ref-bookmark'))
+  assert.equal(line(row(review)).querySelector('.vcs-ref-bookmark').textContent, 'draft')
   assert.equal(row(review).getAttribute('aria-current'), 'true')
   assert.ok(!row(head).classList.contains('vcs-working-copy-row'))
 })
@@ -764,7 +767,7 @@ test('a tag protecting @ shows the risk and refreshes both the tag and the new w
   assert.match(feedback, /"workspace":"default"/u)
   assert.match(feedback, /"target":"pppppppp.*aaaaaaa/u)
   assert.match(feedback, /"head":"nnnnnnnn.*bbbbbbb/u)
-  assert.equal(row(head).querySelector('.vcs-ref-tag').textContent, 'v2')
+  assert.equal(line(row(head)).querySelector('.vcs-ref-tag').textContent, 'v2')
   assert.equal(row(head).getAttribute('aria-current'), 'true')
   assert.ok(row(child).classList.contains('vcs-working-copy-row'))
   await click(query('[data-name-locate="head"]'))
@@ -788,7 +791,7 @@ test('a tag requiring a single workspace keeps its draft and checks it again aft
   await click(submit())
   assert.deepEqual(posts(), [])
   assert.equal(field().value, 'v2')
-  assert.match(row(review).textContent, /review@/u)
+  assert.match(line(row(review)).textContent, /review@/u)
   await escape(field())
   await toggleWorkspaces('review')
   await menu(head)
@@ -824,7 +827,7 @@ test('the eligible bookmark shortcut fixes the old bookmark and points at empty 
   assert.ok(document.activeElement === query('.vcs-name-dialog .vcs-dialog-actions [type="button"]'))
   await click(submit())
   assert.deepEqual(posts(), [{ method: 'POST', ...request, name: 'draft', head, workspace: 'default', fingerprint: selected.fingerprint }])
-  assert.equal(row(head).querySelector('.vcs-ref-bookmark').textContent, 'draft')
+  assert.equal(line(row(head)).querySelector('.vcs-ref-bookmark').textContent, 'draft')
   assert.equal(row(review).getAttribute('aria-current'), 'true')
 })
 

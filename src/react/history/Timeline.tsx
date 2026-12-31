@@ -8,11 +8,12 @@
  * never drift from their rows. The selected row opens its step in place, and
  * the lanes run on beside it. Only the visible window is rendered; the graph
  * receives the same window bounds. Rows are two lines: the title gets the full
- * width, and refs, id, author, and time share the second line.
+ * width, and refs, id, author, and time share the second line. The open row is
+ * its revision's heading: its refs open their menus, and its id copies itself.
  */
 
 import { useMemo } from 'react'
-import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
+import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode } from 'react'
 import type { Translate } from '../translate.js'
 import type { StashEntry } from '../../core/stash-types.js'
 import { graphWidth } from './Graph.jsx'
@@ -25,8 +26,8 @@ import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlur
 import { Tooltip } from '../primitives.js'
 import { anchorMenuPoint, findAncestor, hasClass, isContextMenuKey } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { ChangeActionsButton, LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
-import type { RefActivation, RefView } from '../ui.jsx'
+import { ChangeActionsButton, CopyIdButton, LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
+import type { RefActivation, RefBadgeProps, RefView } from '../ui.jsx'
 import { Bar, TimelineSkeleton } from '../skeleton.jsx'
 import { TimelineRows } from './TimelineRows.jsx'
 import type { OpenStep } from './TimelineRows.jsx'
@@ -108,6 +109,34 @@ function rowActions(open: (point: ActionPoint, anchor: HTMLButtonElement) => voi
   }
 }
 
+/**
+ * The open row's second line, beside the row's button instead of inside it, so
+ * that its badges and its id can be buttons themselves. The rest of the line
+ * still acts as the row.
+ */
+function OpenRowMeta({ onPress, onMenu, children }: {
+  onPress: (event: ReactMouseEvent, row: HTMLButtonElement | null) => void
+  onMenu?: ((point: ActionPoint, row: HTMLButtonElement) => void) | undefined
+  children: ReactNode
+}) {
+  const rowOf = (event: ReactMouseEvent) => event.currentTarget.previousElementSibling as HTMLButtonElement
+  return (
+    <div
+      className="vcs-timeline-meta vcs-timeline-meta-open"
+      onClick={event => {
+        if (findAncestor(event.target, event.currentTarget, node => node.tagName === 'BUTTON') === null) onPress(event, rowOf(event))
+      }}
+      onContextMenu={onMenu === undefined ? undefined : event => {
+        if (event.defaultPrevented) return
+        event.preventDefault()
+        onMenu(event, rowOf(event))
+      }}
+    >
+      {children}
+    </div>
+  )
+}
+
 /** The badge context menu event; `RefActivation` omits the element it came from. */
 interface RefMenuEvent extends RefActivation {
   currentTarget: Element | null
@@ -130,6 +159,8 @@ export interface TimelineProps {
   onCommitActions?: CommitActionsHandler | undefined
   onChangeActions?: CommitActionsHandler | undefined
   onStashActions?: StashActionsHandler | undefined
+  /** Whether remote Jujutsu bookmarks have a menu. */
+  remoteBookmarks?: boolean
   control?: { current: TimelineControl | null } | undefined
   t: Translate
   locale?: string
@@ -171,7 +202,7 @@ function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStat
 /** Render the timeline. */
 export function Timeline({
   rows: timelineRows, layout, worktrees = [], selectedRow, selection, onSelectRow, onMove, onOpen, step = null,
-  onRefActions, onCommitActions, onChangeActions, onStashActions, control, t, locale,
+  onRefActions, onCommitActions, onChangeActions, onStashActions, remoteBookmarks = false, control, t, locale,
   loading, loadingMore, error, hasMore, truncated, stashesTruncated, onLoadMore, onRetry,
   initialScrollTop = 0, onScrollOffset, canLoadMore = true,
 }: TimelineProps) {
@@ -190,18 +221,24 @@ export function Timeline({
 
   const renderRow = (index: number) => {
     const row = timelineRows[index]
+    const open = index === navigation.openRow
+    const press = (event: ReactMouseEvent, element: HTMLButtonElement | null) => {
+      element?.focus?.({ preventScroll: true })
+      // A double click opens a row; it does not close it again.
+      if (event.detail > 1) return
+      onSelectRow(index)
+    }
+    /** The second line: inside the row's button, or beside it while the row is open. */
+    const placeMeta = (content: ReactNode, onMenu?: (point: ActionPoint, element: HTMLButtonElement) => void) => (open
+      ? { inside: null, beside: <OpenRowMeta onPress={press} onMenu={onMenu}>{content}</OpenRowMeta> }
+      : { inside: <span className="vcs-timeline-meta">{content}</span>, beside: null })
     const common: ButtonHTMLAttributes<HTMLButtonElement> & { 'data-timeline-index': number } = {
       type: 'button',
       'data-timeline-index': index,
       'aria-current': index === selectedRow ? 'true' : undefined,
-      'aria-expanded': index === navigation.openRow,
+      'aria-expanded': open,
       tabIndex: index === focusRow ? 0 : -1,
-      onClick: event => {
-        event?.currentTarget?.focus?.({ preventScroll: true })
-        // A double click opens a row; it does not close it again.
-        if (event.detail > 1) return
-        onSelectRow(index)
-      },
+      onClick: event => { press(event, event.currentTarget) },
     }
     if (row.kind === 'worktree') {
       const worktree = worktrees[index]
@@ -223,25 +260,39 @@ export function Timeline({
     if (row.kind === 'stash') {
       const { stash } = row
       const message = stash.message || t('stash.untitled')
-      return (
-        <button
-          className="vcs-timeline-row vcs-stash-row"
-          aria-label={t('stash.rowLabel', { selector: stash.selector, message })}
-          aria-haspopup={onStashActions === undefined ? undefined : 'menu'}
-          {...common}
-          {...(onStashActions === undefined ? {} : rowActions((point, anchor) => { onStashActions(stash, point, anchor) }))}
-        >
-          <Tooltip label={message} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
-            <span className="vcs-timeline-title">{message}</span>
+      const openMenu = onStashActions === undefined
+        ? undefined : (point: ActionPoint, anchor: HTMLElement) => { onStashActions(stash, point, anchor) }
+      const meta = placeMeta(
+        <>
+          <RefBadge reference={{ kind: 'stash', name: stash.selector }} onRefActivate={!open || openMenu === undefined
+            ? undefined
+            : (_, event, element) => {
+              event.preventDefault()
+              openMenu(event, element)
+            }} />
+          <span className="vcs-timeline-author">{stash.branch ?? t('stash.detached')}</span>
+          <Tooltip label={formatDateTime(stash.time * 1_000, locale)} side="top" delayMs={350}>
+            <span className="vcs-timeline-time">{formatCommitTime(stash.time * 1_000, now, locale)}</span>
           </Tooltip>
-          <span className="vcs-timeline-meta">
-            <RefBadge reference={{ kind: 'stash', name: stash.selector }} />
-            <span className="vcs-timeline-author">{stash.branch ?? t('stash.detached')}</span>
-            <Tooltip label={formatDateTime(stash.time * 1_000, locale)} side="top" delayMs={350}>
-              <span className="vcs-timeline-time">{formatCommitTime(stash.time * 1_000, now, locale)}</span>
+        </>,
+        openMenu,
+      )
+      return (
+        <>
+          <button
+            className="vcs-timeline-row vcs-stash-row"
+            aria-label={t('stash.rowLabel', { selector: stash.selector, message })}
+            aria-haspopup={openMenu === undefined ? undefined : 'menu'}
+            {...common}
+            {...(openMenu === undefined ? {} : rowActions(openMenu))}
+          >
+            <Tooltip label={message} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
+              <span className="vcs-timeline-title">{message}</span>
             </Tooltip>
-          </span>
-        </button>
+            {meta.inside}
+          </button>
+          {meta.beside}
+        </>
       )
     }
     const commit = row.commit
@@ -249,72 +300,75 @@ export function Timeline({
     const copyLabels = copies.map(copy => copy.label)
     const observed = copies.find(copy => copy.statusState !== 'error' && copy.status?.workingCopy?.commitId === commit.sha)
     const workingSummary = observed?.status?.workingCopy?.summary
-    const shortId = typeof commit.changeId === 'string' && commit.changeId !== ''
-      ? shortChangeId(commit.changeId)
-      : shortSha(commit.sha)
+    const id = commit.changeId ? { kind: 'change' as const, id: commit.changeId } : { kind: 'commit' as const, id: commit.sha }
+    const shortId = id.kind === 'change' ? shortChangeId(id.id) : shortSha(id.id)
     const subject = commit.subject === '' ? t('commit.noDescription') : commit.subject
     const changeActions = commit.changeId ? onChangeActions : undefined
     const openActions = changeActions ?? onCommitActions
-    const button = (
-      <Tooltip
-        label={[copyLabels.join(', '), commit.changeId ?? shortSha(commit.sha), subject].filter(Boolean).join('  ')}
-        side="right"
-        delayMs={450}
-        maxWidth={400}
-      >
-        <button
-          className={`vcs-timeline-row${copies.length > 0 ? ' vcs-working-copy-row' : ''}`}
-          {...common}
-          {...(openActions === undefined ? {} : rowActions((point, anchor) => { openActions(commit, point, anchor) }))}
-        >
-          <span className="vcs-timeline-title">{subject}</span>
-          <span className="vcs-timeline-meta">
-            <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
-            <RefBadgeList
-              refs={commit.refs}
-              limit={ROW_REFS}
-              remoteBookmarks={changeActions !== undefined}
-              t={t}
-              onRefContextMenu={onRefActions === undefined
-                ? undefined
-                : (target, event) => {
-                  // The badge hands back the cancellation face of the React
-                  // event; the menu anchor still needs the element it fired on.
-                  const menuEvent = event as RefMenuEvent
-                  onRefActions(
-                    { ...target, sha: commit.sha },
-                    event,
-                    findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
-                      ?? menuEvent.currentTarget,
-                  )
-                }}
-            />
-            <Tooltip label={commit.sha} side="top" delayMs={300}>
-              <code className="vcs-timeline-sha">{shortId}</code>
-            </Tooltip>
-            {workingSummary !== undefined && workingSummary.changed > 0 ? (
-              <>
-                <span>{formatPlural(t, 'timeline.changes', workingSummary.changed, locale)}</span>
-                <LineStat added={workingSummary.added} deleted={workingSummary.deleted} locale={locale} />
-              </>
-            ) : null}
-            {copies.some(copy => copy.statusState === 'error') ? <span className="vcs-timeline-error">{t('changes.error')}</span> : null}
-            {showAuthor ? <span className="vcs-timeline-author">{commit.author}</span> : null}
-            <Tooltip label={formatDateTime(commit.authorTime, locale)} side="top" delayMs={350}>
-              <span className="vcs-timeline-time">{formatCommitTime(commit.authorTime, now, locale)}</span>
-            </Tooltip>
-          </span>
-        </button>
-      </Tooltip>
+    const openMenu = openActions === undefined
+      ? undefined : (point: ActionPoint, anchor: HTMLElement) => { openActions(commit, point, anchor) }
+    const refMenu: Pick<RefBadgeProps, 'onRefActivate' | 'onRefContextMenu'> = onRefActions === undefined ? {} : open
+      ? { onRefActivate: (target, event, element) => { onRefActions({ ...target, sha: commit.sha }, event, element) } }
+      : {
+          onRefContextMenu: (target, event) => {
+            // The badge hands back the cancellation face of the React
+            // event; the menu anchor still needs the element it fired on.
+            const menuEvent = event as RefMenuEvent
+            onRefActions(
+              { ...target, sha: commit.sha },
+              event,
+              findAncestor(menuEvent.currentTarget, scrollRef.current, (node: unknown) => hasClass(node, 'vcs-timeline-row'))
+                ?? menuEvent.currentTarget,
+            )
+          },
+        }
+    const meta = placeMeta(
+      <>
+        <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
+        <RefBadgeList refs={commit.refs} limit={ROW_REFS} remoteBookmarks={remoteBookmarks} t={t} {...refMenu} />
+        {open ? <CopyIdButton {...id} t={t} /> : (
+          <Tooltip label={commit.sha} side="top" delayMs={300}>
+            <code className="vcs-timeline-sha">{shortId}</code>
+          </Tooltip>
+        )}
+        {workingSummary !== undefined && workingSummary.changed > 0 ? (
+          <>
+            <span>{formatPlural(t, 'timeline.changes', workingSummary.changed, locale)}</span>
+            <LineStat added={workingSummary.added} deleted={workingSummary.deleted} locale={locale} />
+          </>
+        ) : null}
+        {copies.some(copy => copy.statusState === 'error') ? <span className="vcs-timeline-error">{t('changes.error')}</span> : null}
+        {showAuthor ? <span className="vcs-timeline-author">{commit.author}</span> : null}
+        <Tooltip label={formatDateTime(commit.authorTime, locale)} side="top" delayMs={350}>
+          <span className="vcs-timeline-time">{formatCommitTime(commit.authorTime, now, locale)}</span>
+        </Tooltip>
+      </>,
+      openMenu,
     )
-    if (!changeActions) return button
     return (
       <>
-        {button}
-        <div className="vcs-timeline-row-end">
-          <ChangeActionsButton label={t('change.actions', { id: shortId })} tabIndex={index === focusRow ? 0 : -1}
-            open={(point, element) => changeActions(commit, point, element)} />
-        </div>
+        <Tooltip
+          label={[copyLabels.join(', '), commit.changeId ?? shortSha(commit.sha), subject].filter(Boolean).join('  ')}
+          side="right"
+          delayMs={450}
+          maxWidth={400}
+        >
+          <button
+            className={`vcs-timeline-row${copies.length > 0 ? ' vcs-working-copy-row' : ''}`}
+            {...common}
+            {...(openMenu === undefined ? {} : rowActions(openMenu))}
+          >
+            <span className="vcs-timeline-title">{subject}</span>
+            {meta.inside}
+          </button>
+        </Tooltip>
+        {meta.beside}
+        {changeActions === undefined ? null : (
+          <div className="vcs-timeline-row-end">
+            <ChangeActionsButton label={t('change.actions', { id: shortId })} tabIndex={index === focusRow ? 0 : -1}
+              open={(point, element) => changeActions(commit, point, element)} />
+          </div>
+        )}
       </>
     )
   }
