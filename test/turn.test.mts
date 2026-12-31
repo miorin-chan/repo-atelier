@@ -135,6 +135,17 @@ test('normalizeTurnSummary keeps outside changes only when they fit inside the t
   assert.deepEqual(normalizeTurnSummary({ ...totals, graphs: [fitting], outside }), { ...totals, graphs: [fitting], outside })
 })
 
+test('normalizeTurnSummary bounds disjoint review groups and the remaining graphs together', () => {
+  const outside = { files: [1], added: 1, deleted: 2 }
+  const totals = { head: null, changed: 3, added: 4, deleted: 3, outside }
+  const ignored = { files: [0, 2], added: 3, deleted: 1 }
+  const graph = { path: '/repo', name: 'repo', files: 1 }
+  assert.deepEqual(normalizeTurnSummary({ ...totals, ignored, graphs: [graph] }), { ...totals, ignored })
+  for (const invalid of [{ files: [1] }, { files: [3] }, { added: 4 }, { deleted: 2 }]) {
+    assert.deepEqual(normalizeTurnSummary({ ...totals, ignored: { ...ignored, ...invalid } }), totals)
+  }
+})
+
 /** Drain pending microtasks of an async store read. */
 async function settle() {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()

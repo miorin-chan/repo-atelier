@@ -1,14 +1,18 @@
 /** Attribute recorded turn changes to the graphs that this session can open. */
-import { dirname, isAbsolute, resolve, sep } from 'node:path'
-import type { TurnOutsideChanges, TurnRepository } from '../core/protocol.js'
-export type { TurnRepository } from '../core/protocol.js'
+import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { mapLimited } from '@miorin/workspace-repositories/node'
+import { CONCURRENCY } from '../core/concurrency.js'
+import { errorCode, isAbortError } from '../core/errors.js'
+import type { TurnChangeGroup, TurnRepository } from '../core/protocol.js'
 import type { AtelierHost, AtelierTurnFile } from './host.js'
 import { isPathWithin } from './paths.js'
 import { markersAt } from './repositories.js'
+import type { VcsBackend } from './vcs/index.js'
 
 interface GraphRepository {
   path: string
   name: string
+  vcs: string | undefined
   worktrees?: readonly { path: string }[]
 }
 
@@ -33,72 +37,114 @@ function recordedPath(cwd: string, path: unknown): string | null {
   return isAbsolute(path) || isPathWithin(cwd, absolute) ? absolute : null
 }
 
-/**
- * Select the recorded files outside `scope` and every listed repository.
- *
- * `cwd` is the directory the recorded paths are relative to, which differs from
- * `scope` once a session works elsewhere. The enclosing repository and sibling
- * worktrees can lie above or beside `scope`; their graphs show those files, so
- * they do not count as outside. A malformed path is left in the turn's totals.
- */
-export function outsideTurnChanges(
-  scope: string, cwd: string, files: readonly AtelierTurnFile[], repositories: readonly GraphRepository[],
-): TurnOutsideChanges | null {
-  const inside = [scope, ...graphRoots(repositories).keys()]
-  const outside = files.flatMap((file, index) => {
-    const absolute = recordedPath(cwd, file?.path)
-    return absolute === null || inside.some(root => root === absolute || isPathWithin(root, absolute)) ? [] : [{ file, index }]
-  })
-  if (outside.length === 0) return null
+/** Keep original indices in recorder order, even when several checkouts contribute. */
+function group(files: readonly AtelierTurnFile[], indices: number[]): TurnChangeGroup {
   return {
-    files: outside.map(({ index }) => index),
-    added: outside.reduce((sum, { file }) => sum + (file.added ?? 0), 0),
-    deleted: outside.reduce((sum, { file }) => sum + (file.deleted ?? 0), 0),
+    files: indices.sort((a, b) => a - b),
+    added: indices.reduce((sum, i) => sum + (files[i].added ?? 0), 0),
+    deleted: indices.reduce((sum, i) => sum + (files[i].deleted ?? 0), 0),
   }
 }
 
-/** Rank the listed repositories by how many recorded files each one owns. */
-export async function recommendTurnRepositories(
-  ctx: AtelierHost, cwd: string, files: readonly AtelierTurnFile[], repositories: readonly GraphRepository[], signal: AbortSignal,
-): Promise<TurnRepository[]> {
+/** Stop at the nearest repository boundary, including unlisted nested repositories. */
+async function owningRoot(
+  ctx: AtelierHost, start: string, memo: Map<string, string | null>, signal: AbortSignal,
+): Promise<string | null> {
+  const visited: string[] = []
+  let owner: string | null = null
+  let directory = start
+  for (let depth = 0; depth < MAX_DEPTH; depth += 1) {
+    const known = memo.get(directory)
+    if (known !== undefined) {
+      owner = known
+      break
+    }
+    visited.push(directory)
+    const name = directory.split(sep).at(-1)
+    // An unlisted nested repository must not be attributed to its parent.
+    if (name === '.git' || name === '.jj' || (await markersAt(ctx, directory, signal)).length > 0) break
+    const parent = dirname(directory)
+    if (parent === directory) break
+    directory = parent
+  }
+  // A depth-budget miss is not a result for nearer descendants of a root.
+  if (visited.length < MAX_DEPTH) for (const path of visited) memo.set(path, owner)
+  return owner
+}
+
+export interface TurnAttribution {
+  graphs: TurnRepository[]
+  ignored?: TurnChangeGroup
+  outside?: TurnChangeGroup
+}
+
+interface TurnContext {
+  cwd: string
+  repositories: readonly GraphRepository[]
+  git: VcsBackend | undefined
+  warn: (text: string) => void
+}
+
+/** Resolve paths from the recorded cwd, which may differ from the current scope. */
+export async function attributeTurnChanges(
+  ctx: AtelierHost, cwd: string, files: readonly AtelierTurnFile[], signal: AbortSignal,
+  { cwd: scope, repositories, git, warn }: TurnContext,
+): Promise<TurnAttribution> {
   const roots = graphRoots(repositories)
   const admitted = [...roots.keys()]
-  const memo = new Map<string, GraphRepository | null>(roots)
-  const seen = new Set<string>()
-  const counts = new Map<GraphRepository, number>()
-  for (const file of files.slice(0, MAX_FILES)) {
+  // Keep the checkout root until ignore rules have been applied. Siblings share a graph but not an index.
+  const memo = new Map<string, string | null>(admitted.map(root => [root, root]))
+  const batches = new Map<string, Map<string, number[]>>()
+  const outside: number[] = []
+  for (const [index, file] of files.entries()) {
     signal.throwIfAborted()
     const absolute = recordedPath(cwd, file?.path)
     if (absolute === null) continue
-    if (seen.has(absolute) || (!roots.has(absolute) && !admitted.some(root => isPathWithin(root, absolute)))) continue
+    if (!roots.has(absolute) && !admitted.some(root => isPathWithin(root, absolute))) {
+      if (absolute !== scope && !isPathWithin(scope, absolute)) outside.push(index)
+      continue
+    }
+    if (index >= MAX_FILES) continue
     // The recorder already canonicalizes captured paths. Keep the recorded path
     // for deleted files and symlink entries instead of resolving today's target.
-    seen.add(absolute)
-    const visited: string[] = []
-    let owner: GraphRepository | null = null
-    let directory = roots.has(absolute) ? absolute : dirname(absolute)
-    for (let depth = 0; depth < MAX_DEPTH; depth += 1) {
-      const known = memo.get(directory)
-      if (known !== undefined) {
-        owner = known
-        break
-      }
-      visited.push(directory)
-      const name = directory.split(sep).at(-1)
-      // An unlisted nested repository must not be attributed to its parent.
-      if (name === '.git' || name === '.jj' || (await markersAt(ctx, directory, signal)).length > 0) break
-      const parent = dirname(directory)
-      if (parent === directory) break
-      directory = parent
-    }
-    // A depth-budget miss is not a result for nearer descendants of a root.
-    if (visited.length < MAX_DEPTH) for (const path of visited) memo.set(path, owner)
-    if (owner !== null) counts.set(owner, (counts.get(owner) ?? 0) + 1)
+    const owner = await owningRoot(ctx, roots.has(absolute) ? absolute : dirname(absolute), memo, signal)
+    if (owner === null) continue
+    const paths = batches.get(owner) ?? new Map<string, number[]>()
+    const path = relative(owner, absolute).split(sep).join('/')
+    const indices = paths.get(path) ?? []
+    indices.push(index)
+    paths.set(path, indices)
+    batches.set(owner, paths)
   }
+
+  const ignored: number[] = []
+  const counts = new Map<GraphRepository, number>()
+  await mapLimited([...batches], CONCURRENCY.repositories, async ([root, paths]) => {
+    const repo = roots.get(root)!
+    let matches = new Set<string>()
+    if (repo.vcs === 'git' && git?.ignoredPaths) {
+      try {
+        // A recorded checkout root itself has no file path to pass to Git.
+        matches = await git.ignoredPaths(root, [...paths.keys()].filter(Boolean), signal)
+      } catch (error) {
+        if (signal.aborted || isAbortError(error)) throw error
+        warn(`turn ignore check: ${errorCode(error) ?? 'internal'}`)
+      }
+    }
+    for (const [path, indices] of paths) {
+      if (matches.has(path)) ignored.push(...indices)
+      else counts.set(repo, (counts.get(repo) ?? 0) + 1)
+    }
+  })
   // Stable sort keeps the panel's discovery order for ties, without inspecting
   // unrelated pre-existing changes merely to rank this turn's recommendations.
-  return repositories.flatMap(repo => {
+  const graphs = repositories.flatMap(repo => {
     const count = counts.get(repo)
     return count === undefined ? [] : [{ path: repo.path, name: repo.name, files: count }]
   }).sort((a, b) => b.files - a.files)
+  return {
+    graphs,
+    ...(ignored.length > 0 && { ignored: group(files, ignored) }),
+    ...(outside.length > 0 && { outside: group(files, outside) }),
+  }
 }

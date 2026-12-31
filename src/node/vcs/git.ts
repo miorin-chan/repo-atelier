@@ -158,7 +158,7 @@ function caughtText(error: unknown): string {
   return `${errorCode(error) ?? ''} ${errorMessage(error)}`
 }
 
-/** Ask which of a directory's direct children git ignores, in one batch. */
+/** Ask which working-tree paths Git ignores, in one batch. */
 async function ignoredPaths(
   git: GitRunner,
   root: string,
@@ -166,17 +166,20 @@ async function ignoredPaths(
   signal: AbortSignal,
 ): Promise<Set<string>> {
   if (paths.length === 0) return new Set()
+  // check-ignore parses leading colons as pathspec magic even with --stdin.
+  const literal = paths.map(path => path.startsWith(':') ? `./${path}` : path)
   const result = await git.run(['check-ignore', '-z', '--stdin', '--'], {
     cwd: root,
     signal,
-    stdin: `${paths.join(String.fromCharCode(0))}${String.fromCharCode(0)}`,
+    stdin: `${literal.join('\0')}\0`,
   })
   // 0 means "some paths matched", 1 means "none matched"; both are answers.
   if (result.lossy) throw outputTooLarge()
   if (result.exitCode !== 0 && result.exitCode !== 1) {
     throw new VcsError('internal', 'Ignored paths could not be checked.')
   }
-  return new Set(result.stdout.split(String.fromCharCode(0)).filter(value => value !== ''))
+  const matches = new Set(result.stdout.split('\0'))
+  return new Set(paths.filter((path, i) => path !== '' && matches.has(literal[i])))
 }
 
 /** The Git backend. */

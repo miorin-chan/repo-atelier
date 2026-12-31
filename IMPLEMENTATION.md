@@ -34,7 +34,13 @@
 - **`activity`（可选）**：代理活动事件流，包括写文件调用与结果（带目标路径）、改动记录与回合结束，以及作用域释放。
   刷新中心据此只刷新受影响的工作树，回合结束后只为纯 Jujutsu 工作区安排快照。
 - **`turns`（可选）**：`head(scope, turn)` 读回合头指针，`summary(scope, seq)` 读回合改动汇总，供 `vcs.turn` 路由回答。
-  汇总可带 `files`（按记录顺序的路径与增删行数），路由据此归属提交图并分出作用域之外的改动。
+  汇总可带 `files`（按记录顺序的路径与增删行数）。
+  `vcs.turn` 保留整轮合计，分组只返回原始下标和组内增删行数。
+  `outside` 收录当前作用域和所有已列工作树之外的路径。
+  归仓最多检查前 500 项，每项从所在目录向上最多查 64 层，遇到未列出的嵌套仓库就停止。
+  每个 Git 工作树按查询时的索引和忽略规则批量执行 `git check-ignore -z --stdin`，
+  命中项按原顺序归入 `ignored`，其余项按提交图汇总为 `graphs`。
+  单棵树查询失败时记录警告，该树沿用原归仓结果。
 - **`web`（可选）**：`fetch(url, init)` 读网页，`cacheDirectory` 是只属于本引擎的目录，用来跨次保存答案，
   不给时只存在内存里。 目前只有[作者头像](#取作者头像)用它；没有这个端口时面板不出现对应的选项。
 - **`logger`（可选）**：引擎日志不带宿主前缀，前缀由宿主加。
@@ -128,7 +134,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `GET /api/vcs.avatar` | `scopeId`、`repo`、`sha`（完整提交号） | `{ image }`，图片的 data URL 或 `null`，见[取作者头像](#取作者头像) |
 | `GET /api/vcs.stash` | `scopeId`、`repo`、`sha` | `{ stash: StashDetail, truncated }`（仅 `capabilities.stashOps` 为真时可用） |
 | `GET /api/vcs.stash-check` | `scopeId`、`repo`、`sha`、`mode`（`apply` 或 `branch`）、`index`（`0` 或 `1`） | `StashCheck`（同上） |
-| `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`）、`outside?`（`{ files, added, deleted }`，`files` 是记录列表中的下标） |
+| `GET /api/vcs.turn` | `scopeId`、`turn`、`seq?` | `turn`、`head`（`TurnHead \| null`）、`changed`、`added`、`deleted`、`graphs?`（`{ path, name, files }[]`）、`ignored?`、`outside?`（`{ files, added, deleted }`，`files` 是记录列表中的下标） |
 | `POST /api/vcs.fetch` | JSON `{ scopeId, repo, mode: 'auto' \| 'manual', remote? }` | `{ outcome: 'fetched' \| 'skipped', remote?, remotes?, nextEligibleAt? }`，时间为 Unix 毫秒 |
 | `POST /api/vcs.sync` | JSON 请求体 `{ scopeId, repo, mode?: 'sync' \| 'pull' \| 'pull-rebase' \| 'push', publish?: { branch, remote } }` | `upstream`、`pulled`、`pushed`、`rebased?`、`published?`（仅 `capabilities.sync` 为真时可用） |
 | `POST /api/vcs.switch` | JSON `{ scopeId, repo, branch, expectedTip? }` | `{ branch }`（`capabilities.branchSwitch`） |

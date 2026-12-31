@@ -3562,6 +3562,68 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
   assert.equal((await request('right', 1)).status, 400)
 })
 
+test('vcs.turn separates Git-ignored edits per owning checkout before ranking graphs', async t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-turn-ignored-')))
+  t.after(() => { rmSync(cwd, { recursive: true, force: true }) })
+  const nested = join(cwd, 'nested')
+  const sibling = join(cwd, 'sibling')
+  for (const root of [cwd, nested]) initRepo(root)
+  writeFileSync(join(cwd, '.gitignore'), '/nested/\n/sibling/\n*.local\n')
+  writeFileSync(join(cwd, 'tracked.local'), 'tracked')
+  git(cwd, ['add', '-f', 'tracked.local'])
+  git(nested, ['commit', '--allow-empty', '-qm', 'base'])
+  git(nested, ['worktree', 'add', '-qb', 'other', sibling])
+  writeFileSync(join(nested, '.gitignore'), '/cache/\n')
+  writeFileSync(join(sibling, '.gitignore'), 'only-here\n')
+  const paths = ['nested/cache/deleted', 'nested/only-here', 'sibling/only-here', 'tracked.local', ':!my notes.local', join(dirname(cwd), 'away')]
+  const files = paths.map((path, index) => ({ path, added: index + 1, deleted: 1 }))
+  const handlers = createHandlers({
+    fs: fakeFs, subprocess: fakeSubprocess,
+    sessions: { get: id => ({ id, header: { cwd } }) },
+    get: key => key === 'workspaceChanges' ? { summary: (_id, turn) => turn === 1
+      ? { turn, cwd, files, total: 6, added: 21, deleted: 6 }
+      : { turn, cwd, files: [files[0], files[2]], total: 2, added: 4, deleted: 2 } } : undefined,
+  })
+  const read = async turn => (await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn, seq: turn }))).body
+  const mixed = await read(1)
+  assert.deepEqual(mixed.ignored, { files: [0, 2, 4], added: 9, deleted: 3 })
+  assert.deepEqual(mixed.outside, { files: [5], added: 6, deleted: 1 })
+  assert.equal(mixed.changed, 6)
+  assert.deepEqual(mixed.graphs.map(({ path, files }) => [path, files]).sort(), [[cwd, 1], [nested, 1]].sort())
+  assert.doesNotMatch(JSON.stringify(mixed), /only-here|notes[.]local|cache/u)
+  const only = await read(2)
+  assert.deepEqual(only.ignored, { files: [0, 1], added: 4, deleted: 2 })
+  assert.equal(only.graphs, undefined)
+  assert.equal(only.outside, undefined)
+})
+
+test('vcs.turn isolates a failed ignore batch from other worktrees and outside files', async t => {
+  const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-turn-check-failure-')))
+  t.after(() => { rmSync(cwd, { recursive: true, force: true }) })
+  const nested = join(cwd, 'nested')
+  for (const root of [cwd, nested]) initRepo(root)
+  writeFileSync(join(cwd, '.gitignore'), '*.local\n')
+  const warnings = []
+  const batches = []
+  const files = ['a.local', 'b.local', 'nested/c', join(dirname(cwd), 'out')].map(path => ({ path }))
+  const handlers = createHandlers({
+    fs: fakeFs, logger: { warn: text => warnings.push(text) },
+    subprocess: createFakeSubprocess({ beforeSpawn({ argv, cwd: root }) {
+      if (!argv.includes('check-ignore')) return
+      batches.push(root)
+      if (root === nested) throw new Error('unavailable')
+    } }),
+    sessions: { get: id => ({ id, header: { cwd } }) },
+    get: key => key === 'workspaceChanges' ? { summary: () => ({ turn: 1, cwd, files, total: 4, added: 0, deleted: 0 }) } : undefined,
+  })
+  const { body } = await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn: 1, seq: 1 }))
+  assert.deepEqual(batches.sort(), [cwd, nested].sort())
+  assert.deepEqual(body.ignored.files, [0, 1])
+  assert.deepEqual(body.outside.files, [3])
+  assert.deepEqual(body.graphs, [{ path: nested, name: 'nested', files: 1 }])
+  assert.match(warnings.join(), /turn ignore check/u)
+})
+
 test('vcs.turn separates recorded files outside the scope and its listed graphs', async t => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-turn-outside-')))
   t.after(() => { rmSync(scratch, { recursive: true, force: true }) })

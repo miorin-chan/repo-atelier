@@ -342,11 +342,10 @@ export interface TurnRepository {
 }
 
 /**
- * The part of one turn's recorded changes that lies outside the scope's
- * directory and every repository it lists. Hosts keep the paths; `files` holds
- * positions in the recorded listing, so a host surface can select those rows.
+ * A group of recorded edits reviewed separately from the graph.
+ * Hosts keep the paths. `files` holds row indices in the original recording.
  */
-export interface TurnOutsideChanges {
+export interface TurnChangeGroup {
   files: number[]
   added: number
   deleted: number

@@ -12,7 +12,7 @@
 
 import { createApi, failureOf, type Api } from './api.js'
 import { isRecord } from './state.js'
-import type { TurnOutsideChanges, TurnRepository } from '../core/protocol.js'
+import type { TurnChangeGroup, TurnRepository } from '../core/protocol.js'
 
 export interface TurnGraphTarget {
   scopeId: string
@@ -32,13 +32,15 @@ export type TurnHead =
 /** One completed turn's immutable head and change totals. */
 export interface TurnSummary {
   head: TurnHead | null
-  /** Totals over every recorded file, including the ones `outside` selects. */
+  /** Totals over every recorded file, including both separate review groups. */
   changed: number | null
   added: number | null
   deleted: number | null
   graphs?: readonly TurnRepository[]
-  /** The recorded files no graph of this scope can show, when there are any. */
-  outside?: TurnOutsideChanges
+  /** Recorded edits ignored by their owning Git checkout. */
+  ignored?: TurnChangeGroup
+  /** Recorded edits outside both the scope and its listed checkouts. */
+  outside?: TurnChangeGroup
 }
 
 /** Whether a value is a count: a non-negative safe integer. */
@@ -68,13 +70,21 @@ export function normalizeTurnHead(value: unknown): TurnHead | null {
   }
 }
 
-/** Normalize the outside part of a turn, or null unless it fits inside the turn's own totals. */
-function normalizeOutside(value: unknown, totals: { changed: number; added: number; deleted: number }): TurnOutsideChanges | null {
+/** Reserve each original row once and keep both groups within the recorded totals. */
+function normalizeGroup(
+  value: unknown, totals: { changed: number; added: number; deleted: number }, reserved?: TurnChangeGroup | null,
+): TurnChangeGroup | null {
   if (!isRecord(value) || !Array.isArray(value.files)) return null
   const { added, deleted } = value
-  const files = value.files.filter(isCount)
-  if (files.length === 0 || files.length !== value.files.length || new Set(files).size !== files.length) return null
-  if (files.length > totals.changed || !isCount(added) || added > totals.added || !isCount(deleted) || deleted > totals.deleted) return null
+  if (!isCount(added) || added > totals.added - (reserved?.added ?? 0)
+    || !isCount(deleted) || deleted > totals.deleted - (reserved?.deleted ?? 0) || value.files.length === 0) return null
+  const seen = new Set(reserved?.files)
+  const files: number[] = []
+  for (const index of value.files) {
+    if (!isCount(index) || index >= totals.changed || seen.has(index)) return null
+    seen.add(index)
+    files.push(index)
+  }
   return { files, added, deleted }
 }
 
@@ -100,11 +110,14 @@ export function normalizeTurnSummary(value: unknown): TurnSummary | null {
         graphs.push({ path: graph.path, name: graph.name, files: graph.files })
       }
     }
-    const outside = normalizeOutside(answer.outside, { changed, added, deleted })
-    const inside = changed - (outside?.files.length ?? 0)
+    const totals = { changed, added, deleted }
+    const outside = normalizeGroup(answer.outside, totals)
+    const ignored = normalizeGroup(answer.ignored, totals, outside)
+    const remaining = changed - (outside?.files.length ?? 0) - (ignored?.files.length ?? 0)
     return {
       head, changed, added, deleted,
-      ...(graphs.length > 0 && attributed <= inside && { graphs }),
+      ...(graphs.length > 0 && attributed <= remaining && { graphs }),
+      ...(ignored !== null && { ignored }),
       ...(outside !== null && { outside }),
     }
   }

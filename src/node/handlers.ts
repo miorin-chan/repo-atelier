@@ -69,7 +69,7 @@ import { STAGING_FILES_MAX, STAGING_FILES_SCOPES, STAGING_SCOPES, stagingUnsuppo
 import type { StagedLineAddress, StagingFileRequest, StagingFilesScope, StagingScope } from './staging.js'
 import { stageHistoryError } from './index-transaction.js'
 import { EMPTY_STAGE_HISTORY } from './stage-history.js'
-import { outsideTurnChanges, recommendTurnRepositories } from './turn-repositories.js'
+import { attributeTurnChanges, type TurnAttribution } from './turn-repositories.js'
 import { createReadFlight } from '../core/read-flight.js'
 import { createWatchHub, watchClientId } from './watch.js'
 import type { WatchHub, WriteFinish } from './watch.js'
@@ -1911,8 +1911,7 @@ export function createHandlers(ctx: AtelierHost, {
       throw notFound('That turn summary is no longer available.')
     }
 
-    let graphs: Awaited<ReturnType<typeof recommendTurnRepositories>> = []
-    let outside: ReturnType<typeof outsideTurnChanges> = null
+    let attribution: TurnAttribution = { graphs: [] }
     if (recordedChanges && recordedChanges.total > 0 && Array.isArray(recordedChanges.files) && recordedChanges.files.length > 0) {
       try {
         const listing = await findRepositories(cwd, request.signal)
@@ -1920,13 +1919,15 @@ export function createHandlers(ctx: AtelierHost, {
         // which a session can have left, or removed, by the time this is read.
         const started = typeof recordedChanges.cwd === 'string' && recordedChanges.cwd !== '' ? recordedChanges.cwd : null
         const base = started === null ? listing.cwd : await canonicalDirectory(ctx, started, request.signal) ?? started
-        graphs = await recommendTurnRepositories(ctx, base, recordedChanges.files, listing.repositories, request.signal)
-        outside = outsideTurnChanges(listing.cwd, base, recordedChanges.files, listing.repositories)
+        attribution = await attributeTurnChanges(ctx, base, recordedChanges.files, request.signal, {
+          cwd: listing.cwd, repositories: listing.repositories, git: backends.get('git'), warn,
+        })
       } catch (error) {
         if (request.signal.aborted || isAbortError(error)) throw error
         warn(`turn graph attribution: ${errorCode(error) ?? 'internal'}`)
       }
     }
+    const { graphs, ...groups } = attribution
     const head = graphs.length === 0 || (graphs.length === 1 && graphs[0].path === recordedHead?.root)
       ? recordedHead?.head ?? null : null
     return json({
@@ -1936,7 +1937,7 @@ export function createHandlers(ctx: AtelierHost, {
       added: recordedChanges?.added ?? null,
       deleted: recordedChanges?.deleted ?? null,
       ...(graphs.length === 0 ? {} : { graphs }),
-      ...(outside === null ? {} : { outside }),
+      ...groups,
     })
   }
 
