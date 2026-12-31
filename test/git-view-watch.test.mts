@@ -151,6 +151,9 @@ test('a linked Git view observes private locks, local edits and Jujutsu operatio
     repo: { vcs: 'git', root: linked, backend: createBackends(host).get('git')! }, request: request(),
     gitView: { anchor: repo, jjCommon: join(repo, '.jj', 'repo'), recheck: async () => {} },
   }))
+  // Production watchers are unref’d. Keep a bounded reader alive until the real events arrive.
+  const deadline = setTimeout(() => { void stream.reader.cancel() }, 12_000)
+  t.after(() => clearTimeout(deadline))
   writeFileSync(join(dir, 'index.lock'), 'locked', { flag: 'wx' })
   await stream.until('working')
   writeFileSync(join(linked, 'story'), 'new content')
