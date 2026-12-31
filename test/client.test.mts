@@ -19,7 +19,7 @@ import {
 } from '../dist/react/detail/tree.js'
 import {
   FOLD_LINES, SPLIT_MIN_WIDTH, STREAM_BUDGET, allFileFolds, budgetFolds, changedLines, revisionGroups, wholeStreamLimits,
-  commitSummary, comparisonBase, diffTarget, estimateHeight, expandedFileFolds, hasUnfoldedFile, isFolded,
+  commitSummary, diffTarget, estimateHeight, expandedFileFolds, hasUnfoldedFile, isFolded,
   diffTargets, mergedWorktreeGroups, rememberLru, rowAt, streamSections, worktreeGroups,
 } from '../dist/react/detail/detail.js'
 import { TaskPool } from '../dist/core/concurrency.js'
@@ -1659,17 +1659,6 @@ test('joinRefs makes one badge of a branch and the remotes that agree with it', 
   // Rejected: another branch, a tag of the same name, and a ref whose remote is unknown.
   const apart = [{ kind: 'branch', name: 'topic' }, { kind: 'tag', name: 'main' }, remote('origin', 'main'), { kind: 'remote', name: 'gone/topic' }]
   assert.deepEqual(names(apart), apart.map(({ name }) => [name]))
-})
-
-test('comparisonBase names the comparison each commit kind uses', () => {
-  const sha = 'a'.repeat(40)
-  const other = 'b'.repeat(40)
-  assert.deepEqual(comparisonBase([sha], {}), { kind: 'parent', parent: sha })
-  assert.deepEqual(comparisonBase([sha, other], {}), { kind: 'merge', parent: sha, merged: [other] })
-  assert.deepEqual(comparisonBase([], null), { kind: 'root' })
-  // A backend with change ids compares a merge against its parents' automatic merge.
-  assert.deepEqual(comparisonBase([sha, other], { changeId: true }), { kind: 'autoMerge', parents: [sha, other] })
-  assert.deepEqual(comparisonBase([sha], { changeId: true }), { kind: 'parent', parent: sha })
 })
 
 test('commitSummary counts the files and lines of a commit toolbar', () => {

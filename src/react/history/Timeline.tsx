@@ -29,7 +29,7 @@ import type { ElementLike } from '../keys.js'
 import { ChangeActionsButton, CopyIdButton, LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
 import type { RefActivation, RefBadgeProps, RefView } from '../ui.jsx'
 import { Bar, TimelineSkeleton } from '../skeleton.jsx'
-import { TimelineRows } from './TimelineRows.jsx'
+import { RevisionStat, RowTitle, TimelineRows } from './TimelineRows.jsx'
 import type { OpenStep } from './TimelineRows.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
 import type { TimelineControl } from './useTimelineNavigation.js'
@@ -177,6 +177,19 @@ export interface TimelineProps {
   onScrollOffset?: (top: number) => void
 }
 
+/** The lines a working tree changed. */
+function WorktreeStat({ status, t, locale }: { status: TimelineStatus | null; t: Translate; locale?: string }) {
+  if (status === null) return null
+  const summary = worktreeSummary(status)
+  if (summary.changed === 0) return null
+  return (
+    <span className="vcs-timeline-stat">
+      <UntrackedStat added={summary.untrackedAdded} t={t} locale={locale} />
+      <LineStat added={summary.added} deleted={summary.deleted} locale={locale} />
+    </span>
+  )
+}
+
 /** The working-tree row's second line. */
 function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStatus | null; statusState: string; t: Translate; locale?: string }) {
   if (status === null) {
@@ -190,13 +203,7 @@ function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStat
   }
   const summary = worktreeSummary(status)
   if (summary.changed === 0) return <span>{t('changes.clean')}</span>
-  return (
-    <>
-      <span className="vcs-worktree-change-count">{formatPlural(t, 'timeline.changes', summary.changed, locale)}</span>
-      <UntrackedStat added={summary.untrackedAdded} t={t} locale={locale} />
-      <LineStat added={summary.added} deleted={summary.deleted} locale={locale} />
-    </>
-  )
+  return <span className="vcs-worktree-change-count">{formatPlural(t, 'timeline.changes', summary.changed, locale)}</span>
 }
 
 /** Render the timeline. */
@@ -247,7 +254,9 @@ export function Timeline({
       return (
         <Tooltip label={worktree.path} side="right" delayMs={450} maxWidth={400}>
           <button className="vcs-timeline-row vcs-worktree-row" data-clean={clean ? 'true' : undefined} {...common}>
-            <span className="vcs-timeline-title">{worktree.label}</span>
+            <RowTitle stat={<WorktreeStat status={treeStatus} t={t} locale={locale} />}>
+              <span className="vcs-timeline-title">{worktree.label}</span>
+            </RowTitle>
             <span className="vcs-timeline-meta">
               {worktree.refLabel === null ? null : <span className="vcs-worktree-ref">{worktree.refLabel}</span>}
               {treeStatus === null && worktree.pendingLabel !== undefined ? <span>{worktree.pendingLabel}</span>
@@ -286,9 +295,11 @@ export function Timeline({
             {...common}
             {...(openMenu === undefined ? {} : rowActions(openMenu))}
           >
-            <Tooltip label={message} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
-              <span className="vcs-timeline-title">{message}</span>
-            </Tooltip>
+            <RowTitle stat={open ? <RevisionStat stat={step!.stat} t={t} locale={locale} /> : null}>
+              <Tooltip label={message} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
+                <span className="vcs-timeline-title">{message}</span>
+              </Tooltip>
+            </RowTitle>
             {meta.inside}
           </button>
           {meta.beside}
@@ -332,10 +343,7 @@ export function Timeline({
           </Tooltip>
         )}
         {workingSummary !== undefined && workingSummary.changed > 0 ? (
-          <>
-            <span>{formatPlural(t, 'timeline.changes', workingSummary.changed, locale)}</span>
-            <LineStat added={workingSummary.added} deleted={workingSummary.deleted} locale={locale} />
-          </>
+          <span>{formatPlural(t, 'timeline.changes', workingSummary.changed, locale)}</span>
         ) : null}
         {copies.some(copy => copy.statusState === 'error') ? <span className="vcs-timeline-error">{t('changes.error')}</span> : null}
         {showAuthor ? <span className="vcs-timeline-author">{commit.author}</span> : null}
@@ -358,7 +366,15 @@ export function Timeline({
             {...common}
             {...(openMenu === undefined ? {} : rowActions(openMenu))}
           >
-            <span className="vcs-timeline-title">{subject}</span>
+            <RowTitle stat={open && step!.stat !== null ? <RevisionStat stat={step!.stat} t={t} locale={locale} />
+              : workingSummary === undefined ? null : (
+                <span className="vcs-timeline-stat">
+                  <LineStat added={workingSummary.added} deleted={workingSummary.deleted} locale={locale} />
+                </span>
+              )}
+            >
+              <span className="vcs-timeline-title">{subject}</span>
+            </RowTitle>
             {meta.inside}
           </button>
         </Tooltip>

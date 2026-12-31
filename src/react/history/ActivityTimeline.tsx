@@ -16,7 +16,7 @@ import { localActivityDay } from './activity-model.js'
 import type { ActivityModel, ActivityStop } from './activity-model.js'
 import { hasSeveralAuthors } from './commits.js'
 import { DEFAULT_ROW_HEIGHT as ROW_HEIGHT, resolveColor } from './layout.js'
-import { TimelineRows } from './TimelineRows.jsx'
+import { RevisionStat, RowTitle, TimelineRows } from './TimelineRows.jsx'
 import type { OpenStep } from './TimelineRows.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
 import type { TimelineControl, TimelineKeyEvent } from './useTimelineNavigation.js'
@@ -228,11 +228,13 @@ export function ActivityTimeline({
         }}
         onDoubleClick={() => { onReveal(entry, false) }}
       >
-        <Tooltip label={row.kind === 'member' ? undefined : subject} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
-          <span className="vcs-timeline-title">
-            {row.kind === 'member' ? repoLabel : subject}
-          </span>
-        </Tooltip>
+        <RowTitle stat={index === navigation.openRow ? <RevisionStat stat={step!.stat} t={t} locale={locale} /> : null}>
+          <Tooltip label={row.kind === 'member' ? undefined : subject} side="right" delayMs={450} onlyWhenClipped maxWidth={380}>
+            <span className="vcs-timeline-title">
+              {row.kind === 'member' ? repoLabel : subject}
+            </span>
+          </Tooltip>
+        </RowTitle>
         <span className="vcs-timeline-meta">
           {row.kind === 'single' || row.kind === 'burst' ? repoLabel : null}
           {toggle}

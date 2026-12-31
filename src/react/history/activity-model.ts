@@ -16,7 +16,6 @@ export interface ActivityModel {
   rows: ActivityRow[]
   rowIndex: ReadonlyMap<string, number>
   selectable: number[]
-  eventOfEntry(key: string): string | undefined
   rowForEntry(key: string): string | undefined
 }
 
@@ -125,7 +124,6 @@ export function buildActivity(
   const orderedRepos = new Map(repositories.map((repo, index) => [repo, index]))
   const inputOrder = new Map(entries.map((entry, index) => [entry, index]))
   const rows: ActivityRow[] = []
-  const events = new Map<string, string>()
   const visibleRows = new Map<string, string>()
   for (const [date, day] of groupBy(entries, entry => dayOf(entry.time))) {
     rows.push({ kind: 'day', key: `day\0${date}`, date,
@@ -146,7 +144,6 @@ export function buildActivity(
       for (const [index, member] of members.entries()) {
         const memberKey = entryKey(member)
         const child = open && (kind === 'batch' || (kind === 'burst' && index > 0))
-        events.set(memberKey, key)
         visibleRows.set(memberKey, child ? memberKey : key)
         if (child) rows.push({ kind: kind === 'batch' ? 'member' : 'child', key: memberKey, event: key, entry: member })
       }
@@ -155,7 +152,6 @@ export function buildActivity(
   return {
     rows, rowIndex: new Map(rows.map((row, index) => [row.key, index])),
     selectable: rows.flatMap((row, index) => row.kind === 'day' ? [] : [index]),
-    eventOfEntry: key => events.get(key),
     rowForEntry: key => visibleRows.get(key),
   }
 }

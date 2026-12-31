@@ -1,6 +1,11 @@
 /** The windowed rows every timeline draws: each row, the open one with its step below it, and the lanes beside them. */
 
 import type { CSSProperties, ReactNode } from 'react'
+import type { StepStat } from '../detail/DetailPane.jsx'
+import { formatPlural } from '../format.js'
+import { Tooltip } from '../primitives.js'
+import type { Translate } from '../translate.js'
+import { LineStat } from '../ui.jsx'
 import { Graph } from './Graph.jsx'
 import type { GraphLayout } from './layout.js'
 import { rowTop } from './rows.js'
@@ -11,7 +16,24 @@ export interface OpenStep {
   /** The open row, or -1 while that row is not loaded. */
   row: number
   content: ReactNode
+  /** How much it changed, which the open row says after its title. */
+  stat: StepStat | null
   onClose: () => void
+}
+
+/** A row's first line: what it is called, and then how much it changed, as a file's row has it. */
+export function RowTitle({ stat, children }: { stat?: ReactNode; children: ReactNode }) {
+  return <span className="vcs-timeline-line">{children}{stat}</span>
+}
+
+/** The lines an open revision changed; its files are listed right below. */
+export function RevisionStat({ stat, t, locale }: { stat: StepStat | null; t: Translate; locale?: string | undefined }) {
+  if (stat === null || stat.added + stat.deleted === 0) return null
+  return (
+    <Tooltip label={formatPlural(t, 'detail.fileCount', stat.count, locale)} side="top" delayMs={350}>
+      <span className="vcs-timeline-stat"><LineStat added={stat.added} deleted={stat.deleted} locale={locale} /></span>
+    </Tooltip>
+  )
 }
 
 interface TimelineRowsProps {

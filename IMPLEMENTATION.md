@@ -1582,7 +1582,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   - 展开的提交行与贮藏行把第二行（`.vcs-timeline-meta-open`）放在行按钮旁边而不是里面，
     徽标与 `CopyIdButton` 才能是真正的按钮；其余位置的单击与右键仍转给行。
   - `detail/UnlessInRow.tsx` 包住可能与行重复的事实：它在展开的行里找写着同样文字的元素，
-    并看那里有没有被截断，行已写全就把自己设为 `hidden`。 每次渲染后都重新比较，行变宽变窄时由 `ResizeObserver` 触发。
+    并看那里有没有被截断，行已写全就把自己设为 `hidden`。 每次渲染后都重新比较，
+    行变宽变窄时由观察第一行（`.vcs-timeline-line`）的 `ResizeObserver` 触发。
   - 变更树没有自己的滚动容器。 `detail/tree-view.ts` 的 `treeView` 给出它看出去的窗口：
     滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行。
     `ChangeTree` 的定位、翻页、锚点与光标跟随都只经这个窗口读写滚动。
@@ -1615,9 +1616,13 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   卡片头框 `.vcs-card-head::before` 与 `.vcs-card-body` 的左右边距都取这组变量，
   因此展开不改动行本身的几何，卡片头框只在行下方绘制，不参与布局；
   变更树窄于 640 px（`SPLIT_MIN_WIDTH`）时将 `FileDiff` 的 `split` 置为 `false` 单栏渲染。
-  行右端只外露全部收起；暂存分组、整文件、左右对比、
-  自动换行与光标留在视口始终是 `RenderMenu`（「渲染」）的复选项（`menuitemcheckbox`，
-  `data-render-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
+  暂存分组、整文件、左右对比、自动换行与光标留在视口始终是 `RenderMenu`（「渲染」）的复选项（`menuitemcheckbox`，
+  `data-render-option`），放不下左右对比时该项说明受限的原因，菜单不随变更树滚动关闭。
+  时间线的菜单由 `detail/DiffRenderMenu.tsx` 组成，
+  放在 `HistoryHeader`（临时 Git 视图里是 `GitViewHistory`）的工具行末尾。
+  它不在这一步里，所以经 `DetailPaneControl` 找展开的那一步：`preserveLine` 让会增减行数的选项留住正在读的行，
+  `toggleStageLayout` 带着折叠状态与位置换到另一种暂存分组；没有展开的行时直接写入偏好。
+  `DetailPane` 反过来用 `onSplitFits` 报告宽度是否够左右对比，用 `onStat` 报告增删合计，由行写在标题后面。
   改写行的画法是其后的一组单选项（`menuitemradio`，`data-diff-style`），写入 `diffStyle`。
   `diff/inline.ts` 是与 React 无关的纯函数：`compareLine` 把两行切成词，按最长公共子序列对齐，再把夹在两处改动之间、
   比两者都短的不变文字并进改动；`isLocalChange` 以 `LOCAL_KEPT_MIN`（0.5）与 `LOCAL_PLACES_MAX`（3）判定局部；
@@ -1773,7 +1778,6 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 
 `activity-model.ts` 按本地日期分段，先按说明与 30 分钟窗口找跨仓库改动，再按仓库把间隔不超过 45 分钟的提交合段。
 索引同时记录活动、可见行和条目身份，折叠或重分组后用条目身份恢复选中；
-父提交与贮藏基底只在同一仓库的目标已加载时链接，先展开对应活动再选中。
 `activityLayout` 用同一个 `Graph` 画两条固定 lane：一条按日期断开的中性主线，一条展开时连住子行的旁支。
 `ActivityTimeline` 和 `Timeline` 共用虚拟窗口、滚动跟随和方向键；活动列表变动时用第一可见行的键保持滚动位置。
 

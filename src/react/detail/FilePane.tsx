@@ -326,14 +326,6 @@ export function FilePane({
                   {copied ? <CheckIcon /> : <CopyIcon />}
                 </IconButton>
               )}
-              <RenderMenu
-                t={t}
-                options={[
-                  { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
-                  ...ignored === undefined ? []
-                    : [{ id: 'ignored' as const, label: t('file.showIgnored'), checked: ignored.shown, onToggle: () => { ignored.onToggle(!ignored.shown) } }],
-                ]}
-              />
               {shown?.canRevert === true ? (
                 <Tooltip label={t('file.revertHint')} side="bottom" align="end" delayMs={250} maxWidth={320}>
                   <Button variant="ghost" size="sm" className="vcs-file-revert" onClick={() => { view.current?.revert() }}>{t('file.revert')}</Button>
@@ -352,6 +344,15 @@ export function FilePane({
                   <kbd className="vcs-key" aria-hidden="true">{commandKeys('S').join('')}</kbd>
                 </Button>
               )}
+              {/* Last, as in the timeline's header, so it stays put when a file opens or gains its buttons. */}
+              <RenderMenu
+                t={t}
+                options={[
+                  { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
+                  ...ignored === undefined ? []
+                    : [{ id: 'ignored' as const, label: t('file.showIgnored'), checked: ignored.shown, onToggle: () => { ignored.onToggle(!ignored.shown) } }],
+                ]}
+              />
             </>
           ),
         }}

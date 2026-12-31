@@ -91,7 +91,7 @@ test('expanded activities are followed by their own rows; extending them retains
   const entries = [newest, batch, second, earlier]
   const collapsed = model(entries)
   const burstKey = entryKey(newest)
-  const batchKey = collapsed.eventOfEntry(entryKey(batch))!
+  const batchKey = collapsed.rowForEntry(entryKey(batch))!
   const expanded = [burstKey, batchKey]
   const open = model(entries, expanded)
   assert.deepEqual(open.rows.slice(1).map(row => [row.kind, row.key]), [
@@ -99,13 +99,14 @@ test('expanded activities are followed by their own rows; extending them retains
     ['member', entryKey(batch)], ['member', entryKey(second)],
   ])
   assert.equal(open.rowForEntry(entryKey(second)), entryKey(second))
-  assert.equal(open.eventOfEntry(entryKey(second)), batchKey)
   assert.equal(open.rowIndex.get(entryKey(earlier)), 2)
   const olderBurst = commit(alpha, 5, 7800)
   const olderBatch = commit(gamma, 6, 7600, 'sync')
   const extended = model([...entries, olderBurst, olderBatch], expanded)
-  assert.equal(extended.eventOfEntry(entryKey(olderBurst)), burstKey)
-  assert.equal(extended.eventOfEntry(entryKey(olderBatch)), batchKey)
+  assert.deepEqual(extended.rows.slice(1).map(row => [row.kind, row.key]), [
+    ['burst', burstKey], ['child', entryKey(earlier)], ['child', entryKey(olderBurst)], ['batch', batchKey],
+    ['member', entryKey(batch)], ['member', entryKey(second)], ['member', entryKey(olderBatch)],
+  ])
   assert.equal(extended.rows[activitySelection(extended, entryKey(second), entryKey(second))]?.key, entryKey(second))
 })
 
@@ -113,7 +114,7 @@ test('selection recovers by entry when collapsing or when an older peer turns a 
   const a = commit(alpha, 1, 4000, 'sync')
   const b = commit(beta, 2, 3500, 'sync')
   const closed = model([a, b])
-  const batchKey = closed.eventOfEntry(entryKey(a))
+  const batchKey = closed.rowForEntry(entryKey(a))
   assert.equal(closed.rows[activitySelection(closed, entryKey(a), entryKey(a))]?.key, batchKey)
   assert.equal(closed.rows[activitySelection(closed, entryKey(b), entryKey(b))]?.key, batchKey)
   assert.equal(closed.rows[activitySelection(closed, 'missing', 'also missing')]?.key, batchKey)
@@ -129,7 +130,7 @@ test('activity layout has a neutral spine for each day and follows expansion wit
   const previous = commit(delta, 6, -50)
   const entries = [newest, merge, batch, member, saved, previous]
   const collapsed = model(entries)
-  const open = model(entries, [entryKey(newest), collapsed.eventOfEntry(entryKey(batch))!])
+  const open = model(entries, [entryKey(newest), collapsed.rowForEntry(entryKey(batch))!])
   const graph = activityLayout(open.rows, repos)
   const [dayDot, burst, mergeDot, square, firstMember, secondMember, diamond, previousDay, last] = graph.dots
   assert.equal(dayDot, null)

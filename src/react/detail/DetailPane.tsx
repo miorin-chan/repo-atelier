@@ -14,7 +14,7 @@
  * layer finds it untouched.
  */
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from 'react'
 import type { Translate } from '../translate.js'
 import type {
@@ -28,7 +28,7 @@ import { sharedRefs } from '../worktrees.js'
 import { errorMessage, formatCount, formatDateTime, formatPlural, shortSha } from '../format.js'
 import { messageBody } from '../history/commits.js'
 import {
-  Button, CopyIdButton, FoldIcon, IconButton, JoinedRefBadge, LineStat, StashIcon,
+  Button, CopyIdButton, FoldIcon, IconButton, JoinedRefBadge, StashIcon,
 } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { TreeSkeleton } from '../skeleton.jsx'
@@ -37,10 +37,9 @@ import { Tooltip } from '../primitives.js'
 import { buildNodeRows } from './tree.js'
 import type { DirRow, FileEntry, GroupRow, NavRow, UntrackedChild } from './tree.js'
 import {
-  SPLIT_MIN_WIDTH, allFileFolds, budgetFolds, commitSummary, comparisonBase, diffTargets,
+  SPLIT_MIN_WIDTH, allFileFolds, budgetFolds, commitSummary, diffTargets,
   expandedFileFolds, hasUnfoldedFile, isFolded, mergedWorktreeGroups, rememberLru, revisionGroups, streamSections, worktreeGroups,
 } from './detail.js'
-import type { ComparisonBase } from './detail.js'
 import { ChangeTree } from './ChangeTree.jsx'
 import type { CodeFrameSlot } from './CodeFrame.jsx'
 import type { FileVersion } from './browse.js'
@@ -50,14 +49,13 @@ import type { FileAccess, FilePaneControl, IgnoredFiles, OpenFile } from './File
 import { readingLineKey } from './reading-line.js'
 import type { ReadingLines, TextVersion } from './reading-line.js'
 import { useDraftPaths } from '../drafts.js'
-import { RenderMenu } from './RenderMenu.jsx'
 import { StepBar } from './StepBar.jsx'
 import { UnlessInRow } from './UnlessInRow.jsx'
 import type { FoldedColumn } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, OpenTarget, RowExpansion } from './ChangeTree.js'
 import type { ReadingAnchor } from '../state.js'
 import type { LineRange } from '../diff/context.js'
-import type { DiffStyle } from '../diff/inline.js'
+import type { DiffDisplay } from './DiffRenderMenu.jsx'
 
 /* The arrow turns back on itself: a U-turn, not a corner with a stub. */
 const STAGE_HISTORY_PATHS: Readonly<Record<'undo' | 'redo', string>> = {
@@ -143,25 +141,9 @@ interface CommitHeaderProps {
   capabilities: RepositoryCapabilities | null
   onRefActions: DetailPaneProps['onRefActions']
   onOpenConflict?: ((path: string | null, trigger: HTMLButtonElement) => void) | undefined
-  onSelectCommit: (sha: string) => void
-  isLoaded: (sha: string) => boolean
   onRetry: () => void
   t: Translate
   locale?: string
-}
-
-function ParentLink({ sha, isLoaded, onSelectCommit, t }: Pick<CommitHeaderProps, 'isLoaded' | 'onSelectCommit' | 't'> & { sha: string }) {
-  return isLoaded(sha) ? (
-    <Tooltip label={t('commit.showParent', { sha: shortSha(sha) })} side="top" delayMs={250}>
-      <button type="button" className="vcs-parent vcs-parent-link" onClick={() => { onSelectCommit(sha) }}>
-        <code>{shortSha(sha)}</code>
-      </button>
-    </Tooltip>
-  ) : (
-    <Tooltip label={sha} side="top" delayMs={300}>
-      <code className="vcs-parent">{shortSha(sha)}</code>
-    </Tooltip>
-  )
 }
 
 /** An automatic merge can contain conflicts even when the step changed no files. */
@@ -192,42 +174,6 @@ function CommitConflicts({ paths, onOpenConflict, t, locale }: Pick<CommitHeader
   )
 }
 
-/** Stands for the elements of a phrase while the phrase is translated. */
-const SLOT = '\uFFFC'
-
-/** A translated phrase about revisions, with links where it names them. */
-function RevisionPhrase({ k, shas, ...link }: Pick<CommitHeaderProps, 'isLoaded' | 'onSelectCommit' | 't'> & { k: string; shas: readonly string[] }) {
-  const [before, after = ''] = link.t(k, { sha: SLOT }).split(SLOT)
-  return <span>{before}{shas.map((sha, index) => <Fragment key={sha}>{index > 0 ? ' ' : null}<ParentLink sha={sha} {...link} /></Fragment>)}{after}</span>
-}
-
-/** What a commit's changes are compared against, as links to those revisions. */
-function Comparison({ base, ...link }: Pick<CommitHeaderProps, 'isLoaded' | 'onSelectCommit' | 't'> & { base: ComparisonBase }) {
-  switch (base.kind) {
-    case 'root': return <span>{link.t('commit.baseRoot')}</span>
-    case 'parent': return <RevisionPhrase k="commit.baseParent" shas={[base.parent]} {...link} />
-    case 'autoMerge': return <RevisionPhrase k="commit.baseAutoMerge" shas={base.parents} {...link} />
-    case 'merge': return (
-      <>
-        <RevisionPhrase k="commit.baseMerge" shas={[base.parent]} {...link} />
-        <RevisionPhrase k="commit.mergedParent" shas={base.merged} {...link} />
-      </>
-    )
-  }
-}
-
-/** How much a revision changed; its files are listed right below. */
-function RevisionStat({ files, t, locale }: { files: readonly FileEntry[] | undefined; t: Translate; locale?: string }) {
-  if (files === undefined || files.length === 0) return null
-  const counts = commitSummary(files)
-  return (
-    <span className="vcs-node-stat">
-      {formatPlural(t, 'detail.fileCount', counts.count, locale)}
-      <LineStat added={counts.added} deleted={counts.deleted} locale={locale} />
-    </span>
-  )
-}
-
 /** Refs the open row leaves out behind its `+N`, or cuts off. */
 function RemainingRefs({ refs, sha, remoteBookmarks, onRefActions }: {
   refs: readonly RefView[]
@@ -248,12 +194,11 @@ function RemainingRefs({ refs, sha, remoteBookmarks, onRefActions }: {
 }
 
 /**
- * What a commit's row cannot show: its exact date, what it is compared
- * against, how much it changed, and the message below its title. Whatever the
- * row leaves out or cuts off joins them.
+ * What a commit's row cannot show: its exact date and the message below its
+ * title. Whatever the row leaves out or cuts off joins them.
  */
 function CommitHeader({
-  reading, summary, node, refs, repository, capabilities, onRefActions, onOpenConflict, onSelectCommit, isLoaded, onRetry, t, locale,
+  reading, summary, node, refs, repository, capabilities, onRefActions, onOpenConflict, onRetry, t, locale,
 }: CommitHeaderProps) {
   const detail = reading.detail?.kind === 'commit' ? reading.detail.commit : null
   const commit = detail ?? summary ?? null
@@ -278,8 +223,6 @@ function CommitHeader({
           {detail === null || detail.committer === detail.author ? null : <span>{t('commit.committer')} {detail.committer}</span>}
           {committedLater ? <span>{t('commit.committedAt', { time: formatDateTime(detail.committerTime, locale) })}</span> : null}
           <UnlessInRow part="id"><CopyIdButton kind="commit" id={commit.sha} t={t} /></UnlessInRow>
-          <Comparison base={comparisonBase(commit.parents, capabilities)} isLoaded={isLoaded} onSelectCommit={onSelectCommit} t={t} />
-          <RevisionStat files={detail?.files} t={t} locale={locale} />
         </div>
       )}
       {reading.status === 'error' ? (
@@ -301,8 +244,8 @@ function CommitHeader({
 }
 
 /** What a stash's row cannot show, above its read-only file tree. */
-function StashHeader({ reading, entry, repository, onSelectCommit, isLoaded, onRetry, t, locale }: Pick<CommitHeaderProps,
-  'reading' | 'repository' | 'onSelectCommit' | 'isLoaded' | 'onRetry' | 't' | 'locale'> & { entry: StashEntry | null }) {
+function StashHeader({ reading, entry, repository, onRetry, t, locale }: Pick<CommitHeaderProps,
+  'reading' | 'repository' | 'onRetry' | 't' | 'locale'> & { entry: StashEntry | null }) {
   const detail = reading.detail?.kind === 'stash' ? reading.detail.stash : null
   const stash = detail ?? entry
   const untracked = detail?.files.filter(file => file.untracked === true).length ?? 0
@@ -316,8 +259,6 @@ function StashHeader({ reading, entry, repository, onSelectCommit, isLoaded, onR
           <div className="vcs-node-facts">
             <UnlessInRow part="time">{formatDateTime(stash.time * 1_000, locale)}</UnlessInRow>
             <UnlessInRow part="author" text={branch}>{t('stash.madeOn', { branch })}</UnlessInRow>
-            <RevisionPhrase k="stash.base" shas={[stash.base]} isLoaded={isLoaded} onSelectCommit={onSelectCommit} t={t} />
-            <RevisionStat files={detail?.files} t={t} locale={locale} />
             {detail !== null && detail.staged > 0 ? <span>{formatPlural(t, 'stash.staged', detail.staged, locale)}</span> : null}
             {untracked > 0 ? <span>{formatPlural(t, 'stash.untrackedCount', untracked, locale)}</span> : null}
           </div>
@@ -384,7 +325,14 @@ export interface DetailPaneControl {
   restoreFocus(): boolean
   handleKeyDown(event: ReactKeyboardEvent<HTMLElement>): boolean
   isSettled(): boolean
+  /** Make a change that moves lines, keeping the one being read in place. */
+  preserveLine(change: () => void): void
+  /** Show staged and unstaged changes as one or apart; false where this step has no staging. */
+  toggleStageLayout(): boolean
 }
+
+/** How much a step changed, once all its files are known. */
+export type StepStat = ReturnType<typeof commitSummary>
 
 /** The file layer over the frame, whose state lives above the node so that it outlives a node that changes under it. */
 export interface FileLayer {
@@ -426,20 +374,14 @@ export interface DetailPaneProps {
   /** Unchanged lines each file expanded, by row key. */
   context: Record<string, LineRange[]>
   onSetContext: (key: string, ranges: LineRange[]) => void
-  /** Whether open files show their whole text. */
-  wholeFile?: boolean
-  /** Change that; absent where the panel offers no whole-file reading. */
-  onToggleWholeFile?: ((wholeFile: boolean) => void) | undefined
-  split: boolean
-  wrap: boolean
-  onToggleSplit: (split: boolean) => void
+  /** How the diffs are drawn, which the Render menu above the timeline sets. */
+  display: DiffDisplay
+  /** Wrap the lines of the file layer, whose own menu offers it too. */
   onToggleWrap: (wrap: boolean) => void
-  /** How a one-column diff draws rewritten lines. */
-  diffStyle: DiffStyle
-  onSetDiffStyle: (diffStyle: DiffStyle) => void
-  /** Whether a scroll moves the cursor when it would leave the view. */
-  cursorInView: boolean
-  onToggleCursorInView: (cursorInView: boolean) => void
+  /** Hear whether the step is wide enough for a side-by-side diff. */
+  onSplitFits?: (fits: boolean) => void
+  /** Hear how much a commit or a stash changed, for its row to say; null while that is unknown. */
+  onStat?: (stat: StepStat | null) => void
   /** The file layer; absent where the panel opens no files. */
   files?: FileLayer | undefined
   /** The frame an open file takes. */
@@ -451,8 +393,6 @@ export interface DetailPaneProps {
   /** The panel's layout control, at the end of the file layer's title row. */
   layout?: ReactNode
   onLeaveNav: () => void
-  onSelectCommit: (sha: string) => void
-  isLoaded: (sha: string) => boolean
   onMissing?: () => void
   onSettled?: (hasRows: boolean) => void
   revision: number
@@ -497,15 +437,15 @@ interface Return {
 export function DetailPane({
   api, repo, node, summary, stashEntry, status, statusState, statusError,
   dirChildren, loadingDirs, dirs, collapsed, onToggleDir,
-  folds, onToggleFold, onSetFolds, context, onSetContext, split, wrap, onToggleSplit, onToggleWrap, diffStyle, onSetDiffStyle,
-  cursorInView, onToggleCursorInView,
-  wholeFile = false, onToggleWholeFile, mergeStaging = true, onToggleStageLayout, files, frame,
-  folded = [], layout, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
+  folds, onToggleFold, onSetFolds, context, onSetContext, display, onToggleWrap, onSplitFits, onStat,
+  mergeStaging = true, onToggleStageLayout, files, frame,
+  folded = [], layout, onLeaveNav, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onSaveStash, onStage, stageDisabled, t, locale,
   onStageHistory, onInteractionChange, worktree = null, snapshotError = null, showCurrentHead = true,
   repository, toolsStart, notes, worktreePrompt,
 }: DetailPaneProps) {
+  const { split, wrap, diffStyle, cursorInView, wholeFile } = display
   const isWorktree = worktree !== null
   const selectedStash = capabilities?.stashOps === true ? stashSha(node) : null
   const canMergeStaging = isWorktree && capabilities?.staging === true
@@ -584,10 +524,17 @@ export function DetailPane({
   const someUnfolded = useMemo(() => hasUnfoldedFile(allSections, folds), [allSections, folds])
   const splitFits = width === 0 || width >= SPLIT_MIN_WIDTH
   const showSplit = split && splitFits
-  const canWhole = capabilities?.contentRead === true && onToggleWholeFile !== undefined
-  // Too narrow for a side-by-side comparison, the split option says what holds it back.
-  const constrainedSplit = splitFits ? undefined
-    : `${t(split ? 'diff.splitNarrowOff' : 'diff.splitNarrowOn')} ${t('diff.splitNarrow')}`
+  const canWhole = capabilities?.contentRead === true
+  useLayoutEffect(() => { onSplitFits?.(splitFits) }, [onSplitFits, splitFits])
+  // A list cut short would give the row a total that is too small.
+  const stat = useMemo(() => {
+    const detail = reading.detail?.kind === 'commit' ? reading.detail.commit : reading.detail?.stash
+    return detail === undefined || reading.truncated ? null : commitSummary(detail.files)
+  }, [reading.detail, reading.truncated])
+  useLayoutEffect(() => {
+    onStat?.(stat)
+    return () => { onStat?.(null) }
+  }, [onStat, stat])
 
   /** Collapse or expand one row: file folds, group and directory expansion. */
   const toggleRow = useCallback((row: NavRow, nextExpanded: boolean) => {
@@ -609,22 +556,9 @@ export function DetailPane({
     else bulkFold(mode)
   }
 
-  /** Change the whole-file reading, keeping the line being read in place. */
-  const toggleWholeFile = () => {
-    const toggle = () => { onToggleWholeFile?.(!wholeFile) }
-    if (treeControl.current !== null) treeControl.current.preserveLine(toggle)
-    else toggle()
-  }
-
-  /** Change how rewritten lines are drawn, keeping the line being read in place. */
-  const chooseDiffStyle = (style: DiffStyle) => {
-    if (style === diffStyle) return
-    const choose = () => { onSetDiffStyle(style) }
-    if (treeControl.current !== null) treeControl.current.preserveLine(choose)
-    else choose()
-  }
-
-  const toggleStageLayout = () => {
+  const toggleStageLayout = useRef((): boolean => false)
+  toggleStageLayout.current = () => {
+    if (!canMergeStaging || onToggleStageLayout === undefined) return false
     const anchor = treeControl.current?.readingAnchor() ?? null
     const nextSections = streamSections(merged ? sourceGroups : mergedGroups, dirChildren, rev)
     const open = new Set(allSections.filter(section => folds[section.key] === false).map(section => section.entry.path))
@@ -644,7 +578,8 @@ export function DetailPane({
         nextAnchor = { key, offset: 0 }
       }
     }
-    onToggleStageLayout?.(!merged, nextAnchor, nextFolds)
+    onToggleStageLayout(!merged, nextAnchor, nextFolds)
+    return true
   }
 
   /** Whether the node's files are the ones on disk that the panel writes. */
@@ -809,6 +744,11 @@ export function DetailPane({
       isSettled() {
         return settled || covered
       },
+      preserveLine(change: () => void) {
+        if (treeControl.current === null) change()
+        else treeControl.current.preserveLine(change)
+      },
+      toggleStageLayout: () => toggleStageLayout.current(),
     }
     function focusPrompt() {
       prompt.current?.querySelector('button')?.focus({ preventScroll: true })
@@ -826,7 +766,7 @@ export function DetailPane({
   const header = isWorktree
     ? <WorktreeHeader status={status} statusState={statusState} statusError={statusError} t={t} />
     : selectedStash !== null ? (
-      <StashHeader reading={reading} entry={stashEntry} repository={repository} onSelectCommit={onSelectCommit} isLoaded={isLoaded}
+      <StashHeader reading={reading} entry={stashEntry} repository={repository}
         onRetry={() => { setAttempt(value => value + 1) }} t={t} locale={locale} />
     ) : (
       <CommitHeader
@@ -845,8 +785,6 @@ export function DetailPane({
             files.onOpen({ path: null, node: files.node, focus: 'search' })
           }
         } : undefined}
-        onSelectCommit={onSelectCommit}
-        isLoaded={isLoaded}
         onRetry={() => { setAttempt(value => value + 1) }}
         t={t}
         locale={locale}
@@ -961,29 +899,6 @@ export function DetailPane({
               <StashIcon />
             </IconButton>
           )}
-          {/* Every rendering preference is in the one Render menu. */}
-          <RenderMenu
-            t={t}
-            options={[
-              ...canMergeStaging && onToggleStageLayout !== undefined
-                ? [{ id: 'staging' as const, label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
-                : [],
-              ...canWhole
-                ? [{ id: 'whole' as const, label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
-                : [],
-              {
-                id: 'split', label: t('diff.splitAria'), checked: split,
-                description: constrainedSplit,
-                onToggle: () => { onToggleSplit(!split) },
-              },
-              { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
-              {
-                id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
-                onToggle: () => { onToggleCursorInView(!cursorInView) },
-              },
-            ]}
-            rewritten={{ diffStyle, sideBySide: showSplit, onDiffStyle: chooseDiffStyle }}
-          />
         </StepBar>
       )}
       <div className="vcs-detail-changes" inert={masked}>

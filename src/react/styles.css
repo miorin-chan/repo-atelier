@@ -2022,6 +2022,13 @@ select.vcs-dialog-input {
   align-items: center;
 }
 
+.vcs-timeline-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
 .vcs-timeline-title {
   display: block;
   min-width: 0;
@@ -2030,6 +2037,15 @@ select.vcs-dialog-input {
   line-height: 18px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* What changed follows the title, and the title gives way to it. */
+.vcs-timeline-stat {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .vcs-timeline-meta {
@@ -2098,7 +2114,7 @@ select.vcs-dialog-input {
   max-width: 100%;
 }
 
-.vcs-timeline-meta > :is(.vcs-worktree-ref, .vcs-worktree-change-count, :last-child:not(.vcs-untracked-stat, .vcs-add, .vcs-del)) {
+.vcs-timeline-meta > :is(.vcs-worktree-ref, .vcs-worktree-change-count, :last-child) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -2475,10 +2491,6 @@ select.vcs-dialog-input {
   display: none;
 }
 
-.vcs-node-stat > :is(.vcs-add, .vcs-del) {
-  margin-inline-start: 6px;
-}
-
 .vcs-commit-conflicts {
   margin: 0 0 12px;
   padding: 8px 10px;
@@ -2527,28 +2539,6 @@ select.vcs-dialog-input {
 
 @media (hover: hover) {
   .vcs-conflict-path:hover {
-    background: var(--atelier-alias-interactive-bg-hover);
-    text-decoration: underline;
-  }
-}
-
-.vcs-parent {
-  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px;
-}
-
-.vcs-parent-link {
-  padding: 0;
-  border: none;
-  border-radius: 4px;
-  color: var(--atelier-alias-brand-primary);
-  background: transparent;
-  line-height: inherit;
-  cursor: pointer;
-}
-
-@media (hover: hover) {
-  .vcs-parent-link:hover {
     background: var(--atelier-alias-interactive-bg-hover);
     text-decoration: underline;
   }

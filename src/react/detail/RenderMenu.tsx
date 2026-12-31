@@ -1,7 +1,7 @@
 /**
- * The Render menu of the step's bar and of the file layer: every rendering
- * preference of the reading in one place, at every width, so a narrowing
- * column moves no button. The staging layout, whole file, split, wrap, and
+ * The Render menu at the end of the timeline's header and of the file layer's:
+ * every rendering preference of the reading in one place, at every width, so
+ * neither a narrowing column nor an opening file moves its button. The staging layout, whole file, split, wrap, and
  * cursor-in-view options are checkboxes, and how rewritten lines are drawn is
  * one choice of three: choosing an item applies it and keeps the menu open.
  * Each item leads with the icon of what it renders, and the check mark after

@@ -6,7 +6,11 @@ import { createGitViewApi, failureOf, type ApiFailure, type GitViewStatus } from
 import { CodeFrame, createCodeFrame } from './detail/CodeFrame.jsx'
 import type { DetailPaneControl } from './detail/DetailPane.jsx'
 import { errorMessage } from './format.js'
+import { GIT_VIEW_CAPABILITIES } from '../core/capabilities.js'
 import { createGitDetailMemory, GitViewDetail } from './GitViewDetail.jsx'
+import type { StepStat } from './detail/DetailPane.jsx'
+import { DiffRenderMenu } from './detail/DiffRenderMenu.jsx'
+import type { DiffDisplay } from './detail/DiffRenderMenu.jsx'
 import { createGitHistoryMemory, GitViewHistory } from './GitViewHistory.jsx'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
 import { Tooltip } from './primitives.js'
@@ -90,6 +94,17 @@ export function GitViewPanel(props: Props) {
   const timeline = useRef<TimelineControl | null>(null)
   const detail = useRef<DetailPaneControl | null>(null)
   const [frame] = useState(createCodeFrame)
+  const [splitFits, setSplitFits] = useState(true)
+  const [stat, setStat] = useState<StepStat | null>(null)
+  // This visit starts from the panel's preferences and leaves them as they are.
+  const [display, setDisplay] = useState<DiffDisplay>(() => {
+    const { split, wrap, diffStyle, cursorInView, wholeFile } = initial
+    return memory.detail.display ?? { split, wrap, diffStyle, cursorInView, wholeFile }
+  })
+  const changeDisplay = (patch: Partial<DiffDisplay>) => {
+    memory.detail.display = { ...display, ...patch }
+    setDisplay(memory.detail.display)
+  }
   /** Set while the keyboard waits for the step it opened to load. */
   const entering = useRef(false)
   const failures = useRef<(code: string) => void>(() => {})
@@ -280,9 +295,10 @@ export function GitViewPanel(props: Props) {
     </div>
   ) : (
     <GitViewDetail api={working ? workingApi : api} root={root} node={node} status={status} loading={loading}
-      error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale} onSelect={select}
+      error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale}
       onBack={leaveStep} onMissing={onMissing} onSettled={onSettled} control={detail} frame={frame}
-      memory={memory.detail} initial={initial} showStaged={staged} />
+      memory={memory.detail} showStaged={staged}
+      display={display} onToggleWrap={wrap => { changeDisplay({ wrap }) }} onSplitFits={setSplitFits} onStat={setStat} />
   )
   return (
     <div className="vcs-git-view" data-git-view="">
@@ -317,7 +333,9 @@ export function GitViewPanel(props: Props) {
         <CodeFrame slot={frame}>
           <GitViewHistory api={api} root={root} name={name} node={node} status={status} revision={historyRevision}
             loading={loading} t={t} locale={locale} onSelect={choose} onOpen={openStep} onClose={() => { expand(false) }}
-            step={step} control={timeline} memory={memory.history} />
+            step={step} stat={stat} control={timeline} memory={memory.history}
+            render={<DiffRenderMenu display={display} onDisplay={changeDisplay} canWhole={GIT_VIEW_CAPABILITIES.contentRead}
+              splitFits={splitFits} step={detail} t={t} />} />
         </CodeFrame>
       </section>
     </div>

@@ -30,7 +30,8 @@ import type { ReadingLines } from './detail/reading-line.js'
 import { withContext } from './diff/context.js'
 import type { LineRange } from './diff/context.js'
 import type { DirRow, GroupRow, UntrackedChild } from './detail/tree.js'
-import type { RevisionState, DetailPaneControl, DetailStatusState, FileLayer } from './detail/DetailPane.jsx'
+import type { RevisionState, DetailPaneControl, DetailStatusState, FileLayer, StepStat } from './detail/DetailPane.jsx'
+import { DiffRenderMenu } from './detail/DiffRenderMenu.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
 import type { CommitActionsHandler, RefActionsHandler, StashActionsHandler } from './history/Timeline.jsx'
 import type { TimelineControl } from './history/useTimelineNavigation.js'
@@ -56,7 +57,7 @@ import { ROW_HEIGHT, Timeline } from './history/Timeline.jsx'
 import { ActivityTimeline, activityRepositories } from './history/ActivityTimeline.jsx'
 import { ActivityDetail } from './history/ActivityDetail.jsx'
 import type { ActivityReading } from './history/ActivityDetail.jsx'
-import { activityCommitKey, activityNode, activitySelection, buildActivity, entryKey } from './history/activity-model.js'
+import { activityNode, activitySelection, buildActivity, entryKey } from './history/activity-model.js'
 import type { ActivityStop } from './history/activity-model.js'
 import { useActivity } from './history/useActivity.js'
 import { isBatchScope } from './sync.js'
@@ -705,6 +706,9 @@ export function RepoAtelier({
   const activityDetailCache = useRef(new Map<string, RevisionState>())
   const timelineControl = useRef<TimelineControl | null>(null)
   const detailControl = useRef<DetailPaneControl | null>(null)
+  /** What the open step tells the frame around it. */
+  const [splitFits, setSplitFits] = useState(true)
+  const [stepStat, setStepStat] = useState<StepStat | null>(null)
   const navZoneRef = useRef<'timeline' | 'tree'>('timeline')
   const panelOwnsFocusRef = useRef(false)
   const pendingReadyFocusRef = useRef(false)
@@ -2591,9 +2595,6 @@ export function RepoAtelier({
     update({ context: withContext(stateRef.current.context, key, ranges) })
   }, [update])
 
-  /** Show open files whole, or only their changes. */
-  const toggleWholeFile = useCallback((wholeFile: boolean) => { update({ wholeFile }) }, [update])
-
   /** Select one timeline node, open its step, and focus its row. */
   const activateTimelineNode = useCallback((node: string) => {
     panelOwnsFocusRef.current = true
@@ -2730,31 +2731,6 @@ export function RepoAtelier({
     navZoneRef.current = 'timeline'
     if (!restoreNavFocus()) pendingRestoreFocusRef.current = true
   }, [restoreNavFocus])
-
-  /** Jump to a loaded commit named in the detail, such as a parent. */
-  const selectCommit = activateTimelineNode
-
-  const selectedActivityRepo = selectedActivity?.entry.repo
-  const isActivityCommitLoaded = (sha: string) => selectedActivityRepo !== undefined
-    && activityModel.eventOfEntry(activityCommitKey(selectedActivityRepo, sha)) !== undefined
-  const selectActivityParent = (sha: string) => {
-    if (selectedActivityRepo === undefined) return
-    const entry = activityCommitKey(selectedActivityRepo, sha)
-    const event = activityModel.eventOfEntry(entry)
-    if (event === undefined) return
-    const index = activityModel.rowIndex.get(event)
-    const row = index === undefined ? undefined : activityModel.rows[index]
-    panelOwnsFocusRef.current = true
-    pendingRestoreFocusRef.current = true
-    pendingDetailFocusRef.current = false
-    navZoneRef.current = 'timeline'
-    setState(previous => ({
-      ...previous, activitySelected: entry, activityEntry: entry,
-      activityExpanded: row?.kind === 'batch' || row?.kind === 'burst'
-        ? expandActivity(previous.activityExpanded, event) : previous.activityExpanded,
-    }))
-    setActivityScrollRequest(value => value + 1)
-  }
 
   // Read through a ref so the detail's request effects do not restart on every status answer.
   const fallbackNodeRef = useRef<string | null>(null)
@@ -3380,13 +3356,10 @@ export function RepoAtelier({
     selectedActivity === null || activityRepo === undefined ? null
       : <ActivityDetail
         key={selectedActivity.key} row={selectedActivity} repository={activityRepo} memory={activityReading.current}
-        onReveal={revealActivity} api={api} split={state.split} wrap={state.wrap}
-        onToggleSplit={split => { update({ split }) }} onToggleWrap={wrap => { update({ wrap }) }}
-        diffStyle={state.diffStyle} onSetDiffStyle={diffStyle => { update({ diffStyle }) }}
-        cursorInView={state.cursorInView} onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
-        wholeFile={state.wholeFile} onToggleWholeFile={toggleWholeFile}
+        onReveal={revealActivity} api={api}
+        display={state} onToggleWrap={wrap => { update({ wrap }) }} onSplitFits={setSplitFits} onStat={setStepStat}
         frame={codeFrame} folded={fileContext} layout={layoutMenu} onLeaveNav={leaveDetail}
-        onSelectCommit={selectActivityParent} isLoaded={isActivityCommitLoaded} onSettled={onDetailSettled}
+        onSettled={onDetailSettled}
         revision={activity.revision} cache={activityDiffCache.current} detailCache={activityDetailCache.current}
         control={detailControl} t={t} locale={locale}
         />
@@ -3431,16 +3404,10 @@ export function RepoAtelier({
         onSetFolds={folds => { update({ folds }) }}
         context={state.context}
         onSetContext={setContext}
-        wholeFile={state.wholeFile}
-        onToggleWholeFile={toggleWholeFile}
-        split={state.split}
-        wrap={state.wrap}
-        onToggleSplit={split => { update({ split }) }}
+        display={state}
         onToggleWrap={wrap => { update({ wrap }) }}
-        diffStyle={state.diffStyle}
-        onSetDiffStyle={diffStyle => { update({ diffStyle }) }}
-        cursorInView={state.cursorInView}
-        onToggleCursorInView={cursorInView => { update({ cursorInView }) }}
+        onSplitFits={setSplitFits}
+        onStat={setStepStat}
         files={files}
         mergeStaging={state.mergeStaging}
         onToggleStageLayout={(mergeStaging, anchor, folds) => {
@@ -3451,8 +3418,6 @@ export function RepoAtelier({
         folded={fileContext}
         layout={layoutMenu}
         onLeaveNav={leaveDetail}
-        onSelectCommit={selectCommit}
-        isLoaded={sha => commitIndex.has(sha)}
         onMissing={onMissing}
         onSettled={onDetailSettled}
         revision={selectedStashSha !== null ? stashRevision : selectedTree === null ? manual.history : revision}
@@ -3474,7 +3439,7 @@ export function RepoAtelier({
       />
     )
 
-  const step: OpenStep | null = stepOpen ? { row: activeSelectedRow, content: stepBody, onClose: closeStep } : null
+  const step: OpenStep | null = stepOpen ? { row: activeSelectedRow, content: stepBody, stat: stepStat, onClose: closeStep } : null
   const activeTimeline = allScope ? (
     <ActivityTimeline
       onCopy={actions.copyText}
@@ -3535,6 +3500,19 @@ export function RepoAtelier({
         <HistoryHeader
           folded={reposContext}
           layout={layoutAt('history')}
+          render={!allScope && state.repo === null ? null : (
+            <DiffRenderMenu
+              display={state}
+              onDisplay={update}
+              staging={!allScope && capabilities?.staging === true
+                ? { merged: state.mergeStaging, onMerged: mergeStaging => { update({ mergeStaging }) } } : undefined}
+              canWhole={allScope ? [...activityRepos.values()].some(repo => repo.capabilities?.contentRead === true)
+                : capabilities?.contentRead === true}
+              splitFits={splitFits}
+              step={detailControl}
+              t={t}
+            />
+          )}
           gitView={gitSelection && <Button size="sm" variant="outline" data-git-view-open=""
             disabled={hasOpenOverlay || actions.repoBusy || refreshing !== null} onClick={() => {
               pendingReadyFocusRef.current = false

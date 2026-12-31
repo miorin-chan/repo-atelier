@@ -1962,7 +1962,7 @@ test('a step says only what its open row leaves out or cuts off', async () => {
     const { UnlessInRow } = await loadClientModule('src/react/detail/UnlessInRow.tsx', harness)
     const h = harness.react.createElement
     const row = (open, title, refs) => h('div', { className: 'vcs-timeline-entry', ...open && { 'data-open': '' } },
-      h('span', { className: 'vcs-timeline-title' }, title),
+      h('span', { className: 'vcs-timeline-line' }, h('span', { className: 'vcs-timeline-title' }, title)),
       h('span', { className: 'vcs-timeline-meta' }, ...refs.map(name => h('span', { key: name, className: 'vcs-ref' }, name)),
         h('span', { className: 'vcs-timeline-author' }, 'main')))
     const body = harness.document.body
@@ -7143,23 +7143,25 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.equal(body.querySelector('.vcs-copy-id').attributes.get('title'), 'status.copied')
     assert.notEqual(harness.document.activeElement?.attributes?.get('data-diff-hunk-header'), undefined)
 
-    // Every rendering preference is in the one Render menu, at every width; only collapse-all stands beside it.
+    // Every rendering preference is in the one Render menu, at every width, above all the steps it holds for.
     const display = () => body.querySelector('[aria-label="detail.render"]')
     const option = id => body.querySelector(`[data-render-option="${id}"]`)
     assert.ok(body.querySelector('.vcs-diff-split') == null)
     assert.ok(body.querySelector('.vcs-diff-whole') == null)
     assert.ok((body.querySelector('[aria-label="diff.wrapAria"]')) == null, 'no display toggle stands in the header')
     assert.ok((body.querySelector('[aria-label="tree.collapseAll"]')) != null)
-    // The row ends with collapse-all, the way into the files, and the Render menu.
+    // The row ends with collapse-all and the way into the files; the Render menu ends the header.
     const tools = body.querySelector('.vcs-step-tools').children
-    assert.deepEqual([body.querySelector('[aria-label="tree.collapseAll"]'), body.querySelector('.vcs-files-button'), display()]
-      .map(tool => tools.findIndex(item => item.contains(tool))), [0, 1, 2])
+    assert.deepEqual([body.querySelector('[aria-label="tree.collapseAll"]'), body.querySelector('.vcs-files-button')]
+      .map(tool => tools.findIndex(item => item.contains(tool))), [0, 1])
+    assert.equal(tools.length, 2)
+    assert.ok(body.querySelector('.vcs-column-tools-end').children.at(-1).contains(display()))
     assert.equal(display().attributes.get('aria-haspopup'), 'menu')
     harness.mouseClick(display())
     await harness.settle()
     assert.deepEqual(body.querySelectorAll('[role="menuitemcheckbox"]').map(item => item.attributes.get('data-render-option')),
-      ['whole', 'split', 'wrap', 'cursor'], 'a commit has no staging layout to offer')
-    assert.ok(harness.document.activeElement === option('whole'), 'the menu opens on its first option')
+      ['staging', 'whole', 'split', 'wrap', 'cursor'], 'the menu offers the same whichever step is open')
+    assert.ok(harness.document.activeElement === option('staging'), 'the menu opens on its first option')
     assert.equal(option('wrap').attributes.get('aria-checked'), 'true')
     assert.equal(option('split').attributes.get('aria-description'), undefined, 'a wide tree holds nothing back')
     harness.mouseClick(option('wrap'))
@@ -7225,11 +7227,6 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
 
-    // Parent commit link jumps timeline selection and puts focus on that parent row.
-    harness.mouseClick(body.querySelector('.vcs-parent-link'))
-    await harness.settle()
-    assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
-
     // Tab focus + Enter opens the history menu, triggers Refresh via Enter, returns focus to the button,
     // and subsequent movement keys route back to navigation.
     const moreBtn = body.querySelector('.vcs-history-more')
@@ -7243,7 +7240,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.ok(harness.document.activeElement === moreBtn, 'keyboard Enter returns focus to the Tab-focused trigger')
     harness.keyDown(moreBtn, 'j')
     await harness.settle()
-    assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '3', 'movement key routes back to navigation stop')
+    assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2', 'movement key routes back to navigation stop')
 
     // Host tab refresh command refreshes the mounted panel without opening the menu.
     const { sendPanelCommand } = await loadClientModule('src/react/commands.ts', harness)
@@ -8420,10 +8417,64 @@ test('a step names a committer or a commit time only where they say something ne
       return body.querySelector('.vcs-node-facts').children.filter(item => item.props.hidden !== true).map(textOf)
         .map(text => /^commit\.\w+( Grace)?/u.exec(text)?.[0]).filter(Boolean)
     }
-    const parents = ['commit.baseMerge', 'commit.mergedParent']
-    assert.deepEqual(await facts(1), parents, 'an amended commit is not news')
-    assert.deepEqual(await facts(2), ['commit.committer Grace', 'commit.committedAt', ...parents])
-    assert.deepEqual(await facts(3), ['commit.committedAt', ...parents])
+    assert.deepEqual(await facts(1), [], 'an amended commit is not news')
+    assert.deepEqual(await facts(2), ['commit.committer Grace', 'commit.committedAt'])
+    assert.deepEqual(await facts(3), ['commit.committedAt'])
+  })
+})
+
+test('the open row says how much its step changed, once all its files are known', async () => {
+  const commits = [tileMain, tileTopic, tileLoose]
+  const files = { [tileMain]: [[3, 1], [2, 0]], [tileTopic]: [[7, 0]], [tileLoose]: [[9, 9]] }
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits,
+    read: ({ pathname, searchParams }) => {
+      if (pathname !== '/api/vcs.commit') return {}
+      const sha = searchParams.get('sha')
+      return {
+        truncated: sha === tileLoose,
+        commit: { sha, parents: [], refs: [], author: 'Ada', authorTime: 1, committer: 'Ada', committerTime: 1, subject: sha, message: '',
+          files: files[sha].map(([added, deleted], index) => ({ path: `${index}.js`, status: 'M', added, deleted })) },
+      }
+    },
+  }, async ({ harness, body }) => {
+    const said = () => body.querySelectorAll('.vcs-timeline-stat').map(stat => [
+      findRow(stat).dataset.timelineIndex, stat.children.map(textOf).join(' '),
+    ])
+    const findRow = element => element.dataset?.timelineIndex === undefined ? findRow(element.parentElement) : element
+    const press = async index => {
+      harness.mouseClick(body.querySelector(`[data-timeline-index="${index}"]`))
+      await harness.settle()
+    }
+    if (body.querySelector('[data-timeline-index="1"]').attributes.get('aria-expanded') !== 'true') await press(1)
+    assert.deepEqual(said(), [['1', '+5 −1']])
+    await press(2)
+    assert.deepEqual(said(), [['2', '+7']])
+    await press(3)
+    assert.deepEqual(said(), [], 'a list cut short has no total')
+    await press(1)
+    await press(1)
+    assert.deepEqual(said(), [], 'a closed row says nothing its history did not load')
+  })
+})
+
+test('the Render menu sets every preference with no step open', async () => {
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits: [tileMain],
+  }, async ({ harness, body, persisted }) => {
+    const open = body.querySelector('.vcs-timeline-row[aria-expanded="true"]')
+    if (open !== null) harness.mouseClick(open)
+    await harness.settle()
+    assert.ok(body.querySelector('.vcs-detail') === null)
+    harness.mouseClick(body.querySelector('[aria-label="detail.render"]'))
+    await harness.settle()
+    const names = ['mergeStaging', 'wholeFile', 'split', 'wrap', 'cursorInView', 'diffStyle']
+    const before = names.map(name => persisted()[name])
+    for (const id of ['staging', 'whole', 'split', 'wrap', 'cursor']) harness.mouseClick(body.querySelector(`[data-render-option="${id}"]`))
+    harness.mouseClick(body.querySelector('[data-diff-style="lines"]'))
+    await harness.settle()
+    assert.deepEqual(before, [true, false, false, true, true, 'auto'])
+    assert.deepEqual(names.map(name => persisted()[name]), [false, true, true, false, false, 'lines'])
   })
 })
 
@@ -8487,7 +8538,7 @@ test('rows keep their place on screen while steps open, close, and grow around t
     const render = open => harness.mount(harness.react.createElement(Timeline, {
       rows, layout: { paths: [], links: [], dots: rows.map((_, y) => ({ center: { x: 10, y: y + 0.5 }, color: 0, type: 'default' })) },
       selectedRow: open, selection: rows[open].node,
-      step: { row: open, content: harness.react.createElement('p'), onClose() {} },
+      step: { row: open, content: harness.react.createElement('p'), stat: null, onClose() {} },
       onSelectRow() {}, onMove() {}, onOpen() {}, t, locale: 'en-US',
       loading: false, loadingMore: false, error: null, hasMore: false, truncated: false, onLoadMore() {}, onRetry() {},
     }))
@@ -8801,10 +8852,11 @@ test('activity toggles keep selection, parent links expand the right activity, a
 
     harness.keyDown(selected(), 'Home')
     await harness.settle()
-    assert.equal(q('.vcs-node-header').querySelectorAll('.vcs-parent-link').length, 1)
-    harness.mouseClick(q('.vcs-parent-link'))
+    harness.mouseClick(toggle())
     await harness.settle()
-    assert.equal(selected().dataset.kind, 'child', 'the parent is selected inside the expanded burst')
+    harness.mouseClick(q('.vcs-activity-row[data-kind="child"]'))
+    await harness.settle()
+    assert.equal(selected().dataset.kind, 'child')
     assert.ok(details.some(([repo, sha]) => repo === tileAlpha && sha === tileLoose))
     assert.equal(textOf(q('.vcs-node-title')), 'Earlier file')
     const fileHead = q('[data-row-key="commit|file.txt"]')

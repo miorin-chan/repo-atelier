@@ -42,18 +42,18 @@ export function UnlessInRow({ as = 'span', part, text, className, children }: {
 }) {
   const ref = useRef<HTMLElement | null>(null)
   const [repeated, setRepeated] = useState(false)
-  const watch = useRef<{ observer: ResizeObserver; title: Element | null } | null>(null)
+  const watch = useRef<{ observer: ResizeObserver; line: Element | null } | null>(null)
   const measure = useCallback(() => {
     const own = ref.current
     const step = findAncestor(own, null, node => hasClass(node, 'vcs-timeline-step')) as HTMLElement | null
     const row = step?.parentElement?.querySelector('.vcs-timeline-entry[data-open]') ?? null
     if (own === null || row === null) return
     // A history reload can replace the row, so each look follows the one that is there.
-    const title = row.querySelector(ROW_PARTS.title)
-    if (watch.current !== null && watch.current.title !== title) {
+    const line = row.querySelector('.vcs-timeline-line')
+    if (watch.current !== null && watch.current.line !== line) {
       watch.current.observer.disconnect()
-      watch.current.title = title
-      if (title !== null) watch.current.observer.observe(title)
+      watch.current.line = line
+      if (line !== null) watch.current.observer.observe(line)
     }
     const said = text ?? own.textContent
     setRepeated([...row.querySelectorAll(ROW_PARTS[part])].some(element => element.textContent === said && whole(element)))
@@ -61,10 +61,10 @@ export function UnlessInRow({ as = 'span', part, text, className, children }: {
   useLayoutEffect(() => {
     if (typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(measure)
-    watch.current = { observer, title: null }
+    watch.current = { observer, line: null }
     return () => { observer.disconnect(); watch.current = null }
   }, [measure])
-  // The row's width is that of its title; its texts change only in a render, which reaches this step too.
+  // The row's width is that of its first line; its texts change only in a render, which reaches this step too.
   useLayoutEffect(measure)
   return createElement(as, { ref, className, hidden: repeated }, children)
 }

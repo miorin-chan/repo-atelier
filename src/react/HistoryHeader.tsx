@@ -160,6 +160,8 @@ export interface HistoryHeaderProps {
   folded?: readonly FoldedColumn[]
   /** The panel's layout control, when this is the rightmost shown column. */
   layout?: ReactNode
+  /** How the diffs below are drawn, in the place the file layer has its own Render menu. */
+  render?: ReactNode
   gitView?: ReactNode
   onSnapshot?: ((trigger: HTMLButtonElement) => void) | undefined
   repository: Pick<RepositoryInfo, 'name' | 'path' | 'worktrees'> | null
@@ -796,7 +798,7 @@ function HistoryMoreMenu({
 /** Render the History column's header. */
 export function HistoryHeader({
   folded = [],
-  layout = null,
+  layout = null, render = null,
   gitView, onSnapshot,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshSnapshots, refreshing, refreshShortcut, onManageRepositories,
   worktrees = [], checkedPaths = [], onToggleWorktree, onCreateWorktree, onWorktreeActions, repoBusy, activeWrite = null, sessionPath,
@@ -847,18 +849,21 @@ export function HistoryHeader({
   const refreshLabel = t(all || !capabilities?.snapshots || refreshSnapshots === 'none'
     ? 'top.refresh' : refreshSnapshots === 'pure' ? 'snapshot.refreshMixed' : 'top.refreshSnapshots')
   const end = (
-    <HistoryMoreMenu
-      refreshLabel={refreshLabel}
-      refreshing={refreshing}
-      onRefresh={onRefresh}
-      onSnapshot={onSnapshot}
-      refreshShortcut={refreshShortcut}
-      onManageRepositories={onManageRepositories}
-      onOperations={repoBusy ? undefined : onOperations}
-      onRelated={repoBusy ? undefined : onRelated}
-      onRestoreFocus={onRestoreFocus}
-      t={t}
-    />
+    <>
+      <HistoryMoreMenu
+        refreshLabel={refreshLabel}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        onSnapshot={onSnapshot}
+        refreshShortcut={refreshShortcut}
+        onManageRepositories={onManageRepositories}
+        onOperations={repoBusy ? undefined : onOperations}
+        onRelated={repoBusy ? undefined : onRelated}
+        onRestoreFocus={onRestoreFocus}
+        t={t}
+      />
+      {render}
+    </>
   )
   const noticeContent = (
     <>
