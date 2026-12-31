@@ -554,7 +554,17 @@ test('missing names and option, remote or revset syntax cannot write a reference
   assert.equal(id('bookmarks() | tags()'), '')
 })
 
-test('both routes require the session root, registered selections, one action and a full commit id', { skip: !HAS_JJ }, async t => {
+test('a global naming preview applies only in its own scope', { skip: !HAS_JJ }, async t => {
+  const { id, op, query, preview, post } = fixture(t)
+  const { form } = await preview({ ...query('bookmark', 'reviewed', id()), scopeId: 'workspace' })
+  const before = op()
+  refused(await post({ ...form, scopeId: 'parent' }), 409, 'worktree-stale')
+  assert.equal(op(), before)
+  assert.equal((await post(form)).status, 200)
+  assert.equal(id('reviewed'), form.target)
+})
+
+test('both routes require a declared scope, registered selections, one action and a full commit id', { skip: !HAS_JJ }, async t => {
   const { home, repo, id, op, query, get, preview, post } = fixture(t)
   const params = query('bookmark', 'safe', id())
   const { form } = await preview(params)
@@ -574,7 +584,7 @@ test('both routes require the session root, registered selections, one action an
     { force: true }, { selected: repo }, { head: '@' }, { head: undefined }, { workspace: undefined },
     { fingerprint: undefined }, { name: 42 }, { target: undefined },
   ]) refused(await post({ ...form, ...invalid }), 400, 'bad-request')
-  for (const scopeId of ['workspace', 'parent', 'legacy']) {
+  for (const scopeId of ['unknown', 'legacy']) {
     refused(await get({ ...params, scopeId }), 403, 'forbidden')
     refused(await post({ ...form, scopeId }), 403, 'forbidden')
   }

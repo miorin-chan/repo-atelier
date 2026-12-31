@@ -150,7 +150,7 @@ test('a colocated sibling edit invalidates every panel selecting it but leaves o
   assert.equal(op(), before)
 })
 
-test('switching to explicit Git retires the old Jujutsu subscription before the turn ends', options, async t => {
+test('a legacy Git preference keeps both Jujutsu subscriptions live without snapshotting', options, async t => {
   const { repo, op, open, finish, calls } = fixture(t, 'colocated')
   const before = op()
   const old = await open('sidebar')
@@ -159,7 +159,7 @@ test('switching to explicit Git retires the old Jujutsu subscription before the 
   const current = await open('global')
   writeFileSync(join(repo, 'story'), 'pending')
   finish(repo)
-  assert.deepEqual(await old(), ['activity'])
+  assert.deepEqual(await old(), ['activity', 'working'])
   assert.deepEqual(await current(), ['activity', 'working'])
   assert.deepEqual(calls(), [])
   assert.equal(op(), before)

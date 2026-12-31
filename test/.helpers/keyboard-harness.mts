@@ -912,6 +912,9 @@ export async function withHarness(optionsOrRun, maybeRun) {
   const savedFetch = globalThis.fetch
   const hasEventSource = 'EventSource' in globalThis
   const savedEventSource = globalThis.EventSource
+  // A missing EventSource queues a delayed mount refresh, racing tests that count reads.
+  // Keep the stream idle unless the test supplies its own notifications.
+  globalThis.EventSource = class extends EventTarget { close() {} }
   const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   // Node 26 exposes a process-wide accessor for globalThis.sessionStorage; drop it unless a test installed its own storage.
   if (savedStorage?.get !== undefined) delete globalThis.sessionStorage

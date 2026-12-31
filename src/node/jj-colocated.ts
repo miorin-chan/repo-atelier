@@ -14,7 +14,7 @@ export function gitIndexDirty() {
   return new VcsError('worktree-dirty', 'Preserve staged changes and finish any pending Git operation before continuing.')
 }
 
-/** Check the session checkout, including linked worktrees with their own index. */
+/** Check the selected checkout, including linked worktrees with their own index. */
 export async function checkColocatedGit(runner: JujutsuRunner, root: string, signal: AbortSignal, parent: string,
   changing: readonly string[]): Promise<GitRunner | null> {
   const { ctx } = runner

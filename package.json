@@ -62,7 +62,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
-    "@miorin/workspace-repositories": "0.1.1"
+    "@miorin/workspace-repositories": "link:../workspace-repositories"
   },
   "scripts": {
     "build": "node scripts/build.mts",

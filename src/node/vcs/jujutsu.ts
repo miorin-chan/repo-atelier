@@ -167,28 +167,28 @@ export class JujutsuBackend {
     return runJjRecovery(this.runner, root, input, signal, changed)
   }
 
-  changeImpact(root: string, head: string, signal: AbortSignal, target?: string, action?: 'describe') {
-    return readChangeImpact(this.runner, root, head, signal, target, action)
+  changeImpact(root: string, head: string, signal: AbortSignal, target?: string, action?: 'describe', context?: string) {
+    return readChangeImpact(this.runner, root, head, signal, target, action, context)
   }
 
-  changeOp(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange) {
-    return runChange(this.runner, root, head, workspace, op, signal, changed)
+  changeOp(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange, context?: string) {
+    return runChange(this.runner, root, head, workspace, op, signal, changed, context)
   }
 
-  nameImpact(root: string, query: NameQuery, signal: AbortSignal) {
-    return readNameImpact(this.runner, root, query, signal)
+  nameImpact(root: string, query: NameQuery, signal: AbortSignal, context?: string) {
+    return readNameImpact(this.runner, root, query, signal, context)
   }
 
-  nameOp(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange) {
-    return runName(this.runner, root, request, signal, changed)
+  nameOp(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange, context?: string) {
+    return runName(this.runner, root, request, signal, changed, context)
   }
 
-  revisionImpact(root: string, query: RevisionQuery, signal: AbortSignal) {
-    return readRevisionImpact(this.runner, root, query, signal)
+  revisionImpact(root: string, query: RevisionQuery, signal: AbortSignal, context?: string) {
+    return readRevisionImpact(this.runner, root, query, signal, context)
   }
 
-  revisionOp(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange) {
-    return runRevision(this.runner, root, request, signal, changed)
+  revisionOp(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange, context?: string) {
+    return runRevision(this.runner, root, request, signal, changed, context)
   }
 
   overview(root: string, options: OverviewReadOptions): Promise<OverviewRepository> {

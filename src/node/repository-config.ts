@@ -2,7 +2,7 @@
  * Repo Atelier workspace preferences stored in `<workspace>/.dsh/repo-atelier.json`.
  *
  * Shared repository discovery rules (`scanDirectories`, `repositories`,
- * `repositoryLimit`, `backends`) live in `<workspace>/.dsh/repositories.json`
+ * `repositoryLimit`) live in `<workspace>/.dsh/repositories.json`
  * via `@miorin/workspace-repositories/node`. This module owns only the panel's
  * batch-sync preferences (`batchScope` and `batchConcurrency`).
  */

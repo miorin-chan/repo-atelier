@@ -120,7 +120,7 @@ test('viewing staged, unstaged and untracked versions preserves the recorded Juj
   assert.deepEqual(state(), before)
 })
 
-test('a sibling and a global scope can read the selected index without receiving session snapshot rights', { skip: !HAS_JJ }, async t => {
+test('snapshot checks follow the authorized repository entry and never its sibling preview', { skip: !HAS_JJ }, async t => {
   const { repo, home, env, jj, git, put, get, read, target, endpoint } = fixture(t)
   const worktree = join(home, 'sibling')
   jj('workspace', 'add', '--colocate', '-r', 'root()', worktree)
@@ -137,7 +137,10 @@ test('a sibling and a global scope can read the selected index without receiving
   assert.equal((await read('file', { ...file, worktree, viewKey })).text, 'other\n')
   rejected(await get('file', { ...file, view, viewKey }), 400, 'not-a-repo', 'using sibling identity at anchor')
   assert.equal((await read('file', { ...file, scopeId: 'workspace' })).text, 'main\n')
-  assert.equal((await read('status', { scopeId: 'workspace' })).gitUpdate, 'unavailable')
+  for (const scopeId of ['workspace', 'parent', 'global']) {
+    assert.equal((await read('status', { scopeId })).gitUpdate, 'staged')
+  }
+  assert.equal((await read('status', { scopeId: 'legacy' })).gitUpdate, 'unavailable')
   const { path, fetch } = endpoint('watch')
   const url = route(path, { ...target, view, worktree, viewKey })
   const response = await fetch(new Request(`http://localhost${url}`))
@@ -183,11 +186,11 @@ test('changing the local branch set invalidates the next page even with the same
   rejected(await get('log', { ...more, view }), 409, 'ref-stale', 'changed branch set before paging')
 })
 
-test('switching to Git during a read discards the answer and keeps normal staging and operation details', { skip: !HAS_JJ }, async t => {
-  let changePreference = false
+test('legacy Git preferences invalidate an old view without enabling Git writes', { skip: !HAS_JJ }, async t => {
+  let changeConfig = false
   const { repo, get, read, jj, git, put, target, endpoint, commands } = fixture(t, 'colocated', argv => {
-    if (!changePreference || !argv.includes('status')) return
-    changePreference = false
+    if (!changeConfig || !argv.includes('status')) return
+    changeConfig = false
     mkdirSync(join(repo, '.dsh'))
     writeFileSync(join(repo, '.dsh/repositories.json'), JSON.stringify({ backends: [{ path: '.', vcs: 'git' }] }))
   })
@@ -199,17 +202,32 @@ test('switching to Git during a read discards the answer and keeps normal stagin
   assert.ok(!commands.some(argv => argv.includes('status') || argv.includes('diff')))
   const { viewKey } = probe
   assert.equal((await read('status', { viewKey })).gitUpdate, 'ready')
-  changePreference = true
-  rejected(await get('status', { view, viewKey }), 403, 'forbidden', 'preference changed during read')
-  assert.equal(changePreference, false)
-  rejected(await get('status', { view }), 403, 'forbidden', 'explicit Git')
+  changeConfig = true
+  rejected(await get('status', { view, viewKey }), 400, 'not-a-repo', 'config changed during read')
+  assert.equal(changeConfig, false)
+  const fresh = await read('status')
+  assert.notEqual(fresh.viewKey, viewKey)
+  assert.equal(fresh.gitUpdate, 'ready')
+  put('edited')
+  assert.notEqual((await get('status')).body.capabilities.stageOps, true)
+  const change = { scope: 'unstaged', path: 'story' }
+  const { path, fetch } = endpoint('stage')
+  rejected(await postJson(fetch, path, { ...target, ...change, viewKey }), 403, 'forbidden', 'view identity without mode')
+  assert.equal(git('show', ':story'), 'base\n')
+  rejected(await postJson(fetch, path, { ...target, ...change }), 409, 'staging-unsupported', 'colocated staging')
+  assert.equal(git('show', ':story'), 'base\n')
+})
+
+test('plain Git still supports staging and operation details', async t => {
+  const { git, put, get, endpoint, target } = fixture(t, 'git')
+  put('base')
+  git('add', 'story')
+  git('commit', '-m', 'base')
   put('edited')
   assert.equal((await get('status')).body.capabilities.stageOps, true)
   const change = { scope: 'unstaged', path: 'story' }
   assert.equal((await get('diff', change)).body.lineStaging, true)
   const { path, fetch } = endpoint('stage')
-  rejected(await postJson(fetch, path, { ...target, ...change, viewKey }), 403, 'forbidden', 'view identity without mode')
-  assert.equal(git('show', ':story'), 'base\n')
   assert.equal((await postJson(fetch, path, { ...target, ...change })).status, 200)
   assert.equal(git('show', ':story'), 'edited\n')
   const { id, selector } = (await get('operations')).body.entries[0]

@@ -195,19 +195,34 @@ test('an unexpected operation after dispatch reports uncertainty without retry',
   assert.equal(attempts(), 1)
 })
 
-test('recording is scoped to the enclosing session, selected checkout and configured backend', options, async t => {
+test('manual snapshots work from an outer session and a global workspace', options, async t => {
+  const { repo, get, post, read, put, attempts } = fixture(t)
+  for (const scopeId of ['parent', 'global']) {
+    put(scopeId)
+    const { status, body } = await get({ scopeId })
+    assert.equal(status, 200, JSON.stringify(body))
+    const { head, workspace, fingerprint } = body
+    const saved = await post({ repo, scopeId, selected: [repo], head, workspace, fingerprint })
+    assert.equal(saved.status, 200, JSON.stringify(saved.body))
+    assert.equal(saved.body.changed, true)
+    assert.equal(read('file', 'show', 'story'), scopeId)
+  }
+  assert.equal(attempts(), 2)
+})
+
+test('recording is scoped to the selected checkout, scope and discovery rules', options, async t => {
   const { repo, state, get, preview, post, attempts } = fixture(t)
   const before = state()
-  refused(await get({ scopeId: 'workspace' }), 'forbidden', 403)
+  refused(await get({ scopeId: 'legacy' }), 'forbidden', 403)
   refused(await get({ selected: [repo, repo] }), 'bad-request', 400)
   const form = await preview()
   refused(await post({ ...form, force: true }), 'bad-request', 400)
-  refused(await post({ ...form, scopeId: 'workspace' }), 'forbidden', 403)
+  refused(await post({ ...form, scopeId: 'workspace' }), 'worktree-stale')
   refused(await post({ ...form, worktree: repo }), 'forbidden', 403)
   refused(await post({ ...form, workspace: 'other' }), 'worktree-stale')
   mkdirSync(join(repo, '.dsh'), { recursive: true })
   writeFileSync(join(repo, '.dsh', 'repositories.json'), JSON.stringify({ backends: [{ path: '.', vcs: 'git' }] }))
-  refused(await post(form), 'bad-request', 400)
+  refused(await post(form), 'worktree-stale')
   assert.deepEqual(state(), before)
   assert.equal(attempts(), 0)
 })

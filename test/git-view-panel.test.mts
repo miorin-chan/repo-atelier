@@ -19,7 +19,8 @@ const gitCommit = { sha: base, parents: [], subject: 'Git base', refs: [], autho
 const commits = [{ ...gitCommit, sha: head, parents: [base], subject: 'Current work', workingCopy: true, changeId },
   { ...gitCommit, subject: 'Earlier work', changeId: 'q'.repeat(32) }]
 
-async function panel(context, { width, initial, colocated = [repo], update = 'staged', indexOnly = false, status = (_signal, answer) => answer } = {}) {
+async function panel(context, { width, initial, colocated = [repo], update = 'staged', indexOnly = false, missingJj = false,
+  status = (_signal, answer) => answer } = {}) {
   const reads = []
   const inspections = []
   const posts = []
@@ -66,6 +67,7 @@ async function panel(context, { width, initial, colocated = [repo], update = 'st
           enclosing: true, vcs: 'jujutsu', availableVcs: colocated.includes(repo) ? ['jujutsu', 'git'] : ['jujutsu'],
           capabilities: JUJUTSU_CAPABILITIES, worktrees }] })
         case 'status': {
+          if (missingJj) return Response.json({ error: { code: 'vcs-missing' } }, { status: 503 })
           const copy = commits[path === repo ? 0 : 1]
           return Response.json({ repo: target, vcs: 'jujutsu', capabilities: JUJUTSU_CAPABILITIES, defaultNode: '@',
             workingCopy: { node: '@', commitId: copy.sha, changeId: copy.changeId, refs: [], conflict: false,
@@ -86,7 +88,7 @@ async function panel(context, { width, initial, colocated = [repo], update = 'st
     return new Response(null, { status: 404 })
   }, width, initial)
   // Only count traffic from the temporary reader and its handoff below.
-  if (colocated.includes(repo) && initial?.sessionScope !== false) {
+  if (!missingJj && colocated.includes(repo) && initial?.sessionScope !== false) {
     const request = { scopeId, repo, selected: [repo], head }
     assert.deepEqual(inspections, [request])
     assert.deepEqual(posts, update === 'staged' ? [] : [{ ...request, workspace, fingerprint: '1'.repeat(64) }])
@@ -129,6 +131,17 @@ function observeGit() {
     stream.dispatchEvent(new window.MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'] }) }))
   }
 }
+
+test('a missing JJ command leaves verified Git comparisons read-only', async context => {
+  const { query, press, reads, inspections, posts } = await panel(context, { missingJj: true, update: 'blocked' })
+  assert.match(query('.vcs-empty-title').textContent, /error.toolMissing.*Jujutsu/u)
+  assert.ok(reads.some(read => read.view === 'git-readonly' && read.probe === '1'))
+  await press('open')
+  await press('inspect')
+  assert.ok(query('[data-git-view] [data-file-key="unstaged|story"]'))
+  assert.ok(!query('[data-git-view-update], [data-stage-hunk], [data-snapshot]'))
+  assert.deepEqual([...inspections, ...posts], [])
+})
 
 test('a pure anchor offers Git only when its colocated sibling is selected alone', async context => {
   const { query, toggleWorkspaces, press, reads, inspections, posts } = await panel(context,
@@ -278,16 +291,23 @@ for (const gesture of ['f', 'double click']) test(`${gesture} opens a staged add
   assert.deepEqual([...inspections, ...posts], [])
 })
 
-test('a global reader cannot act on a ready hint and does not refresh while hidden', async context => {
-  const { query, mount, press, reads, inspections, posts } = await panel(context, {
+test('a global Git view offers JJ confirmation for a ready hint and does not refresh while hidden', async context => {
+  const { query, mount, press, reads, inspections, posts, escape, submit } = await panel(context, {
     initial: { sessionScope: false }, update: 'ready',
   })
   await press('open')
   await press('inspect')
   assert.ok(query('[data-git-view] [data-file-key="unstaged|story"]'))
-  assert.ok(!query('[data-git-view-update]'))
+  assert.deepEqual([...inspections, ...posts], [])
+  await press('update')
+  assert.ok(!query('[data-git-view]'))
+  assert.deepEqual(inspections, [{ scopeId, repo, selected: [repo], head }])
+  assert.deepEqual(posts, [])
+  await escape(submit())
+  await press('open')
+  assert.ok(query('[data-git-view]'))
   await mount({ sessionScope: false, visible: false })
-  reads.length = 0
+  reads.length = inspections.length = 0
   await mount({ sessionScope: false, visible: false, refresh: { reason: 'manual', revision: 1 } })
   assert.deepEqual([...reads, ...inspections, ...posts], [])
 })

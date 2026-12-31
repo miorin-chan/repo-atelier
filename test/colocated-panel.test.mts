@@ -20,7 +20,7 @@ const request = { scopeId, repo, selected: [repo], head }
 const record = { ...request, workspace, fingerprint }
 const reject = code => Response.json({ error: { code } }, { status: 409 })
 
-async function panel(context, { initial, colocated = [repo], diverged = () => false,
+async function panel(context, { initial, enclosing = true, pendingGitMigration, configError, colocated = [repo], diverged = () => false,
   inspect = () => Response.json(impact), write = () => Response.json(unchanged) } = {}) {
   const reads = []
   const inspections = []
@@ -40,8 +40,10 @@ async function panel(context, { initial, colocated = [repo], diverged = () => fa
       return result
     }
     if (init.method === 'GET') switch (pathname) {
-      case '/api/vcs.repositories': return Response.json({ cwd: repo,
-        repositories: [{ path: repo, name: 'source tree', enclosing: true, capabilities, worktrees }] })
+      case '/api/vcs.repositories': return Response.json({ cwd: repo, configError,
+        repositories: [{ path: repo, name: 'source tree', enclosing, pendingGitMigration, capabilities, worktrees }] })
+      case '/api/vcs.repository-config': return Response.json({ cwd: repo, revision: 'config', scanDirectories: [],
+        repositories: [], repositoryLimit: 200, migration: { gitPaths: ['.'] } })
       case '/api/vcs.status': {
         const path = params.worktree ?? params.repo
         reads.push([path, params.readOnly])
@@ -152,6 +154,23 @@ test('a rejected opening write rereads @ once and offers a choice without resubm
   assert.ok(query('[data-snapshot-read]'))
 })
 
+test('an unchanged opening snapshot keeps a menu opened on @ during inspection', async context => {
+  const pending = Promise.withResolvers()
+  let signal
+  const { query, posts, inspections } = await panel(context, { inspect: s => { signal = s; return pending.promise } })
+  const row = query('.vcs-working-copy-row')
+  await act(async () => {
+    row.dispatchEvent(new window.MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
+  })
+  assert.ok(query('[data-ref-kind="change"]'))
+  assert.equal(signal.aborted, false)
+  assert.deepEqual(inspections, [request])
+  assert.deepEqual(posts, [])
+  await act(async () => pending.resolve(Response.json(impact)))
+  assert.deepEqual(posts, [record])
+  assert.ok(query('[data-ref-kind="change"]'))
+})
+
 test('an opening inspection cannot write after the session becomes hidden', async context => {
   const pending = Promise.withResolvers()
   let signal
@@ -199,16 +218,48 @@ test('reading the recorded copy dismisses only its prompt and never inspects or 
   assert.deepEqual([...inspections, ...posts], [])
 })
 
-test('a global panel and a sibling preview show the recorded-state note without offering a write', async context => {
-  const { query, button, mount, toggleWorkspaces, inspections, posts } = await panel(context, {
+test('a global panel can manually record the entry checkout but cannot write a sibling preview', async context => {
+  const { query, button, click, submit, toggleWorkspaces, inspections, posts } = await panel(context, {
     initial: { sessionScope: false }, colocated: [repo, '/review'],
   })
-  assert.ok(query('.vcs-snapshot-note'))
-  assert.ok(!button())
+  assert.match(query('.vcs-worktree-mask').textContent, /snapshot.note/u)
+  assert.deepEqual([...inspections, ...posts], [])
+  await click(button())
+  assert.deepEqual(inspections, [request])
+  assert.equal(query('[role="dialog"] code').textContent, repo)
+  assert.deepEqual(posts, [])
+  await click(submit())
+  assert.deepEqual(posts, [record])
   await toggleWorkspaces('review', 'default')
-  await mount()
   assert.ok(query('.vcs-snapshot-note'))
   assert.ok(!button())
+  assert.equal(query('.vcs-repo-title').textContent, 'source tree · Jujutsu · review')
+  assert.deepEqual(inspections, [request])
+  assert.deepEqual(posts, [record])
+})
+
+test('an outer session opens the recorded copy and offers manual recording from history', async context => {
+  const { query, fromMenu, inspections, posts } = await panel(context, { enclosing: false })
+  assert.match(query('.vcs-worktree-mask').textContent, /snapshot.note/u)
+  assert.deepEqual([...inspections, ...posts], [])
+  await fromMenu()
+  assert.deepEqual(inspections, [request])
+  assert.deepEqual(posts, [])
+})
+
+test('an invalid discovery configuration suppresses opening snapshots', async context => {
+  const { query, inspections, posts } = await panel(context, { configError: 'repository-config-invalid' })
+  assert.match(query('[role="alert"]').textContent, /error.repositoryConfigInvalid/u)
+  assert.deepEqual([...inspections, ...posts], [])
+})
+
+test('a pending Git migration suppresses automatic recording and links to repository management', async context => {
+  const { query, click, button, inspections, posts } = await panel(context, { pendingGitMigration: true })
+  const note = query('[data-snapshot-migration]')
+  assert.match(note.textContent, /snapshot.migration/u)
+  assert.ok(button())
+  await click(note.querySelector('button'))
+  assert.ok(query('[role="dialog"]'))
   assert.deepEqual([...inspections, ...posts], [])
 })
 
@@ -274,10 +325,10 @@ test('confirmation uses a fresh inspection once and rereads @ without losing the
   assert.equal(alert(), 'snapshot.stale')
 })
 
-test('losing the session scope invalidates an open inspection even if the session returns', async context => {
+test('hiding the panel invalidates an open inspection even if the panel returns', async context => {
   const { button, submit, click, mount, alert, posts } = await manualPanel(context)
   await click(button())
-  await mount({ sessionScope: false })
+  await mount({ visible: false })
   await mount()
   assert.equal(alert(), 'snapshot.stale')
   await click(submit())

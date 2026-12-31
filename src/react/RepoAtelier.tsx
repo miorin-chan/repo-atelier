@@ -282,7 +282,7 @@ type TurnGraphs = TurnGraphNavigation['graphs']
 /** Standard Sidebar tab props plus locale, visibility, and one-shot navigation requests. */
 export interface RepoAtelierProps {
   scopeId: string
-  /** Only a conversation session can change its current working copy. */
+  /** A conversation can automatically snapshot its own checkout and restore operation history. */
   sessionScope?: boolean
   t: Translate
   locale?: string
@@ -1035,18 +1035,18 @@ export function RepoAtelier({
   }, [selectNode])
   const refreshMissingStash = useCallback((repo: string) => { refresh('stash-drop', repo) }, [refresh])
 
-  // A workspace cache can serve both the workbench and a conversation session.
+  // Revision commands target the selected repository. Only a single entry checkout supplies @.
   const workingCopy = status.data?.workingCopy
   const workingCopyId = workingCopy?.commitId
-  const sessionWorkspace = sessionScope === true && visible && !allScope && !tiled && repositoryReady && commitBased
-    && repoInfo.enclosing === true && state.repo !== null
-  const sessionCheckout = sessionWorkspace && checkedPaths.length === 1 && checkedPaths[0] === state.repo
-  const sessionHead = sessionCheckout && status.status === 'ready'
+  const revisionMenus = visible && !allScope && !tiled && repositoryReady && commitBased && state.repo !== null
+  const entryCheckout = revisionMenus && checkedPaths.length === 1 && checkedPaths[0] === state.repo
+  const openingCheckout = entryCheckout && sessionScope === true && repoInfo.enclosing === true && !repoInfo.pendingGitMigration
+  const entryHead = entryCheckout && status.status === 'ready'
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
-  const newChangeHead = repoInfo?.capabilities?.newChange === true ? sessionHead : null
-  const revisionHead = repoInfo?.capabilities?.revisionOps === true ? sessionHead : null
-  const snapshotHead = workingCopy?.colocated === true ? sessionHead : null
+  const newChangeHead = repoInfo?.capabilities?.newChange === true ? entryHead : null
+  const revisionHead = repoInfo?.capabilities?.revisionOps === true ? entryHead : null
+  const snapshotHead = workingCopy?.colocated === true ? entryHead : null
   const [review, setReview] = useState<CopyReview>(initial.settledStatusKey ? REOPENING : OPENING)
   const invalidateCopy = useCallback(() => setReview(PROMPT), [])
   const acceptCopy = (head: string) => {
@@ -1054,21 +1054,20 @@ export function RepoAtelier({
   }
   // A failed or pending read cannot establish that the conflicts were resolved.
   useEffect(() => {
-    if (!conflicts || !sessionHead || !workingCopy || notice?.domain !== 'change') return
+    if (!conflicts || !entryHead || !workingCopy || notice?.domain !== 'change') return
     if (workingCopy.conflict === false) setNotice(null)
-    else if (sessionHead !== conflicts.head) {
+    else if (entryHead !== conflicts.head) {
       // A snapshot may leave fewer conflicts on the same change. Never reuse its old paths.
-      const sameChange = workingCopy.changeId && conflicts.changeId.startsWith(workingCopy.changeId)
+      const sameChange = conflicts.changeId === workingCopy.changeId
       setNotice(sameChange && workingCopy.conflict ? {
-        ...notice, text: '', conflicts: { head: sessionHead, changeId: conflicts.changeId },
+        ...notice, text: '', conflicts: { head: entryHead, changeId: conflicts.changeId },
       } : null)
     }
-  }, [conflicts, notice, sessionHead, setNotice, workingCopy])
-  const nameRoot = sessionWorkspace && repoInfo.capabilities?.naming === true && checkedPaths.length ? state.repo : null
-  const naming = useMemo(() => nameRoot ? { repo: nameRoot, selected: checkedPaths, head: sessionHead } : null,
-    [nameRoot, checkedPaths, sessionHead])
+  }, [conflicts, notice, entryHead, setNotice, workingCopy])
+  const nameRoot = revisionMenus && repoInfo.capabilities?.naming === true && checkedPaths.length ? state.repo : null
+  const naming = useMemo(() => nameRoot ? { repo: nameRoot, selected: checkedPaths, head: entryHead } : null,
+    [nameRoot, checkedPaths, entryHead])
   const changeTargets = naming !== null || (newChangeHead !== null && repoInfo?.capabilities?.changeTargets === true)
-  const revisionMenus = changeTargets || revisionHead !== null
   function locateName(sha: string) {
     const index = rowIndex.get(sha)
     if (index === selectedRow) timelineControl.current?.revealSelection()
@@ -1078,6 +1077,8 @@ export function RepoAtelier({
   const actions = useRepoActions({
     api,
     scopeId,
+    historyBlocked: log.status === 'error' ? errorMessage(t, log.error)
+      : currentHistory && log.status === 'ready' ? undefined : t('top.refreshing'),
     newChangeHead,
     revisionHead,
     snapshotHead,
@@ -1168,7 +1169,8 @@ export function RepoAtelier({
     advanceBackground(['repositories', 'working', 'history'])
     setFocusTick(value => value + 1)
   }
-  const hasOpenOverlay = showingGitView || showingOperations || actions.menu !== null || actions.dialog !== null || manageCurrentRepositories
+  const hasOpenDialog = showingGitView || showingOperations || actions.dialog !== null || manageCurrentRepositories
+  const hasOpenOverlay = hasOpenDialog || actions.menu !== null
 
   // Consume one opening, even if it lands in Git or a read-only selection.
   // Returning from those views and background reads must never arm another write.
@@ -1179,16 +1181,17 @@ export function RepoAtelier({
       return
     }
     if (review.kind !== 'opening' && review.kind !== 'checking') return
-    if (gitPage || hasOpenOverlay || graphRevision || !sessionScope) return setReview(PROMPT)
+    // A revision menu can stay open while the inspection completes.
+    if (gitPage || hasOpenDialog || graphRevision || !sessionScope) return setReview(PROMPT)
     if (review.kind === 'checking') {
-      if (!sessionCheckout || state.repo !== review.repo || workingCopyId !== review.head
+      if (!openingCheckout || state.repo !== review.repo || workingCopyId !== review.head
         || repositories.configRevision !== review.config || repositories.configError) setReview(PROMPT)
       return
     }
     if (settledRepositoriesKey !== repositoriesKey || repositories.status === 'loading') return
-    if (!sessionCheckout || !state.repo || repositories.configError || repositories.error) return setReview(PROMPT)
+    if (!openingCheckout || !state.repo || repositories.configError || repositories.error) return setReview(PROMPT)
     // A terminal may have moved @ while the panel was hidden. Never authorize
-    // an opening snapshot against a cached working copy or backend preference.
+    // an opening snapshot against a cached working copy or discovery result.
     if (review.cached && workingCopy?.colocated) {
       setReview(OPENING)
       advanceBackground(['repositories', 'working', 'history'])
@@ -2803,7 +2806,7 @@ export function RepoAtelier({
   // The file layer covers one repository's steps; the activity of every repository keeps its own.
   const openFile = !allScope && opened?.repo === state.repo ? opened.file : null
   useEffect(() => { if (allScope) setOpened(null) }, [allScope])
-  const canShowConflicts = conflicts && sessionHead === conflicts.head && treeViews[0]?.head === conflicts.head
+  const canShowConflicts = conflicts && entryHead === conflicts.head && treeViews[0]?.head === conflicts.head
     && capabilities?.browse === true && capabilities.contentRead === true && !actions.repoBusy
   const showConflicts = () => {
     if (!canShowConflicts || !state.repo || !conflicts || hasOpenOverlay) return
@@ -3142,14 +3145,17 @@ export function RepoAtelier({
 
   const missingToolMessage = missingTool ? (
     <div className="vcs-center">
-      <p className="vcs-empty-title">{t('error.vcsMissing')}</p>
-      <p className="vcs-note">{t('error.vcsMissingHint')} {errorMessage(t, status.error)}</p>
+      <p className="vcs-empty-title">
+        {baseCapabilities ? t('error.toolMissing', { tool: baseCapabilities.name }) : t('error.vcsMissing')}
+      </p>
+      {status.error?.message && <p className="vcs-note">{status.error.message}</p>}
       <button type="button" className="vcs-button" onClick={() => { refresh() }}>{t('error.retry')}</button>
     </div>
   ) : null
 
   const activeTimeline = allScope ? (
     <ActivityTimeline
+      onCopy={actions.copyText}
       key={scopeId} model={activityModel} entries={activityEntries} repositories={activityRepos} selectedRow={activityIndex}
       onSelect={selectActivity} onOpen={openDetail} onReveal={revealActivity} onToggle={toggleActivity} openOnClick={!showDetail}
       control={timelineControl} t={t} locale={locale}
@@ -3290,7 +3296,16 @@ export function RepoAtelier({
           <button type="button" className="vcs-button" onClick={() => advanceBackground(['working'])}>{t('error.retry')}</button>
         </p>
       ) : null}
-      {colocatedCount > 0 && !sessionCheckout ? (
+      {revisionMenus && repoInfo.pendingGitMigration ? (
+        <p className="vcs-note" data-snapshot-migration="">
+          {t('snapshot.migration')}{' '}
+          <Button size="sm" variant="outline" onClick={event => {
+            const trigger = event.currentTarget
+            setRepositoryManagement({ scopeId, restoreFocus: () => trigger.focus({ preventScroll: true }) })
+          }}>{t('repositoryConfig.manage')}</Button>
+        </p>
+      ) : null}
+      {colocatedCount > 0 && !entryCheckout ? (
         <p className="vcs-note vcs-snapshot-note">
           {t('snapshot.note')}{mixed ? ` ${t('snapshot.mixed')}` : null}
         </p>
@@ -3534,7 +3549,7 @@ export function RepoAtelier({
     </section>
   )
 
-  const currentCopy = sessionCheckout && workingCopy?.colocated && status.status !== 'error'
+  const currentCopy = entryCheckout && workingCopy?.colocated && status.status !== 'error'
     && selectedTree?.path === state.repo && detailNode === workingCopyId
   const reviewed = review.kind === 'reviewed' && review.repo === state.repo
   const openingCopy = review.kind === 'opening' || review.kind === 'checking'
@@ -3842,7 +3857,7 @@ export function RepoAtelier({
         <ChangeTargetDialog {...dialogCommon} request={actions.dialog} api={api} locale={locale} onRefusal={actions.onGuardRefusal}
           onConfirm={actions.confirmChangeTarget} />
       ) : actions.dialog.domain === 'change' ? (
-        <Dialog {...dialogCommon} titleId="vcs-new-change-title" title={t('change.new')}
+        <Dialog {...dialogCommon} titleId="vcs-new-change-title" title={t('change.new')} repo={actions.dialog.repo}
           canSubmit={newChangeHead === actions.dialog.impact.head} cancelAutofocus
           busyLabel={t('change.working')} confirmLabel={t('change.new')} onSubmit={actions.confirmChange}>
           <p className="vcs-dialog-text">{t('change.conflict', {

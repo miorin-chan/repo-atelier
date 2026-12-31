@@ -143,6 +143,13 @@ test('Git reads the reflog on demand and returns to the selected commit after a 
   await view('before')
   assert.match(query(`.vcs-operation-commit[data-sha="${lost}"]`).textContent, /Discarded draft/u)
   assert.ok(!query('.vcs-operation-commit .vcs-change-actions'))
+  const preview = query(`.vcs-operation-commit[data-sha="${lost}"]`)
+  const copied: string[] = []
+  clipboard(context, async value => { copied.push(value) })
+  await act(async () => { preview.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+  assert.equal(document.querySelectorAll('[data-ref-kind="preview"] [data-ops-item]').length, 2)
+  await press('[data-preview="sha"]')
+  assert.deepEqual(copied, [lost])
   await view('compareBefore')
   assert.match(query('.vcs-operation-diff').textContent, /native compareBefore/u)
   assert.deepEqual(views.map(({ scopeId, repo, selector, id, view }) => ({ scopeId, repo, selector, id, view })),

@@ -13,10 +13,11 @@ You can edit working tree files in place and create, rename, move, or delete the
 Undo is available until you close or reload the panel.
 A draft at the destination blocks a move or its undo.
 
-In Jujutsu, select one colocated workspace and choose **View Git** in History to browse local commits.
+Repositories with `.jj` use Jujutsu, including those with `.git` alongside it.
+Select one colocated workspace and choose **View Git** in History to browse local commits in read-only mode.
 Choose **Refresh and view** to compare `HEAD` with the index and the index with the files on disk.
 Open a staged file to read or copy its indexed text, even if the file has changed again on disk.
-**Back to Jujutsu** leaves `@` unchanged. If the session's own workspace passes the checks,
+**Back to Jujutsu** leaves `@` unchanged. If the selected repository's entry workspace passes the checks,
 **Review and update in Jujutsu** checks it again and asks for confirmation before recording changes.
 This view requires Git with `--no-lazy-fetch` and never downloads missing objects.
 It disables external filters, so an LFS pointer in the index may differ from the file on disk.
@@ -64,27 +65,32 @@ and, optionally, its own primitives and theme token prefix.
 The host resolves each scope identity to the directory the panel may read.
 Forward the [read-only Git queries](IMPLEMENTATION.md#临时-git-只读请求) and the `/api/vcs.watch` event stream unchanged.
 
-To enable Jujutsu change, bookmark and tag actions, return `kind: 'session'`
-from the server's scope lookup and pass `sessionScope` to the conversation panel.
+Return `kind: 'session'` for a session scope and pass `sessionScope` to its panel.
+For a registered workspace, return `kind: 'workspace'` and omit the prop.
+Both scopes support Jujutsu actions on the repository open in History.
 Register both methods of `/api/vcs.change` for creating a child, editing a change
 or its description, and creating a two-parent merge.
 Register `GET` and `POST` on `/api/vcs.revision` for duplicate, insert before or after,
 rebase, squash, file-level split, revert and abandon.
-Both routes require selecting only the session workspace.
+Both routes require selecting only the workspace at the repository entry path (`selected: [repo]`).
 Register `GET` and `POST` on `/api/vcs.snapshot` for both automatic and manual snapshots.
 When the session panel opens or becomes visible again with only its own colocated Jujutsu workspace selected,
-it checks the checkout and records changes in `@` if safe.
-Manual recording also asks for confirmation.
+it checks the checkout and records changes in `@` if safe, unless `pendingGitMigration` is set.
+Manual recording works in either scope and asks for confirmation.
 Refreshing that checkout or ending a turn reads the recorded `@` even when the working files have changed.
 Forward the `action=describe` query and the `error.snapshotRecorded` flag to the panel.
 Writes that can replace a colocated checkout check its entire Git index.
 Independent operations such as duplicate and revert remain available with staged changes.
 Register both methods of `/api/vcs.name` so users can name a revision while viewing several workspaces
 when the impact check allows it.
-The History header starts a child of `@`. Row and detail menus act on the selected revision.
+The History header starts a child of `@`.
+Row and detail menus act on the exact revision that opened the menu.
 Local bookmarks and tags can also select the second parent.
 Resolve conflicts externally and refresh the panel.
-Omit the prop on shared workbenches and return `kind: 'workspace'` for their scopes.
+
+Forward `migration.gitPaths` from the discovery settings and `pendingGitMigration` from the repository list.
+When the user confirms migration, send `migrate: true` with the configuration revision and discovery rules.
+See the [request contracts](IMPLEMENTATION.md) for details.
 
 Serve `GET /api/vcs.operations` and `GET /api/vcs.operation` for Git reflogs and the Jujutsu operation log.
 Both views use `capabilities.operationHistory`.

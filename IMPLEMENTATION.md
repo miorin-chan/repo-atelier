@@ -94,12 +94,12 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 | 路由 | 查询参数 | 应答字段 |
 | --- | --- | --- |
-| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?` |
-| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`backends[]`（条目含 `path`、`vcs`、`available`）、`batchScope`（`all`、`active` 或 `clean`）、`batchConcurrency`（1–6 的整数）、`error?` |
+| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`pendingGitMigration?`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?` |
+| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`migration?`（含 `gitPaths: string[]`）、`batchScope`（`all`、`active` 或 `clean`）、`batchConcurrency`（1–6 的整数）、`error?` |
 | `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
-| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, backends?, batchConcurrency? }`（两个路径数组、仓库上限、`{ path, vcs }` 偏好数组与批量并发数；省略的上限按默认 50、省略的并发数按默认 4 保存；保留已存的批量范围） | 同配置 GET |
+| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, migrate?: true, batchConcurrency? }`（上限和并发数分别默认为 50 与 4，保留已存批量范围。`migrate: true` 确认移除旧字段） | 同配置 GET |
 | `POST /api/vcs.batch-scope` | JSON `{ scopeId, revision, batchScope }`（范围值为 `all`、`active` 或 `clean`；省略默认值时不写 `batchScope` 字段） | `{ batchScope, revision }` |
-| `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], directories: [{path, count, roots}], truncated }`，纯文件系统发现，路径相对会话目录；仅由设置中的扫描按钮触发 |
+| `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], directories: [{path, count, roots}], truncated }`，纯文件系统发现，路径相对作用域目录；仅由设置中的扫描按钮触发 |
 | `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库）、`fresh?`（`1` 强制重读 Git 状态） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
 | `GET /api/vcs.activity` | `scopeId`、`until?`（含该秒）、`limit?` | `ActivityAnswer`：`entries[]`、`next`、`failures[]`；见[全部仓库活动读取](#全部仓库活动读取) |
 | `GET /api/vcs.status` | `scopeId`、`repo`、`worktree?`、`readOnly?`（`1` 跳过纯 Jujutsu 快照，共置始终跳过）、`fresh?`（`1` 强制重读 Git 状态） | `repo`、`vcs`、`capabilities`、`defaultNode`、`branch`、`workingCopy?`（共置带 `colocated: true`）、`groups`、`total`、`checkout?`（Git 的 `dirty`、`operation`）、`untrackedTotal`、`untrackedAdded`、`truncated`、`stageHistory` |
@@ -167,8 +167,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `untracked` | `path?` | 展开未跟踪目录 |
 | `tree`、`tree-search`、`content-search` | `scope`、`rev?`，列目录用 `path?`，搜索用 `query` | `worktree` 或 `commit`。排除仓库元数据，工作树不开放忽略项和子模块内部 |
 
-**身份。** 每次请求重新加载作用域、仓库配置和主后端。
-主后端为 Git 时返回 `403 forbidden`。[登记检查](src/node/git-view-identity.ts)逐个固定当前操作头，
+**身份。** 每次请求重新核实作用域、仓库配置和入口目录的标记。
+纯 Git 仓库请求临时视图时返回 `403 forbidden`。[登记检查](src/node/git-view-identity.ts)逐个固定当前操作头，
 用 `--ignore-working-copy --at-op=<id>` 读取 Jujutsu 工作区登记，全部一致后才访问关联树。
 核对两端的 Jujutsu 公共存储、`store/git_target`、Git 公共目录、工作树登记和独立 Git 目录的回指。
 `viewKey` 绑定作用域、配置修订、入口、目标、登记和目录身份。
@@ -190,7 +190,8 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 从已暂存卡片打开原文时使用 `scope=index`，单独记录行号，不挂载工作树的文件查找器。
 临时请求不与普通 Git 共享在途状态读取、文件正文、目录或差异缓存。
 
-**更新提示。** 全局工作台、关联树和会话所在仓库以外的入口都返回 `gitUpdate: 'unavailable'`。
+**更新提示。** 会话与全局作用域均按当前仓库的共置入口树检查。
+预览关联树时返回 `gitUpdate: 'unavailable'`。
 索引锁、进行中的操作、未合并和实际暂存分别对应 `locked`、`operation`、`conflict`、`staged`。
 其余检查复用 `checkSnapshot`，受阻或无法核实返回 `blocked` 或 `unknown`。
 只有 `ready` 附带 `updateHead`，不下发确认指纹。
@@ -269,24 +270,24 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 ### 输入校验与路径边界
 
-客户端只传会话标识与候选路径，不能凭请求参数让服务端读取任意目录或注入命令选项：
+客户端只传作用域标识与候选路径，不能凭请求参数让服务端读取任意目录或注入命令选项。
 
-- **会话与仓库范围**：`scopeId` 必须命中带有效 `header.cwd` 的活跃会话。
-  列表由 `discoverRepositories` 枚举，仓库路由由 `resolveSessionRepository` 直接校验目标，无需枚举目录。
+- **作用域与仓库范围**。宿主把 `scopeId` 解析为已获授权的 `cwd`，可来自活跃会话或已注册的工作区。
+  列表由 `discoverRepositories` 枚举，单仓路由直接校验所传 `repo`，无需枚举目录。
   两者按[工作区配置](DESIGN.md#仓库发现与工作区配置)与默认规则确定范围。
   默认向上最多查 64 层，直属扫描跳过 `.git`、`.jj` 和 `node_modules`。
   候选目录经 `ctx.fs.resolve` 规范化，并保持在对应扫描目录内。
-  标记用 `lstat` 检测，兼容 linked worktree 和 submodule 的 `.git` 文件；
-  两种标记都在时按 `backends` 偏好选择，否则 `.jj` 优先于 `.git`。
-  列表的 `sources` 保留 `default`、`directory` 和 `repository` 来源，后两种含配置中的相对 `path`；
-  `availableVcs` 按标记优先级列出实际存在的后端，供管理界面限定可选值。
+  标记用 `lstat` 检测，兼容 linked worktree 和 submodule 的 `.git` 文件；`.jj` 优先于 `.git`。
+  共置仓库的 `vcs` 固定为 `jujutsu`。列表的 `sources` 保留 `default`、`directory` 和 `repository` 来源，
+  后两种含配置中的相对 `path`；`availableVcs` 按标记优先级列出实际存在的后端。
   读取仓库文件另用 `containPath` 校验实际路径。
-- **发现配置读写**：配置文件限为会话目录内的常规 UTF-8 JSON 文件，Host 拒绝配置文件路径别名。
+- **发现配置读写**：配置文件限为作用域目录内的常规 UTF-8 JSON 文件，Host 拒绝配置文件路径别名。
   读取限量并核对文件版本，`revision` 隐藏实际文件版本。
   保存后端使用 `ctx.fs.writeText` 的版本或创建前置条件原子写入，避免覆盖过期编辑；路径失效的已保存条目可保留或移除。
-  `backends` 的 `path` 接受相对路径或表示会话根的 `"."`，`vcs` 只接受 `git` 与 `jujutsu`；
-  重复路径、未知后端、增改条目的标记缺失都在保存时拒绝。
-  已保存条目在新标记消失后可原样保留，读取时回退到标记优先级。
+  旧 `backends` 沿用原格式校验，拒绝重复路径、非法相对路径与未知工具。
+  仅在旧字段存在时返回 `migration`，其中 `gitPaths` 列出原选 Git 的作用域相对路径，`"."` 表示作用域根。
+  对应的共置发现项带 `pendingGitMigration: true`。
+  读取不改盘。确认迁移的请求传 `migrate: true`，按 `revision` 校验后保存发现规则并移除旧字段。
   `batchScope` 只接受 `all`、`active` 或 `clean`，省略为 `all`；`batchConcurrency` 只接受 1–6 的整数，
   省略为 `4`，默认值不写入文件，由 `runBatchSync` / `runBatchFetch` 作为客户端工作池并发度使用；
   `POST /api/vcs.batch-scope` 在版本匹配时只写 `batchScope` 一项并保留其余规则（含 `batchConcurrency`），
@@ -309,7 +310,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   Git 工作区文件路径约束使用所选树的根。
   生命周期以外的写请求仍以仓库入口为目标，带 `worktree` 参数会被拒绝。
 - **工作树生命周期**：移除和解除关联按当前仓库的实时工作树清单校验确切目标；主目录及活动会话使用的目录受保护。
-  新建使用相对于入口的目标路径或允许范围内的绝对路径；目标必须尚未存在，且处于会话目录内或是入口的直接同级目录。
+  新建使用相对于入口的目标路径或允许范围内的绝对路径；目标必须尚未存在，且处于作用域目录内或是入口的直接同级目录。
   Git 用 `worktree add/remove`，禁止强制移除；Jujutsu 用 `workspace add/forget/remove`，按已安装后端的能力开放。
   删除前检查可能丢失的文件或提交；JJ 从现有快照只读核对文件路径，再由原生命令保存已跟踪文件的本地修改。
   使用稀疏检出的 JJ 工作区可解除关联，面板保留其磁盘文件。
@@ -338,7 +339,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
   `vcs.stash`、`vcs.stage`、`vcs.stage-history` 与 `vcs.edit` 的写入只接受 `POST`，
   `content-type` 必须是 `application/json`（跨站页面不经 CORS 预检发不出），
   `Sec-Fetch-Site` 存在且不是 `same-origin` / `none` 时返回 `403 forbidden`；
-  请求体中的 `scopeId` 与 `repo` 再走与读取相同的会话与仓库白名单。
+  请求体中的 `scopeId` 与 `repo` 再走与读取相同的作用域与仓库白名单。
   切换的 `branch` 与分支操作的 `branch`、`name`、`local` 必须是字符串：拒绝空串、
   超过 255 字符、空白或控制字符、`-` 前缀。
   `node/ref-requests.js` 按动作提取所需字段，布尔选择只接受布尔值。
@@ -405,9 +406,9 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 | `code` | HTTP | 触发情形 |
 | --- | --- | --- |
-| `bad-request` / `not-a-repo` | 400 | 参数非法、仓库不在当前会话发现列表内，或所选工作树不属于该来源仓库 |
+| `bad-request` / `not-a-repo` | 400 | 参数非法、仓库不在当前作用域的发现范围内，或所选工作树不属于该来源仓库 |
 | `not-found` | 404 | 目标文件或提交不存在 |
-| `no-session` / `no-cwd` | 409 | 会话不存在或无工作目录 |
+| `no-session` / `no-cwd` | 409 | 作用域不存在或无工作目录 |
 | `output-too-large` | 413 | 子进程输出超出字节上限（`lossy`） |
 | `vcs-missing` / `timeout` | 503 | 宿主缺少 `git`/`jj` 可执行文件，或命令超时 |
 | `git-capacity` | 503 | Git 命令队列已满或所有作业名额均无法确认退出 |
@@ -511,12 +512,14 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 #### Jujutsu 读取与快照
 
-会话面板打开或从隐藏恢复时，单选会话所在的共置 Jujutsu 工作区才自动调用 `vcs.snapshot`。
+会话面板打开或从隐藏恢复时，只有单选会话所在的共置工作区且未标记 `pendingGitMigration`，才自动调用 `vcs.snapshot`。
 面板用 `GET` 检查当前版本，通过后带回工作区和指纹发一次 `POST`。
-手动记录在两步之间等待用户确认。普通状态查询、订阅补查和从临时 Git 页返回都不触发这次写入。
+修订菜单打开时继续检查或记录。手动记录在两步之间等待用户确认。
+普通状态查询、订阅补查和从临时 Git 页返回都不触发这次写入。
 
-`vcs.snapshot` 只允许单选会话所在的共置工作区。`GET` 固定操作读取，禁止预演快照。
-`POST` 沿用下述 `vcs.change` 的会话检查与共享存储写锁，锁内重算预检结果。
+`vcs.snapshot` 要求单选当前仓库的共置入口工作区。
+手动记录可从会话或全局工作台发起。`GET` 固定操作读取，禁止预演快照。
+`POST` 沿用下述 `vcs.change` 的目标检查与共享存储写锁，锁内重算预检结果。
 `jj-snapshot` 检查工作区依赖和保护规则，复用[检出检查](src/node/jj-checkout.ts)核对存储、
 首父、登记、完整索引、锁与 Git 操作。
 另外核对 Git 与 Jujutsu 记录的引用，避免记录前自动导入。
@@ -528,14 +531,14 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 `git ls-files` 枚举修改和未忽略的新增路径，核对删除、普通文件版本及原始字节，最多 500 条、合计 8 MiB。
 无法核实的路径、符号链接和跳过检查的索引条目会阻止记录。
 这些路径用于检查变化，实际记录遵循 Jujutsu 跟踪规则。
-执行前再次检查会话、操作、检出与索引。
+执行前再次检查作用域、仓库、操作、检出与索引。
 已暂存或忙碌返回 `worktree-dirty`，过期返回 `worktree-stale`，无法核实返回 `worktree-protected`。
 只发一次禁用 `snapshot.auto-update-stale` 的 `jj --at-op=@ log -G -r @ -T commit_id`。
 回读要求操作不变或仅新增一个直接快照，Change ID、原父序及其他工作区头不变，并复核检出与 Git 索引。
 最后检查和命令之间仍有外部写入窗口。
 派发后无法核实结果返回 `worktree-partial`，客户端仅重读，不重发。
 
-会改变共置检出的操作共用 `guardCheckout`。锁内重新解析会话、后端偏好和存储，按当前操作核对检出。
+会改变共置检出的操作共用 `guardCheckout`。锁内重新解析作用域、仓库标记和存储，按当前操作核对检出。
 通过工作树自己的 Git 目录核对 `index.lock`、Git 操作、分支占用、受影响及待导出的书签。
 `git diff --cached --quiet --ita-invisible-in-index --ignore-submodules=none` 检查全部路径，
 包括未合并项，允许意向新增占位。
@@ -550,9 +553,16 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 核对失败用 `worktree-partial`，不自动重放。
 若已证明快照完成，仅后续检出核对失败，仍带上 `error.snapshotRecorded: true`。
 
-`vcs.change` 要求宿主明确返回 `kind: 'session'`，按会话目录重新查找最近的仓库并采用配置的后端。
-仓库和唯一选择均须与该根目录一致。影响检查用 `jj --ignore-working-copy --at-op=<操作 ID> workspace list`，
-从同一次查询取得当前版本、保护与冲突，并用 `@::` 判断其他登记的工作区是否使用当前版本或其后代。
+`operationTarget` 供 `vcs.change`、`vcs.name`、`vcs.revision` 和 `vcs.snapshot` 共用。
+宿主须明确返回 `kind: 'session'` 或 `kind: 'workspace'`。
+按作用域发现规则校验唯一的绝对路径 `repo`，拒绝 `worktree` 预览参数。
+预检与写入使用同一仓库入口，`enclosing` 不决定操作权限。
+核对作用域身份、目录、仓库、工具、存储、配置版本和 Git 标记。
+恢复请求另按会话所在仓库校验。
+
+`vcs.change` 要求 `selected: [repo]`。
+影响检查用 `jj --ignore-working-copy --at-op=<操作 ID> workspace list`，从同一次查询取得当前版本、
+保护与冲突，并用 `@::` 判断其他登记的工作区是否使用当前版本或其后代。
 这份清单不受浏览器的路径筛选、勾选和展示上限影响。
 缺失、重复或无法解析的记录不能作为安全依据。
 
@@ -572,13 +582,13 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 从本地名称发起的合并另传 `reference: { kind: 'bookmark' | 'tag', name }`，按精确名称核对唯一落点。
 `describe` 必须指定版本，另传 `description`，允许清空，拒绝 NUL 和超过 65,536 个 UTF-8 字节的输入。
 正文经标准输入交给 `jj describe --stdin`。
-共享存储的写锁内再次核对会话、工作区名、完整提交 ID 和全部登记，跨区影响返回 `worktree-protected`。
+共享存储的写锁内再次核对作用域、仓库及存储身份、工作区名、完整提交 ID 和全部登记，跨区影响返回 `worktree-protected`。
 已确认受影响的工作区名随错误的 `affectedWorkspaces` 返回，供面板点名提示。
 Jujutsu 先做快照再解析修订集。
 用 `@ & commit_id(完整ID)` 约束原工作位置，快照改写 `@` 时交集为空，返回 `worktree-stale`。
 指定目标时要求交集能追溯到根提交。编辑、修改描述和合并还核对目标可见后代集合及其他工作区的占用。
 离开原本会保留的空变更时，在修订表达式中再次排除最后一个引用刚被移走的情况。
-编辑与合并先核对操作 ID，单独记录会话快照，再核对原提交和操作 ID。
+编辑与合并先核对操作 ID，单独记录入口工作区快照，再核对原提交和操作 ID。
 共置仓的新建和非独立描述也执行此检查。描述预检可通过 `action=describe` 指定只改描述。
 目标及其可见后代不含工作位置、书签或标签时，共置仓可跳过快照与导出。
 确认时按实际命令重算，修订表达式再次验证旁支范围。
@@ -596,10 +606,11 @@ Jujutsu 先做快照再解析修订集。
 查询失败仍保留 `conflict`，独立于差异文件清单。
 `vcs.edit` 打开和锁内保存前均只读查询 `@` 的对应文件，未解决冲突返回 `409 file-not-editable`。
 
-`vcs.name` 复用上述会话身份、仓库根和共享存储锁。
-`selected` 是已登记的工作区绝对路径数组，写入始终从会话根执行。
+`vcs.name` 复用上述作用域、仓库根和共享存储锁。
+`selected` 是已登记的工作区绝对路径数组，写入始终从仓库入口执行。
 `GET` 固定操作 ID，只读核对所有登记、各工作区配置、目标可见性和本地引用。
-`advance` 的候选由完整历史判定。确认指纹绑定名称、原落点、目标、会话位置、勾选与保护差异，忽略无关分叉的进展。
+`advance` 的候选由完整历史判定。
+确认指纹绑定名称、原落点、目标、入口工作区位置、勾选与保护差异，忽略无关分叉的进展。
 创建只接受安全的本地名称，最长 255 个 UTF-8 字节。
 推进同时限定原提交和精确名称，不接受任意修订表达式。
 
@@ -612,12 +623,12 @@ Jujutsu 先做快照再解析修订集。
 
 `POST` 复查后用 `--ignore-working-copy --no-integrate-operation` 准备本地操作。
 候选尚未进入操作日志，核对其完整操作 ID、唯一父操作、实际名称、全部工作位置和各区保护差异后才允许集成。
-若将新建会话子变更，先正常记录该区快照。快照或并发写入改变了父操作时，旧候选作废。
+若将在入口工作区新建子变更，先正常记录该区快照。快照或并发写入改变了父操作时，旧候选作废。
 移动共置工作位置时，用同一组约束重新执行原生命令，回读实际生成的子提交、名称和保护差异。
 其余命名以 `--ignore-working-copy --at-op=@ op integrate` 集成，核对实际操作 ID 与候选一致。
 执行后无法确认结果时返回 `worktree-partial`，面板只读刷新，不自动撤销或重放。
 
-`vcs.revision` 沿用 `vcs.change` 的会话、单选和共享存储锁。
+`vcs.revision` 沿用 `vcs.change` 的作用域、入口单选检查和共享存储锁。
 协议见 [revision.ts](src/core/revision.ts)。
 `GET` 在同一操作上读取 `head`、非根 `target` 和按动作指定的 `destination`，只接受完整提交 ID。
 变基默认 `-r`，`descendants` 选 `-s`。放弃可传 `retainBookmarks`。
@@ -675,8 +686,8 @@ Jujutsu 先做快照再解析修订集。
   搜索 7–40 位十六进制前缀时还匹配相关提交，限最近 500 项。
   超过 2 MiB 的补丁退回文件摘要并标记 `truncated`。
 
-恢复预演和确认共用会话及共享存储写锁。
-预演允许 Jujutsu 生成未集成的候选对象，不能改变当前日志、工作文件或引用。
+恢复预演和确认均要求会话作用域，且只选会话所在的工作区。
+两次请求都使用共享存储写锁。预演允许 Jujutsu 生成未集成的候选对象，不能改变当前日志、工作文件或引用。
 确认时重算影响和指纹。客户端按操作、名称和目标核对结果，只读刷新。
 所有恢复均不向远端写入。
 
@@ -706,9 +717,9 @@ Jujutsu 最终检查和原生命令之间也可能出现其他写入。
 | `workingCopy` / `workingCopyNode` | `'row'` / `null` | `'commit'` / `'@'` |
 | `staging` / `untracked` / `aheadBehind` / `sync` / `branchSwitch` / `branchOps` / `tagOps` / `commitOps` / `stashOps` / `stageOps` | `true` | `false` |
 | `changeId` / `snapshots` | `false` | `true` |
-| `newChange` / `changeTargets` | 无 | 分别用于当前工作副本新建与指定版本操作，工作区身份可核对时由仓库列表声明，客户端还须核对会话和单选范围 |
-| `naming` | 无 | 会话所在仓库的本地书签与标签，按实际影响核对工作区选择 |
-| `revisionOps` | 无 | 会话工作区身份可核实时声明，单选该区时开放具体版本菜单 |
+| `newChange` / `changeTargets` | 无 | 分别用于当前工作副本新建与指定版本操作，工作区身份可核对时由仓库列表声明，客户端还须核对是否单选入口工作区 |
+| `naming` | 无 | 当前仓库的本地书签与标签，按实际影响核对工作区选择 |
+| `revisionOps` | 无 | 入口工作区身份可核实时声明，单选该区后可对具体版本执行写入 |
 | `operationHistory` | `git`，按引用读日志 | `jj`，按操作读仓库状态 |
 | `contentRead` | `true` | `true` |
 | `browse` | `true` | `true` |
@@ -900,8 +911,8 @@ Git 原生命令遇到这些占用时可能已经恢复了 U，或直接覆盖�
 带 `repo` 时只读这一个仓库，目标按读取路由的规则校验；参数无效或缺少后端命令时在流开始前返回 JSON 错误。
 不带 `repo` 时沿用仓库发现及同仓库工作树的归组规则，每次最多读 4 个，读完一个就写出一行，单个仓库失败只写一行 `error`。
 全景不扫描规则外的仓库。`vcs.repository-scan` 由「管理仓库」手动触发，只返回候选路径，不读取指针摘要。
-Host 从会话目录逐层列出目录，最深 6 层，最多 20,000 次列举，至多返回 50 个候选。
-扫描跳过 `.git`、`.jj`、`node_modules` 和符号链接，排除与已登记仓库共用后端元数据目录或主检出位于会话目录外的候选。
+Host 从作用域目录逐层列出目录，最深 6 层，最多 20,000 次列举，至多返回 50 个候选。
+扫描跳过 `.git`、`.jj`、`node_modules` 和符号链接，排除与已登记仓库共用后端元数据目录或主检出位于作用域目录外的候选。
 
 普通 Git 保存或外部索引替换只使工作树状态失效时，面板等待本轮目标树的详情读取完成。
 `checkout.dirty` 取自配对移动和截断前的原始记录数，详情 `total` 则已把识别出的未暂存移动合为一项。
@@ -1090,13 +1101,13 @@ Client 只在全文的 `oid` 以 `newOid` 开头时填空隙，
 ### 编辑工作区文件
 
 `GET /api/vcs.edit` 打开一个工作文件，`POST /api/vcs.edit` 写回它（[edit.ts](src/node/edit.ts)）。
-两者只作用于会话的仓库入口，带 `worktree` 的请求返回 `403 forbidden`。
+两者只作用于作用域内的仓库入口，带 `worktree` 的请求返回 `403 forbidden`。
 Client 只在 `capabilities.fileEdit` 为真且所选节点是入口检出的工作区时请求它们；旧版 Host 不返回这个字段，
 打开的文件随之只读。
 
 - **路径。** 路径经 `validateRelPath` 校验，拒绝任何一段为 `.git` 或 `.jj` 的路径。
   父目录与文件都经 `containPath` 限制在仓库内，最后一段用 `lstat` 读取且不跟随链接。
-  仓库可能始于会话目录的上级，所以文件还必须位于会话工作目录内，否则返回 `file-outside-scope`。
+  仓库可能始于作用域目录的上级，所以文件还必须位于作用域目录内，否则返回 `file-outside-scope`。
 - **内容。** 读取上限是 `EDIT_MAX_BYTES`（512 KB），超过时返回 `file-too-large`。
   非普通文件、非 UTF-8 内容与混用换行符的文本返回 `file-not-editable`。
   编辑器只处理 LF，因此应答给出 LF 文本与 `lineEnding`，写回时由 Host 恢复原有换行符。
@@ -1348,14 +1359,14 @@ type TurnSummary = {
 
 | 项目 | 上限 | 执行位置 |
 | --- | --- | --- |
-| 单会话初始仓库根 / 附加工作树数 | 默认 50，可配置为 1–1,000 或不限 / 50 | Host `discoverRepositories` / `groupRepositories` |
+| 单作用域初始仓库根 / 附加工作树数 | 默认 50，可配置为 1–1,000 或不限 / 50 | Host `discoverRepositories` / `groupRepositories` |
 | 全景：每仓库检出 / 指针 | 51 / 2,000 | Host `overview.js` |
 | 手动扫描：未登记仓库的列举深度 / 列举次数 / 仓库数 | 6 层 / 20,000 / 50 | Host `overview.js` |
 | 贮藏列表（全景、历史首页与全部仓库）/ 检查及冲突路径 / 存放说明 | 200 条 / 50 条 / 1,000 字符 | Host `stash.js` / `stash-ops.js` / `handlers.js` |
 | 栏的最小宽度：仓库 / 历史 / 这一步；分隔线 | 280 / 300 / 440px；5px | Client `columns.ts` |
 | 仓库栏宽度 / 历史栏宽度；平铺请求全屏的宽度阈值 | 280–600px（默认 400）/ 300–480px（默认 320）；窄于 900px | Client `state.ts`、`RepoAtelier` |
 | 平铺每列历史 / 并发读取 | 300 个提交 / 4 | Client `useTileHistories` |
-| 仓库发现标记检查 / 配置文件 / 每组配置路径与后端偏好 | 1,000 项 / 64 KiB / 50 项 | Host `repositories.js` / `repository-config.js` |
+| 仓库发现标记检查 / 配置文件 / 每组配置路径 | 1,000 项 / 64 KiB / 50 项 | Host `repositories.js` / `repository-config.js` |
 | 批量同步与批量抓取仓库并发数 | 1–6（默认 4，工作区可配） | Client `batchSync.ts`、Host `repository-config.js` |
 | 工作树状态读取并发 / 一次历史请求的工作树数 | Git 4、Jujutsu 1 / 51 | Client `RepoAtelier` / Host `log` |
 | Jujutsu `.jj/repo` 路径链接 | 16 KiB | Host `jjCommonDirAt` |
@@ -1379,7 +1390,7 @@ type TurnSummary = {
 | 单会话保留的轮末头指针 / 客户端空闲轮次摘要缓存 | 2,000 轮 / 500 条 | Host `TurnTracker`、Client `turn-summary` |
 | 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/sync.js`、`node/branch-ops.js`、`node/tag-ops.js`、`node/commit-ops.js` |
 | 同一子进程服务上的 Git 作业 | 最多 8 个尚未确认退出的作业，另有 256 个排队名额 | `node/git-jobs.js` |
-| Jujutsu 快照频率 | 单选会话所在共置树时每次打开面板检查并尝试记录一次，手动刷新和回合结束只读。纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | 会话面板、Jujutsu 后端与 Host 订阅 |
+| Jujutsu 快照频率 | 单选会话所在共置树且无待迁移的 Git 偏好时每次打开面板检查并尝试记录一次，手动刷新和回合结束只读。纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | 会话面板、Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
 | 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |
@@ -1480,7 +1491,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 `repositoryScrollRef` 单独保留各仓库时间线的滚动偏移；恢复时重读之前已加载的历史页，让偏移仍有对应的内容。
 页签身份与右侧栏布局由宿主的 `sidebarRight` 存储按会话保存，应用重启后恢复；面板自己的阅读状态（含时间线宽度）单独保存。
 
-`repo` 保存仓库入口。 `pickRepository` 保留仍可用的入口；入口消失时先找包含会话目录的仓库，再取发现列表第一项。
+`repo` 保存仓库入口。 `pickRepository` 保留仍可用的入口；入口消失时先找包含作用域目录的仓库，再取发现列表第一项。
 `worktrees` 保存当前仓库勾选的路径。
 恢复时只保留目录仍可用的项，选集为空则回到入口树。 Git 工作区行与 Jujutsu 工作副本提交都可用 `worktree:<path>` 选中。
 旧的单工作区节点 `worktree` / `@` 在恢复时归一为对应的工作树节点。 工作区状态和 diff 分别按根路径加载；

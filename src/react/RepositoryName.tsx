@@ -15,15 +15,16 @@ export interface RepositoryNameProps {
 
 /**
  * The repository's icon and own name, then the workspace directory that holds
- * it. `directory={false}` leaves the directory to the caller's tooltip.
+ * it. A supplied context replaces the directory and yields space to the name.
  */
-export function RepositoryName({ repository, cwd, directory = true }: RepositoryNameProps & { directory?: boolean }) {
+export function RepositoryName({ repository, cwd, directory = true, context }: RepositoryNameProps & { directory?: boolean; context?: string }) {
   const { dir, base } = repositoryTitle(cwd, repository)
+  const suffix = context ? `· ${context}` : directory ? dir.slice(0, -1) : ''
   return (
     <span className="vcs-repo-name">
       <RepositoryIcon />
       <span className="vcs-repo-base">{base}</span>
-      {dir === '' || !directory ? null : <>{' '}<span className="vcs-repo-dir">{dir.slice(0, -1)}</span></>}
+      {suffix && <>{' '}<span className="vcs-repo-dir">{suffix}</span></>}
     </span>
   )
 }

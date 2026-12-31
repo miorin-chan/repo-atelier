@@ -2,7 +2,7 @@
  * Repo Atelier's repository management dialog.
  *
  * Delegates shared `.dsh/repositories.json` editing, preview, discovered-list
- * display, Git/Jujutsu backend selection, and container-grouped unlisted scan
+ * display, legacy config migration, and container-grouped unlisted scan
  * to `@miorin/workspace-repositories/react`, while appending Repo Atelier's
  * `batchConcurrency` slider.
  */
@@ -112,7 +112,6 @@ export function RepositoryConfigDialog({
       cwd={cwd}
       repositories={repositories}
       truncation={truncation}
-      showBackendChoice
       renderExtra={renderConcurrency}
       extraChanged={batchConcurrency !== savedConcurrency}
       onCancel={onCancel}

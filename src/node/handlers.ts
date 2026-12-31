@@ -157,7 +157,7 @@ export interface CreateHandlersOptions {
   signal?: AbortSignal
 }
 
-/** The session one request addresses. */
+/** The host scope one request addresses. */
 interface RequestScope {
   scopeId: string
   cwd: string
@@ -338,7 +338,7 @@ export function createHandlers(ctx: AtelierHost, {
 
   async function requireRepositoryMatch(cwd: string, path: string, signal: AbortSignal) {
     const match = await resolveSessionRepository(ctx, cwd, path, signal)
-    if (match === undefined) throw new VcsError('not-a-repo', 'The requested repository is not available in this session.')
+    if (match === undefined) throw new VcsError('not-a-repo', 'The requested repository is not available in this scope.')
     return match
   }
 
@@ -583,12 +583,13 @@ export function createHandlers(ctx: AtelierHost, {
   async function saveRepositoryConfig(request: Request): Promise<Response> {
     const { body, query, origin } = await readWrite(request, 'Repository configuration')
     const { scopeId, cwd } = await requireScope(query)
+    if (Object.hasOwn(body, 'backends')) throw new VcsError('repository-config-invalid', 'Backend preferences are no longer accepted.')
     const result = await persistRepositoryConfig(ctx, cwd, scopeId, {
       revision: body.revision,
       scanDirectories: body.scanDirectories,
       repositories: body.repositories,
       repositoryLimit: body.repositoryLimit,
-      backends: body.backends,
+      migrate: body.migrate,
       batchConcurrency: body.batchConcurrency,
     }, request.signal)
     const canonical = await invalidateDiscovery(cwd, request.signal)
@@ -1100,7 +1101,7 @@ export function createHandlers(ctx: AtelierHost, {
    *
    * The body is JSON, which a cross-site form cannot send without a CORS
    * preflight, and a browser-declared cross-site request is refused outright.
-   * Only the session's ordinary repositories can be written to.
+   * Only the scope's authorized repository entries can be written to.
    */
   async function readWrite(request: Request, label: string, allowLifecycleTarget = false): Promise<WriteRequest> {
     if (request.method !== 'POST') throw badRequest(`${label} is a POST request.`)
@@ -1468,28 +1469,35 @@ export function createHandlers(ctx: AtelierHost, {
     }, { domains: action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: succeeded => succeeded || changed })
   }
 
-  async function sessionTarget(query: URLSearchParams, signal: AbortSignal) {
+  /** Resolve an operation only at the exact repository entry authorized by the host. */
+  async function operationTarget(query: URLSearchParams, signal: AbortSignal, purpose: 'selected' | 'recovery' = 'selected') {
     if (query.has('worktree')) throw new VcsError('forbidden', 'Worktree previews are read-only.')
-    if (query.getAll('repo').length !== 1 || query.getAll('scopeId').length !== 1) {
-      throw badRequest('Specify one session and its repository.')
+    const path = query.get('repo')
+    if (!path || !isAbsolute(path) || query.getAll('repo').length !== 1 || query.getAll('scopeId').length !== 1) {
+      throw badRequest('Choose one scope and an absolute repository path.')
     }
-    const { cwd, kind, scopeId } = await requireScope(query)
-    if (kind !== 'session') throw new VcsError('forbidden', 'Choose a conversation session.')
-    const match = await findEnclosingRepository(ctx, cwd, signal)
-    if (!match || match.path !== query.get('repo')) throw new VcsError('forbidden', 'Select the repository enclosing this session.')
+    const scope = await requireScope(query)
+    const { cwd, kind, scopeId } = scope
+    if (kind !== 'session' && kind !== 'workspace') throw new VcsError('forbidden', 'Choose a session or workspace.')
+    if (purpose === 'recovery' && kind !== 'session') throw new VcsError('forbidden', 'Recovery requires a session.')
+    const match = purpose === 'recovery' ? await findEnclosingRepository(ctx, cwd, signal)
+      : await requireRepositoryMatch(cwd, path, signal)
+    if (match?.path !== path) throw new VcsError('forbidden', 'Choose the authorized repository entry.')
     const repo = repositoryTarget(match)
     await repo.backend.require(signal)
-    const context = await writeContext({ cwd, scopeId }, repo, signal)
-    return { repo, cwd, scopeId, context }
+    const { store } = await writeTarget(repo, signal)
+    if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
+    const context = await writeContext(scope, repo, signal, store)
+    return { repo, cwd, scopeId, kind, context, store, purpose }
   }
 
   async function changeTarget(query: URLSearchParams, selected: unknown, head: unknown, signal: AbortSignal) {
     if (!isFullSha(head) || !Array.isArray(selected) || selected.length !== 1 || typeof selected[0] !== 'string'
       || !isAbsolute(selected[0])) throw badRequest('Select one working copy and its full commit id.')
-    if (selected[0] !== query.get('repo')) throw new VcsError('forbidden', 'Select only the current session workspace.')
-    const session = await sessionTarget(query, signal)
-    if (!session.repo.backend.changeImpact) throw badRequest('This repository does not have working-copy changes.')
-    return { ...session, head }
+    if (selected[0] !== query.get('repo')) throw new VcsError('forbidden', 'Select only the repository entry workspace.')
+    const operation = await operationTarget(query, signal)
+    if (!operation.repo.backend.changeImpact) throw badRequest('This repository does not have working-copy changes.')
+    return { ...operation, head }
   }
 
   async function changeImpact(request: Request): Promise<Response> {
@@ -1497,19 +1505,21 @@ export function createHandlers(ctx: AtelierHost, {
     if (query.getAll('head').length !== 1) throw badRequest('Specify one working-copy commit.')
     const targets = query.getAll('target')
     if (targets.length > 1 || targets.some(id => !isFullSha(id))) throw badRequest('Specify one full target commit id.')
-    const { repo, head } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
+    const { repo, head, context } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
     const action = query.get('action') ?? undefined
     if (action !== undefined && (action !== 'describe' || !targets.length || query.getAll('action').length !== 1)) {
       throw badRequest('Specify a single description target.')
     }
-    return json(await repo.backend.changeImpact!(repo.root, head, request.signal, targets[0], action))
+    return json(await repo.backend.changeImpact!(repo.root, head, request.signal, targets[0], action, context))
   }
 
-  async function writeContext({ cwd, scopeId }: { cwd: string, scopeId: string }, repo: RepositoryTarget, signal: AbortSignal) {
-    if (repo.vcs !== 'jujutsu' || !await hasGitMarker(ctx, repo.root, signal)) return ''
+  async function writeContext({ cwd, scopeId, kind }: RequestScope, repo: RepositoryTarget, signal: AbortSignal, store?: string) {
+    if (repo.vcs !== 'jujutsu') return ''
+    const colocated = await hasGitMarker(ctx, repo.root, signal)
+    if (!colocated && !store) return ''
     const config = await loadRepositoriesConfig(ctx.fs, await requireCwdTarget(ctx.fs, cwd, signal), signal)
-    if (config.error) throw new VcsError('worktree-protected', 'Could not verify the repository preferences.')
-    return JSON.stringify([scopeId, cwd, config.revision])
+    if (config.error) throw new VcsError('worktree-protected', 'Could not verify the repository configuration.')
+    return JSON.stringify([kind, scopeId, cwd, repo.root, store, colocated, config.revision])
   }
 
   async function snapshotImpact(request: Request): Promise<Response> {
@@ -1518,10 +1528,10 @@ export function createHandlers(ctx: AtelierHost, {
     if (query.getAll('head').length !== 1 || [...query.keys()].some(key => !['scopeId', 'repo', 'selected', 'head'].includes(key))) {
       throw badRequest('Review one working copy.')
     }
-    const session = await changeTarget(query, query.getAll('selected'), query.get('head'), signal)
-    const { repo: { root, backend }, head } = session
+    const operation = await changeTarget(query, query.getAll('selected'), query.get('head'), signal)
+    const { repo: { root, backend }, head } = operation
     if (!backend.snapshotImpact) throw badRequest('Snapshotting is unavailable.')
-    return json(await backend.snapshotImpact({ root, head, context: session.context }, signal))
+    return json(await backend.snapshotImpact({ root, head, context: operation.context }, signal))
   }
 
   async function recordSnapshot(request: Request): Promise<Response> {
@@ -1533,11 +1543,11 @@ export function createHandlers(ctx: AtelierHost, {
       throw badRequest('Review the working copy before recording it.')
     }
     const { signal } = request
-    const session = await changeTarget(query, body.selected, body.head, signal)
-    const { repo: { root, backend }, head } = session
+    const operation = await changeTarget(query, body.selected, body.head, signal)
+    const { repo: { root, backend }, head } = operation
     if (!backend.recordSnapshot) throw badRequest('Snapshotting is unavailable.')
-    return sessionWrite(request, query, session, changed => backend.recordSnapshot!(
-      { root, head, context: session.context, workspace, fingerprint }, signal, changed, changed.recheck), result => result.changed)
+    return operationWrite(request, query, operation, changed => backend.recordSnapshot!(
+      { root, head, context: operation.context, workspace, fingerprint }, signal, changed, changed.recheck), result => result.changed)
   }
 
   function changeRequest(body: Record<string, unknown>): ChangeWrite {
@@ -1574,10 +1584,10 @@ export function createHandlers(ctx: AtelierHost, {
     if (typeof workspace !== 'string' || !workspace || new URL(request.url).search) throw badRequest('Choose one workspace.')
     const op = changeRequest(body)
     const { signal } = request
-    const session = await changeTarget(query, selected, body.head, signal)
-    const { repo, head } = session
+    const operation = await changeTarget(query, selected, body.head, signal)
+    const { repo, head } = operation
     if (!repo.backend.changeOp) throw badRequest('This repository cannot modify changes.')
-    return sessionWrite(request, query, session, changed => repo.backend.changeOp!(repo.root, head, workspace, op, signal, changed))
+    return operationWrite(request, query, operation, changed => repo.backend.changeOp!(repo.root, head, workspace, op, signal, changed, operation.context))
   }
 
   async function recovery(request: Request): Promise<Response> {
@@ -1585,34 +1595,34 @@ export function createHandlers(ctx: AtelierHost, {
     if (new URL(request.url).search || !Array.isArray(body.selected) || body.selected.length !== 1) {
       throw badRequest('Select exactly one workspace to recover.')
     }
-    const session = await sessionTarget(query, request.signal)
-    const { root, backend } = session.repo
-    if (body.selected[0] !== root) throw new VcsError('forbidden', 'Select only the current session workspace.')
+    const operation = await operationTarget(query, request.signal, 'recovery')
+    const { root, backend } = operation.repo
+    if (body.selected[0] !== root) throw new VcsError('forbidden', 'Select only the repository entry workspace.')
     if (!backend.previewRecovery || !backend.recover) throw badRequest('Recovery is unavailable.')
     const input = recoveryRequest(body, backend.capabilities.operationHistory)
     if ('fingerprint' in input) {
-      return sessionWrite(request, query, session, changed => backend.recover!(root, input, request.signal, changed))
+      return operationWrite(request, query, operation, changed => backend.recover!(root, input, request.signal, changed))
     }
     // A jj preview may create a detached candidate. Serialize it with writes but
     // do not report a successful dry run as a change to the visible repository.
-    return sessionWrite(request, query, session, () => backend.previewRecovery!(root, input, request.signal), 'preview')
+    return operationWrite(request, query, operation, () => backend.previewRecovery!(root, input, request.signal), 'preview')
   }
 
   async function revisionImpact(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
-    const { repo } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
+    const { repo, context } = await changeTarget(query, query.getAll('selected'), query.get('head'), request.signal)
     if (!repo.backend.revisionImpact) throw badRequest('Revision actions are not available here.')
-    return json(await repo.backend.revisionImpact(repo.root, parseRevisionQuery(query), request.signal))
+    return json(await repo.backend.revisionImpact(repo.root, parseRevisionQuery(query), request.signal, context))
   }
 
   async function revisionOp(request: Request): Promise<Response> {
     const { body, query } = await readWrite(request, 'Revision operation')
     if (new URL(request.url).search) throw badRequest('Send revision options in the request body.')
     const input = parseRevisionWrite(body)
-    const session = await changeTarget(query, body.selected, input.head, request.signal)
-    const { repo } = session
+    const operation = await changeTarget(query, body.selected, input.head, request.signal)
+    const { repo } = operation
     if (!repo.backend.revisionOp) throw badRequest('Revision actions are not available here.')
-    return sessionWrite(request, query, session, changed => repo.backend.revisionOp!(repo.root, input, request.signal, changed))
+    return operationWrite(request, query, operation, changed => repo.backend.revisionOp!(repo.root, input, request.signal, changed, operation.context))
   }
 
   function nameQuery(action: unknown, target: unknown, selected: unknown, name: unknown): NameQuery {
@@ -1627,9 +1637,9 @@ export function createHandlers(ctx: AtelierHost, {
     const query = new URL(request.url).searchParams
     if (['target', 'action', 'name'].some(key => query.getAll(key).length > 1)) throw badRequest('Specify one name and target.')
     const input = nameQuery(query.get('action'), query.get('target'), query.getAll('selected'), query.get('name') ?? '')
-    const { repo } = await sessionTarget(query, request.signal)
+    const { repo, context } = await operationTarget(query, request.signal)
     if (!repo.backend.nameImpact) throw badRequest('This repository cannot name changes.')
-    return json(await repo.backend.nameImpact(repo.root, input, request.signal))
+    return json(await repo.backend.nameImpact(repo.root, input, request.signal, context))
   }
 
   async function nameOp(request: Request): Promise<Response> {
@@ -1641,33 +1651,32 @@ export function createHandlers(ctx: AtelierHost, {
       throw badRequest('Review the name and target before submitting.')
     }
     const input = nameQuery(body.action, body.target, body.selected, body.name)
-    const session = await sessionTarget(query, request.signal)
-    const { repo } = session
+    const operation = await operationTarget(query, request.signal)
+    const { repo } = operation
     if (!repo.backend.nameOp) throw badRequest('This repository cannot name changes.')
-    return sessionWrite(request, query, session, changed => repo.backend.nameOp!(repo.root,
-      { ...input, workspace, head, fingerprint }, request.signal, changed))
+    return operationWrite(request, query, operation, changed => repo.backend.nameOp!(repo.root,
+      { ...input, workspace, head, fingerprint }, request.signal, changed, operation.context))
   }
 
-  async function sessionWrite<T>(request: Request, query: URLSearchParams, session: Awaited<ReturnType<typeof sessionTarget>>,
+  async function operationWrite<T>(request: Request, query: URLSearchParams, operation: Awaited<ReturnType<typeof operationTarget>>,
     execute: (changed: WorktreeChange & { recheck: RecheckTarget }) => Promise<T>,
     effect: 'write' | 'preview' | ((result: T) => boolean) = 'write') {
     const { signal } = request
-    const { repo, cwd, scopeId } = session
+    const { repo, cwd, scopeId } = operation
     let changed: boolean | undefined
     return runWrite(repo, request, async store => {
-      if (store === null) throw new VcsError('worktree-protected', 'Could not verify the repository storage.')
       const recheck = async () => {
-        const current = await sessionTarget(query, signal)
-        if (current.cwd !== cwd || current.repo.backend !== repo.backend || current.context !== session.context
-          || (await writeTarget(current.repo, signal)).store !== store) {
-          throw new VcsError('worktree-stale', 'The session workspace has changed.')
+        const current = await operationTarget(query, signal, operation.purpose)
+        if (current.kind !== operation.kind || current.cwd !== cwd || current.context !== operation.context
+          || current.repo.backend !== repo.backend || current.store !== store) {
+          throw new VcsError('worktree-stale', 'The selected workspace has changed.')
         }
       }
       await recheck()
       try {
         const result = await execute(Object.assign(() => {
           const scope = ctx.scopes.get(scopeId)
-          if (scope?.kind !== 'session' || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The session workspace has changed.')
+          if (scope?.kind !== operation.kind || scope.cwd !== cwd) throw new VcsError('worktree-stale', 'The selected workspace has changed.')
           changed = true
         }, { recheck }))
         // Dispatch may already have changed the checkout if execute throws. Only a
@@ -1677,7 +1686,7 @@ export function createHandlers(ctx: AtelierHost, {
       } finally {
         if (changed) await invalidateDiscovery(cwd, signal)
       }
-    }, { domains: effect === 'preview' ? [] : [REPOSITORIES, ...REFS], changed: succeeded => changed ?? succeeded })
+    }, { common: operation.store, domains: effect === 'preview' ? [] : [REPOSITORIES, ...REFS], changed: succeeded => changed ?? succeeded })
   }
 
   /** Handle `POST /api/vcs.worktree` with a session-authorized repository as anchor. */

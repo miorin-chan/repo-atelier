@@ -162,7 +162,7 @@ export interface HistoryHeaderProps {
   layout?: ReactNode
   gitView?: ReactNode
   onSnapshot?: ((trigger: HTMLButtonElement) => void) | undefined
-  repository: Pick<RepositoryInfo, 'name' | 'path'> | null
+  repository: Pick<RepositoryInfo, 'name' | 'path' | 'worktrees'> | null
   cwd: string | null | undefined
   status: StatusData | null
   capabilities: RepositoryCapabilities | null
@@ -829,12 +829,16 @@ export function HistoryHeader({
   const baselineRange = capabilities?.defaultRange ?? ranges[0]?.value
   const rangeFiltered = ranges.length > 1 && currentRange !== undefined && currentRange.value !== baselineRange
   const all = allRepositoryCount !== null
+  const workspace = checkedPaths.length === 1 ? repository?.worktrees?.find(tree => tree.path === checkedPaths[0]) : null
+  const context = !all && repository && showsWorkingCopy ? [capabilities.name, workspace?.name].filter(Boolean).join(' · ') : ''
   const repositoryName = all ? <span className="vcs-repo-name"><AllRepositoriesIcon /><span className="vcs-repo-base">{t('all.title')}</span></span>
-    : repository == null ? t('top.noRepository') : <RepositoryName repository={repository} cwd={cwd} />
+    : repository == null ? t('top.noRepository') : <RepositoryName repository={repository} cwd={cwd} context={context} />
   const relativePath = repository == null ? '.' : sessionRelativePath(cwd, repository.path)
   const workingCopyExtras = !all && showsWorkingCopy && workingCopy != null
     && (workingCopy.refs.length > 0 || workingCopy.conflict === true)
-  const titleDetail = all ? formatPlural(t, 'all.count', allRepositoryCount, locale) : relativePath === '.' ? undefined : relativePath
+  const titleDetail = all ? formatPlural(t, 'all.count', allRepositoryCount, locale)
+    : context ? `${relativePath === '.' ? repository?.name : relativePath} · ${context}`
+    : relativePath === '.' ? undefined : relativePath
   const repositoryTitle = (
     <Tooltip label={titleDetail} side="bottom" delayMs={250} maxWidth={360}>
       <span className="vcs-column-title vcs-repo-title">{repositoryName}</span>

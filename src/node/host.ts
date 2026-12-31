@@ -135,7 +135,7 @@ export interface AtelierSubprocess {
 
 /** What a scope lookup reports: the scope exists, with or without a working directory. */
 export interface AtelierScope {
-  /** Only an explicitly identified session can create a working-copy change. */
+  /** Jujutsu commands require a declared kind. Recovery is limited to the enclosing session checkout. */
   readonly kind?: 'session' | 'workspace'
   /** Working directory the scope authorizes, when it has one. */
   readonly cwd: string | undefined

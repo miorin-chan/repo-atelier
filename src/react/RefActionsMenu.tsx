@@ -48,7 +48,7 @@ function actionGroup(kind: RefMenuTarget['kind'], action: string) {
     case 'merge': case 'duplicate': case 'insertBefore': case 'insertAfter': return 'create'
     case 'rebase': case 'squash': case 'split': return 'rewrite'
     case 'revert': case 'abandon': return 'undo'
-    case 'locate': case 'copy-name': case 'copy-id': return 'inspect'
+    case 'locate': case 'copy-name': case 'copy-id': case 'copy-change-id': return 'inspect'
     default: return 'change'
   }
 }
@@ -65,9 +65,10 @@ function actionLabel(target: RefMenuTarget, action: string, t: Translate): strin
       case 'advance': return t('name.advanceHere')
       case 'advance-head': return t('name.advanceHead')
       case 'tag': return t('name.createTag')
-      case 'locate': return t('tile.openTimeline')
+      case 'locate': return t(target.locate !== target.target ? 'change.relocate' : 'tile.openTimeline')
       case 'copy-name': return t('name.copy')
       case 'copy-id': return t('commit.copySha')
+      case 'copy-change-id': return t('commit.copyChangeId')
       default: return t(`revision.${action}`)
     }
   }
@@ -121,7 +122,7 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
     // Keep display and clipboard actions available during a write.
     const mode = batch !== undefined && isBatchSyncMode(action) ? action : null
     const readOnly = (target.domain === 'refs' || target.domain === 'change')
-      && (action === 'details' || action === 'locate' || action === 'copy-name' || action === 'copy-id')
+      && (action === 'details' || action === 'locate' || action === 'copy-name' || action === 'copy-id' || action === 'copy-change-id')
     const disabledReason = mode !== null ? undefined
       : reason ?? ((target.kind === 'worktree' || target.kind === 'sync') && busy ? t('error.busy') : undefined)
     const disabled = mode === null && ((busy && !readOnly) || disabledReason !== undefined)
@@ -179,8 +180,8 @@ export function RefActionsMenu({ target, busy, t, onChoose, onClose }: RefAction
         {target.kind === 'branch' && target.current ? <span className="vcs-ref-ops-current">{t('branch.current')}</span> : null}
         {target.kind === 'remote' ? <span className="vcs-ref-ops-remote">{t('branch.remoteTag')}</span> : null}
       </p>
-      {target.kind === 'change' && target.singleWorkspace && (
-        <p className="vcs-change-scope">{t('change.single', { workspace: target.singleWorkspace })}</p>
+      {target.kind === 'change' && target.hint && (
+        <p className="vcs-change-scope" role="status">{target.hint}</p>
       )}
       {batch === undefined ? choices.map((choice, index) => {
         const group = actionGroup(target.kind, choice.id)

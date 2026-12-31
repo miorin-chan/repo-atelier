@@ -1,6 +1,6 @@
 /** Change dialogs share one preview. Protect the entire index even when only @ changes. */
 import assert from 'node:assert/strict'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { callJson, gitRaw, postJson, route } from './.helpers/host-harness.mts'
@@ -67,7 +67,7 @@ test('staging during a shared Git fetch is visible to the waiting Jujutsu writer
   const gate = Promise.withResolvers<void>()
   t.after(() => gate.resolve())
   let writes = 0
-  const { repo, home, jj, env, op, field, routes } = jujutsuFixture(t, 'colocated', ({ argv }) => {
+  const { repo, home, jj, env, op, field, routes } = jujutsuFixture(t, 'git', ({ argv }) => {
     if (argv.includes('fetch')) {
       started.resolve()
       return gate.promise
@@ -81,20 +81,18 @@ test('staging during a shared Git fetch is visible to the waiting Jujutsu writer
   }
   const story = join(repo, 'story')
   writeFileSync(story, 'base')
-  jj('new')
+  git('add', 'story')
+  git('commit', '-m', 'base')
   git('init', '--bare', '--quiet', '-b', 'main', join(home, 'empty.git'))
   git('remote', 'add', 'local', join(home, 'empty.git'))
-  mkdirSync(join(repo, '.dsh'), { recursive: true })
-  const select = (vcs: string) => writeFileSync(join(repo, '.dsh', 'repositories.json'), JSON.stringify({ backends: [{ path: '.', vcs }] }))
-  select('git')
   const fetch = post('fetch', { mode: 'manual', remote: 'local' })
   await Promise.race([started.promise, fetch.then(answer => assert.fail(JSON.stringify(answer)))])
-  select('jujutsu')
+  jj('git', 'init', '--colocate')
   const form = { action: 'new', workspace: 'default', selected: [repo], head: field('commit_id') }
   const before = op()
   // The competing writer returns busy only after the other has reserved the
   // shared lock. The admitted request still has to wait for the fetch.
-  const requests = [post('change', form), post('change', form)]
+  const requests = ['parent', 'global'].map(scopeId => post('change', { ...form, scopeId }))
   try {
     refused(await Promise.race(requests), 'busy')
     writeFileSync(story, 'staged')

@@ -162,7 +162,7 @@ test('new change inspects and writes once, then selects the child without taking
   const pending = Promise.withResolvers()
   const { query, reads, start, calls, notice } = await panel(context, { inspect: () => pending.promise })
   assert.equal(start().getAttribute('aria-label'), 'change.newHint')
-  assert.ok(!query('.vcs-change-actions'), 'newChange alone does not expose historical actions')
+  assert.ok(query('.vcs-change-actions'))
   await act(async () => { start().click(); start().click() })
   assert.equal(start().getAttribute('aria-busy'), 'true')
   assert.deepEqual(calls, [{ method: 'GET', scopeId, repo, selected: repo, head }])
@@ -174,13 +174,37 @@ test('new change inspects and writes once, then selects the child without taking
   assert.match(query('.vcs-working-copy-row[aria-current="true"]').textContent, /newchild/u)
 })
 
-for (const options of [{ enclosing: false }, { newChange: false }]) {
-  test(`new change is hidden for ${JSON.stringify(options)}`, async context => {
-    const { query, start } = await panel(context, options)
-    assert.ok(query('.vcs-checkout-button'))
-    assert.ok(!start())
+test('without change capabilities revisions still have a read-only menu', async context => {
+  const { query, start, click, action, calls } = await panel(context, { newChange: false })
+  assert.ok(query('.vcs-checkout-button'))
+  assert.ok(!start())
+  await click(query('.vcs-change-actions'))
+  assert.ok(action('copy-id'))
+  assert.ok(!action('describe'))
+  assert.deepEqual(calls, [])
+})
+
+test('right-clicking history in the global workbench pins the chosen repository and revision', async context => {
+  const { query, mount, row, calls, choose, click, input, submit } = await targetPanel(context)
+  await mount({ sessionScope: false })
+  assert.equal(query('.vcs-repo-title').textContent, 'source tree · Jujutsu · default')
+  await act(async () => {
+    row().dispatchEvent(new window.MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
   })
-}
+  assert.ok(query('.vcs-working-copy-row[aria-current="true"]'))
+  assert.deepEqual(calls, [])
+  await choose('describe')
+  assert.equal(query('[role="dialog"] code').textContent, repo)
+  const description = 'From the workbench\n'
+  await input(description)
+  await click(submit())
+  assert.deepEqual(calls, [
+    { method: 'GET', scopeId, repo, selected: repo, head, target, action: 'describe' },
+    { method: 'POST', scopeId, repo, selected: [repo], head, target, workspace: 'default',
+      action: 'describe', fingerprint: selected.fingerprint, description },
+  ])
+  assert.match(query('.vcs-timeline-row[aria-current="true"]').textContent, /From the workbench/u)
+})
 
 test('an unchecked workspace at risk blocks even the conflict prompt and sends no write', async context => {
   const { calls, click, query, notice } = await panel(context, {
@@ -245,6 +269,7 @@ test('conflicting @ requires explicit confirmation and an expired submission clo
   })
   await click()
   assert.match(query('.vcs-dialog').textContent, /change.conflict.*default.*parent/u)
+  assert.equal(query('[role="dialog"] code').textContent, repo)
   assert.ok(document.activeElement === query('.vcs-dialog [data-autofocus]'))
   await click(document.activeElement)
   await act(async () => { await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))) })
@@ -271,8 +296,8 @@ for (const [code, message] of [['worktree-protected', 'change.protected'], ['wor
   })
 }
 
-test('Shift+F10 opens a pinned description editor and saving follows the rewritten revision, not @', async context => {
-  const { calls, click, query, row, choose, field, input, submit, notice } = await targetPanel(context)
+test('Shift+F10 in an outer session opens a pinned description editor and follows the rewritten revision', async context => {
+  const { calls, click, query, row, choose, field, input, submit, notice } = await targetPanel(context, {}, { enclosing: false })
   await act(async () => {
     row().focus()
     row().dispatchEvent(new window.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true }))
@@ -896,7 +921,7 @@ test('late approval for a previous name cannot override a duplicate, and Escape 
   assert.ok(document.activeElement === trigger(head))
 })
 
-test('losing and regaining session scope retires an approved name without discarding the draft', async context => {
+test('hiding and reopening the panel retires an approved name without discarding the draft', async context => {
   const { menu, choose, input, mount, dialog, field, submit, calls, click } = await namePanel(context)
   await menu(target)
   await choose('bookmark')
@@ -904,13 +929,13 @@ test('losing and regaining session scope retires an approved name without discar
   assert.match(dialog().textContent, /name.stays/u)
   assert.notEqual(submit().getAttribute('aria-disabled'), 'true')
   const inspected = calls.length
-  await mount({ sessionScope: false })
+  await mount({ visible: false })
   await mount()
   assert.equal(field().value, 'feature/ready')
   assert.match(dialog().querySelector('[role="alert"]').textContent, /name.stale/u)
   assert.equal(submit().getAttribute('aria-disabled'), 'true')
   await click(submit())
-  assert.equal(calls.length, inspected, 'restoring the scope cannot renew or submit an old confirmation')
+  assert.equal(calls.length, inspected, 'showing the panel cannot renew or submit an old confirmation')
 })
 
 for (const [code, message] of [['worktree-stale', /name.stale/u], ['worktree-partial', /change.unknown/u]]) {

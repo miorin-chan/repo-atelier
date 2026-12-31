@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto'
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import type { NameCandidate, NameImpact, NameQuery, NameResult, NameWrite } from '../core/protocol.js'
-import { guardCheckout, recheckSession } from './jj-checkout.js'
+import { guardCheckout } from './jj-checkout.js'
 import { currentJjOperation } from './jj-operations.js'
 import { readState, staleChange, uncertain } from './jj-state.js'
 import type { JujutsuRunner } from './jujutsu.js'
 import { readAt, readProtection, recordOf, records, unavailable } from './jujutsu-inspect.js'
 import { discoverJjWorkspaces } from './jujutsu-worktrees.js'
 import { isFullSha, sameRepoPath } from './paths.js'
+import type { WorktreeChange } from './worktree-ops.js'
 
 // Names double as exact patterns on move. Keep all option, revset and pattern
 // syntax out of the input, including control characters and ambiguous paths.
@@ -91,8 +92,8 @@ async function protection(runner: JujutsuRunner, root: string, signal: AbortSign
   }
   if (selected.size) throw new VcsError('not-a-repo', 'The selected workspace is no longer registered.')
   if (roots.size !== heads.size) unknown = true
-  // Even if a sibling has different rules, the session's policy can change
-  // its working-copy commit or shared ancestors in the session view.
+  // The entry workspace's policy can also affect a sibling's working-copy
+  // commit or shared ancestors even when that sibling has different rules.
   if (guardsHistory) {
     const template = `if(!current_workspace && target.contained_in(${JSON.stringify(`${additions(input.target)}::`)}), json({"name" => name}) ++ "\\n")`
     const hits = await readAt(runner, root, signal, op, ['workspace', 'list', '-T', template])
@@ -107,7 +108,7 @@ async function protection(runner: JujutsuRunner, root: string, signal: AbortSign
   return { roots, protectedCommits: protectedCommits.sort(), affectedWorkspaces: affectedWorkspaces.sort(), movesHead, blocked } as const
 }
 
-async function inspect(runner: JujutsuRunner, root: string, input: NameQuery, signal: AbortSignal) {
+async function inspect(runner: JujutsuRunner, root: string, input: NameQuery, signal: AbortSignal, context?: string) {
   const view = await readState(runner, root, signal)
   const { head, changeId, workspace, conflict } = view.impact
   const { action, target, name, selected } = input
@@ -128,13 +129,13 @@ async function inspect(runner: JujutsuRunner, root: string, input: NameQuery, si
   const guard = !blocked && policy.movesHead
     ? await guardCheckout(runner, root, signal, view, action === 'tag' ? [] : [name]) : undefined
   const summary = { head, changeId, workspace, conflict, target, targetChangeId, subject, targetEmpty, targetConflict, ...policy, blocked }
-  const fingerprint = createHash('sha256').update(JSON.stringify([action, name, selected, source, summary, guard?.fingerprint])).digest('hex')
+  const fingerprint = createHash('sha256').update(JSON.stringify([context, action, name, selected, source, summary, guard?.fingerprint])).digest('hex')
   const impact: NameImpact = { ...summary, candidates, existing, fingerprint }
   return { view, impact, source, roots, guard }
 }
 
-export async function readNameImpact(runner: JujutsuRunner, root: string, input: NameQuery, signal: AbortSignal): Promise<NameImpact> {
-  return (await inspect(runner, root, input, signal)).impact
+export async function readNameImpact(runner: JujutsuRunner, root: string, input: NameQuery, signal: AbortSignal, context?: string): Promise<NameImpact> {
+  return (await inspect(runner, root, input, signal, context)).impact
 }
 
 // Inspect the detached operation with jj itself. In particular, working_copies()
@@ -169,10 +170,10 @@ async function verifyCandidate(runner: JujutsuRunner, root: string, signal: Abor
   return staged
 }
 
-export async function runName(runner: JujutsuRunner, root: string, input: NameWrite, signal: AbortSignal, changed: () => void): Promise<NameResult> {
+export async function runName(runner: JujutsuRunner, root: string, input: NameWrite, signal: AbortSignal, changed: WorktreeChange, context?: string): Promise<NameResult> {
   const { action, name, head, target, workspace } = input
   if (!validName(name)) throw badRequest('Choose a valid local name.')
-  const before = await inspect(runner, root, input, signal)
+  const before = await inspect(runner, root, input, signal, context)
   const { view, impact, source, guard } = before
   if (workspace !== impact.workspace || head !== impact.head) throw staleChange()
   if (impact.blocked === 'shared') throw new SharedChangeError(impact.affectedWorkspaces)
@@ -200,7 +201,7 @@ export async function runName(runner: JujutsuRunner, root: string, input: NameWr
     : ['--ignore-working-copy', '--at-op=@', 'op', 'integrate', staged.op]
   if (guard) await guard.snapshot(changed)
   else {
-    await recheckSession(changed)
+    await changed.recheck?.()
     if (await latest() !== view.op) throw staleChange()
   }
   changed()

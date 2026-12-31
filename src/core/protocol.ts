@@ -6,15 +6,14 @@
  */
 
 import type {
-  ConfigBackendEntry,
   ConfigPathEntry,
+  RepositoriesConfigDescription,
   RepositorySource,
 } from '@miorin/workspace-repositories/core'
-import type { RepositoryLimit } from './repository-config-limits.js'
 import type { BatchScope } from './batch-scope.js'
 import type { ChangeCommand } from './change.js'
 
-export type { ConfigBackendEntry, ConfigPathEntry, RepositorySource }
+export type { ConfigPathEntry, RepositorySource }
 
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
@@ -313,15 +312,9 @@ export interface OverviewRepository {
 }
 
 /** The combined discovery and panel configuration as the panel shows and edits it. */
-export interface RepositoryConfigDescription {
-  scanDirectories: ConfigPathEntry[]
-  repositories: ConfigPathEntry[]
-  repositoryLimit: RepositoryLimit
-  backends: ConfigBackendEntry[]
+export interface RepositoryConfigDescription extends RepositoriesConfigDescription {
   batchScope: BatchScope
   batchConcurrency: number
-  revision: string
-  error?: string
 }
 
 /** The scopes one staging request may name. */

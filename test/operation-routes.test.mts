@@ -86,6 +86,11 @@ test('operation inspection and recovery preview leave unrecorded files outside t
   const preview = await post({ id: current, action: 'undo' })
   assert.equal(preview.status, 200, JSON.stringify(preview.body))
   assert.match(preview.body.fingerprint, /^[0-9a-f]{64}$/u)
+  for (const scopeId of ['parent', 'workspace', 'global', 'legacy']) {
+    const request = { scopeId, id: current, action: 'undo' }
+    refused(await post(request), 403, 'forbidden')
+    refused(await post({ ...request, fingerprint: preview.body.fingerprint }), 403, 'forbidden')
+  }
   refused(await post({ id: current, action: 'undo', fingerprint: preview.body.fingerprint }), 409, 'worktree-dirty')
   assert.equal(readFileSync(join(repo, 'no-snapshot'), 'utf8'), 'unrecorded\n')
   assert.equal(op(), current)

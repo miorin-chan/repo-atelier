@@ -956,132 +956,51 @@ test('a real configured Jujutsu workspace remains independently browsable', { sk
   assert.equal(log.body.commits[0].sha, jj(jjRepo, ['log', '-r', '@', '--no-graph', '-T', 'commit_id']))
 })
 
-test('a session-root preference reads a colocated repository through the chosen backend', { skip: !HAS_JJ }, async t => {
+test('migrating a colocated Git preference requires consent and preserves discovery and panel settings', { skip: !HAS_JJ }, async t => {
   const f = repositoryDiscoveryFixture(t, { jujutsu: true })
-  const listing = await f.get('/api/vcs.repositories')
-  const root = listing.body.repositories.find(repo => repo.path === f.workspace)
-  assert.equal(root.vcs, 'jujutsu')
-  assert.deepEqual(root.availableVcs, ['jujutsu', 'git'])
-  assert.equal((await f.get('/api/vcs.status', { repo: f.workspace })).body.vcs, 'jujutsu')
-
+  const rules = { scanDirectories: ['plugins'], repositories: ['plugins/archive/two'], repositoryLimit: 85 }
+  const legacy = { ...rules, backends: [{ path: '.', vcs: 'git' }] }
+  f.writeConfig(legacy)
+  f.writePanelConfig({ batchScope: 'active', batchConcurrency: 2 })
+  const root = async () => (await f.get('/api/vcs.repositories')).body.repositories.find(repo => repo.path === f.workspace)
+  const entry = await root()
+  assert.equal(entry.vcs, 'jujutsu')
+  assert.equal(entry.pendingGitMigration, true)
+  assert.equal((await f.get('/api/vcs.status', { repo: f.workspace, readOnly: 1 })).body.vcs, 'jujutsu')
   const before = await f.get(REPOSITORY_CONFIG_ROUTE)
-  assert.deepEqual(before.body.backends, [])
-  const saved = await f.post(REPOSITORY_CONFIG_ROUTE, {
-    revision: before.body.revision, scanDirectories: [], repositories: [], backends: [{ path: '.', vcs: 'git' }],
-  })
+  assert.deepEqual(before.body.migration, { gitPaths: ['.'] })
+  assert.ok(!('backends' in before.body))
+  const save = extra => f.post(REPOSITORY_CONFIG_ROUTE, { revision: before.body.revision, ...rules, batchConcurrency: 2, ...extra })
+  for (const input of [{}, { migrate: 'yes' }, { migrate: true, backends: legacy.backends }]) {
+    const denied = await save(input)
+    assert.equal(denied.status, 400)
+    assert.equal(denied.body.error.code, 'repository-config-invalid')
+    assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), legacy)
+  }
+  const saved = await save({ migrate: true })
   assert.equal(saved.status, 200)
-  assert.deepEqual(saved.body.backends, [{ path: '.', vcs: 'git', available: true }])
-  assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), {
-    scanDirectories: [], repositories: [], backends: [{ path: '.', vcs: 'git' }],
-  })
-
-  const after = await f.get('/api/vcs.repositories')
-  assert.equal(after.body.repositories.find(repo => repo.path === f.workspace).vcs, 'git')
-  const status = await f.get('/api/vcs.status', { repo: f.workspace })
-  assert.equal(status.status, 200)
-  assert.equal(status.body.vcs, 'git')
-  const log = await f.get('/api/vcs.log', { repo: f.workspace })
-  assert.equal(log.status, 200)
-  assert.ok(log.body.commits.length > 0)
-
-  const reverted = await f.post(REPOSITORY_CONFIG_ROUTE, {
-    revision: saved.body.revision, scanDirectories: [], repositories: [], backends: [],
-  })
-  assert.equal(reverted.status, 200)
-  assert.deepEqual(reverted.body.backends, [])
-  assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), { scanDirectories: [], repositories: [] })
-  assert.equal((await f.get('/api/vcs.status', { repo: f.workspace })).body.vcs, 'jujutsu')
+  assert.equal(saved.body.batchScope, 'active')
+  assert.equal(saved.body.batchConcurrency, 2)
+  assert.ok(!saved.body.migration)
+  assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), rules)
+  assert.ok(!(await root()).pendingGitMigration)
+  assert.equal((await save({ migrate: true })).status, 409)
 })
 
-test('a configured preference reaches listing, preview, reads, and falls back when its marker vanishes', { skip: !HAS_JJ }, async t => {
+test('a discovered child uses JJ for listing, preview and reads despite legacy Git selection', { skip: !HAS_JJ }, async t => {
   const f = repositoryDiscoveryFixture(t)
-  const colocated = join(f.workspace, 'plugins', 'two')
-  mkdirSync(colocated, { recursive: true })
-  jj(colocated, ['git', 'init'])
-  writeFileSync(join(colocated, 'tracked.txt'), 'colocated\n')
-  jj(colocated, ['describe', '-m', 'colocated repository'])
-  jj(colocated, ['bookmark', 'create', 'main', '-r', '@'])
-  f.writeConfig({ repositories: ['plugins/two'], backends: [{ path: 'plugins/two', vcs: 'jujutsu' }] })
-
-  const auto = await f.get('/api/vcs.repositories')
-  const entry = auto.body.repositories.find(repo => repo.path === colocated)
+  const repo = join(f.workspace, 'plugins', 'two')
+  mkdirSync(repo)
+  jj(repo, ['git', 'init', '--colocate'])
+  f.writeConfig({ repositories: ['plugins/two'], backends: [{ path: 'plugins/two', vcs: 'git' }] })
+  const listing = await f.get('/api/vcs.repositories')
+  const entry = listing.body.repositories.find(row => row.path === repo)
   assert.equal(entry.vcs, 'jujutsu')
+  assert.equal(entry.pendingGitMigration, true)
   assert.deepEqual(entry.availableVcs, ['jujutsu', 'git'])
   const preview = await f.get(REPOSITORY_PREVIEW_ROUTE, { path: 'plugins/two', kind: 'repository' })
   assert.equal(preview.body.repositories[0].vcs, 'jujutsu')
-  assert.deepEqual(preview.body.repositories[0].availableVcs, ['jujutsu', 'git'])
-
-  const config = await f.get(REPOSITORY_CONFIG_ROUTE)
-  assert.deepEqual(config.body.backends, [{ path: 'plugins/two', vcs: 'jujutsu', available: true }])
-  const switched = await f.post(REPOSITORY_CONFIG_ROUTE, {
-    revision: config.body.revision, scanDirectories: [], repositories: ['plugins/two'],
-    backends: [{ path: 'plugins/two', vcs: 'git' }],
-  })
-  assert.equal(switched.status, 200)
-  assert.deepEqual(switched.body.backends, [{ path: 'plugins/two', vcs: 'git', available: true }])
-  const switchedListing = await f.get('/api/vcs.repositories')
-  assert.equal(switchedListing.body.repositories.find(repo => repo.path === colocated).vcs, 'git')
-  const switchedPreview = await f.get(REPOSITORY_PREVIEW_ROUTE, { path: 'plugins/two', kind: 'repository' })
-  assert.equal(switchedPreview.body.repositories[0].vcs, 'git')
-  assert.equal((await f.get('/api/vcs.status', { repo: colocated })).body.vcs, 'git')
-  const restored = await f.post(REPOSITORY_CONFIG_ROUTE, {
-    revision: switched.body.revision, scanDirectories: [], repositories: ['plugins/two'],
-    backends: [{ path: 'plugins/two', vcs: 'jujutsu' }],
-  })
-  assert.equal(restored.status, 200)
-  assert.equal((await f.get('/api/vcs.repositories')).body.repositories.find(repo => repo.path === colocated).vcs, 'jujutsu')
-
-  // The chosen marker disappears: the preference stays configured, the panel
-  // falls back to the remaining marker, and an unchanged save preserves it.
-  rmSync(join(colocated, '.jj'), { recursive: true, force: true })
-  const stale = await f.get(REPOSITORY_CONFIG_ROUTE)
-  assert.deepEqual(stale.body.backends, [{ path: 'plugins/two', vcs: 'jujutsu', available: false }])
-  const fallback = await f.get('/api/vcs.repositories')
-  assert.equal(fallback.body.repositories.find(repo => repo.path === colocated).vcs, 'git')
-  assert.deepEqual(fallback.body.repositories.find(repo => repo.path === colocated).availableVcs, ['git'])
-  const preserved = await f.post(REPOSITORY_CONFIG_ROUTE, {
-    revision: stale.body.revision, scanDirectories: [], repositories: ['plugins/two'],
-    backends: [{ path: 'plugins/two', vcs: 'jujutsu' }],
-  })
-  assert.equal(preserved.status, 200)
-  assert.deepEqual(preserved.body.backends, [{ path: 'plugins/two', vcs: 'jujutsu', available: false }])
-})
-
-test('repository preferences reject unknown backends, duplicates, traversal, and absent markers', async t => {
-  const f = repositoryDiscoveryFixture(t)
-  const before = await f.get(REPOSITORY_CONFIG_ROUTE)
-  const post = backends => f.post(REPOSITORY_CONFIG_ROUTE, {
-    revision: before.body.revision, scanDirectories: [], repositories: [], backends,
-  })
-  const invalid = [
-    'not-a-list',
-    [{ path: 'plugins/one', vcs: 'svn' }],
-    [{ path: 'plugins/one', vcs: 'git' }, { path: 'plugins/one', vcs: 'jujutsu' }],
-    [{ path: '../outside', vcs: 'git' }],
-    [{ path: 'plugins/one' }],
-    [{ path: 'plugins/one', vcs: 'git', extra: true }],
-  ]
-  for (const backends of invalid) {
-    const response = await post(backends)
-    assert.equal(response.status, 400, JSON.stringify(backends))
-    assert.equal(response.body.error.code, 'repository-config-invalid', JSON.stringify(backends))
-  }
-  await assert.rejects(readFile(f.configPath), { code: 'ENOENT' })
-
-  for (const entry of [
-    { path: 'plugins/one', vcs: 'jujutsu' },
-    { path: 'plugins/absent', vcs: 'git' },
-  ]) {
-    const response = await post([entry])
-    assert.equal(response.status, 400, entry.path)
-    assert.equal(response.body.error.code, 'repository-path-unavailable', entry.path)
-  }
-  await assert.rejects(readFile(f.configPath), { code: 'ENOENT' })
-
-  f.writeConfig({ backends: [{ path: 'plugins/one', vcs: 'jj' }] })
-  const malformed = await f.get(REPOSITORY_CONFIG_ROUTE)
-  assert.equal(malformed.body.error, 'repository-config-invalid')
-  assert.deepEqual(malformed.body.backends, [])
+  assert.equal((await f.get('/api/vcs.status', { repo, readOnly: 1 })).body.vcs, 'jujutsu')
 })
 
 test('malformed discovery config leaves default repositories available and reports its error', async t => {
@@ -1093,7 +1012,7 @@ test('malformed discovery config leaves default repositories available and repor
     assert.equal(config.body.error, 'repository-config-invalid')
     assert.deepEqual(config.body.scanDirectories, [])
     assert.deepEqual(config.body.repositories, [])
-    assert.deepEqual(config.body.backends, [])
+    assert.ok(!config.body.migration)
     const listing = await f.get('/api/vcs.repositories')
     assert.deepEqual(repositoryPaths(listing), [f.workspace])
     assert.equal(listing.body.configError, 'repository-config-invalid')
@@ -1107,7 +1026,6 @@ test('vanished discovery paths stay configured and stop authorizing repository r
   f.writeConfig({
     scanDirectories: ['plugins'],
     repositories: ['plugins/archive/two'],
-    backends: [{ path: 'plugins/archive/two', vcs: 'git' }],
   })
   assert.equal((await f.get('/api/vcs.status', { repo: f.deeperRepo })).status, 200)
   renameSync(join(f.workspace, 'plugins'), join(f.workspace, 'moved-plugins'))
@@ -1116,7 +1034,6 @@ test('vanished discovery paths stay configured and stop authorizing repository r
   assert.equal(config.status, 200)
   assert.deepEqual(config.body.scanDirectories, [{ path: 'plugins', available: false }])
   assert.deepEqual(config.body.repositories, [{ path: 'plugins/archive/two', available: false }])
-  assert.deepEqual(config.body.backends, [{ path: 'plugins/archive/two', vcs: 'git', available: false }])
   assert.deepEqual(repositoryPaths(await f.get('/api/vcs.repositories')), [f.workspace])
   const denied = await f.get('/api/vcs.status', { repo: f.deeperRepo })
   assert.equal(denied.status, 400)
@@ -1194,7 +1111,6 @@ test('batch scope persists in repo-atelier.json independently of repositories.js
   f.writeConfig({
     scanDirectories: ['plugins'],
     repositories: ['plugins/one'],
-    backends: [{ path: 'plugins/one', vcs: 'git' }],
   })
   f.writePanelConfig({ batchScope: 'active' })
   const listing = await f.get('/api/vcs.repositories')
@@ -1210,7 +1126,6 @@ test('batch scope persists in repo-atelier.json independently of repositories.js
     revision: config.body.revision,
     scanDirectories: ['plugins'],
     repositories: ['plugins/one', 'plugins/archive/two'],
-    backends: [{ path: 'plugins/one', vcs: 'git' }],
   })
   assert.equal(saved.status, 200)
   assert.equal(saved.body.batchScope, 'active')
@@ -1227,7 +1142,7 @@ test('batch scope persists in repo-atelier.json independently of repositories.js
   const storedPanel = JSON.parse(await readFile(f.panelConfigPath, 'utf8'))
   assert.deepEqual(storedRepos.scanDirectories, ['plugins'])
   assert.deepEqual(storedRepos.repositories, ['plugins/one', 'plugins/archive/two'])
-  assert.deepEqual(storedRepos.backends, [{ path: 'plugins/one', vcs: 'git' }])
+  assert.ok(!('backends' in storedRepos))
   assert.equal(storedPanel.batchScope, 'clean')
   const refreshed = await f.get('/api/vcs.repositories')
   assert.equal(refreshed.body.batchScope, 'clean')
@@ -3110,7 +3025,7 @@ test('Jujutsu status reports the working-copy commit and its summary', { skip: !
   assert.deepEqual(body.groups, {})
   assert.equal(body.workingCopy.node, '@')
   assert.equal(body.workingCopy.commitId, fixture.jjHeadSha)
-  assert.ok(body.workingCopy.changeId.length > 0)
+  assert.equal(body.workingCopy.changeId.length, 32)
   assert.equal(body.workingCopy.subject, 'second commit')
   assert.deepEqual(body.workingCopy.parents, [fixture.jjParentSha])
   assert.ok(body.workingCopy.refs.some(reference => reference.kind === 'bookmark' && reference.name === 'feature'))
@@ -3129,7 +3044,7 @@ test('Jujutsu log pages the working copy and all visible history', { skip: !HAS_
   assert.equal(first.body.commits[0].sha, fixture.jjHeadSha)
   assert.equal(first.body.commits[0].workingCopy, true)
   assert.equal(first.body.commits[0].subject, 'second commit')
-  assert.ok(first.body.commits[0].changeId.length > 0)
+  assert.equal(first.body.commits[0].changeId.length, 32)
   assert.ok(first.body.commits[0].refs.some(reference => reference.kind === 'bookmark' && reference.name === 'feature'))
   assert.equal(first.body.commits[1].sha, fixture.jjParentSha)
   assert.equal(first.body.commits[1].workingCopy, false)
@@ -3326,7 +3241,7 @@ test('Jujutsu commit detail carries change id, refs, and file stats', { skip: !H
   assert.equal(workingCopy.status, 200)
   assert.equal(workingCopy.body.commit.sha, fixture.jjHeadSha)
   assert.equal(workingCopy.body.commit.workingCopy, true)
-  assert.ok(workingCopy.body.commit.changeId.length > 0)
+  assert.equal(workingCopy.body.commit.changeId.length, 32)
   assert.equal(workingCopy.body.commit.subject, 'second commit')
   assert.equal(workingCopy.body.commit.message, 'second commit')
   assert.deepEqual(workingCopy.body.commit.parents, [fixture.jjParentSha])
@@ -6909,7 +6824,6 @@ test('concurrent repositories, overview, and activity coalesce discovery and inv
     scanDirectories: [],
     repositories: [],
     repositoryLimit: 50,
-    backends: [],
   })
   assert.equal(saved.status, 200)
   await wsStream.domain('repositories')

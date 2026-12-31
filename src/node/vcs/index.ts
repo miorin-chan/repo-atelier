@@ -208,15 +208,15 @@ export interface VcsBackend {
   previewRecovery?(root: string, input: RecoveryQuery, signal: AbortSignal): Promise<RecoveryImpact>
   recover?(root: string, input: RecoveryWrite, signal: AbortSignal, changed: WorktreeChange): Promise<RecoveryResult>
   /** Read the recorded working copy without taking a snapshot. */
-  changeImpact?(root: string, head: string, signal: AbortSignal, target?: string, action?: 'describe'): Promise<ChangeImpact>
+  changeImpact?(root: string, head: string, signal: AbortSignal, target?: string, action?: 'describe', context?: string): Promise<ChangeImpact>
   /** Recheck the working copy and any selected revision before writing. */
-  changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NewChangeResult>
+  changeOp?(root: string, head: string, workspace: string, op: ChangeWrite, signal: AbortSignal, changed: WorktreeChange, context?: string): Promise<NewChangeResult>
   snapshotImpact?(input: SnapshotQuery, signal: AbortSignal): Promise<SnapshotImpact>
   recordSnapshot?(input: SnapshotWrite, signal: AbortSignal, changed: WorktreeChange, recheck: () => Promise<void>): Promise<SnapshotResult>
-  nameImpact?(root: string, query: NameQuery, signal: AbortSignal): Promise<NameImpact>
-  nameOp?(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange): Promise<NameResult>
-  revisionImpact?(root: string, query: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact>
-  revisionOp?(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange): Promise<RevisionResult>
+  nameImpact?(root: string, query: NameQuery, signal: AbortSignal, context?: string): Promise<NameImpact>
+  nameOp?(root: string, request: NameWrite, signal: AbortSignal, changed: WorktreeChange, context?: string): Promise<NameResult>
+  revisionImpact?(root: string, query: RevisionQuery, signal: AbortSignal, context?: string): Promise<RevisionImpact>
+  revisionOp?(root: string, request: RevisionWrite, signal: AbortSignal, changed: WorktreeChange, context?: string): Promise<RevisionResult>
   /** Working state and the file groups. */
   status(root: string, signal: AbortSignal, options?: { snapshot?: boolean, checkout?: boolean }): Promise<VcsStatus>
   /** The repository's common directory, for sibling discovery and watching. */

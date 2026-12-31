@@ -1,4 +1,4 @@
-/** A single temporary Git reader, subordinate to a session's Jujutsu repository. */
+/** A single temporary Git reader, subordinate to a scope's Jujutsu repository. */
 import { createHash } from 'node:crypto'
 import { isAbsolute, join } from 'node:path'
 import { loadRepositoriesConfig, requireCwdTarget } from '@miorin/workspace-repositories/node'
@@ -17,7 +17,7 @@ import { checkSnapshot } from './jj-snapshot.js'
 import { JujutsuRunner } from './jujutsu.js'
 import { repositoryName } from './paths.js'
 import { refQuery } from './ref-requests.js'
-import { findEnclosingRepository, resolveSessionRepository } from './repositories.js'
+import { resolveSessionRepository } from './repositories.js'
 import { staleDiff } from './staging.js'
 import { GitBackend } from './vcs/git.js'
 import type { LogPage } from './vcs/index.js'
@@ -61,11 +61,9 @@ function selection(key: string, request: Request, query: URLSearchParams) {
 /** Snapshot checks share the explicit action's safety checks but never issue a write credential. */
 async function updateHint(backend: GitBackend, scope: Scope, anchor: string, root: string, dir: string,
   signal: AbortSignal): Promise<{ gitUpdate: GitUpdate; updateHead?: string }> {
-  if (scope.kind !== 'session' || anchor !== root) return { gitUpdate: 'unavailable' }
+  if ((scope.kind !== 'session' && scope.kind !== 'workspace') || anchor !== root) return { gitUpdate: 'unavailable' }
   const { ctx, git } = backend
   try {
-    const entry = await findEnclosingRepository(ctx, scope.cwd, signal)
-    if (entry?.path !== root || entry.vcs !== 'jujutsu') return { gitUpdate: 'unavailable' }
     if (await ctx.fs.lstat(join(dir, 'index.lock'), undefined, signal)) return { gitUpdate: 'locked' }
     if (await hasGitOperation(ctx, dir, signal)) return { gitUpdate: 'operation' }
     const conflicts = await git.run(['ls-files', '--unmerged', '-z'], { cwd: root, signal })

@@ -107,7 +107,7 @@ async function workspaceOperation(runner: JujutsuRunner, root: string, signal: A
   return last.id
 }
 
-export async function inspectRevision(runner: JujutsuRunner, root: string, signal: AbortSignal, input: RevisionQuery) {
+export async function inspectRevision(runner: JujutsuRunner, root: string, signal: AbortSignal, input: RevisionQuery, scope?: string) {
   const view = await readState(runner, root, signal)
   const { op, heads, impact: checkout } = view
   if (input.head !== checkout.head) throw staleChange()
@@ -155,7 +155,7 @@ export async function inspectRevision(runner: JujutsuRunner, root: string, signa
     bookmarks, mayAbandon, files, blocked }
   const context = independent(input) ? await workspaceOperation(runner, root, signal, op, checkout.workspace)
     : side ? op : guard?.fingerprint
-  const fingerprint = createHash('sha256').update(JSON.stringify([action, context, !!input.descendants, !!input.retainBookmarks,
+  const fingerprint = createHash('sha256').update(JSON.stringify([scope, action, context, !!input.descendants, !!input.retainBookmarks,
     summary, affected.map(row => [row.sha, row.bookmarks])])).digest('hex')
   const impact: RevisionImpact = { ...summary, fingerprint }
   return { impact, view, roots, revisions, range, guard }

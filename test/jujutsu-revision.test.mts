@@ -66,6 +66,17 @@ function refused(result: Awaited<ReturnType<typeof postJson>>, status: number, c
   assert.deepEqual([result.status, result.body.error?.code], [status, code], JSON.stringify(result.body))
 }
 
+test('a global revision review cannot be transferred to another scope', { skip: !HAS_JJ }, async t => {
+  const { record, op, query, preview, post, apply } = fixture(t)
+  const target = record('original', { file: 'update\n' })
+  const params = { ...query('duplicate', target), scopeId: 'global' }
+  const { form } = await preview(params)
+  const before = op()
+  refused(await post({ ...form, scopeId: 'parent' }), 409, 'worktree-stale')
+  assert.equal(op(), before)
+  await apply(form)
+})
+
 test('a second copy or inverse needs a fresh preview even when @ and the source stayed put', { skip: !HAS_JJ }, async t => {
   const { record, op, query, preview, apply, post } = fixture(t)
   const source = record('original', { file: 'update\n' })
@@ -614,7 +625,7 @@ test('revision requests reject malformed ids, selection, scope and action fields
     { action: 'rebase', destination: target, descendants: 'true' }, { action: 'squash', destination: target },
     { action: 'split', files: ['file'] }, { action: 'split', files: ['file'], description: 'invalid\0message' },
   ]) refused(await post({ ...form, ...invalid }), 400, 'bad-request')
-  for (const invalid of [{ selected: [review] }, { scopeId: 'workspace' }, { scopeId: 'legacy' }]) {
+  for (const invalid of [{ selected: [review] }, { scopeId: 'unknown' }, { scopeId: 'legacy' }]) {
     refused(await get({ ...params, ...invalid }), 403, 'forbidden')
     refused(await post({ ...form, ...invalid }), 403, 'forbidden')
   }

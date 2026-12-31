@@ -113,10 +113,6 @@ async function diskReview(runner: JujutsuRunner, root: string, signal: AbortSign
   return hash.digest('hex')
 }
 
-export async function recheckSession(changed: WorktreeChange) {
-  await changed.recheck?.()
-}
-
 /** All bookmarks that can be exported by a snapshot, plus the command's own rewrite range. */
 async function affected(runner: JujutsuRunner, root: string, signal: AbortSignal, op: string, extra: readonly string[] | string) {
   const range = typeof extra === 'string' ? `(@::visible_heads()) | (${extra})` : '@::visible_heads()'
@@ -163,7 +159,7 @@ export async function guardCheckout(runner: JujutsuRunner, root: string, signal:
     return disk
   }
   async function recheck(changed?: WorktreeChange) {
-    if (changed) await recheckSession(changed)
+    await changed?.recheck?.()
     if (await latest() !== op) throw staleChange()
     if (initial) {
       if ((await inspect(op, head, parent))?.fingerprint !== initial.fingerprint) throw staleChange()

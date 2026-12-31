@@ -125,7 +125,7 @@ test('a Git merge starting during the rehearsal stops insertion before its snaps
   assert.deepEqual({ op: op(), ...checkout() }, before)
 })
 
-for (const when of ['rehearsal', 'after snapshot', 'preference change']) {
+for (const when of ['rehearsal', 'after snapshot', 'discovery configuration change']) {
   test(`late changes stop a colocated rewrite before checkout (${when})`, { skip: !HAS_JJ }, async t => {
     let snapshot = false
     let injected = false
@@ -135,9 +135,9 @@ for (const when of ['rehearsal', 'after snapshot', 'preference change']) {
       if (argv.includes('abandon') && !candidate) writes++
       if (!injected && (when === 'after snapshot' ? snapshot : candidate)) {
         injected = true
-        if (when === 'preference change') {
+        if (when === 'discovery configuration change') {
           mkdirSync(join(repo, '.dsh'), { recursive: true })
-          put('.dsh/repositories.json', JSON.stringify({ backends: [{ path: '.', vcs: 'jujutsu' }] }))
+          put('.dsh/repositories.json', JSON.stringify({ repositoryLimit: 42 }))
         } else put('story', 'late')
       }
       if (argv.includes('log') && argv.includes('snapshot.auto-update-stale=false')) snapshot = true
@@ -147,7 +147,7 @@ for (const when of ['rehearsal', 'after snapshot', 'preference change']) {
     const reply = await post(query, (await preview(query)).body)
     assert.deepEqual([injected, snapshot, writes], [true, when === 'after snapshot', 0])
     assert.deepEqual([reply.status, reply.body.error?.code, reply.body.error?.snapshotRecorded], [409, 'worktree-stale', undefined])
-    assert.deepEqual({ op: op(), ...checkout() }, { ...before, disk: when === 'preference change' ? before.disk : 'late\n' })
+    assert.deepEqual({ op: op(), ...checkout() }, { ...before, disk: when === 'discovery configuration change' ? before.disk : 'late\n' })
   })
 }
 

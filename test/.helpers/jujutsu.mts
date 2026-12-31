@@ -53,6 +53,7 @@ export function jujutsuFixture(t: TestContext, vcs: 'jujutsu' | 'git' | 'colocat
     fs: createFakeFs(), subprocess: createFakeSubprocess({ env, beforeSpawn }),
     scopes: {
       get: (id: string) => id === 'legacy' ? { cwd: repo }
+        : id === 'global' ? { cwd: home, kind: 'workspace' }
         : id === 'parent' ? { cwd: home, kind: 'session' } : { cwd: repo, kind: id },
       directories: () => [repo],
     },

@@ -2297,7 +2297,7 @@ async function withGitPanel(repositories, {
       case '/api/vcs.repository-config':
         return json({
           revision: discovery.configRevision, batchScope: discovery.batchScope, batchConcurrency: discovery.batchConcurrency,
-          scanDirectories: [], repositories: [], repositoryLimit: 50, backends: [],
+          scanDirectories: [], repositories: [], repositoryLimit: 50,
         })
       case '/api/vcs.overview': {
         reads.overview.push(path)
@@ -6423,9 +6423,6 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   }
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
-    const mount = sessionScope => harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-range-menu', t, sessionScope }))
-    mount(undefined)
-    await harness.settle()
     const body = harness.document.body
     const newChange = () => body.querySelector('.vcs-new-change')
     const changeActions = () => body.querySelector('.vcs-change-actions')
@@ -6434,12 +6431,12 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
       assert.equal(harness.keyDown(row, 'F10', { shiftKey: true }).prevented, true)
       await harness.settle()
       const items = body.querySelectorAll('[data-change-action]')
-      assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), actions)
+      assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), [...actions, 'locate', 'copy-id', 'copy-change-id'])
       const danger = items.filter(item => item.classList.contains('vcs-ref-ops-danger'))
       assert.deepEqual(danger.map(item => item.attributes.get('data-change-action')), actions.filter(action => action === 'abandon'))
       if (danger.length) {
-        assert.equal(body.querySelector('.vcs-ref-ops').querySelectorAll('[role="separator"]').length, 4)
-        assert.equal(textOf(items.at(-1)), 'revision.abandon')
+        assert.equal(body.querySelector('.vcs-ref-ops').querySelectorAll('[role="separator"]').length, 5)
+        assert.equal(textOf(danger[0]), 'revision.abandon')
       }
       assert.ok(harness.document.activeElement === items[0])
       harness.keyDown(items[0], 'End')
@@ -6450,19 +6447,14 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
       await harness.settle()
       assert.ok(harness.document.activeElement === row)
     }
-    assert.ok(body.querySelector('.vcs-checkout-button'))
-    assert.ok(!newChange(), 'a host must explicitly identify a conversation session')
-    assert.ok(!changeActions())
-    assert.ok(!body.querySelector('.vcs-open-refs'))
-    mount(false)
-    await harness.settle()
-    assert.ok(!newChange(), 'the global workbench cannot use a capability cached by a session')
-    assert.ok(!changeActions())
-    assert.ok(!body.querySelector('.vcs-open-refs'))
-    mount(true)
-    await harness.settle()
-    assert.ok(newChange(), 'the session can create a child from the current working copy')
-    assert.ok(changeActions())
+    for (const sessionScope of [undefined, false, true]) {
+      harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-range-menu', t, sessionScope }))
+      await harness.settle()
+      assert.ok(body.querySelector('.vcs-checkout-button'))
+      assert.ok(newChange(), 'the selected workspace and its capabilities determine available commands')
+      assert.ok(changeActions())
+      assert.ok(body.querySelector('.vcs-open-refs'))
+    }
     const trigger = body.querySelector('.vcs-checkout-button')
     const menu = () => body.querySelector('.vcs-checkout-menu')
     const choices = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
@@ -7541,7 +7533,6 @@ test('the overview gear opens repository management with an empty drawer and ref
   let config = {
     scanDirectories: [],
     repositories: [{ path: 'missing/repo', available: false }],
-    backends: [{ path: '.', vcs: 'jujutsu', available: true }],
     revision: 'one',
   }
   let listed = []
@@ -7716,7 +7707,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     await harness.settle()
     assert.deepEqual(posts, [{
       scopeId, revision: 'one', scanDirectories: ['deep/path'], repositories: [], repositoryLimit: 50,
-      backends: [{ path: '.', vcs: 'jujutsu' }], batchConcurrency: 4,
+      batchConcurrency: 4,
     }])
     assert.match(textOf(dialog()), /error.repositoryConfigConflict/u)
     assert.match(textOf(dialog()), /deep\/path/u, 'conflict preserves the draft until reload')
@@ -7752,7 +7743,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     submit()
     await harness.settle()
     assert.deepEqual(posts[1], {
-      scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50, backends: [],
+      scopeId, revision: 'two', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50,
       batchConcurrency: 4,
     })
     assert.ok(dialog() == null)
@@ -7772,17 +7763,8 @@ test('the overview gear opens repository management with an empty drawer and ref
     assert.ok(document.activeElement === disclosure)
     assert.match(textOf(sources), /repositoryConfig.sourceRepository/u)
     assert.match(textOf(sources), /repositoryConfig.sourceDirectory/u)
-    const backend = sources.querySelector('.ws-repo-backend-select')
-    assert.ok(backend, 'a colocated repository offers its backends')
-    assert.equal(backend.props.value, 'auto')
-    backend.props.onChange({ target: { value: 'git' } })
-    await harness.settle()
-    submit()
-    await harness.settle()
-    assert.deepEqual(posts[2], {
-      scopeId, revision: 'three', scanDirectories: [], repositories: ['deep/path/repo'], repositoryLimit: 50,
-      backends: [{ path: 'deep/path/repo', vcs: 'git' }], batchConcurrency: 4,
-    })
+    assert.ok(!sources.querySelector('.ws-repo-backend-select'))
+    assert.equal(posts.length, 2, 'inspecting repository sources cannot change the version control tool')
   })
 })
 
@@ -7792,7 +7774,7 @@ test('repository management offers the load limit, keeps a hand-written count, a
   const repo = { path: '/workspace/plugins/one', name: 'one', vcs: 'git', capabilities: GIT_CAPABILITIES, sources: [{ kind: 'directory', path: 'plugins' }] }
   const posts = []
   let truncation = 'repository-limit'
-  let config = { scanDirectories: [{ path: 'plugins', available: true }], repositories: [], repositoryLimit: 80, backends: [], revision: 'one' }
+  let config = { scanDirectories: [{ path: 'plugins', available: true }], repositories: [], repositoryLimit: 80, revision: 'one' }
   const response = data => ({ ok: true, status: 200, async json() { return data } })
   globalThis.fetch = async (url, options) => {
     const parsed = new URL(url, 'http://127.0.0.1')
@@ -7850,7 +7832,7 @@ test('repository management offers the load limit, keeps a hand-written count, a
     dialog().props.onSubmit({ preventDefault() {} })
     await harness.settle()
     assert.deepEqual(posts, [{
-      scopeId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited', backends: [],
+      scopeId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited',
       batchConcurrency: 4,
     }])
     assert.ok(dialog() == null)
@@ -7876,7 +7858,7 @@ test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above
         discovery.configRevision = 'rev-2'
         return json({
           revision: discovery.configRevision, batchScope: discovery.batchScope, batchConcurrency: discovery.batchConcurrency,
-          scanDirectories: body.scanDirectories, repositories: body.repositories, repositoryLimit: body.repositoryLimit, backends: body.backends,
+          scanDirectories: body.scanDirectories, repositories: body.repositories, repositoryLimit: body.repositoryLimit,
         })
       }
       assert.equal(path, '/api/vcs.sync')
@@ -8695,7 +8677,15 @@ test('activity toggles keep selection, parent links expand the right activity, a
     assert.deepEqual(details.at(-1), [tileAlpha, tileTopic])
     assert.equal(q('.vcs-detail-refs button'), null, 'aggregate ref badges never open menus')
     assert.equal(q('.vcs-stash-save'), null)
-    assert.equal(typeof selected().props.onContextMenu, 'undefined')
+    harness.keyDown(selected(), 'ContextMenu')
+    await harness.settle()
+    const preview = q('[data-ref-kind="preview"]')
+    assert.ok(preview)
+    assert.equal(preview.querySelectorAll('[data-ops-item]').length, 2)
+    assert.ok(preview.querySelector('[data-preview="locate"]'))
+    harness.keyDown(preview, 'Escape')
+    await harness.settle()
+    assert.ok(harness.document.activeElement === selected())
 
     harness.mouseClick(toggle())
     await harness.settle()

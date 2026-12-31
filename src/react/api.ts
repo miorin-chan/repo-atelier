@@ -9,7 +9,7 @@
  * Host's stable code so views can distinguish "missing" from "failed".
  */
 
-import type { UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core'
+import type { SaveRepositoriesPayload, UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core'
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
@@ -29,7 +29,6 @@ import type {
   ChangeTargetImpact,
   ChangeTargetResult,
   CommitFile,
-  ConfigBackendEntry as RepositoryConfigBackend,
   ConfigPathEntry as RepositoryConfigPath,
   ContentTarget,
   ExpectedCheckout,
@@ -62,7 +61,7 @@ import { UNRECORDED_SAMPLE_MAX } from '../core/files.js'
 import type { ContentSearchAnswer } from '../core/content-search.js'
 import type { FetchAnswer } from '../core/fetch-schedule.js'
 import type { OverviewRepository } from './overview/model.js'
-import type { DiscoveryTruncation, RepositoryLimit } from '../core/repository-config-limits.js'
+import type { DiscoveryTruncation } from '../core/repository-config-limits.js'
 import type { StashBlockInfo, StashCheck, StashDetailAnswer, StashEntry, StashMode, StashPaths, StashRequest, StashResult } from '../core/stash-types.js'
 import type { FileEntry, StatusBranch, StatusGroups as LibStatusGroups } from '../core/status.js'
 import type { GitUpdate, VcsCapabilities, VcsRange } from '../core/capabilities.js'
@@ -77,7 +76,6 @@ export type {
   FileEntry,
   RemotesAnswer,
   RepositoryConfigAnswer,
-  RepositoryConfigBackend,
   RepositoryConfigPath,
   RepositorySource,
   StatusBranch,
@@ -231,6 +229,8 @@ export interface RepositoryInfo {
   capabilities: RepositoryCapabilities
   /** Whether this repository contains the session directory. */
   enclosing?: boolean
+  /** Legacy Git selection awaiting explicit migration before automatic snapshots. */
+  pendingGitMigration?: true
   /** Backends whose markers are present, and the rules that found the root. */
   availableVcs?: string[]
   sources?: RepositorySource[]
@@ -239,11 +239,7 @@ export interface RepositoryInfo {
 }
 
 /** The discovery configuration one save writes; the Host validates every field. */
-export interface RepositoryConfigRules {
-  scanDirectories: string[]
-  repositories: string[]
-  repositoryLimit: RepositoryLimit
-  backends: Array<{ path: string; vcs: string }>
+export interface RepositoryConfigRules extends SaveRepositoriesPayload {
   batchConcurrency?: number
 }
 

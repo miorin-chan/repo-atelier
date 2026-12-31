@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { callJson, postJson, route } from './.helpers/host-harness.mts'
+import { callJson, gitRaw, initRepo, postJson, route } from './.helpers/host-harness.mts'
 import { jujutsuFixture } from './.helpers/jujutsu.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'
 
@@ -84,7 +84,51 @@ test('change impact reports a newly protected @ without creating a replacement',
   assert.equal(op(), before)
 })
 
-test('change impact rejects malformed selections, previews, non-session scopes and stale commits before any snapshot', { skip: !HAS_JJ }, async t => {
+test('outer sessions and global workspaces can describe the selected nested change with their own review', { skip: !HAS_JJ }, async t => {
+  const { home, env, field, op, query, impact, request, post } = fixture(t)
+  initRepo(home, { env })
+  const outer = (...args: string[]) => gitRaw(home, args, env)
+  outer('commit', '--allow-empty', '-m', 'parent')
+  const initial = outer('rev-parse', 'HEAD')
+  for (const scopeId of ['parent', 'global']) {
+    const head = field('commit_id')
+    const before = op()
+    const { status, body } = await impact({ ...query(head), scopeId, target: head, action: 'describe' })
+    assert.equal(status, 200, JSON.stringify(body))
+    const form = { ...request(head), scopeId, action: 'describe', target: head, fingerprint: body.fingerprint, description: scopeId }
+    const other = await post({ ...form, scopeId: scopeId === 'parent' ? 'global' : 'parent' })
+    assert.deepEqual([other.status, other.body.error?.code], [409, 'worktree-stale'])
+    assert.equal(op(), before)
+    const saved = await post(form)
+    assert.equal(saved.status, 200, JSON.stringify(saved.body))
+    assert.equal(field('description'), scopeId)
+    assert.equal(outer('rev-parse', 'HEAD'), initial)
+    assert.equal(outer('ls-files'), '')
+  }
+})
+
+test('a registered sibling needs its own authorized repository entry before it can move', { skip: !HAS_JJ }, async t => {
+  const { home, add, field, post, impact, op } = fixture(t)
+  add('review', '@-')
+  const anchorHead = field('commit_id')
+  const repo = join(home, 'review')
+  const head = field('commit_id', 'review@')
+  const before = op()
+  const params = { scopeId: 'global', repo, selected: repo, head }
+  const { status, body } = await impact(params)
+  assert.equal(status, 200, JSON.stringify(body))
+  assert.equal(body.workspace, 'review')
+  const form = { ...params, selected: [repo], action: 'new', workspace: body.workspace }
+  const denied = await post({ ...form, scopeId: 'session' })
+  assert.deepEqual([denied.status, denied.body.error?.code], [400, 'not-a-repo'])
+  assert.equal(op(), before)
+  const saved = await post(form)
+  assert.equal(saved.status, 200, JSON.stringify(saved.body))
+  assert.notEqual(field('commit_id', 'review@'), head)
+  assert.equal(field('commit_id'), anchorHead)
+})
+
+test('change impact rejects malformed selections, previews, undeclared scopes and stale commits before any snapshot', { skip: !HAS_JJ }, async t => {
   const { home, repo, jj, add, field, op, query, impact } = fixture(t)
   const old = field('commit_id')
   jj('new', '-m', 'current')
@@ -103,7 +147,8 @@ test('change impact rejects malformed selections, previews, non-session scopes a
     [{ head: '@' }, 400, 'bad-request'],
     [{ selected: review }, 403, 'forbidden'],
     [{ worktree: review }, 403, 'forbidden'],
-    [{ scopeId: 'workspace' }, 403, 'forbidden'],
+    [{ repo: review, selected: review }, 400, 'not-a-repo'],
+    [{ scopeId: 'unknown' }, 403, 'forbidden'],
     [{ scopeId: 'legacy' }, 403, 'forbidden'],
     [{ head: old }, 409, 'worktree-stale'],
   ]
@@ -259,9 +304,9 @@ test('new change rejects invalid actions, extra fields, multi-selection and prev
     [{ selected: [repo, repo] }, 400, 'bad-request'],
     [{ selected: [repo, review] }, 400, 'bad-request'],
     [{ selected: [review] }, 403, 'forbidden'],
-    [{ scopeId: 'parent' }, 403, 'forbidden'],
+    [{ repo: review, selected: [review] }, 400, 'not-a-repo'],
     [{ worktree: review }, 403, 'forbidden'],
-    [{ scopeId: 'workspace' }, 403, 'forbidden'],
+    [{ scopeId: 'unknown' }, 403, 'forbidden'],
     [{ scopeId: 'legacy' }, 403, 'forbidden'],
   ]
   for (const [overrides, expected, code] of cases) {

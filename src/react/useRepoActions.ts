@@ -183,7 +183,7 @@ export interface SyncMenuTarget extends RefMenuTargetBase {
 /** The open actions menu. */
 export type RefMenuTarget = BranchMenuTarget | CommitMenuTarget | WorktreeMenuTarget | StashMenuTarget | SyncMenuTarget | ChangeMenuTarget
 
-type ChangeAction = ChangeCommand['action'] | RevisionAction | NameAction | 'advance-head' | 'locate' | 'copy-name' | 'copy-id'
+type ChangeAction = ChangeCommand['action'] | RevisionAction | NameAction | 'advance-head' | 'locate' | 'copy-name' | 'copy-id' | 'copy-change-id'
 
 function isRevisionAction(action: ChangeAction): action is RevisionAction {
   return REVISION_ACTIONS.some(kind => kind === action)
@@ -200,15 +200,19 @@ export interface ChangeReference {
   remote?: string
 }
 
-interface ChangeMenuTarget extends RefMenuTargetBase {
+interface ChangeMenuSource extends RefMenuTargetBase {
   domain: 'change'
   kind: 'change'
   repo: string
-  head: string | null
   target: string
+  changeId?: string
   reference?: ChangeReference
-  singleWorkspace?: string
+}
+
+interface ChangeMenuTarget extends ChangeMenuSource {
   actions: ChangeAction[]
+  hint?: string
+  locate?: string
 }
 
 interface WorktreeMenuTarget extends RefMenuTargetBase {
@@ -281,7 +285,7 @@ export interface RevisionRequest {
   target: string
 }
 
-/** A name always pins a commit in the session repository, even when only a sibling is checked. */
+/** A name always pins a commit in the selected repository, even when only a sibling is checked. */
 interface NameScope {
   repo: string
   selected: string[]
@@ -346,11 +350,11 @@ export interface UseRepoActionsParams {
   sessionRef: MutableRefObject<string>
   /** The working-tree answer of the shown repository. */
   statusData: StatusData | null
-  /** The full working-copy commit id while this session may create a child. */
+  /** The full working-copy commit id while the selected workspace may create a child. */
   newChangeHead: string | null
-  /** The full working-copy commit id while this session may operate on revisions. */
+  /** The full working-copy commit id while the selected workspace may operate on revisions. */
   revisionHead: string | null
-  /** The recorded head of the session's single selected colocated workspace. */
+  /** The recorded head of the single selected colocated workspace. */
   snapshotHead: string | null
   onSnapshotRecorded: (head: string) => void
   naming: NameScope | null
@@ -361,6 +365,8 @@ export interface UseRepoActionsParams {
   worktrees?: readonly WorktreeInfo[]
   /** Its backend's capabilities. */
   capabilities: RepositoryCapabilities | null
+  /** The refresh or failure message while commands cannot rely on the displayed history. */
+  historyBlocked: string | undefined
   /** The loaded commit rows. */
   commits: CommitNode[]
   /** Commit id to loaded row index. */
@@ -389,7 +395,7 @@ export interface UseRepoActionsParams {
   /** Reset the reading position after the checked-out commit moved. */
   resetReadingForNewHead: () => void
   /** State one notice, or clear it. */
-  setNotice: (notice: Notice | null, repo: string) => void
+  setNotice: (notice: Notice | null, repo: string | null) => void
   /** Drop the header's branch listing. */
   clearBranches: () => void
   /** Cancel the header's branch read. */
@@ -462,6 +468,7 @@ export interface RepoActions {
   onRefActions: (reference: RefEntry, event: RefActionEvent, returnElement?: HTMLElement | null) => void
   closeMenu: (restoreFocus: boolean) => void
   chooseMenuAction: (action: string) => void
+  copyText: (text: string) => void
   openAction: (action: RepoAction, restore?: () => void) => boolean
   confirmDialog: (values: DialogConfirmValues) => void
   confirmPublish: (target: PublishTarget) => void
@@ -488,7 +495,7 @@ function expectedCheckout(status: StatusData | null, repo: string): ExpectedChec
 export function useRepoActions({
   api, scopeId, repo, stateRef, sessionRef, statusData, capabilities, worktrees, newChangeHead, selectChangedTarget,
   naming, locateName, pinReading, revisionHead, snapshotHead, onSnapshotRecorded, followRevision,
-  commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
+  historyBlocked, commits, commitIndex, head, rootRef, onRestoreFocus, t, locale,
   refresh, batchConcurrency, onBatchMode, onFetched, onIndexChange, onWorktreeChange, resetReadingForNewHead, setNotice, clearBranches, abortBranches, getStashDetail, selectStashResult,
 }: UseRepoActionsParams): RepoActions {
   const [inFlight, setInFlight] = useState<ReadonlyMap<string, RepoWrite>>(new Map())
@@ -498,7 +505,7 @@ export function useRepoActions({
   const [batch, setBatch] = useState<{
     scopeId: string; action: BatchSyncAction; range: BatchScope; result: BatchSyncResult | null
   } | null>(null)
-  const [menu, setMenu] = useState<RefMenuTarget | null>(null)
+  const [menu, setMenu] = useState<Exclude<RefMenuTarget, ChangeMenuTarget> | ChangeMenuSource | null>(null)
   // Keep the browser mounted behind a confirmation. Escape restores the filter, page and explicit remote snapshot.
   const [{ dialog, browser }, setStack] = useState<DialogStack>({ dialog: null, browser: null })
   const setDialog = useCallback((next: RepoDialogRequest | null) => {
@@ -899,8 +906,6 @@ export function useRepoActions({
   }, [capabilities, commitIndex, commits, head, reachability, statusData])
 
   const canTarget = newChangeHead !== null && capabilities?.changeTargets === true
-  const menuHead = newChangeHead ?? revisionHead
-  const changeRoot = naming?.repo ?? (canTarget || revisionHead ? repo : null)
   const browseNames = (element: HTMLElement) => {
     if (!naming) return
     menuReturnRef.current = { element, domain: 'name' }
@@ -908,48 +913,24 @@ export function useRepoActions({
     setDialog({ domain: 'name', kind: 'browse', repo: naming.repo })
   }
   const openChangeActions: RepoActions['openChangeActions'] = (sha, point, element, reference) => {
-    if (!changeRoot) return
+    if (!selectedRepo) return
     const index = commitIndex.get(sha)
     const commit = index === undefined ? undefined : commits[index]
     // Header badges may already have an exact SHA before their history page arrives.
     if (!reference && !commit?.changeId) return
-    const actions: ChangeAction[] = []
-    const merge = canTarget && canMergeChange(newChangeHead, sha)
-    if (reference) {
-      if (canTarget && reference.kind !== 'remote' && !reference.remote && !reference.conflict) {
-        actions.push('new')
-        if (!naming) actions.push('describe')
-        if (merge) actions.push('merge')
-      }
-      if (naming) actions.push('locate', 'copy-name', 'copy-id')
-    } else {
-      if (canTarget) {
-        actions.push('new')
-        if (sha !== newChangeHead) actions.push('edit')
-        actions.push('describe')
-      }
-      if (naming) actions.push('bookmark', 'advance', 'tag')
-      if (merge) actions.push('merge')
-      if (revisionHead && !/^0+$/u.test(sha)) actions.push(...REVISION_ACTIONS)
-    }
-    if (!actions.length) return
     if (!browser) menuReturnRef.current = { element, domain: 'change' }
-    const singleWorkspace = naming && (naming.selected.length !== 1 || naming.selected[0] !== changeRoot)
-      && reference?.kind !== 'remote' && !reference?.remote && !reference?.conflict
-      ? worktrees?.find(tree => tree.path === changeRoot)?.name : undefined
     setMenu({
-      domain: 'change', kind: 'change', repo: changeRoot, head: menuHead, target: sha, reference,
-      ...(singleWorkspace && { singleWorkspace }),
+      domain: 'change', kind: 'change', repo: selectedRepo, target: sha, reference, changeId: commit?.changeId ?? undefined,
       name: naming && reference ? reference.name : shortChangeId(commit?.changeId ?? sha),
       detail: reference?.conflict ? `${t('overview.operation.bookmarkConflict')} · ${shortSha(sha)}`
         : commit ? commit.subject || t('commit.noDescription') : shortSha(sha),
-      x: point.clientX, y: point.clientY, actions,
+      x: point.clientX, y: point.clientY,
     })
   }
 
   // A filtered or paged graph cannot prove ancestry. The unnamed inspection checks the entire store.
   const shortcut = useMemo(() => {
-    if (!naming?.head || menu?.domain !== 'change' || menu.repo !== naming.repo || menu.target === naming.head
+    if (historyBlocked || repoBusy || !naming?.head || menu?.domain !== 'change' || menu.repo !== naming.repo || menu.target === naming.head
       || menu.reference?.kind !== 'bookmark' || menu.reference.conflict || menu.reference.remote) return null
     const { repo, selected, head } = naming
     const { reference, target } = menu
@@ -958,13 +939,44 @@ export function useRepoActions({
       return impact.blocked === 'missing' && impact.head === head && impact.target === head
         && impact.candidates.some(candidate => candidate.name === reference.name && candidate.commit === target)
     }
-  }, [api, menu, naming])
+  }, [api, historyBlocked, repoBusy, menu, naming])
   const eligibility = useRead(shortcut)
   const eligible = eligibility.status === 'ready' && eligibility.data
-  const offeredMenu = useMemo<RefMenuTarget | null>(() => (
-    menu?.domain === 'change' && eligible
-      ? { ...menu, actions: [...menu.actions, 'advance-head'] } : menu
-  ), [menu, eligible])
+  // Pin the clicked revision. Recompute commands from the current checkout after each refresh.
+  const offeredMenu = useMemo<RefMenuTarget | null>(() => {
+    if (menu?.domain !== 'change') return menu
+    if (menu.repo !== selectedRepo) return null
+    const { target, reference, changeId } = menu
+    const expired = !historyBlocked && changeId !== undefined && !commitIndex.has(target)
+    const actions: ChangeAction[] = []
+    const local = reference?.kind !== 'remote' && !reference?.remote && !reference?.conflict
+    if (!expired) {
+      if (canTarget && local) {
+        actions.push('new')
+        if (!reference && target !== newChangeHead) actions.push('edit')
+        if (!reference || !naming) actions.push('describe')
+      }
+      if (!reference && naming) actions.push('bookmark', 'advance', 'tag')
+      if (canTarget && local && canMergeChange(newChangeHead, target)) actions.push('merge')
+      if (!reference && revisionHead && !/^0+$/u.test(target)) actions.push(...REVISION_ACTIONS)
+      if (eligible) actions.push('advance-head')
+    }
+    const blocked = activeWrite ? t(activeWrite.action === 'snapshot' ? 'snapshot.working' : 'error.busy')
+      : historyBlocked
+    const disabledActions = blocked ? Object.fromEntries(actions.map(action => [action, blocked])) : undefined
+    const workspace = local && naming && (naming.selected.length !== 1 || naming.selected[0] !== menu.repo)
+      ? worktrees?.find(tree => tree.path === menu.repo)?.name : undefined
+    const hint = expired ? t('change.expired') : blocked ?? (workspace ? t('change.single', { workspace })
+      : !actions.length && !reference ? t('file.readOnly') : undefined)
+    // A change can have divergent revisions. Only navigate to a unique replacement, never write to it.
+    const matches = expired ? commits.filter(commit => commit.changeId === changeId) : []
+    const locate = !expired ? target : matches.length === 1 ? matches[0].sha : undefined
+    if (locate) actions.push('locate')
+    if (reference) actions.push('copy-name')
+    actions.push('copy-id')
+    if (changeId && !reference) actions.push('copy-change-id')
+    return { ...menu, actions, locate, hint, disabledActions }
+  }, [menu, selectedRepo, historyBlocked, commitIndex, commits, canTarget, newChangeHead, naming, revisionHead, eligible, activeWrite, t, worktrees])
 
   const openStashActions = useCallback((stash: StashTarget, point: MenuPoint, element: HTMLElement | null): void => {
     const offered = stashActions(capabilities?.stashOps === true && writeRootRef.current === stash.repo)
@@ -1228,18 +1240,25 @@ export function useRepoActions({
     return true
   }, [capabilities, getStashDetail, refresh, resolveRef, restoreFocus, runBranchAction, setNotice, stateRef, statusData, switchBranch, sync, t])
 
-  const copyRef = useCallback((text: string) => {
+  const copyText = useCallback(async (text: string) => {
     const repo = stateRef.current.repo
-    if (!repo) return
-    setMenu(null)
-    setDialog(null)
-    restoreFocus(true)
     const report = (ok: boolean) => {
       if (sessionRef.current === scopeId) setNotice({ tone: ok ? 'info' : 'error', text: t(ok ? 'status.copied' : 'refs.copyError') }, repo)
     }
-    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) report(false)
-    else void navigator.clipboard.writeText(text).then(() => report(true), () => report(false))
-  }, [restoreFocus, scopeId, sessionRef, setNotice, stateRef, t])
+    try {
+      await navigator.clipboard.writeText(text)
+    } catch {
+      return report(false)
+    }
+    report(true)
+  }, [scopeId, sessionRef, setNotice, stateRef, t])
+
+  const copyRef = useCallback((text: string) => {
+    setMenu(null)
+    setDialog(null)
+    restoreFocus(true)
+    void copyText(text)
+  }, [copyText, restoreFocus, setDialog])
 
   const chooseRef = useCallback(function choose(action: RefAction, target: RefTarget | RefBadgeTarget): void {
     const badge = target.kind !== 'commit' && !('oid' in target)
@@ -1287,14 +1306,16 @@ export function useRepoActions({
     switch (menu.domain) {
       case 'change': {
         const kind = chosen(menu.actions)
-        if (!kind || menu.repo !== changeRoot || menu.repo !== stateRef.current.repo || sessionRef.current !== scopeId) return
+        if (!kind || menu.repo !== stateRef.current.repo || sessionRef.current !== scopeId) return
         if (kind === 'locate') {
+          if (!menu.locate) return
           resetActionsUi()
-          locateName(menu.target)
+          locateName(menu.locate)
           return
         }
-        if (kind === 'copy-name' || kind === 'copy-id') {
-          if (menu.reference) copyRef(kind === 'copy-name' ? menu.reference.name : menu.target)
+        if (kind === 'copy-id' || kind === 'copy-change-id' || kind === 'copy-name') {
+          const value = kind === 'copy-id' ? menu.target : kind === 'copy-change-id' ? menu.changeId : menu.reference?.name
+          if (value) copyRef(value)
           return
         }
         if (isRepoWriting(menu.repo)) return
@@ -1320,11 +1341,11 @@ export function useRepoActions({
           return
         }
         if (isRevisionAction(kind)) {
-          if (!repo || !revisionHead || menu.head !== revisionHead || menu.repo !== repo || menu.reference) return
+          if (!repo || !revisionHead || menu.repo !== repo || menu.reference) return
           setDialog({ domain: 'revision', kind, repo, head: revisionHead, target: menu.target })
           return
         }
-        if (!repo || !canTarget || menu.head !== newChangeHead || menu.repo !== repo) return
+        if (!repo || !canTarget || menu.repo !== repo) return
         if (kind === 'new' && menu.target === newChangeHead) {
           if (browser) setDialog(null)
           runChange({ element: menuReturnRef.current?.element ?? null })
@@ -1508,10 +1529,7 @@ export function useRepoActions({
     || (dialog.fixedName !== undefined && naming.head !== dialog.target)
   )
   useEffect(() => {
-    if (menu?.domain === 'change' && (menu.head !== menuHead || menu.repo !== changeRoot
-      || (!canTarget && menu.actions.includes('new'))
-      || (!revisionHead && menu.actions.some(isRevisionAction))
-      || (!naming && (menu.actions.includes('locate') || menu.actions.includes('bookmark'))))) closeMenu(true)
+    if (menu?.domain === 'change' && menu.repo !== selectedRepo) closeMenu(true)
     if (dialogWriting || dialogError) return
     if (staleName || (dialog?.domain === 'revision' && (dialog.head !== revisionHead || dialog.repo !== repo))
       || (dialog?.domain === 'change' && dialog.kind !== 'new' && (dialog.repo !== repo
@@ -1519,7 +1537,7 @@ export function useRepoActions({
       // Keep the mounted editor and its draft, but retire the inspected target.
       setDialogError({ code: 'worktree-stale' })
     }
-  }, [canTarget, changeRoot, closeMenu, dialog, dialogError, dialogWriting, menu, menuHead, naming, newChangeHead, repo, revisionHead, snapshotHead, staleName])
+  }, [canTarget, closeMenu, dialog, dialogError, dialogWriting, menu, newChangeHead, repo, revisionHead, selectedRepo, snapshotHead, staleName])
 
   useEffect(() => {
     if (dialog?.domain !== 'change' || dialog.kind !== 'new' || dialogWriting || dialog.impact.head === newChangeHead) return
@@ -1807,6 +1825,7 @@ export function useRepoActions({
     onRefActions,
     closeMenu,
     chooseMenuAction,
+    copyText,
     openAction,
     confirmDialog,
     confirmPublish,

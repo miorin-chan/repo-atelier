@@ -130,7 +130,7 @@ export function ChangeTargetDialog({ request, api, error, busy, blocked, onCance
   }
   return (
     <Dialog key={impact ? 'ready' : 'loading'} className="vcs-change-dialog" titleId="vcs-change-title"
-      title={t(title)} busy={busy} blocked={blocked} t={t}
+      title={t(title)} repo={repo} busy={busy} blocked={blocked} t={t}
       cancelAutofocus={!describe || !!reason} canSubmit={canSubmit} confirmLabel={t(confirm)}
       busyLabel={t(working)} onCancel={onCancel} onSubmit={onSubmit}>
       {!impact ? !reason && <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p> : (

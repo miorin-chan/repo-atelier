@@ -1,8 +1,7 @@
-/** Review and execute a single local history operation in the session workspace. */
+/** Review and execute a single local history operation in the selected workspace. */
 import { badRequest, SharedChangeError, VcsError } from '../core/errors.js'
 import { recordedDescription } from '../core/change.js'
 import type { RevisionImpact, RevisionQuery, RevisionResult, RevisionWrite } from '../core/revision.js'
-import { recheckSession } from './jj-checkout.js'
 import { gitIndexDirty } from './jj-colocated.js'
 import { currentJjOperation } from './jj-operations.js'
 import { readState, staleChange, uncertain } from './jj-state.js'
@@ -13,8 +12,8 @@ import {
 } from './jujutsu-revision-impact.js'
 import type { WorktreeChange } from './worktree-ops.js'
 
-export async function readRevisionImpact(runner: JujutsuRunner, root: string, input: RevisionQuery, signal: AbortSignal): Promise<RevisionImpact> {
-  return (await inspectRevision(runner, root, signal, input)).impact
+export async function readRevisionImpact(runner: JujutsuRunner, root: string, input: RevisionQuery, signal: AbortSignal, context?: string): Promise<RevisionImpact> {
+  return (await inspectRevision(runner, root, signal, input, context)).impact
 }
 
 function difference(range: string, op: string) {
@@ -222,8 +221,8 @@ async function verify(runner: JujutsuRunner, root: string, signal: AbortSignal, 
   return result
 }
 
-export async function runRevision(runner: JujutsuRunner, root: string, input: RevisionWrite, signal: AbortSignal, changed: WorktreeChange) {
-  const before = await inspectRevision(runner, root, signal, input)
+export async function runRevision(runner: JujutsuRunner, root: string, input: RevisionWrite, signal: AbortSignal, changed: WorktreeChange, context?: string) {
+  const before = await inspectRevision(runner, root, signal, input, context)
   const { guard, impact, view } = before
   if (impact.workspace !== input.workspace) throw staleChange()
   if (impact.blocked === 'gitIndex') throw gitIndexDirty()
@@ -247,7 +246,7 @@ export async function runRevision(runner: JujutsuRunner, root: string, input: Re
     await guard.snapshot(changed)
   } else {
     if (preview.head !== input.head) throw unavailable()
-    await recheckSession(changed)
+    await changed.recheck?.()
     if (await latest() !== view.op) throw staleChange()
   }
   changed()

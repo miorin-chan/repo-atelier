@@ -10,6 +10,7 @@ import { OperationPageEnd, PAGE_SIZE, useOperationPages } from './OperationPages
 import { Tooltip } from './primitives.js'
 import type { RecoveryRequest } from './RecoveryDialog.jsx'
 import type { Translate } from './translate.js'
+import { usePreviewMenu } from './usePreviewMenu.jsx'
 import { Button, ChangeActionsButton, Chevron, IconButton, LockIcon, OpenRepositoryIcon, PlusIcon } from './ui.jsx'
 
 interface Props {
@@ -33,14 +34,17 @@ function CommitRows({ commits, focus, onCopy, onLocate, onRecover, writable, t }
   const preview = view === 'before' || view === 'after'
   const layout = useMemo(() => preview ? buildGraph(commits.map(commit => ({ ...commit, refs: [] }))) : null, [preview, commits])
   const width = layout ? graphWidth(layout) : 0
+  const actions = usePreviewMenu(t, onCopy)
   return (
     <div className="vcs-operation-commits">
+      {actions.menu}
       {layout && <Graph layout={layout} first={0} last={commits.length} width={width} />}
       {commits.map(commit => {
         const { sha, subject, changeId, names, workingCopy, conflict } = commit
         const canBookmark = writable && entry.kind === 'jj' && preview && !/^0+$/u.test(sha)
         return (
           <div key={sha} className="vcs-operation-commit" data-sha={sha}
+            tabIndex={-1} {...actions.handlers(commit, () => onLocate(sha))}
             style={{ height: DEFAULT_ROW_HEIGHT, paddingLeft: width + 8 }}>
             <div className="vcs-operation-summary">
               <Tooltip label={subject} onlyWhenClipped maxWidth={420}>

@@ -45,7 +45,8 @@ export function SnapshotDialog({ request, api, error, busy, blocked, onCancel, o
   const failure = error ?? (result.status === 'error' ? result.error : invalidated && !busy ? { code: 'worktree-stale' } : null)
   const canSubmit = !!impact && !failure && !busy && !blocked
   return (
-    <Dialog className="vcs-snapshot-dialog" titleId="vcs-snapshot-title" title={t('snapshot.title')} t={t} busy={busy} blocked={blocked}
+    <Dialog className="vcs-snapshot-dialog" titleId="vcs-snapshot-title" title={t('snapshot.title')} repo={request.repo}
+      t={t} busy={busy} blocked={blocked}
       cancelAutofocus confirmLabel={t('snapshot.confirm')} busyLabel={t('snapshot.working')} canSubmit={canSubmit}
       onCancel={onCancel} onSubmit={() => { if (canSubmit) onConfirm(impact) }}>
       {impact && <p className="vcs-dialog-text">{t('change.current', { workspace: impact.workspace })}{' '}

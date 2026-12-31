@@ -32,7 +32,6 @@ import type { BatchScope } from '../core/batch-scope.js'
 import { VcsError } from '../core/errors.js'
 import type { RepositoryConfigDescription } from '../core/protocol.js'
 export type {
-  ConfigBackendEntry,
   ConfigPathEntry,
   RepositoryConfigDescription,
   RepositorySource,
@@ -73,7 +72,7 @@ export interface SaveRepositoryConfigBody {
   scanDirectories: unknown
   repositories: unknown
   repositoryLimit: unknown
-  backends: unknown
+  migrate?: unknown
   batchConcurrency?: unknown
 }
 
@@ -192,7 +191,7 @@ export function saveRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
   scopeId: string | null,
-  { revision, scanDirectories, repositories, repositoryLimit, backends, batchConcurrency }: SaveRepositoryConfigBody,
+  { revision, scanDirectories, repositories, repositoryLimit, migrate, batchConcurrency }: SaveRepositoryConfigBody,
   signal: AbortSignal,
 ): Promise<RepositoryConfigDescription> {
   if (typeof revision !== 'string' || !Array.isArray(scanDirectories) || !Array.isArray(repositories)) {
@@ -216,7 +215,7 @@ export function saveRepositoryConfig(
       ctx.fs,
       cwd,
       scopeId,
-      { revision: parts!.repoRevision, scanDirectories, repositories, repositoryLimit, backends },
+      { revision: parts!.repoRevision, scanDirectories, repositories, repositoryLimit, migrate },
       signal,
     )
 

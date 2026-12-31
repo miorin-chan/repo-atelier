@@ -80,7 +80,7 @@ const REF_FIELDS = [
 /** Fields every timeline row needs. */
 const COMMIT_FIELDS = [
   '"sha" => commit_id',
-  '"changeId" => change_id.short()',
+  '"changeId" => change_id',
   '"parents" => parents.map(|p| p.commit_id())',
   '"author" => author.name()',
   '"authorTime" => author.timestamp().format("%s")',

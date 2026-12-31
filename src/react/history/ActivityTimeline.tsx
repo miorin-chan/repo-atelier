@@ -7,6 +7,7 @@ import type { ActivityEntry, ActivityFailure } from '../../core/activity.js'
 import type { RepositoryInfo } from '../api.js'
 import { errorMessage, formatCount, formatDateTime, formatPlural, sessionRelativePath, shortSha } from '../format.js'
 import { findAncestor } from '../keys.js'
+import { usePreviewMenu } from '../usePreviewMenu.jsx'
 import { Tooltip } from '../primitives.js'
 import { TimelineSkeleton } from '../skeleton.jsx'
 import { Button, Chevron, RefBadge, RefBadgeList } from '../ui.jsx'
@@ -51,6 +52,7 @@ interface ActivityTimelineProps {
   onSelect: (row: ActivityStop) => void
   onOpen: (row: ActivityStop) => void
   onReveal: (entry: ActivityEntry, keyboard: boolean) => void
+  onCopy: (text: string) => void
   onToggle: (eventKey: string, returnToEvent: boolean) => void
   /** Whether a click opens the detail, because it is not on show beside the timeline. */
   openOnClick: boolean
@@ -96,10 +98,12 @@ function rowLabel(row: ActivityStop, repo: string, subject: string, t: Translate
 }
 
 export function ActivityTimeline({
+  onCopy,
   model, entries, repositories, selectedRow, onSelect, onOpen, onReveal, onToggle, openOnClick, control, t, locale,
   loading, loadingMore, error, failures, hasMore, capped, onLoadMore, onRetry, initialScrollTop, onScrollOffset, scrollRequest,
 }: ActivityTimelineProps) {
   const { rows, rowIndex, selectable } = model
+  const actions = usePreviewMenu(t, onCopy)
   const layout = useMemo(() => activityLayout(rows, [...repositories.keys()]), [repositories, rows])
   const severalAuthors = useMemo(() => hasSeveralAuthors(entries.flatMap(entry => entry.kind === 'commit' ? [entry.commit] : [])), [entries])
   const clock = useMemo(() => new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }), [locale])
@@ -209,6 +213,7 @@ export function ActivityTimeline({
         data-timeline-index={index} tabIndex={index === focusRow ? 0 : -1} style={style}
         aria-current={index === selectedRow || undefined} aria-expanded={expandable?.expanded}
         aria-label={rowLabel(row, name, subject, t, locale)}
+        {...(entry.kind === 'commit' && row.kind !== 'batch' && actions.handlers(entry.commit, () => onReveal(entry, true)))}
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true })
           setCursor(null)
@@ -262,6 +267,7 @@ export function ActivityTimeline({
 
   return (
     <div className="vcs-timeline" data-scope="all">
+      {actions.menu}
       {failures.length === 0 ? null : (
         <div className="vcs-timeline-note vcs-activity-failures" role="status">
           <span>{formatPlural(t, 'all.failed', failures.length, locale, { names: failedNames + moreFailures })}</span>
