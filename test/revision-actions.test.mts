@@ -87,7 +87,7 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
     .find(node => node.querySelector('.vcs-timeline-sha')?.textContent === revision.changeId.slice(0, 8))
   const open = async (action, detail = false) => {
     if (detail) await click(row(source))
-    const container = detail ? query('.vcs-detail') : row(source).closest('.vcs-change-row')
+    const container = detail ? query('.vcs-detail') : row(source).closest('.vcs-timeline-head')
     const menu = container?.querySelector('.vcs-change-actions')
     assert.ok(menu, 'expected a revision menu')
     await click(menu)

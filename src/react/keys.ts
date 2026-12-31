@@ -239,12 +239,14 @@ export function hasAttr(element: unknown, name: string, value?: string): boolean
 export function zoneOf(element: unknown, stop: unknown = null): 'timeline' | 'tree' | null {
   const found = findAncestor(element, stop, node => (
     node?.dataset?.zone === 'timeline'
+    || node?.dataset?.zone === 'step'
     || node?.dataset?.timelineIndex !== undefined
     || node?.dataset?.zone === 'tree'
     || node?.dataset?.rowKey !== undefined
     || hasAttr(node, 'data-diff-stop')
   ))
-  if (found === null) return null
+  // The step's bar lies among the timeline's rows, yet its keys go to whichever zone is active.
+  if (found === null || found.dataset?.zone === 'step') return null
   if (found.dataset?.zone === 'timeline' || found.dataset?.timelineIndex !== undefined) return 'timeline'
   return 'tree'
 }

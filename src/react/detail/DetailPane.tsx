@@ -1,18 +1,19 @@
 /**
- * The detail of one timeline node, the same for the working tree and commits:
- * a toolbar and the change tree.
+ * The step below an open timeline row, the same for the working tree and
+ * commits: a bar and the change tree.
  *
- * The node decides only the toolbar metadata, the header block, and where the
+ * The node decides only the bar's facts, the header block, and where the
  * files come from — the working-tree status, or the commit's changed files from
  * `vcs.commit`. Both become file groups (`detail.js`), and the change tree
  * turns those groups plus the expansion state into rows.
  *
- * The change tree is the base of the pane and always lists what the step
- * changed. Opening a file lays the file layer (`FilePane.tsx`) over it; the
- * tree stays mounted underneath, so closing the layer finds it untouched.
+ * The step lists what its revision changed and scrolls with the timeline.
+ * Opening a file hands the file layer (`FilePane.tsx`) to the frame around
+ * both (`CodeFrame.tsx`); the tree stays mounted underneath, so closing the
+ * layer finds it untouched.
  */
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from 'react'
 import type { Translate } from '../translate.js'
 import type {
@@ -22,23 +23,23 @@ import type { StashDetail, StashEntry } from '../../core/stash-types.js'
 import { stashSaveReason, stashSha } from '../stash.js'
 import { useElementWidth } from '../useElementWidth.js'
 import { sharedRefs } from '../worktrees.js'
-import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlural, shortChangeId, shortSha } from '../format.js'
+import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlural, shortSha } from '../format.js'
 import { messageBody } from '../history/commits.js'
-import { worktreeSummary } from '../history/timeline-model.js'
 import {
-  BranchIcon, Button, CheckIcon, CopyIcon, FoldIcon, IconButton, LineStat, RefBadge, StashIcon, UntrackedStat, WorkingCopyBadge,
+  Button, CheckIcon, CopyIcon, FoldIcon, IconButton, LineStat, RefBadge, StashIcon, WorkingCopyBadge,
 } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
 import { isEditableTarget, unmodified } from '../keys.js'
 import { Tooltip } from '../primitives.js'
-import { buildNodeRows, summarizeEntries } from './tree.js'
+import { buildNodeRows } from './tree.js'
 import type { DirRow, FileEntry, GroupRow, NavRow, UntrackedChild } from './tree.js'
 import {
   SPLIT_MIN_WIDTH, allFileFolds, budgetFolds, commitSummary, comparisonBase, diffTargets,
   expandedFileFolds, hasUnfoldedFile, isFolded, mergedWorktreeGroups, rememberLru, revisionGroups, streamSections, worktreeGroups,
 } from './detail.js'
 import { ChangeTree } from './ChangeTree.jsx'
+import type { CodeFrameSlot } from './CodeFrame.jsx'
 import type { FileVersion } from './browse.js'
 import { DraftDot } from './FileTree.jsx'
 import { FilePane } from './FilePane.jsx'
@@ -47,7 +48,6 @@ import { readingLineKey } from './reading-line.js'
 import type { ReadingLines, TextVersion } from './reading-line.js'
 import { useDraftPaths } from '../drafts.js'
 import { RenderMenu } from './RenderMenu.jsx'
-import { ColumnHeader } from '../ColumnHeader.jsx'
 import type { FoldedColumn } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, OpenTarget, RowExpansion } from './ChangeTree.js'
 import type { ReadingAnchor } from '../state.js'
@@ -362,7 +362,7 @@ export interface DetailPaneControl {
   isSettled(): boolean
 }
 
-/** The file layer over the pane, whose state lives above the node so that it stays open while the timeline moves. */
+/** The file layer over the frame, whose state lives above the node so that it outlives a node that changes under it. */
 export interface FileLayer {
   /** The open file, or null while the changes show. */
   open: OpenFile | null
@@ -418,11 +418,13 @@ export interface DetailPaneProps {
   onToggleCursorInView: (cursorInView: boolean) => void
   /** The file layer; absent where the panel opens no files. */
   files?: FileLayer | undefined
+  /** The frame an open file takes. */
+  frame: CodeFrameSlot
   mergeStaging?: boolean
   onToggleStageLayout?: (mergeStaging: boolean, anchor: ReadingAnchor | null, folds: Record<string, boolean>) => void
-  /** The columns folded to the left of this one, named before the node. */
+  /** What the file layer covers or leaves out, named before the file. */
   folded?: readonly FoldedColumn[]
-  /** The panel's layout control, at the end of the title row. */
+  /** The panel's layout control, at the end of the file layer's title row. */
   layout?: ReactNode
   onLeaveNav: () => void
   onSelectCommit: (sha: string) => void
@@ -449,10 +451,12 @@ export interface DetailPaneProps {
   worktreePrompt?: ReactNode
   snapshotError?: ApiFailure | null
   showCurrentHead?: boolean
-  /** Plain context before the node's name in the title row, such as the repository an activity row belongs to. */
+  /** Plain context at the bar's start, such as the repository an activity row belongs to. */
   subjectStart?: ReactNode
-  /** The first actions in the tools row, before the reading's own. */
+  /** The first actions in the bar, before the reading's own. */
   toolsStart?: ReactNode
+  /** What the step says before its files. */
+  notes?: ReactNode
   t: Translate
   locale?: string
 }
@@ -473,12 +477,12 @@ export function DetailPane({
   dirChildren, loadingDirs, dirs, collapsed, onToggleDir,
   folds, onToggleFold, onSetFolds, context, onSetContext, split, wrap, onToggleSplit, onToggleWrap, diffStyle, onSetDiffStyle,
   cursorInView, onToggleCursorInView,
-  wholeFile = false, onToggleWholeFile, mergeStaging = true, onToggleStageLayout, files,
+  wholeFile = false, onToggleWholeFile, mergeStaging = true, onToggleStageLayout, files, frame,
   folded = [], layout, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
   onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
-  subjectStart, toolsStart, worktreePrompt,
+  subjectStart, toolsStart, notes, worktreePrompt,
 }: DetailPaneProps) {
   const isWorktree = worktree !== null
   const selectedStash = capabilities?.stashOps === true ? stashSha(node) : null
@@ -631,6 +635,8 @@ export function DetailPane({
   const prompt = useRef<HTMLDivElement>(null)
   const masked = openFile === null && !!worktreePrompt
   const covered = openFile !== null || masked
+  // The frame lifts its layer a commit after the file closes; nothing under it takes focus before.
+  const frameCovered = useSyncExternalStore(frame.subscribe, frame.covered)
   const index = openFile?.index === true
   // A result can open the file before this working copy's new commit has loaded.
   // Never use the previous commit's paths or permissions for the new version.
@@ -710,7 +716,7 @@ export function DetailPane({
   const triedDirs = useRef(new Set<string>())
   const filesKnown = isWorktree ? status !== null : reading.detail !== null
   useLayoutEffect(() => {
-    if (returning === null || covered) return
+    if (returning === null || covered || frameCovered) return
     const { path, line } = returning
     if (path !== null && !filesKnown) return
     const matches = path === null ? [] : allSections.filter(section => section.entry.path === path)
@@ -742,7 +748,7 @@ export function DetailPane({
     }
     if (line !== null && isFolded(section.key, folds)) onToggleFold(section.key, false)
     treeControl.current?.reveal(section.key, line)
-  }, [allSections, covered, filesKnown, focusConflict, folds, onToggleDir, onToggleFold, returning, rows])
+  }, [allSections, covered, filesKnown, focusConflict, folds, frameCovered, onToggleDir, onToggleFold, returning, rows])
 
   /** `f` opens the file under the cursor, and `/` looks for one; false leaves the key alone. */
   const runOpenKey = useRef((_event: ReactKeyboardEvent<HTMLElement>): boolean => false)
@@ -823,6 +829,7 @@ export function DetailPane({
 
   const before = (
     <>
+      {notes}
       {snapshotError === null ? null : (
         <p className="vcs-note" role="alert">{t('changes.error')} {errorMessage(t, snapshotError)}</p>
       )}
@@ -836,23 +843,6 @@ export function DetailPane({
 
   const refs = summary?.refs ?? commit?.refs ?? []
   const displayedRefs = showCurrentHead ? refs : sharedRefs(refs)
-  const mergedCounts = merged ? summarizeEntries(mergedGroups[0]?.entries ?? []) : null
-  const worktreeCounts = isWorktree ? worktreeSummary(status) : null
-  const summaryCounts = mergedCounts === null || worktreeCounts === null
-    ? worktreeCounts
-    : {
-        ...worktreeCounts,
-        added: mergedCounts.added,
-        deleted: mergedCounts.deleted,
-        changed: mergedCounts.count + (worktreeCounts.untracked - mergedCounts.untracked),
-      }
-  const worktreeStat = summaryCounts !== null && summaryCounts.changed > 0 ? (
-    <>
-      <span className="vcs-dim">{formatPlural(t, 'detail.fileCount', summaryCounts.changed, locale)}</span>
-      <UntrackedStat added={summaryCounts.untrackedAdded} t={t} locale={locale} />
-      <LineStat added={summaryCounts.added} deleted={summaryCounts.deleted} locale={locale} />
-    </>
-  ) : null
   const changedFiles = stash?.files ?? commit?.files
   const counts = changedFiles === undefined ? null : commitSummary(changedFiles)
   const revisionStat = counts === null ? null : (
@@ -877,234 +867,200 @@ export function DetailPane({
     : writable ? t('timeline.worktree')
       : selectedStash !== null ? stashSource?.selector ?? shortSha(selectedStash) : shortSha(commitRev)
 
+  const facts = isWorktree ? null : selectedStash !== null ? (
+    <>
+      {stashSource === null ? null : (
+        <RefBadge reference={{ kind: 'stash', name: stashSource.selector }}
+          tooltipSide="bottom"
+          onRefActivate={onStashActions === undefined ? undefined : (_, event, target) => {
+            event.preventDefault()
+            event.stopPropagation()
+            onStashActions(stashSource, event, target)
+          }}
+        />
+      )}
+      {revisionStat}
+      {stashSource === null ? null : <span className="vcs-detail-base vcs-dim">{t('stash.base', { sha: shortSha(stashSource.base) })}</span>}
+    </>
+  ) : (
+    <>
+      <ShaButton sha={commit?.sha ?? summary?.sha ?? node} t={t} />
+      {displayedRefs.length === 0 ? null : (
+        <span className="vcs-detail-refs">
+          {displayedRefs.map(reference => (
+            <RefBadge
+              key={`${reference.kind}:${reference.name}`}
+              reference={reference}
+              remoteBookmarks={capabilities?.workingCopy === 'commit' && capabilities.naming === true}
+              onRefActivate={onRefActions === undefined ? undefined : (ref, event, element) => {
+                onRefActions({ ...ref, sha: commit?.sha ?? summary?.sha ?? node }, event, element)
+              }}
+              tooltipSide="bottom"
+            />
+          ))}
+        </span>
+      )}
+      {revisionStat}
+      {baseText === null ? null : <span className="vcs-detail-base vcs-dim">{baseText}</span>}
+    </>
+  )
+
+  const fileLayer = openFile === null || files === undefined ? null : (
+    <FilePane
+      // Each node reads its own version of the file, from a fresh editor.
+      key={files.node}
+      api={api}
+      repo={repo}
+      version={version}
+      versionLabel={inspectOnly ? shortSha(commitRev) : versionLabel}
+      checkingIndex={index && statusState === 'loading'}
+      access={inspectOnly || index ? { kind: 'read' } : files.access}
+      conflictFiles={conflictFiles}
+      freshness={freshness}
+      file={openFile}
+      onFile={files.onOpen}
+      dirs={files.dirs}
+      onDirs={files.onDirs}
+      changeOf={changeOf}
+      targetsOf={targetsOf}
+      changeSource={changeSource}
+      wrap={wrap}
+      onToggleWrap={onToggleWrap}
+      ignored={isWorktree || writable ? files.ignored : undefined}
+      lines={files.lines}
+      search={files.search}
+      onShowChange={showChange}
+      onLeave={leaveFile}
+      folded={folded}
+      layout={layout}
+      control={paneControl}
+      t={t}
+      locale={locale}
+    />
+  )
+  useLayoutEffect(() => { frame.show(fileLayer) })
+  useLayoutEffect(() => () => { frame.show(null) }, [frame])
+
   return (
-    <div
-      className="vcs-detail"
-      ref={rootRef}
-      data-stage-tools={stageHistory !== undefined ? '' : undefined}
-      onKeyDown={event => { runOpenKey.current(event) }}
-    >
-      <div className="vcs-detail-changes" inert={covered}>
-      <ColumnHeader
-        column="step"
-        className="vcs-detail-toolbar"
-        folded={folded}
-        layout={covered ? null : layout}
-        subject={(
-          <>
-            {subjectStart}
-            {isWorktree ? (
-              <>
-                <Tooltip label={worktree?.path} side="bottom" delayMs={350} maxWidth={400}>
-                  <strong className="vcs-detail-title">{worktree?.label}</strong>
-                </Tooltip>
-                {status?.branch?.name ? <span className="vcs-detail-branch vcs-dim"><BranchIcon /><span className="vcs-detail-branch-name">{status.branch.name}</span></span> : null}
-                {worktreeStat === null ? null : <span className="vcs-detail-stat">{worktreeStat}</span>}
-              </>
-            ) : selectedStash !== null ? (
-              <>
-                {stashSource === null ? null : (
-                  <RefBadge reference={{ kind: 'stash', name: stashSource.selector }}
-                    tooltipSide="bottom"
-                    onRefActivate={onStashActions === undefined ? undefined : (_, event, target) => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      onStashActions(stashSource, event, target)
-                    }}
+    <div className="vcs-detail" ref={rootRef} data-masked={masked ? '' : undefined} onKeyDown={event => { runOpenKey.current(event) }}>
+      <div className="vcs-detail-changes" inert={masked}>
+        <div className="vcs-column-tools vcs-step-bar">
+          {subjectStart === undefined && facts === null ? null : <div className="vcs-step-facts">{subjectStart}{facts}</div>}
+          <div className="vcs-column-tools-start">
+            {toolsStart}
+            {stageHistory !== undefined ? (
+              <span className="vcs-diff-tools">
+                {STAGE_HISTORY_ACTIONS.map(action => (
+                  <StageHistoryButton
+                    key={action}
+                    action={action}
+                    entry={stageHistory[action]}
+                    busy={stageDisabled}
+                    onAction={onStageHistory!}
+                    t={t}
+                    locale={locale}
                   />
-                )}
-                {revisionStat}
-                {stashSource === null ? null : <span className="vcs-detail-base vcs-dim">{t('stash.base', { sha: shortSha(stashSource.base) })}</span>}
-              </>
-            ) : (
-              <>
-                <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} tooltipSide="bottom" />
-                <ShaButton sha={commit?.sha ?? summary?.sha ?? node} t={t} />
-                {typeof commit?.changeId === 'string' && commit.changeId !== '' ? (
-                  <Tooltip label={t('commit.changeId')} side="bottom" delayMs={300}>
-                    <code className="vcs-detail-change">{shortChangeId(commit.changeId)}</code>
-                  </Tooltip>
-                ) : null}
-                {displayedRefs.length === 0 ? null : (
-                  <span className="vcs-detail-refs">
-                    {displayedRefs.map(reference => (
-                      <RefBadge
-                        key={`${reference.kind}:${reference.name}`}
-                        reference={reference}
-                        remoteBookmarks={capabilities?.workingCopy === 'commit' && capabilities.naming === true}
-                        onRefActivate={onRefActions === undefined ? undefined : (ref, event, element) => {
-                          onRefActions({ ...ref, sha: commit?.sha ?? summary?.sha ?? node }, event, element)
-                        }}
-                        tooltipSide="bottom"
-                      />
-                    ))}
-                  </span>
-                )}
-                {revisionStat}
-                {baseText === null ? null : <span className="vcs-detail-base vcs-dim">{baseText}</span>}
-              </>
-            )}
-          </>
-        )}
-        tools={{
-          start: (
-            <>
-              {toolsStart}
-              {stageHistory !== undefined ? (
-                <span className="vcs-diff-tools">
-                  {STAGE_HISTORY_ACTIONS.map(action => (
-                    <StageHistoryButton
-                      key={action}
-                      action={action}
-                      entry={stageHistory[action]}
-                      busy={stageDisabled}
-                      onAction={onStageHistory!}
-                      t={t}
-                      locale={locale}
-                    />
-                  ))}
-                </span>
-              ) : null}
+                ))}
+              </span>
+            ) : null}
+            <IconButton
+              label={someUnfolded ? t('tree.collapseAll') : t('tree.expandAll')}
+              title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
+              onClick={toggleAll}
+              className="vcs-diff-tool"
+              tooltipSide="bottom"
+            >
+              <FoldIcon expanded={someUnfolded} />
+            </IconButton>
+          </div>
+          <div className="vcs-column-tools-end">
+            {canOpenFiles ? (
+              <Tooltip label={t('file.layerHint')} side="bottom" align="end" delayMs={250} maxWidth={320}>
+                <Button variant="ghost" className="vcs-files-button" aria-keyshortcuts="/" onClick={openFinder}>
+                  {t('file.layer')}
+                  <kbd className="vcs-key" aria-hidden="true">/</kbd>
+                  {!api.gitView && drafts.size > 0 ? <DraftDot t={t} /> : null}
+                </Button>
+              </Tooltip>
+            ) : null}
+            {stageHistory === undefined || onSaveStash === undefined ? null : (
               <IconButton
-                label={someUnfolded ? t('tree.collapseAll') : t('tree.expandAll')}
-                title={someUnfolded ? t('tree.collapseAllHint') : t('tree.expandAllHint')}
-                onClick={toggleAll}
-                className="vcs-diff-tool"
+                className="vcs-diff-tool vcs-stash-save"
+                label={t('stash.save')}
+                title={t(saveStashReason ?? 'stash.saveHint')}
+                description={saveStashReason === undefined ? undefined : t(saveStashReason)}
+                ariaDisabled={saveStashReason !== undefined}
+                onClick={event => { onSaveStash(event.currentTarget) }}
                 tooltipSide="bottom"
+                tooltipAlign="end"
+                tooltipMaxWidth={320}
               >
-                <FoldIcon expanded={someUnfolded} />
+                <StashIcon />
               </IconButton>
-            </>
-          ),
-          end: (
-            <>
-              {canOpenFiles ? (
-                <Tooltip label={t('file.layerHint')} side="bottom" align="end" delayMs={250} maxWidth={320}>
-                  <Button variant="ghost" className="vcs-files-button" aria-keyshortcuts="/" onClick={openFinder}>
-                    {t('file.layer')}
-                    <kbd className="vcs-key" aria-hidden="true">/</kbd>
-                    {!api.gitView && drafts.size > 0 ? <DraftDot t={t} /> : null}
-                  </Button>
-                </Tooltip>
-              ) : null}
-              {stageHistory === undefined || onSaveStash === undefined ? null : (
-                <IconButton
-                  className="vcs-diff-tool vcs-stash-save"
-                  label={t('stash.save')}
-                  title={t(saveStashReason ?? 'stash.saveHint')}
-                  description={saveStashReason === undefined ? undefined : t(saveStashReason)}
-                  ariaDisabled={saveStashReason !== undefined}
-                  onClick={event => { onSaveStash(event.currentTarget) }}
-                  tooltipSide="bottom"
-                  tooltipAlign="end"
-                  tooltipMaxWidth={320}
-                >
-                  <StashIcon />
-                </IconButton>
-              )}
-              {/* Every rendering preference is in the one Render menu. */}
-              <RenderMenu
-                t={t}
-                options={[
-                  ...canMergeStaging && onToggleStageLayout !== undefined
-                    ? [{ id: 'staging' as const, label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
-                    : [],
-                  ...canWhole
-                    ? [{ id: 'whole' as const, label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
-                    : [],
-                  {
-                    id: 'split', label: t('diff.splitAria'), checked: split,
-                    description: constrainedSplit,
-                    onToggle: () => { onToggleSplit(!split) },
-                  },
-                  { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
-                  {
-                    id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
-                    onToggle: () => { onToggleCursorInView(!cursorInView) },
-                  },
-                ]}
-                rewritten={{ diffStyle, sideBySide: showSplit, onDiffStyle: chooseDiffStyle }}
-              />
-            </>
-          ),
-        }}
-      />
-      {stageHistory !== undefined && (summaryCounts?.untracked ?? 0) > 0 ? (
-        <div className="vcs-detail-stat vcs-detail-stat-narrow">{worktreeStat}</div>
-      ) : null}
-      <ChangeTree
-        key={merged ? 'merged' : 'separate'}
-        api={api}
-        repo={repo}
-        rev={rev}
-        rows={rows}
-        rowExpansion={rowExpansion}
-        budget={budget}
-        folds={folds}
-        context={context}
-        onSetContext={onSetContext}
-        canReadContent={capabilities?.contentRead === true}
-        wholeFile={canWhole && wholeFile}
-        onOpenFile={canOpenFiles ? openAt : undefined}
-        drafts={writable ? drafts : undefined}
-        split={showSplit}
-        wrap={wrap}
-        diffStyle={diffStyle}
-        cursorInView={cursorInView}
-        revision={revision}
-        backgroundDiffRevision={backgroundDiffRevision}
-        cache={cache}
-        initialAnchor={initialAnchor}
-        onReading={onReading}
-        onToggleRow={toggleRow}
-        onBulkFold={bulkFold}
-        onLeave={onLeaveNav}
-        control={treeControl}
-        partiallyStaged={partiallyStaged}
-        onStage={isWorktree ? onStage : undefined}
-        stageDisabled={stageDisabled}
-        onInteractionChange={onInteractionChange}
-        before={before}
-        t={t}
-        locale={locale}
-      />
-      </div>
-      {masked && <div className="vcs-worktree-layer">
-        <ColumnHeader column="step" folded={folded} layout={layout} subject={null} />
-        <div ref={prompt} className="vcs-worktree-mask">{worktreePrompt}</div>
-      </div>}
-      {openFile === null || files === undefined ? null : (
-        <FilePane
+            )}
+            {/* Every rendering preference is in the one Render menu. */}
+            <RenderMenu
+              t={t}
+              options={[
+                ...canMergeStaging && onToggleStageLayout !== undefined
+                  ? [{ id: 'staging' as const, label: t('changes.mergeStaging'), checked: merged, onToggle: toggleStageLayout }]
+                  : [],
+                ...canWhole
+                  ? [{ id: 'whole' as const, label: t('diff.wholeAria'), checked: wholeFile, onToggle: toggleWholeFile }]
+                  : [],
+                {
+                  id: 'split', label: t('diff.splitAria'), checked: split,
+                  description: constrainedSplit,
+                  onToggle: () => { onToggleSplit(!split) },
+                },
+                { id: 'wrap', label: t('diff.wrapAria'), checked: wrap, onToggle: () => { onToggleWrap(!wrap) } },
+                {
+                  id: 'cursor', label: t('diff.cursorInViewAria'), checked: cursorInView,
+                  onToggle: () => { onToggleCursorInView(!cursorInView) },
+                },
+              ]}
+              rewritten={{ diffStyle, sideBySide: showSplit, onDiffStyle: chooseDiffStyle }}
+            />
+          </div>
+        </div>
+        <ChangeTree
+          key={merged ? 'merged' : 'separate'}
           api={api}
           repo={repo}
-          version={version}
-          versionLabel={inspectOnly ? shortSha(commitRev) : versionLabel}
-          checkingIndex={index && statusState === 'loading'}
-          access={inspectOnly || index ? { kind: 'read' } : files.access}
-          conflictFiles={conflictFiles}
-          freshness={freshness}
-          file={openFile}
-          onFile={files.onOpen}
-          dirs={files.dirs}
-          onDirs={files.onDirs}
-          changeOf={changeOf}
-          targetsOf={targetsOf}
-          changeSource={changeSource}
+          rev={rev}
+          rows={rows}
+          rowExpansion={rowExpansion}
+          budget={budget}
+          folds={folds}
+          context={context}
+          onSetContext={onSetContext}
+          canReadContent={capabilities?.contentRead === true}
+          wholeFile={canWhole && wholeFile}
+          onOpenFile={canOpenFiles ? openAt : undefined}
+          drafts={writable ? drafts : undefined}
+          split={showSplit}
           wrap={wrap}
-          onToggleWrap={onToggleWrap}
-          ignored={isWorktree || writable ? files.ignored : undefined}
-          lines={files.lines}
-          search={files.search}
-          onShowChange={showChange}
-          onLeave={leaveFile}
-          width={width}
-          folded={folded}
-          layout={layout}
-          control={paneControl}
+          diffStyle={diffStyle}
+          cursorInView={cursorInView}
+          revision={revision}
+          backgroundDiffRevision={backgroundDiffRevision}
+          cache={cache}
+          initialAnchor={initialAnchor}
+          onReading={onReading}
+          onToggleRow={toggleRow}
+          onBulkFold={bulkFold}
+          onLeave={onLeaveNav}
+          control={treeControl}
+          partiallyStaged={partiallyStaged}
+          onStage={isWorktree ? onStage : undefined}
+          stageDisabled={stageDisabled}
+          onInteractionChange={onInteractionChange}
+          before={before}
           t={t}
           locale={locale}
         />
-      )}
+      </div>
+      {masked && <div ref={prompt} className="vcs-worktree-mask">{worktreePrompt}</div>}
     </div>
   )
 }

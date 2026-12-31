@@ -1,9 +1,11 @@
 /** A temporary checkout keeps reading positions, never the answers from a previous visit. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { MutableRefObject } from 'react'
 import { GIT_VIEW_CAPABILITIES } from '../core/capabilities.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { failureOf } from './api.js'
 import type { Api, ApiFailure, StatusData } from './api.js'
+import type { CodeFrameSlot } from './detail/CodeFrame.jsx'
 import { DetailPane } from './detail/DetailPane.jsx'
 import type { DetailPaneControl, FileLayer } from './detail/DetailPane.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
@@ -45,6 +47,9 @@ interface Props {
   onSelect: (sha: string) => void
   onBack: () => void
   onMissing: () => void
+  onSettled: (hasRows: boolean) => void
+  control: MutableRefObject<DetailPaneControl | null>
+  frame: CodeFrameSlot
   memory: GitDetailMemory
   initial: PanelState
   showStaged: number
@@ -129,12 +134,11 @@ function startReading({ memory, node, showStaged, status }: Props): Reading {
 
 /** Keep the two comparisons in the same refresh, with a separate reader for each fixed commit. */
 function GitNode(props: Props) {
-  const { api, root, node, loading, error, historyRevision, t, locale, onSelect, onBack, memory, initial, showStaged } = props
+  const { api, root, node, loading, error, historyRevision, t, locale, onSelect, onBack, onSettled, control, frame, memory, initial, showStaged } = props
   const working = node === WORKING_TREE_NODE
   const revision = working ? props.revision : historyRevision
   const status = working ? props.status : null
   const cache = useMemo(() => new Map<string, DiffFetchResult>(), [revision])
-  const control = useRef<DetailPaneControl | null>(null)
   const missing = useRef(props.onMissing)
   missing.current = props.onMissing
   const onMissing = useCallback(() => { missing.current() }, [])
@@ -152,7 +156,7 @@ function GitNode(props: Props) {
       if (showStaged && memory.showStaged !== showStaged) control.current?.focusNav()
       memory.showStaged = showStaged
     }
-  }, [memory, node, showStaged, working])
+  }, [control, memory, node, showStaged, working])
   const onReading = useCallback((anchor: ReadingAnchor | null) => { remember({ anchor }) }, [remember])
   const { treeDirs, lines, search } = reading
   // If the path leaves the index comparison, return to changes without opening its disk counterpart.
@@ -175,19 +179,19 @@ function GitNode(props: Props) {
     setDisplay(memory.display)
   }
   const { children, notices, retry } = useUntracked(api, root, status, revision, reading)
-  return <>
-    {!open && Object.entries(notices).map(([key, notice]) => reading.dirs[key] && (
-      <p key={key} className="vcs-note" role="alert">
-        <code>{key.slice('untracked|'.length)}/</code>{' '}
-        {'error' in notice ? errorMessage(t, notice.error) : formatPlural(t, 'changes.untrackedTruncated', notice.count, locale)}
-      </p>
-    ))}
+  const notes = Object.entries(notices).map(([key, notice]) => reading.dirs[key] && (
+    <p key={key} className="vcs-note" role="alert">
+      <code>{key.slice('untracked|'.length)}/</code>{' '}
+      {'error' in notice ? errorMessage(t, notice.error) : formatPlural(t, 'changes.untrackedTruncated', notice.count, locale)}
+    </p>
+  ))
+  return (
     <DetailPane
       {...display} api={api} repo={root} node={node} stashEntry={null} t={t} locale={locale}
       worktree={working ? { path: root, label: t('timeline.worktree') } : null}
       status={status} statusError={error} statusState={loading ? 'loading' : status ? 'ready' : error ? 'error' : 'idle'}
       capabilities={GIT_VIEW_CAPABILITIES} stageDisabled mergeStaging={false}
-      files={files} control={control} revision={revision} backgroundDiffRevision={undefined} cache={cache}
+      files={files} frame={frame} notes={notes} onSettled={onSettled} control={control} revision={revision} backgroundDiffRevision={undefined} cache={cache}
       onLeaveNav={onBack} onSelectCommit={onSelect} isLoaded={() => true} onMissing={onMissing}
       initialAnchor={initialAnchor.current} onReading={onReading}
       dirChildren={children} loadingDirs={reading.dirs} dirs={reading.dirs} collapsed={reading.collapsed}
@@ -207,7 +211,7 @@ function GitNode(props: Props) {
       onSetDiffStyle={diffStyle => { change({ diffStyle }) }} onToggleCursorInView={cursorInView => { change({ cursorInView }) }}
       onToggleWholeFile={wholeFile => { change({ wholeFile }) }}
     />
-  </>
+  )
 }
 
 export function GitViewDetail(props: Props) {

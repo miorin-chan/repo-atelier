@@ -139,7 +139,7 @@ export function OperationDetailPane(props: Props) {
   return (
     <section className="vcs-column vcs-operation-detail" data-flex="" data-view={view} tabIndex={-1}
       aria-label={viewLabel(view, t)}>
-      <ColumnHeader column="step" subject={<>
+      <ColumnHeader column="operation" subject={<>
         <IconButton className="vcs-operation-back" label={t('operations.back')} onClick={onBack}><Chevron /></IconButton>
         <span className="vcs-column-title">{entry.selector ?? entry.id.slice(0, 12)}</span>
       </>} layout={<ChangeActionsButton label={t('operations.actions')} open={onActions} />}

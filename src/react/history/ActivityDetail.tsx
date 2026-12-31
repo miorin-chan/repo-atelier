@@ -1,4 +1,4 @@
-/** The usual detail pane, with reading state private to the activity row and no writes. */
+/** The usual step, with reading state private to the activity row and no writes. */
 
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ActivityEntry } from '../../core/activity.js'
@@ -6,7 +6,6 @@ import { DetailPane } from '../detail/DetailPane.jsx'
 import type { DetailPaneProps, FileLayer } from '../detail/DetailPane.jsx'
 import type { OpenFile } from '../detail/FilePane.jsx'
 import type { ReadingLines } from '../detail/reading-line.js'
-import type { ReadingAnchor } from '../state.js'
 import { withContext } from '../diff/context.js'
 import type { LineRange } from '../diff/context.js'
 import { IconButton, OpenRepositoryIcon } from '../ui.jsx'
@@ -21,14 +20,13 @@ interface Reading {
   context: Record<string, LineRange[]>
   /** The open directories of the file tree. */
   treeDirs: string[]
-  anchor: ReadingAnchor | null
 }
 
 export type ActivityReading = Map<string, Reading>
 
 type ActivityDetailProps = Pick<DetailPaneProps,
   'api' | 'split' | 'wrap' | 'onToggleSplit' | 'onToggleWrap' | 'diffStyle' | 'onSetDiffStyle' | 'wholeFile' | 'onToggleWholeFile' | 'folded' | 'layout' | 'onLeaveNav'
-  | 'cursorInView' | 'onToggleCursorInView'
+  | 'cursorInView' | 'onToggleCursorInView' | 'frame'
   | 'onSelectCommit' | 'isLoaded' | 'onSettled' | 'revision' | 'cache' | 'detailCache' | 'control' | 't' | 'locale'> & {
   row: ActivityStop
   repository: ActivityRepository
@@ -37,18 +35,17 @@ type ActivityDetailProps = Pick<DetailPaneProps,
 }
 
 const EMPTY = Object.freeze({})
+const ignoreReading = () => {}
 
 export function ActivityDetail({ row, repository, memory, onReveal, ...props }: ActivityDetailProps) {
-  const [reading, setReading] = useState<Reading>(() => memory.get(row.key) ?? { collapsed: {}, folds: {}, context: {}, treeDirs: [], anchor: null })
+  const [reading, setReading] = useState<Reading>(() => memory.get(row.key) ?? { collapsed: {}, folds: {}, context: {}, treeDirs: [] })
   const live = useRef(reading)
-  const initialAnchor = useRef(reading.anchor)
   const remember = useCallback((patch: Partial<Reading>) => {
     const next = { ...live.current, ...patch }
     live.current = next
     memory.set(row.key, next)
-    if (patch.anchor === undefined) setReading(next)
+    setReading(next)
   }, [memory, row.key])
-  const onReading = useCallback((anchor: ReadingAnchor | null) => { remember({ anchor }) }, [remember])
   // Activity rows belong to different repositories, so an open file stays with its row.
   const [open, setOpen] = useState<OpenFile | null>(null)
   const [lines] = useState<ReadingLines>(() => new Map())
@@ -81,8 +78,9 @@ export function ActivityDetail({ row, repository, memory, onReveal, ...props }: 
       context={reading.context}
       onSetContext={(key, ranges) => { remember({ context: withContext(live.current.context, key, ranges) }) }}
       files={files}
-      initialAnchor={initialAnchor.current}
-      onReading={onReading}
+      // A row opens where it was pressed, so its step starts at the top.
+      initialAnchor={null}
+      onReading={ignoreReading}
       backgroundDiffRevision={undefined}
       stageDisabled
       subjectStart={<ActivityRepositoryName repo={repository} />}

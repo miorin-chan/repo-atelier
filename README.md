@@ -3,12 +3,12 @@
 English | [中文](README.zh.md)
 
 A version control panel for **Git** and **Jujutsu** that any host can embed.
-Three columns read left to right: a Repositories column (which tiles into side-by-side repositories) shows the branches,
-worktrees, and stashes across many repositories, a History column shows working changes
-and history with a lane graph, and a Step column's change tree reads each step's diffs.
-Press `f` on a line to open its whole file there, or `/` to search that version
-by file name and content, and `Esc` to return.
-An open file keeps its line while you move through History.
+Two columns read left to right: a Repositories column (which tiles
+into side-by-side repositories) shows the branches, worktrees, and stashes across many repositories,
+and a History column shows working changes and history with a lane graph.
+The selected revision opens its change tree and diffs below its own row, and the lanes run on beside them.
+Press `f` on a line to open its whole file there, or `/` to search that version by file name and content.
+The file takes the place of the whole History column until `Esc` returns to the same line of the diff.
 You can edit working tree files in place and create, rename, move, or delete them in the file tree.
 Undo is available until you close or reload the panel.
 A draft at the destination blocks a move or its undo.

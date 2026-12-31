@@ -5,7 +5,8 @@
  * A backend with separate working trees contributes virtual rows; a backend whose
  * working copy is a commit contributes only its commits, one of which is `@`.
  * The graph and the rows share one scrollport and one row height, so lanes
- * never drift from their rows. Only the visible window is rendered; the graph
+ * never drift from their rows. The selected row opens its step in place, and
+ * the lanes run on beside it. Only the visible window is rendered; the graph
  * receives the same window bounds. Rows are two lines: the title gets the full
  * width, and refs, id, author, and time share the second line.
  */
@@ -14,7 +15,7 @@ import { useMemo } from 'react'
 import type { ButtonHTMLAttributes, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent } from 'react'
 import type { Translate } from '../translate.js'
 import type { StashEntry } from '../../core/stash-types.js'
-import { graphWidth, Graph } from './Graph.jsx'
+import { graphWidth } from './Graph.jsx'
 import type { GraphLayout } from './layout.js'
 import { DEFAULT_ROW_HEIGHT } from './layout.js'
 import { hasSeveralAuthors } from './commits.js'
@@ -27,6 +28,8 @@ import type { ElementLike } from '../keys.js'
 import { ChangeActionsButton, LineStat, RefBadge, RefBadgeList, UntrackedStat, WorkingCopyBadge } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { Bar, TimelineSkeleton } from '../skeleton.jsx'
+import { TimelineRows } from './TimelineRows.jsx'
+import type { OpenStep } from './TimelineRows.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
 import type { TimelineControl } from './useTimelineNavigation.js'
 
@@ -116,9 +119,13 @@ export interface TimelineProps {
   layout: GraphLayout
   worktrees?: readonly TimelineWorktree[]
   selectedRow: number
+  /** The selected node; the view follows it when it changes. */
+  selection: string | null
   onSelectRow: (index: number) => void
   onMove: (delta: number) => void
+  /** Read the selected row's step. */
   onOpen: () => void
+  step?: OpenStep | null
   onRefActions?: RefActionsHandler | undefined
   onCommitActions?: CommitActionsHandler | undefined
   onChangeActions?: CommitActionsHandler | undefined
@@ -163,7 +170,7 @@ function WorktreeMeta({ status, statusState, t, locale }: { status: TimelineStat
 
 /** Render the timeline. */
 export function Timeline({
-  rows: timelineRows, layout, worktrees = [], selectedRow, onSelectRow, onMove, onOpen,
+  rows: timelineRows, layout, worktrees = [], selectedRow, selection, onSelectRow, onMove, onOpen, step = null,
   onRefActions, onCommitActions, onChangeActions, onStashActions, control, t, locale,
   loading, loadingMore, error, hasMore, truncated, stashesTruncated, onLoadMore, onRetry,
   initialScrollTop = 0, onScrollOffset, canLoadMore = true,
@@ -173,10 +180,12 @@ export function Timeline({
   const gutter = graphWidth(layout)
   const showAuthor = useMemo(() => hasSeveralAuthors(commits), [commits])
   const focusRow = rowCount === 0 ? -1 : Math.min(rowCount - 1, selectedRow >= 0 ? selectedRow : 0)
-  const { scrollRef, viewport, first, last, indices, onScroll, onKeyDown } = useTimelineNavigation({
-    rowCount, focusRow, selectedRow, readyToRestore: commits.length > 0, initialScrollTop, onScrollOffset,
-    onMove, onOpen, control,
+  const keys = useMemo(() => timelineRows.map(row => row.node), [timelineRows])
+  const navigation = useTimelineNavigation({
+    keys, focusRow, selectedRow, selection, openRow: step?.row, readyToRestore: commits.length > 0, initialScrollTop, onScrollOffset,
+    onMove, onOpen, onClose: step?.onClose, control,
   })
+  const { scrollRef, viewport, onScroll, onKeyDown } = navigation
   const now = Date.now()
 
   const renderRow = (index: number) => {
@@ -185,10 +194,12 @@ export function Timeline({
       type: 'button',
       'data-timeline-index': index,
       'aria-current': index === selectedRow ? 'true' : undefined,
+      'aria-expanded': index === navigation.openRow,
       tabIndex: index === focusRow ? 0 : -1,
-      style: { top: `${index * ROW_HEIGHT}px`, height: `${ROW_HEIGHT}px`, paddingLeft: `${gutter + 8}px` },
       onClick: event => {
         event?.currentTarget?.focus?.({ preventScroll: true })
+        // A double click opens a row; it does not close it again.
+        if (event.detail > 1) return
         onSelectRow(index)
       },
     }
@@ -197,7 +208,7 @@ export function Timeline({
       const { status: treeStatus, statusState } = worktree
       const clean = treeStatus !== null && (treeStatus.total ?? 0) === 0
       return (
-        <Tooltip key={worktree.id} label={worktree.path} side="right" delayMs={450} maxWidth={400}>
+        <Tooltip label={worktree.path} side="right" delayMs={450} maxWidth={400}>
           <button className="vcs-timeline-row vcs-worktree-row" data-clean={clean ? 'true' : undefined} {...common}>
             <span className="vcs-timeline-title">{worktree.label}</span>
             <span className="vcs-timeline-meta">
@@ -214,7 +225,6 @@ export function Timeline({
       const message = stash.message || t('stash.untitled')
       return (
         <button
-          key={row.node}
           className="vcs-timeline-row vcs-stash-row"
           aria-label={t('stash.rowLabel', { selector: stash.selector, message })}
           aria-haspopup={onStashActions === undefined ? undefined : 'menu'}
@@ -247,7 +257,6 @@ export function Timeline({
     const openActions = changeActions ?? onCommitActions
     const button = (
       <Tooltip
-        key={commit.sha}
         label={[copyLabels.join(', '), commit.changeId ?? shortSha(commit.sha), subject].filter(Boolean).join('  ')}
         side="right"
         delayMs={450}
@@ -300,13 +309,13 @@ export function Timeline({
     )
     if (!changeActions) return button
     return (
-      <div key={commit.sha} className="vcs-change-row">
+      <>
         {button}
-        <div className="vcs-change-row-end" style={{ top: `${index * ROW_HEIGHT}px`, height: `${ROW_HEIGHT}px` }}>
+        <div className="vcs-timeline-row-end">
           <ChangeActionsButton label={t('change.actions', { id: shortId })} tabIndex={index === focusRow ? 0 : -1}
             open={(point, element) => changeActions(commit, point, element)} />
         </div>
-      </div>
+      </>
     )
   }
 
@@ -323,10 +332,8 @@ export function Timeline({
           onKeyDown={onKeyDown}
           onScroll={onScroll}
         >
-          <div className="vcs-timeline-rows" style={{ height: `${rowCount * ROW_HEIGHT}px` }}>
-            {indices.map(renderRow)}
-            <Graph layout={layout} first={first} last={last} width={gutter} selectedIndex={selectedRow} />
-          </div>
+          <TimelineRows navigation={navigation} keys={keys} renderRow={renderRow} step={step}
+            layout={layout} gutter={gutter} selectedRow={selectedRow} />
           {loading && commits.length === 0 ? (
             <TimelineSkeleton
               rows={Math.max(1, Math.ceil(viewport / ROW_HEIGHT) - rowCount)}

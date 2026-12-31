@@ -18,7 +18,7 @@ import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './his
 import { stashSha } from './stash.js'
 import { isBatchSyncMode } from './sync.js'
 import type { BatchSyncMode } from './sync.js'
-import { COLUMN_MIN } from './columns.js'
+import { COLUMN_MIN, PANEL_LAYOUTS } from './columns.js'
 import type { PanelLayout } from './columns.js'
 import { NO_LIST_FILTERS, restoreListFilters, type ListFilters } from './overview/filters.js'
 
@@ -47,10 +47,6 @@ export const WORKING_COPY = '@'
 
 /** Ref modes a persisted range may name; the active backend narrows this list. */
 export const REFS: readonly string[] = ['HEAD', '@', 'all']
-
-/** History column width bounds, in CSS pixels. */
-export const SIDEBAR_MIN = COLUMN_MIN.history
-export const SIDEBAR_MAX = 480
 
 /** Repositories column width bounds and default, in CSS pixels. */
 export const OVERVIEW_MIN = COLUMN_MIN.repos
@@ -89,6 +85,8 @@ export interface PanelState {
   node: string | null
   /** Whether the user picked the node rather than the status defaulting it. */
   nodeChosen: boolean
+  /** Whether the selected row shows its changes below it. */
+  expanded: boolean
   /** The history range the timeline asks for. */
   ref: string
   /** Expanded directory keys. */
@@ -117,10 +115,6 @@ export interface PanelState {
   showIgnored: boolean
   /** Whether staged and unstaged rows merge into one tree. */
   mergeStaging: boolean
-  /** Whether the user folded the History column. */
-  historyFolded: boolean
-  /** The History column width, in CSS pixels. */
-  sidebarWidth: number
   /** The timeline's vertical scroll offset. */
   timelineScroll: number
   timelineScope: TimelineScope
@@ -128,9 +122,9 @@ export interface PanelState {
   activityEntry: string | null
   activityExpanded: string[]
   activityScroll: number
-  /** Whether the user folded the Repositories column, or null before discovery sets its default. */
-  reposFolded: boolean | null
-  /** The Repositories column width while another column takes the rest, in CSS pixels. */
+  /** The chosen columns, or null before discovery sets the default. */
+  layout: PanelLayout | null
+  /** The Repositories column width beside History, in CSS pixels. */
   overviewWidth: number
   /** The Repositories column's order. */
   reposOrder: ReposOrder
@@ -161,6 +155,7 @@ export function defaultState(): PanelState {
     worktrees: [],
     node: null,
     nodeChosen: false,
+    expanded: true,
     ref: 'all',
     dirs: {},
     collapsed: {},
@@ -175,15 +170,13 @@ export function defaultState(): PanelState {
     treeDirs: [],
     showIgnored: false,
     mergeStaging: true,
-    historyFolded: false,
-    sidebarWidth: 320,
     timelineScroll: 0,
     timelineScope: 'repository',
     activitySelected: null,
     activityEntry: null,
     activityExpanded: [],
     activityScroll: 0,
-    reposFolded: null,
+    layout: null,
     overviewWidth: OVERVIEW_WIDTH,
     reposOrder: 'attention',
     listFilters: NO_LIST_FILTERS,
@@ -279,6 +272,7 @@ export function sanitizeState(raw: unknown): PanelState {
   }
   state.node = isNode(stored.node) ? stored.node : null
   state.nodeChosen = state.node !== null && stored.nodeChosen === true
+  state.expanded = stored.expanded !== false
   if (typeof stored.ref === 'string' && REFS.includes(stored.ref)) state.ref = stored.ref
   state.dirs = trueKeys(stored.dirs)
   state.collapsed = trueKeys(stored.collapsed)
@@ -295,10 +289,6 @@ export function sanitizeState(raw: unknown): PanelState {
   if (isDiffStyle(stored.diffStyle)) state.diffStyle = stored.diffStyle
   state.cursorInView = stored.cursorInView !== false
   state.mergeStaging = stored.mergeStaging !== false
-  state.historyFolded = stored.historyFolded === true
-  if (typeof stored.sidebarWidth === 'number' && Number.isFinite(stored.sidebarWidth)) {
-    state.sidebarWidth = clamp(Math.round(stored.sidebarWidth), SIDEBAR_MIN, SIDEBAR_MAX)
-  }
   if (typeof stored.timelineScroll === 'number' && Number.isFinite(stored.timelineScroll) && stored.timelineScroll >= 0) {
     state.timelineScroll = stored.timelineScroll
   }
@@ -311,7 +301,7 @@ export function sanitizeState(raw: unknown): PanelState {
   if (typeof stored.activityScroll === 'number' && Number.isFinite(stored.activityScroll) && stored.activityScroll >= 0) {
     state.activityScroll = stored.activityScroll
   }
-  if (typeof stored.reposFolded === 'boolean') state.reposFolded = stored.reposFolded
+  state.layout = PANEL_LAYOUTS.find(layout => layout === stored.layout) ?? null
   if (typeof stored.overviewWidth === 'number' && Number.isFinite(stored.overviewWidth)) {
     state.overviewWidth = clamp(Math.round(stored.overviewWidth), OVERVIEW_MIN, OVERVIEW_MAX)
   }
@@ -325,38 +315,9 @@ export function sanitizeState(raw: unknown): PanelState {
 }
 
 /** Let the first successful repository listing open Repositories when there are several, if nothing was restored or chosen. */
-export function resolveReposDefault(state: PanelState, repositoryCount: number): PanelState {
-  return state.reposFolded === null ? { ...state, reposFolded: repositoryCount < 2 } : state
+export function resolveLayoutDefault(state: PanelState, repositoryCount: number): PanelState {
+  return state.layout === null ? { ...state, layout: repositoryCount < 2 ? 'history' : 'repos' } : state
 }
-
-/**
- * Whether the repositories are tiled: Repositories stays open while History is
- * folded, so Repositories takes History's width and lays its repositories out
- * as columns.
- */
-export function isTiled(state: Pick<PanelState, 'reposFolded' | 'historyFolded'>): boolean {
-  return state.reposFolded === false && state.historyFolded
-}
-
-/** The fold patch that tiles the repositories or returns them to the list. */
-export function tilePatch(on: boolean): Partial<Pick<PanelState, 'reposFolded' | 'historyFolded'>> {
-  return on ? { reposFolded: false, historyFolded: true } : { historyFolded: false }
-}
-
-/** The layout the fold state chose. A Repositories column not yet resolved counts as folded. */
-export function panelLayout(state: Pick<PanelState, 'reposFolded' | 'historyFolded'>): PanelLayout {
-  if (isTiled(state)) return 'tiles'
-  if (state.reposFolded === false) return 'repos'
-  return state.historyFolded ? 'step' : 'history'
-}
-
-/** The fold state of each layout. */
-export const LAYOUT_FOLDS: Readonly<Record<PanelLayout, Readonly<Pick<PanelState, 'reposFolded' | 'historyFolded'>>>> = Object.freeze({
-  repos: Object.freeze({ reposFolded: false, historyFolded: false }),
-  history: Object.freeze({ reposFolded: true, historyFolded: false }),
-  step: Object.freeze({ reposFolded: true, historyFolded: true }),
-  tiles: Object.freeze({ reposFolded: false, historyFolded: true }),
-})
 
 /** A single repository has no cross-repository scope to select. */
 export function resolveTimelineScope(scope: TimelineScope, repositoryCount: number): TimelineScope {

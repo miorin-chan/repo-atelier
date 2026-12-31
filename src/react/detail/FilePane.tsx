@@ -12,6 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from 'react'
 import { ColumnHeader } from '../ColumnHeader.jsx'
 import type { FoldedColumn } from '../ColumnHeader.jsx'
+import { useElementWidth } from '../useElementWidth.js'
 import type { Api, DiffTarget } from '../api.js'
 import { useDraftPaths } from '../drafts.js'
 import { splitPath } from '../format.js'
@@ -116,8 +117,6 @@ export interface FilePaneProps {
   /** Show the change at one line of a file in the change tree. */
   onShowChange: (path: string, line: number) => void
   onLeave: () => void
-  /** The width of the column, 0 before it is measured. */
-  width: number
   folded: readonly FoldedColumn[]
   layout: ReactNode
   control: MutableRefObject<FilePaneControl | null>
@@ -131,7 +130,7 @@ const NO_DRAFTS: ReadonlySet<string> = new Set()
 /** Render the layer over the step's column. */
 export function FilePane({
   api, repo, version, versionLabel, access, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, onToggleWrap, ignored, lines, search,
-  onShowChange, onLeave, width, folded, layout, control, conflictFiles, checkingIndex, t, locale,
+  onShowChange, onLeave, folded, layout, control, conflictFiles, checkingIndex, t, locale,
 }: FilePaneProps) {
   const { path } = file
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -143,6 +142,7 @@ export function FilePane({
   const [facts, setFacts] = useState<FileFacts | null>(null)
   const shown = !checkingIndex && facts?.path === path ? facts : null
   const index = version.scope === 'index'
+  const width = useElementWidth(rootRef)
   const narrow = !index && width > 0 && width < FILE_PANE_SPLIT
   // With room for one side only: the text, or the finder until a file is chosen.
   const [finding, setFinding] = useState(file.focus === 'search' || path === null)
@@ -292,8 +292,7 @@ export function FilePane({
       onKeyDown={event => { runKey(event) }}
     >
       <ColumnHeader
-        column="step"
-        className="vcs-detail-toolbar"
+        column="history"
         folded={folded}
         layout={layout}
         subject={(

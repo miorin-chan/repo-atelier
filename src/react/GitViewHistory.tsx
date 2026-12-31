@@ -1,5 +1,6 @@
 /** A single checkout's local timeline. Only reading positions survive leaving the view. */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { GIT_VIEW_CAPABILITIES } from '../core/capabilities.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import type { GitViewApi, StatusData } from './api.js'
@@ -40,7 +41,14 @@ interface Props {
   loading: boolean
   t: Translate
   locale?: string
-  onSelect: (sha: string, open: boolean) => void
+  /** Choose a node: a click, a branch, or the keyboard, which leaves its step as it is. */
+  onSelect: (sha: string, how: 'press' | 'locate' | 'move') => void
+  /** Read the selected node's step. */
+  onOpen: () => void
+  onClose: () => void
+  /** The selected node's step while it is open. */
+  step: ReactNode
+  control: { current: TimelineControl | null }
   memory: GitHistoryMemory
 }
 
@@ -139,10 +147,9 @@ function LocalRefs({ api, root, revision, memory, t, onLocate, close }: RefProps
 }
 
 export function GitViewHistory(props: Props) {
-  const { api, root, name, node, status, revision, loading, t, locale, memory, onSelect } = props
+  const { api, root, name, node, status, revision, loading, t, locale, memory, onSelect, onOpen, onClose, step, control } = props
   const [range, setRange] = useState(memory.range)
   const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null)
-  const control = useRef<TimelineControl | null>(null)
   const pendingFocus = useRef(false)
   const history = useHistory(props, range)
   const { log } = history
@@ -184,7 +191,7 @@ export function GitViewHistory(props: Props) {
     const target = nodeAt(rows, next)
     if (target === null || target === node) return
     pendingFocus.current = true
-    onSelect(target, false)
+    onSelect(target, 'move')
   }
   return (
     <>
@@ -207,21 +214,21 @@ export function GitViewHistory(props: Props) {
         </div>
         <IconButton label={t('gitView.refs')} onClick={event => setTrigger(event.currentTarget)}><BranchIcon /></IconButton>
       </div>
-      <Timeline key={range} rows={rows} layout={layout} selectedRow={selectedRow} control={control} t={t} locale={locale}
+      <Timeline key={range} rows={rows} layout={layout} selectedRow={selectedRow} selection={node} control={control} t={t} locale={locale}
         worktrees={[{
           id, path: root, name, head, label: t('timeline.worktreeNamed', { name }), status,
           refLabel,
           statusState: status ? 'ready' : loading ? 'loading' : 'idle', pendingLabel: !loading ? t('gitView.pendingRow') : undefined,
         }]}
-        onSelectRow={index => { const target = nodeAt(rows, index); if (target !== null) onSelect(target, true) }}
-        onMove={move} onOpen={() => onSelect(selectedRow >= 0 ? node : id, true)}
+        onSelectRow={index => { const target = nodeAt(rows, index); if (target !== null) onSelect(target, 'press') }}
+        onMove={move} onOpen={onOpen} step={step === null ? null : { row: selectedRow, content: step, onClose }}
         loading={history.loading} loadingMore={history.loadingMore} error={history.error}
         hasMore={log?.next != null} canLoadMore={!history.loading && !history.error}
         truncated={log?.truncated ?? false} stashesTruncated={false} onLoadMore={history.more} onRetry={history.retry}
         initialScrollTop={memory.scrollTop} onScrollOffset={top => { memory.scrollTop = top }} />
       {trigger && <LocalRefs api={api} root={root} revision={revision} memory={memory} t={t}
         close={() => { setTrigger(null); trigger.focus({ preventScroll: true }) }}
-        onLocate={sha => { setTrigger(null); changeRange('all'); memory.reveal = sha; onSelect(sha, true) }} />}
+        onLocate={sha => { setTrigger(null); changeRange('all'); memory.reveal = sha; onSelect(sha, 'locate') }} />}
     </>
   )
 }

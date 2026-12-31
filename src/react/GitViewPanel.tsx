@@ -3,10 +3,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { GitUpdate } from '../core/capabilities.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { createGitViewApi, failureOf, type ApiFailure, type GitViewStatus } from './api.js'
-import { COLUMN_MIN, layoutWidth } from './columns.js'
+import { CodeFrame, createCodeFrame } from './detail/CodeFrame.jsx'
+import type { DetailPaneControl } from './detail/DetailPane.jsx'
 import { errorMessage } from './format.js'
 import { createGitDetailMemory, GitViewDetail } from './GitViewDetail.jsx'
 import { createGitHistoryMemory, GitViewHistory } from './GitViewHistory.jsx'
+import type { TimelineControl } from './history/useTimelineNavigation.js'
 import { Tooltip } from './primitives.js'
 import type { PanelState } from './state.js'
 import type { Translate } from './translate.js'
@@ -19,7 +21,7 @@ const hints: Record<GitUpdate, string> = {
 }
 
 function createMemory() {
-  return { node: String(WORKING_TREE_NODE), checked: false, detailOpen: false,
+  return { node: String(WORKING_TREE_NODE), checked: false, expanded: true,
     history: createGitHistoryMemory(), detail: createGitDetailMemory() }
 }
 
@@ -55,7 +57,6 @@ interface Props {
   name: string
   initial: PanelState
   visible: boolean
-  width: number
   refresh: number
   hostRefresh?: PanelRefresh | null
   snapshotHead: string | null
@@ -70,14 +71,13 @@ interface Props {
 }
 
 export function GitViewPanel(props: Props) {
-  const { selection: { target, memory }, scopeId, name, initial, visible, width, refresh, hostRefresh,
+  const { selection: { target, memory }, scopeId, name, initial, visible, refresh, hostRefresh,
     snapshotHead, confirming, reviewStaged, t, locale, onBack, onUpdate } = props
   const { root } = target
   const latest = useRef(props)
   latest.current = props
-  const narrow = width > 0 && width < layoutWidth('history')
   const [node, setNode] = useState(memory.node)
-  const [detailOpen, setDetailOpen] = useState(memory.detailOpen)
+  const [expanded, setExpanded] = useState(memory.expanded)
   const [staged, setStaged] = useState(memory.detail.showStaged)
   const [missing, setMissing] = useState(false)
   const [manual, setManual] = useState(false)
@@ -87,9 +87,11 @@ export function GitViewPanel(props: Props) {
   const [revision, setRevision] = useState(0)
   const [historyRevision, setHistoryRevision] = useState(0)
   const back = useRef<HTMLButtonElement>(null)
-  const history = useRef<HTMLElement>(null)
-  const backToHistory = useRef<HTMLButtonElement>(null)
-  const focus = useRef<'history' | 'detail' | null>(null)
+  const timeline = useRef<TimelineControl | null>(null)
+  const detail = useRef<DetailPaneControl | null>(null)
+  const [frame] = useState(createCodeFrame)
+  /** Set while the keyboard waits for the step it opened to load. */
+  const entering = useRef(false)
   const failures = useRef<(code: string) => void>(() => {})
   const request = useRef<(explicit: boolean) => void>(() => {})
   const onFailure = useCallback((code: string) => failures.current(code), [])
@@ -99,38 +101,53 @@ export function GitViewPanel(props: Props) {
   } }), [scopeId, target, onFailure])
   const workingApi = useMemo(() => status ? createGitViewApi(scopeId, target, { status, onFailure }) : api,
     [api, scopeId, target, status, onFailure])
-  const select = useCallback((sha: string, open = true) => {
+  const expand = useCallback((open: boolean) => {
+    memory.expanded = open
+    setExpanded(open)
+  }, [memory])
+  const show = useCallback((sha: string) => {
+    entering.current = false
     setMissing(false)
     memory.node = sha
     setNode(sha)
-    if (open) {
-      if (!memory.detailOpen) focus.current = 'detail'
-      memory.detailOpen = true
-      setDetailOpen(true)
+  }, [memory])
+  /** Read a node's step, wherever it was named. */
+  const select = useCallback((sha: string) => {
+    show(sha)
+    expand(true)
+  }, [expand, show])
+  const choose = useCallback((sha: string, how: 'press' | 'locate' | 'move') => {
+    // Pressing the open row again closes it.
+    if (how === 'press' && sha === memory.node && memory.expanded) expand(false)
+    else if (how === 'move') show(sha)
+    else select(sha)
+  }, [expand, memory, select, show])
+  /** Put the keyboard in the open step, or wait while it loads. */
+  const enterStep = useCallback(() => { entering.current = detail.current?.focusNav() !== true }, [])
+  const openStep = useCallback(() => {
+    if (memory.expanded) enterStep()
+    else {
+      entering.current = true
+      expand(true)
     }
-  }, [memory])
-  const leaveDetail = useCallback(() => {
-    memory.detailOpen = false
-    focus.current = 'history'
-    setDetailOpen(false)
-  }, [memory])
+  }, [enterStep, expand, memory])
+  const onSettled = useCallback((hasRows: boolean) => {
+    if (entering.current && hasRows) detail.current?.focusNav()
+    entering.current = false
+  }, [])
+  const leaveStep = useCallback(() => { timeline.current?.restoreFocus() }, [])
   const onMissing = useCallback(() => {
-    select(WORKING_TREE_NODE, false)
-    leaveDetail()
+    show(WORKING_TREE_NODE)
     setMissing(true)
-  }, [leaveDetail, select])
+    leaveStep()
+  }, [leaveStep, show])
   const showStaged = useCallback(() => {
     select(WORKING_TREE_NODE)
     setStaged(value => value + 1)
   }, [select])
   useLayoutEffect(() => {
-    if (confirming) return
-    if (focus.current === 'history') {
-      history.current?.querySelector<HTMLElement>('[data-timeline-index][tabindex="0"]')?.focus({ preventScroll: true })
-    } else if (narrow && detailOpen) backToHistory.current?.focus({ preventScroll: true })
-    else if (!focus.current) back.current?.focus({ preventScroll: true })
-    focus.current = null
-  }, [confirming, detailOpen, narrow])
+    if (!confirming) back.current?.focus({ preventScroll: true })
+  }, [confirming])
 
   // The subscription outlives the columns when a Jujutsu confirmation replaces them.
   // A change during that interval retires the confirmation without opening any Git files.
@@ -243,13 +260,30 @@ export function GitViewPanel(props: Props) {
   }, [reviewStaged, confirming, showStaged])
 
   if (confirming) return null
-  const historyWidth = Math.max(COLUMN_MIN.history, Math.min(initial.sidebarWidth, width - COLUMN_MIN.step))
   const working = node === WORKING_TREE_NODE
   const pending = working && !memory.checked
   const refreshLabel = t(pending ? 'gitView.inspect' : 'top.refresh')
   const canUpdate = status?.gitUpdate === 'ready' && snapshotHead && snapshotHead === status.updateHead
   const hint = status?.gitUpdate === 'ready' && !canUpdate ? 'unavailable' : status?.gitUpdate
-  const inspect = () => request.current(true)
+  const inspect = () => {
+    // The first read shows what it found, even below a row that was closed.
+    if (pending) expand(true)
+    request.current(true)
+  }
+  const step = !expanded ? null : pending ? (
+    <div className="vcs-worktree-mask">
+      <p>{t('gitView.pending')}</p>
+      <Button size="sm" variant="outline" data-git-view-inspect="" onClick={() => {
+        timeline.current?.restoreFocus()
+        inspect()
+      }}>{t('gitView.inspect')}</Button>
+    </div>
+  ) : (
+    <GitViewDetail api={working ? workingApi : api} root={root} node={node} status={status} loading={loading}
+      error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale} onSelect={select}
+      onBack={leaveStep} onMissing={onMissing} onSettled={onSettled} control={detail} frame={frame}
+      memory={memory.detail} initial={initial} showStaged={staged} />
+  )
   return (
     <div className="vcs-git-view" data-git-view="">
       <div className="vcs-git-bar">
@@ -259,18 +293,11 @@ export function GitViewPanel(props: Props) {
           <Tooltip label={root} side="bottom" delayMs={350} maxWidth={400}><span>{name}</span></Tooltip>
           <Tooltip label={refreshLabel} side="bottom" delayMs={350}>
             <button type="button" className="vcs-icon-button" data-git-view-refresh="" aria-label={refreshLabel}
-              aria-disabled={loading || undefined} onClick={() => {
-                if (narrow && pending) select(node)
-                inspect()
-              }}><Turning turning={loading}><RefreshIcon /></Turning></button>
+              aria-disabled={loading || undefined} onClick={inspect}><Turning turning={loading}><RefreshIcon /></Turning></button>
           </Tooltip>
         </div>
       </div>
-      {(narrow && detailOpen || loading || error || hint || manual || missing) && <div className="vcs-note vcs-snapshot-note" role="status">
-        {narrow && detailOpen && <Button size="sm" data-git-view-history="" ref={backToHistory} onClick={leaveDetail}
-          onKeyDown={event => {
-            if (event.key === 'Escape' || event.key === 'ArrowLeft') { event.preventDefault(); leaveDetail() }
-          }}>{t('gitView.history')}</Button>}
+      {(loading || error || hint || manual || missing) && <div className="vcs-note vcs-snapshot-note" role="status">
         {loading ? t('gitView.checking') : error ? <>
           {error.code === 'stale-diff' ? t('gitView.stale') : errorMessage(t, error)}
           <Button size="sm" onClick={inspect}>{t('gitView.retry')}</Button>
@@ -286,30 +313,13 @@ export function GitViewPanel(props: Props) {
         {manual && <span>{t('gitView.manual')}</span>}
         {missing && <span>{t('gitView.missing')}</span>}
       </div>}
-      <div className="vcs-columns">
-        <section ref={history} className="vcs-column vcs-sidebar" data-column="history" hidden={narrow && detailOpen}
-          data-flex={narrow ? '' : undefined} style={narrow ? undefined : { width: historyWidth }}>
+      <section className="vcs-column vcs-sidebar" data-column="history" data-flex="">
+        <CodeFrame slot={frame}>
           <GitViewHistory api={api} root={root} name={name} node={node} status={status} revision={historyRevision}
-            loading={loading} t={t} locale={locale} onSelect={select} memory={memory.history} />
-        </section>
-        {!narrow && <span className="vcs-divider" aria-hidden="true" />}
-        <section className="vcs-column vcs-content" data-column="step" data-flex="" hidden={narrow && !detailOpen}>
-          {pending ? (
-            <div className="vcs-worktree-mask">
-              <p>{t('gitView.pending')}</p>
-              <Button size="sm" variant="outline" data-git-view-inspect="" onClick={() => {
-                const target = narrow ? backToHistory.current : history.current?.querySelector<HTMLElement>('.vcs-worktree-row')
-                target?.focus({ preventScroll: true })
-                inspect()
-              }}>{t('gitView.inspect')}</Button>
-            </div>
-          ) : (
-            <GitViewDetail api={working ? workingApi : api} root={root} node={node} status={status} loading={loading}
-              error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale} onSelect={select}
-              onBack={leaveDetail} onMissing={onMissing} memory={memory.detail} initial={initial} showStaged={staged} />
-          )}
-        </section>
-      </div>
+            loading={loading} t={t} locale={locale} onSelect={choose} onOpen={openStep} onClose={() => { expand(false) }}
+            step={step} control={timeline} memory={memory.history} />
+        </CodeFrame>
+      </section>
     </div>
   )
 }

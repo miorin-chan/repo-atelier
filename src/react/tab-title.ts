@@ -12,7 +12,7 @@ import type { Translate } from './translate.js'
 
 import type { RepositoryInfo, StatusData, WorktreeInfo } from './api.js'
 import { formatCount, formatPlural, shortChangeId } from './format.js'
-import { isTiled, loadState, WORKING_COPY } from './state.js'
+import { loadState, WORKING_COPY } from './state.js'
 import { workingCopyLabel } from './worktrees.js'
 
 /** Active head descriptor carried inside a repository snapshot. */
@@ -132,7 +132,7 @@ export function fallbackTabTitleSnapshot(
 ): TabTitleSnapshot | null {
   if (scopeId === '') return null
   const state = loadState(scopeId, storage)
-  if (isTiled(state)) return { mode: 'tiled', repositoryCount: null }
+  if (state.layout === 'tiles') return { mode: 'tiled', repositoryCount: null }
   if (state.timelineScope === 'all') return { mode: 'all', repositoryCount: null }
   if (state.repo !== null) {
     const repoName = repoBaseName(state.repo)

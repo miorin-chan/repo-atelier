@@ -7,13 +7,13 @@
  * paths, timeline node, history range, the file tree's open directories, diff
  * expansions, scroll anchors, aggregate activity selection, and optionally the
  * tiled layout — while letting each surface keep its own layout geometry
- * (which columns it folded, their widths, and display toggles).
+ * (which columns it shows, their widths, and display toggles).
  */
 
 import type { LineRange } from './diff/context.js'
 import { clearPendingCommands } from './commands.js'
 import {
-  isTiled, loadState, sanitizeState, saveState, tilePatch, WORKING_COPY, WORKTREE, worktreePath,
+  loadState, sanitizeState, saveState, WORKING_COPY, WORKTREE, worktreePath,
 } from './state.js'
 import type { PanelState, ReadingAnchor, ReposOrder, TimelineScope } from './state.js'
 
@@ -23,6 +23,7 @@ export interface ReadingSnapshot {
   worktrees: string[]
   node: string | null
   nodeChosen: boolean
+  expanded: boolean
   ref: string
   dirs: Record<string, boolean>
   collapsed: Record<string, boolean>
@@ -80,6 +81,7 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     worktrees: clean.worktrees,
     node: clean.node,
     nodeChosen: clean.nodeChosen,
+    expanded: clean.expanded,
     ref: clean.ref,
     dirs: clean.dirs,
     collapsed: clean.collapsed,
@@ -93,7 +95,7 @@ export function extractReadingSnapshot(state: PanelState): ReadingSnapshot {
     activityEntry: clean.activityEntry,
     activityExpanded: clean.activityExpanded,
     activityScroll: clean.activityScroll,
-    tiled: isTiled(clean),
+    tiled: clean.layout === 'tiles',
     reposOrder: clean.reposOrder,
     listFilters: clean.listFilters,
     overviewScroll: clean.overviewScroll,
@@ -131,15 +133,15 @@ export function applyReadingSnapshot(
 ): PanelState {
   const preserveTiled = options.preserveTiled !== false
   const nextTiled = preserveTiled && snapshot.tiled
-  // Tiling folds History beside an open Repositories column; leaving the tiles
-  // unfolds History and keeps Repositories open as a list.
-  const folds = nextTiled || isTiled(target) ? tilePatch(nextTiled) : {}
+  // Leaving the tiles keeps Repositories open as a list beside History.
+  const layout = nextTiled ? 'tiles' : target.layout === 'tiles' ? 'repos' : target.layout
   return sanitizeState({
     ...target,
     repo: snapshot.repo,
     worktrees: snapshot.worktrees,
     node: snapshot.node,
     nodeChosen: snapshot.nodeChosen,
+    expanded: snapshot.expanded,
     ref: snapshot.ref,
     dirs: snapshot.dirs,
     collapsed: snapshot.collapsed,
@@ -157,7 +159,7 @@ export function applyReadingSnapshot(
     reposOrder: snapshot.reposOrder,
     listFilters: snapshot.listFilters,
     overviewScroll: snapshot.overviewScroll,
-    ...folds,
+    layout,
     ...(nextTiled ? { tileExpanded: snapshot.tileExpanded } : {}),
   })
 }

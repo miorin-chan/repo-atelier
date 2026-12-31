@@ -61,10 +61,10 @@
   取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
 省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
 以 `DiagonalArrowIcon` 画方向，`title` 作悬停提示；名称与短 SHA 不承担跳转。
-`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、工作树、
-选中节点、历史范围、仓库列表筛选、文件树里打开的目录、diff 展开、滚动锚点、全部仓库活动选择与可选平铺态），
-同时保留目标表面自身的布局几何（各栏的折叠与宽度、显示开关）；来源未就绪时拒绝覆盖，
-目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
+`handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、
+工作树、选中节点与它是否展开、历史范围、仓库列表筛选、文件树里打开的目录、diff 展开、
+滚动锚点、全部仓库活动选择与可选平铺态），同时保留目标表面自身的布局几何（排版与仓库栏宽度、显示开关）；
+来源未就绪时拒绝覆盖，目标未挂载时写入 `sessionStorage` 并排队挂起以便首页外提交自动续载，已挂载时同步刷新。
 
 ### 分发
 
@@ -1363,8 +1363,8 @@ type TurnSummary = {
 | 全景：每仓库检出 / 指针 | 51 / 2,000 | Host `overview.js` |
 | 手动扫描：未登记仓库的列举深度 / 列举次数 / 仓库数 | 6 层 / 20,000 / 50 | Host `overview.js` |
 | 贮藏列表（全景、历史首页与全部仓库）/ 检查及冲突路径 / 存放说明 | 200 条 / 50 条 / 1,000 字符 | Host `stash.js` / `stash-ops.js` / `handlers.js` |
-| 栏的最小宽度：仓库 / 历史 / 这一步；分隔线 | 280 / 300 / 440px；5px | Client `columns.ts` |
-| 仓库栏宽度 / 历史栏宽度；平铺请求全屏的宽度阈值 | 280–600px（默认 400）/ 300–480px（默认 320）；窄于 900px | Client `state.ts`、`RepoAtelier` |
+| 栏的最小宽度：仓库 / 历史；分隔线 | 280 / 440px；5px | Client `columns.ts` |
+| 仓库栏宽度；平铺请求全屏的宽度阈值 | 280–600px（默认 400）；窄于 900px | Client `state.ts`、`RepoAtelier` |
 | 平铺每列历史 / 并发读取 | 300 个提交 / 4 | Client `useTileHistories` |
 | 仓库发现标记检查 / 配置文件 / 每组配置路径 | 1,000 项 / 64 KiB / 50 项 | Host `repositories.js` / `repository-config.js` |
 | 批量同步与批量抓取仓库并发数 | 1–6（默认 4，工作区可配） | Client `batchSync.ts`、Host `repository-config.js` |
@@ -1470,18 +1470,18 @@ CSS 类名统一使用 `vcs-` 前缀。
 ### 状态持久化与锚点恢复
 
 作用域状态保存在 `sessionStorage` 的 `vcs:<scopeId>`，包含 `repo`、`worktrees`、`node`、
-`nodeChosen`、`ref`（默认 `all`）、`dirs`、`collapsed`、`folds`、`context`（行键到新一侧行号区间）、
-`anchor`（`{ key, offset }`）、`treeDirs`（文件树里打开的目录，以 `/` 结尾）、`split`、
-`wrap`、`cursorInView`、`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、
-`mergeStaging` 均默认 `true`，只有显式 `false` 才关闭）、`sidebarWidth`（历史栏宽度）、`timelineScroll`，
-以及栏与平铺的 `reposFolded`（`null` 表示待首次列举按仓库数决定）、`historyFolded`、`overviewWidth`（仓库栏宽度，
-280–600，默认 400）、`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量左键动作 `batchMode`（默认 `sync`，
+`nodeChosen`、`expanded`（选中的一步是否展开，默认 `true`）、`ref`（默认 `all`）、`dirs`、
+`collapsed`、`folds`、`context`（行键到新一侧行号区间）、`anchor`（`{ key, offset }`）、
+`treeDirs`（文件树里打开的目录，以 `/` 结尾）、`split`、`wrap`、`cursorInView`、
+`wholeFile`（默认 `false`）、`mergeStaging`（`wrap`、`cursorInView`、`mergeStaging` 均默认 `true`，
+只有显式 `false` 才关闭）、`timelineScroll`，以及排版 `layout`（`repos` / `history` / `tiles`，
+`null` 表示待首次列举由 `resolveLayoutDefault` 按仓库数决定）、`overviewWidth`（仓库栏宽度，280–600，默认 400）、
+`reposOrder`（默认 `attention`，保留已保存的 `directory`）、批量左键动作 `batchMode`（默认 `sync`，
 只接受 `isBatchSyncMode` 认可的四种，`pull-rebase` 与未知值回到默认）与展开的窄条 `tileExpanded`。
-平铺不单独保存，由 `isTiled`（仓库栏展开且历史栏折叠）推出；`tilePatch` 是进入与退出平铺的折叠补丁。
-批量范围不在这里：它保存在工作区的 `.dsh/repo-atelier.json`，
+平铺是排版的一个取值，不另设开关。批量范围不在这里：它保存在工作区的 `.dsh/repo-atelier.json`，
 面板从 `vcs.repositories` 的 `batchScope` 与 `configRevision` 读取，旧会话存储中的同名字段按未知字段丢弃。
-旧版的 `twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、`tileOrder`、
-`detailView`、`browse`、`follow` 与 `wholeFiles` 按未知字段丢弃，不做迁移。
+旧版的 `reposFolded`、`historyFolded`、`sidebarWidth`、`twoColumns`、`overview`、`tiled`、`overviewBeforeTile`、
+`tileOrder`、`detailView`、`browse`、`follow` 与 `wholeFiles` 按未知字段丢弃，不做迁移。
 `listFilters` 保存仓库列表搜索、规则与状态筛选，`overviewScroll` 保存纵向滚动偏移。
 恢复时丢弃已过期的回合筛选。全部仓库另保存 `timelineScope`、选中行 `activitySelected`、该行条目身份 `activityEntry`、
 活动展开集 `activityExpanded` 与时间线滚动偏移 `activityScroll`。 发现结果少于两个仓库时回到单个仓库。
@@ -1489,7 +1489,7 @@ CSS 类名统一使用 `vcs-` 前缀。
 `treeDirs` 也按仓库保留，回到仓库时无论选中哪个节点都恢复，`nodePatch` 换节点时同样保留它。
 打开的文件与各文件的阅读行只留在内存里，见[打开的文件](#打开的文件)；草稿单独保存在 `vcs-draft:` 前缀的键下。
 `repositoryScrollRef` 单独保留各仓库时间线的滚动偏移；恢复时重读之前已加载的历史页，让偏移仍有对应的内容。
-页签身份与右侧栏布局由宿主的 `sidebarRight` 存储按会话保存，应用重启后恢复；面板自己的阅读状态（含时间线宽度）单独保存。
+页签身份与右侧栏布局由宿主的 `sidebarRight` 存储按会话保存，应用重启后恢复；面板自己的阅读状态单独保存。
 
 `repo` 保存仓库入口。 `pickRepository` 保留仍可用的入口；入口消失时先找包含作用域目录的仓库，再取发现列表第一项。
 `worktrees` 保存当前仓库勾选的路径。
@@ -1539,7 +1539,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 同步结果的提示带 `domain: 'sync'`，供仓库行认出。
 提交菜单打开前由 `reachableCommits` 与 `commitBranchRelation` 按已加载祖先关系裁剪不适用动作；
 提交历史中的分支/远程分支/标签徽标与提交行、
-历史栏头部的分支控件及这一步栏头部可交互引用按钮（`RefBadge` `onRefActivate`，
+历史栏头部的分支控件及这一步的工具行里可交互的引用按钮（`RefBadge` `onRefActivate`，
 补充时间线每行最多 3 个徽标、超出展示 `+N` 的限制）均只上报目标与焦点归还元素。
 历史写入对话框从所选工作树的状态固定 `expected`，远程删除从时间线、详情或平铺入口固定所见的 `expectedTip` 和 `remote`。
 确认失效时刷新并禁止旧对话框重发。切换重置模式只清除硬重置路径冲突，不解除接收方已变化的限制。
@@ -1564,21 +1564,36 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   虚线按 `kind` 区分工作区与贮藏，止于各自的 `HEAD` 或基底；同一基底的相邻贮藏共用一条虚线并画成菱形。
   提交第二父等真实祖先边只复用实线。
   分页追加时重算整图并按提交锚点恢复位置。
+- **展开的一步**：行高固定为 `ROW_HEIGHT`，列表里唯一的例外是展开行下面的空位，
+  由 `history/rows.ts` 的 `RowGap`（哪一行、多高）表示。 `rowTop`、`rowAt` 与 `stretchLane` 是仅有的换算：
+  行号到像素、像素到行号，以及把经过空位的 lane 拉长；lane 在空位里直行，转向留在下一行，所以两行都与相邻时画法相同。
+  `Timeline` 与 `ActivityTimeline` 都用 `history/TimelineRows.tsx` 画行、展开的一步与图，
+  用 `useTimelineNavigation` 管理窗口、滚动与按键。
+  - `ResizeObserver` 量出这一步的高度，同一帧写进列表的 `--vcs-step-height`，后面的行用 `calc()` 跟着下移，
+    React 随后才用同一高度重画图与窗口，所以 diff 载入或折叠时行不会先错位再归位。
+  - 行序或空位变化时，`useTimelineNavigation` 保住读者的位置：刚选中且看得见的行留在原处，
+    否则保住视口第一行与行内偏移；读者正读着的一步收起时，它的行停在顶端；列表原本就在最顶端时留在顶端，
+    新来的行因此直接可见。
+  - `.vcs-timeline-step` 按空位绝对定位，与行是兄弟而不是子元素，所以历史重读时它不卸载。
+    展开行 `.vcs-timeline-entry[data-open]` 与这一步的高度相同，行与工具行（`.vcs-step-bar`）在其中 `sticky`。
+  - 变更树没有自己的滚动容器。 `detail/tree-view.ts` 的 `treeView` 给出它看出去的窗口：
+    滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行与工具行。
+    `ChangeTree` 的定位、翻页、锚点与光标跟随都只经这个窗口读写滚动。
+  - 恢复滚动时，时间线只恢复到展开的行为止，行内的位置由变更树按自己的锚点恢复，两者不争同一个 `scrollTop`。
 - **时间线、详情缓存与变更树请求调度**：
   `Timeline` 在虚拟窗口 `[first, last)` 之外额外保留 `focusRow` 挂载以防止大幅滚动丢焦，
   通过 `useLayoutEffect` 同步滚入选中行，并支持 `PageUp`/`PageDown`/`Home`/`End`；
   `.vcs-ref` 使用 `inline-block` 以保证长引用省略号生效，
   时间线 `.vcs-timeline-meta` 让非 `HEAD` 徽标与作者/时间优先收缩以保住 `HEAD`（上限 110px）、
-  `+N` 与短 SHA，详情工具栏的 `.vcs-detail-refs` 仅在有引用时渲染并横向滚动不压缩徽标；
+  `+N` 与短 SHA，这一步的工具行里 `.vcs-detail-refs` 仅在有引用时渲染并横向滚动不压缩徽标；
   对话框 `<select>` 采用 `appearance: none` 单行截断并配 `.vcs-dialog-select-caret` 居中箭头与右缘渐隐遮罩。
   `DetailPane` 用 `${repo}|${node}|${revision}` 键缓存提交与贮藏详情（`detailCache`，
   上限 `DETAIL_CACHE_LIMIT = 200`），避免反复切换节点重复请求。
   贮藏用 `stash:<sha>`，后台历史失效也推进其版本，以读到移动后的序号。 显式刷新历史或切仓时清空缓存。
-  时间线工作区行、详情工具栏与「未暂存」分组用灰色 `+N` 显示 `untrackedAdded`（`.vcs-untracked-stat`）。
+  时间线工作区行与「未暂存」分组用灰色 `+N` 显示 `untrackedAdded`（`.vcs-untracked-stat`）。
   `0` 时隐藏灰标，无法取得完整行数时显示 `+…` 并在详情说明。
   灰标的悬停提示与读屏文本均说明行数口径。
   `untrackedTotal` 仍用于条目数，未跟踪目录按 Git 返回的条目算一项。
-  窄栏可在工具栏下方显示同一组统计。
   变更树客户端将 Git 的 `untracked` 条目并入 `unstaged` 分组（可按需展开的未跟踪目录不参与单子目录链压缩），
   生成单一扁平行列表供渲染、roving tabindex 键盘导航与滚动锚点共用；文件默认收起，只有展开的行才请求 `vcs.diff`。
   发起请求时仍按条目自身的 `untracked` 标记还原 `scope`（工作区未跟踪项走 `untracked`，重命名带 `oldPath`）。
@@ -1592,7 +1607,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   卡片头框 `.vcs-card-head::before` 与 `.vcs-card-body` 的左右边距都取这组变量，
   因此展开不改动行本身的几何，卡片头框只在行下方绘制，不参与布局；
   变更树窄于 640 px（`SPLIT_MIN_WIDTH`）时将 `FileDiff` 的 `split` 置为 `false` 单栏渲染。
-  这一步栏头部只外露全部收起；暂存分组、整文件、左右对比、
+  这一步的工具行只外露全部收起；暂存分组、整文件、左右对比、
   自动换行与光标留在视口始终是 `RenderMenu`（「渲染」）的复选项（`menuitemcheckbox`，
   `data-render-option`），放不下左右对比时该项带 `diff.constrainedSplit` 说明，菜单不随变更树滚动关闭。
   改写行的画法是其后的一组单选项（`menuitemradio`，`data-diff-style`），写入 `diffStyle`。
@@ -1646,7 +1661,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   空隙行上 `Enter` / `Space` 展开整段，展开后焦点留在同一序号的停靠点；在可暂存工作树中，
   `FileDiff` 经 `onRegisterHunks` / `onRegisterSelectionClear` 向 `ChangeTree` 注册 hunk 操作与选区清理回调（`FileBody`
   在合并视图多源退化时按序拼接），`s` / `u` 既作用于当前聚焦的分组/目录/文件行，也直接作用于当前聚焦的 hunk，
-  并在刷新后优先恢复到同文件当前或相邻 hunk 标题；第 0 行按 `↑`/`k` 或 `{` 滚回 `scrollTop = 0` 查看提交头部；
+  并在刷新后优先恢复到同文件当前或相邻 hunk 标题；第 0 行按 `↑`/`k` 或 `{` 把树的窗口滚回 0 查看提交信息；
   `{` / `}` 只按树行移动，`Home`/`End` 跳到首尾并对齐光标与滚动；行级操作经 `onRegisterLines` 注册：
   每个 `FileDiff` 交出一份 `LineCommands`（`owns` 判断元素属于哪次比较，`rowOf` 读行序号，
   `writable` / `write` 按方向写一段行，`select` 画出键盘选区），`FileBody` 按来源顺序拼成列表。
@@ -1664,50 +1679,52 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   才提供卡片的「打开」、工具行的「文件」、`f`、`/` 与双击。 `canOpen` 排除删除的文件与目录。
   `ChangeTree` 的 `openTarget()` 给出光标所在的文件与新一侧行号：diff 行取 `data-diff-new`，
   空隙取第一条隐藏行，删除行取它上方最近的一行。
-  `DetailPane` 先把这一行记进阅读行，再打开文件，所以打开与沿时间线移动走同一条定位路径。
+  `DetailPane` 先把这一行记进阅读行，再打开文件，所以打开与换到另一个版本走同一条定位路径。
 - **提交菜单的新工作树**：`commitActions` 在 `worktree` 为真（Git、`worktreeCreate`）时追加 `checkout-worktree`，
   它的 `dialogKind` 为 `null`：`useRepoActions` 打开工作树新建表单并传入 `detach: <sha>`，
   `WorktreeDialog` 以分离 `HEAD` 与该提交为初值，确认与写入走原有的 `vcs.worktree` 路径。
-- **栏布局**：`columns.ts` 的 `columnLayout` 是纯函数：输入面板宽度、未折叠的栏、正在读的栏（`reading`）、
-  仓库栏与历史栏的宽度与 `alone`，输出要画的栏、每栏前折叠的栏（`folded`）与宽度。 它从正在读的栏出发，
-  在 `COLUMN_MIN`（280 / 300 / 440）放得下的前提下尽量多开相邻的栏（栏间分隔线占 0px 布局宽度），放不下时从左边折起；
-  宽度为 0（首次测量前）时画全部未折叠的栏。 余下的宽度给最右一栏。 平铺时（`alone: 'repos'`）只画仓库栏，
-  它占满面板，历史栏与这一步栏都不渲染。
-  `RepoAtelier` 只为折叠状态（`reposFolded`、`historyFolded`）与 `reading` 保存状态：
-  选中仓库或节点把 `reading` 推向右边，排版菜单的「当前显示」、`←` 与 `Esc` 拉回左边；
-  不为对话输入框预留底部空间。 每栏 `overflow: clip`，面板不横向卷动。
+- **栏布局**：`columns.ts` 的 `columnLayout` 是纯函数：输入面板宽度、排版（`layout`）、
+  正在读的栏（`reading`）与仓库栏宽度，输出要画的栏与宽度，`null` 表示占余下的宽度。 `LAYOUT_COLUMNS` 列出每个排版的栏，
+  `layoutWidth` 是它们 `COLUMN_MIN`（280 / 440）之和；面板窄于它时只画正在读的一栏，
+  否则仓库栏保持自己的宽度，直到历史栏将窄于最小宽度为止；宽度为 0（首次测量前）时画排版的全部栏。
+  `RepoAtelier` 只为 `layout` 与 `reading` 保存状态：选中仓库把 `reading` 推向历史栏，
+  排版菜单的「当前显示」与时间线上的 `←` 拉回仓库栏；不为对话输入框预留底部空间。 每栏 `overflow: clip`，
+  面板不横向卷动。
   `ColumnHeader` 画两行头部：`.vcs-column-title-row` 由 `--vcs-header-height`（默认 44px）定高，
-  依次是 `folded` 上下文（折叠栏的名称，纯文字）、`subject` 与 `layout`；
+  依次是 `folded` 上下文（折叠或被盖住的名称，纯文字）、`subject` 与 `layout`；
   `.vcs-column-tools` 由 `--vcs-tools-height`（默认 36px）定高，`tools.start` 靠左、
   `tools.end` 靠右。 `ProgressLine` 画在两行之下。
-  排版是 `columns.ts` 的 `PanelLayout`（`repos` / `history` / `step` / `tiles`）：
-  `panelLayout(state)` 从折叠状态读出它，`LAYOUT_FOLDS` 是各排版的折叠补丁，
-  `LAYOUT_COLUMNS` 与 `layoutWidth` 给出它的栏与并排所需的宽度。
   `LayoutMenu` 由 `RepoAtelier` 只交给最右可见栏的标题行，图标（`LayoutIcon`）画出当前排版；
-  `chooseLayout` 进出平铺时沿用 `setTiled` 的动效，其余排版应用折叠补丁并读它的第一栏。
+  `chooseLayout` 进出平铺时沿用 `setTiled` 的动效，其余排版直接写入 `layout` 并读它的第一栏。
   面板窄于所选排版时，菜单另列 `reading` 组，选中即读那一栏。 仓库就在作用域根目录时，
   `folded` 省去仓库栏，免得作用域与仓库同名写两次。
-  `reposFolded` 为 `null` 时，第一次列举到两个以上仓库展开仓库栏并把焦点放在列表上，否则折叠。
+  `layout` 为 `null` 时，第一次列举到两个以上仓库取 `repos` 并把焦点放在列表上，否则取 `history`。
 
 ### 打开的文件
 
-[「文件」](DESIGN.md#打开文件)是盖在这一步栏上的一层，变更树一直挂在下面，
+[「文件」](DESIGN.md#打开文件)是盖在整个历史栏上的一层，时间线与变更树一直挂在下面，
 所以返回时折叠、滚动与光标不需要另行保存和恢复。
+变更树在时间线的行里，这一层却要盖住它外面的整个框，所以 `DetailPane` 不自己画它，而是交给框：
+`detail/CodeFrame.tsx` 的 `createCodeFrame` 建立一个小的外部存储，`DetailPane` 用 `show` 放进或撤走这一层，
+`<CodeFrame>` 画出原有内容与这一层，并在盖住时把原有内容设为 `inert`。
+没有用 `createPortal`，因为面板只依赖 `react`，不依赖 `react-dom`。
+这一层比打开状态晚一次提交才撤走，所以 `DetailPane` 等 `covered()` 为假后再把焦点放回树里。
 分工如下：
 
 | 模块 | 负责 |
 | --- | --- |
 | `RepoAtelier` | 哪个文件开着（`opened`）、各文件的阅读行（`readingLines`）、能否写入（`FileAccess`） |
 | `detail/DetailPane.tsx` | 从变更树打开，返回时落到行、卡片或某一处改动 |
-| `detail/FilePane.tsx` | 头部、按键、两列与窄面板的轮换 |
+| `detail/CodeFrame.tsx` | 把这一层画在整个历史栏上，盖住时停用下面的内容 |
+| `detail/FilePane.tsx` | 头部、按键、两列与窄面板的轮换（按自己量出的宽度） |
 | `detail/FileFinder.tsx`、`detail/FileTree.tsx`、`detail/file-tree.ts`、`detail/listings.ts` | 文件名与内容搜索、文件树、树的行、目录读取 |
 | `detail/useFileOrganizer.ts`、`detail/organize.ts`、`detail/DeleteFilesDialog.tsx` | 整理文件的命令与撤销、纯逻辑、删除前的确认 |
 | `detail/FileView.tsx`、`detail/version-file.ts` | 读取全文与改动标记，处理草稿、保存与磁盘变化 |
 | `drafts.ts` | 整个窗口共用的草稿 |
 | `editor/editor.ts`、`editor/codemirror.ts` | 编辑器的接口与 CodeMirror 实现 |
 
-- **开着的文件**留在时间线节点之上，所以换节点时这一层不关闭，只换 `version`。 切换仓库、
-  进入「全部仓库」或重新挂载面板时关闭它。
+- **开着的文件**留在时间线节点之上，所以从仓库栏换节点时这一层不关闭，
+  只换 `version`。 切换仓库、进入「全部仓库」或重新挂载面板时关闭它。
   `OpenFile.focus` 是一次性的焦点请求，`FilePane` 取走后清空。
   `OpenFile.node` 记住打开时的节点，返回时节点已不同，就把光标放到这个文件的行上。
   「全部仓库」的活动详情自己保存一份 `opened`，文件跟着那一条活动，换到另一条活动即关闭。
@@ -1754,9 +1771,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 
 详情用选中条目的仓库与能力调用 `DetailPane`，不绑定写入或引用菜单回调。
 目录、文件折叠与详情锚点按活动行键保存在内存，左右对比与换行仍共用面板偏好。
-只显示一栏时单击行与仓库时间线一样把阅读推到这一步栏，「在仓库中打开」改由这一步栏头部的仓库按钮或 `o` 发起；
-并排时双击行也会打开。 打开条目和仓库栏的指针共用 `revealInRepository`：回到仓库、设定节点与提交范围，
-必要时续载该仓库的历史。
+单击行与仓库时间线一样在行下展开它的改动，「在仓库中打开」由这一步的工具行里的仓库按钮、`o` 或双击行发起。
+打开条目和仓库栏的指针共用 `revealInRepository`：回到仓库、设定节点与提交范围，必要时续载该仓库的历史。
 
 ### 仓库栏与平铺
 
@@ -1847,8 +1863,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 `TiledView` 的 `SelectedPointer` 把这些按钮画在选中指针的卡片里，卡片放在芯片所在行的芯片列末尾，泳道线在旁边继续画。
 写入触发指针摘要与骨架重读，结果写在该仓库的列头；原按钮消失时，焦点留在同列的指针或列头。
 
-布局：仓库栏是 `columnLayout` 的第一栏，折叠时不渲染。 平铺时（`isTiled`）历史栏折叠，
-仓库栏以 `alone` 独占面板，这一步栏不渲染（`DetailPane` 随之卸载），排版按钮由 `ReposHeader` 的标题行承载；
+布局：仓库栏是 `columnLayout` 的第一栏，排版为 `history` 时不渲染。 平铺时（`layout: 'tiles'`）只画仓库栏，
+历史栏与其中展开的一步随之卸载，排版按钮由 `ReposHeader` 的标题行承载；
 正文换成 `TiledView`，列出全部已发现的仓库；平铺区域的横向滚动条隐藏，
 由底边的缩略导轨代替（按住可拖动）。 平铺时面板窄于 900px（`TILE_ROOM`）就经 `presentation.toggleFullscreen` 请求全屏，
 退出时只归还自己请求过的全屏；浮动窗格或已全屏时不请求。
@@ -1860,8 +1876,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 位移用 520ms 的 `cubic-bezier(.2,.7,.2,1)`，相邻列错开 26ms，最多错开 16 级。
 退出时记录列的位置，时间线从当前列移回；其余列的不可交互副本向恢复的仓库行或面板左缘移动，
 并在 300ms 内沿 `ease-in` 淡出。
-这一步栏进平铺时原地淡出，退出时从右侧滑回。减少动效时不播放。
-全部仓库进入平铺时没有当前列，时间线与这一步栏原地淡出；各列从仓库行或左缘展开。
+减少动效时不播放。全部仓库进入平铺时没有当前列，时间线原地淡出；各列从仓库行或左缘展开。
 退出时各列按原来的规则收回，时间线原地淡入，已读的活动仍在；打开某列或其中的指针则回到单个仓库。
 指针 id 由仓库路径、种类与名称以 NUL 连接；贮藏用 W 的提交 ID 代替会变动的序号，同名的 Jujutsu 匿名头再用提交 ID 区分。
 元素按属性值比较查找，不进 CSS 选择器。
@@ -1872,7 +1887,7 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   `Input`、`SegmentedControl`、`Checkbox`、`StateDot`、`Tooltip`、`IconSearchOutlineRegular`、
   `IconLayersOutlineRegular`、`IconCompareSplitOutlineRegular`、`IconWrapLinesOutlineRegular`、
   `languageForPath`、`useCodeHighlighter`；DSH 插件装入 `@deepseek-ai/dsh-client-ui-primitives`），
-  用于三栏头部、仓库管理弹窗、共享操作弹窗、仓库栏与平铺控件、时间线、变更树与 diff 视图，
+  用于两栏头部、仓库管理弹窗、共享操作弹窗、仓库栏与平铺控件、时间线、变更树与 diff 视图，
   并在缺少对应成员时退回至 `[data-vcs-fallback]` 的 `--atelier-*` token 样式实现（`Tooltip` 退回原生 `title`）。
 - **diff 与语法高亮**：源码内嵌并适配 DSH 的 `FileDiff`（`src/react/diff/`）以承接本地 `VcsHunk` 与行级暂存交互，
   字号/行高对齐宿主 `FileDiff.module.css`（`--atelier-font-markdown-code-block`，

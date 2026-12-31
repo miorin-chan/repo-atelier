@@ -200,7 +200,7 @@ function fakeEditors(harness) {
 
 /** Mount the panel, and hand out what the tests act on. */
 export async function withPanel(host, options, run) {
-  const { scopeId, width = 1000, column = 0, storage = fakeStorage() } = options
+  const { scopeId, width = 1000, storage = fakeStorage() } = options
   await withHarness({ width }, async harness => {
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
     const sources = []
@@ -226,11 +226,6 @@ export async function withPanel(host, options, run) {
       }
       await arrive()
       const body = harness.document.body
-      if (column > 0) {
-        body.querySelector('.vcs-detail').clientWidth = column
-        for (const observer of harness.resizes) observer.callback()
-        await arrive()
-      }
       const pane = () => body.querySelector('.vcs-file-pane')
       await run({
         harness, body, arrive, pane, ...editors,

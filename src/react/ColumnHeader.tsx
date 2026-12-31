@@ -3,11 +3,11 @@
  *
  * A header has two rows. The title row names the column's subject and carries
  * no action, so a long repository or branch name keeps the row to itself; the
- * three title rows stand side by side and read as a path. The tools row below
+ * title rows stand side by side and read as a path. The tools row below
  * holds the actions on that subject, the frequent ones at its start and the
- * rare ones at its end. A column folded to the left of this one is named as
- * quiet context before the subject; the panel's one layout control, at the
- * end of the rightmost title row, unfolds it again.
+ * rare ones at its end. What is folded to the left of the header, or lies
+ * under its file, is named as quiet context before the subject; the panel's
+ * one layout control, at the end of the rightmost title row, unfolds it again.
  */
 
 import { useEffect, useState } from 'react'
@@ -15,16 +15,16 @@ import type { ReactNode } from 'react'
 import type { ColumnId } from './columns.js'
 import { Tooltip } from './primitives.js'
 
-/** One folded column to the left of a header, named as context. */
+/** One column folded to the left of a header, or covered by it, named as context. */
 export interface FoldedColumn {
   id: ColumnId
-  /** The folded column's subject, such as the workspace name or the repository's path in it. */
+  /** That column's subject, such as the workspace name or the repository's path in it. */
   label: ReactNode
   /** A longer description for the tooltip, such as a path. */
   detail?: string | undefined
 }
 
-/** The names of the columns folded to the left of one header: plain text, never a control. */
+/** The names of the columns before one header: plain text, never a control. */
 function FoldedContext({ folded }: { folded: readonly FoldedColumn[] }) {
   if (folded.length === 0) return null
   return (
@@ -47,10 +47,11 @@ export interface ColumnTools {
 }
 
 export interface ColumnHeaderProps {
-  column: ColumnId
+  /** The panel column, or the preview beside the operation history. */
+  column: ColumnId | 'operation'
   /** Extra classes for the header element. */
   className?: string
-  /** Columns folded to the left of this one, named before the subject. */
+  /** The columns before this one that do not show, named before the subject. */
   folded?: readonly FoldedColumn[]
   /** The column's subject; it shrinks after the folded context when the row runs out of room. */
   subject: ReactNode

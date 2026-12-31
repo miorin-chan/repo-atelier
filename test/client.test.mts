@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
   defaultState, isNode, loadState, nodePatch, preferredNode, saveState, sanitizeState,
-  SIDEBAR_MIN, SIDEBAR_MAX, storageKey, WORKING_COPY, WORKTREE, worktreeNode,
+  storageKey, WORKING_COPY, WORKTREE, worktreeNode,
 } from '../dist/react/state.js'
 import {
   branchOpMessage, commitOpMessage, errorMessage, formatCommitTime, formatCount, formatDateTime, lineCounts,
@@ -46,9 +46,8 @@ test('defaultState is fresh each time', () => {
   assert.equal(first.wrap, true)
   assert.equal(first.cursorInView, true)
   assert.equal(first.mergeStaging, true)
-  assert.equal(first.historyFolded, false)
-  assert.equal(first.reposFolded, null)
-  assert.equal(first.sidebarWidth, 320)
+  assert.equal(first.layout, null)
+  assert.equal(first.expanded, true)
 })
 
 test('sanitizeState keeps accepted values and drops unknown ones', () => {
@@ -63,7 +62,6 @@ test('sanitizeState keeps accepted values and drops unknown ones', () => {
     ref: 'all',
     split: true,
     wrap: true,
-    sidebarWidth: 9999,
     timelineScroll: 88,
     tab: 'history',
   })
@@ -77,7 +75,6 @@ test('sanitizeState keeps accepted values and drops unknown ones', () => {
   assert.equal(state.ref, 'all')
   assert.equal(state.split, true)
   assert.equal(state.wrap, true)
-  assert.equal(state.sidebarWidth, SIDEBAR_MAX)
   assert.equal(state.timelineScroll, 88)
   assert.equal('tab' in state, false)
   assert.equal(sanitizeState({ node: WORKTREE }).node, WORKTREE)
@@ -140,8 +137,8 @@ test('sanitizeState keeps a known style of rewritten lines and falls back to aut
   for (const diffStyle of [undefined, 'split', true]) assert.equal(sanitizeState({ diffStyle }).diffStyle, 'auto')
 })
 
-test('sanitizeState keeps default-on preferences unless an explicit false turns them off', () => {
-  for (const field of ['wrap', 'mergeStaging']) {
+test('sanitizeState keeps default-on choices unless an explicit false turns them off', () => {
+  for (const field of ['wrap', 'mergeStaging', 'expanded']) {
     assert.equal(defaultState()[field], true, `${field} defaults on`)
     assert.equal(sanitizeState({})[field], true, `older state without ${field} keeps it on`)
     assert.equal(sanitizeState({ [field]: false })[field], false, `explicit false disables ${field}`)
@@ -157,7 +154,6 @@ test('sanitizeState rejects malformed selections, anchors, and ranges', () => {
     nodeChosen: true,
     anchor: { key: '', offset: 5 },
     ref: 'origin/main',
-    sidebarWidth: -1,
     timelineScroll: -3,
   })
   assert.equal(state.node, null)
@@ -165,7 +161,6 @@ test('sanitizeState rejects malformed selections, anchors, and ranges', () => {
   assert.equal(state.anchor, null)
   assert.equal(state.ref, 'all')
   assert.equal(sanitizeState({ ref: 'HEAD' }).ref, 'HEAD')
-  assert.equal(state.sidebarWidth, SIDEBAR_MIN)
   assert.equal(state.timelineScroll, 0)
   assert.equal(sanitizeState({ anchor: { key: 'a', offset: Number.NaN } }).anchor, null)
   assert.equal(isNode('abc123'), false, 'shorter than an abbreviated id')

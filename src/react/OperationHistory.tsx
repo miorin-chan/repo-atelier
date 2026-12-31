@@ -3,10 +3,10 @@ import type { KeyboardEvent } from 'react'
 import type { OperationEntry, OperationPage } from '../core/operations.js'
 import type { Api } from './api.js'
 import { ColumnHeader } from './ColumnHeader.jsx'
-import { layoutWidth } from './columns.js'
 import { formatCommitTime, formatDateTime, shortSha } from './format.js'
-import { Graph, graphWidth } from './history/Graph.jsx'
-import { buildGraph, DEFAULT_ROW_HEIGHT } from './history/layout.js'
+import { graphWidth } from './history/Graph.jsx'
+import { buildGraph } from './history/layout.js'
+import { TimelineRows } from './history/TimelineRows.jsx'
 import { useTimelineNavigation, type TimelineControl } from './history/useTimelineNavigation.js'
 import { anchorMenuPoint, BACK, isContextMenuKey, isEditableTarget, movement, unmodified } from './keys.js'
 import { isRootOperation, OperationActions, viewsFor, type OperationFocus } from './OperationActions.jsx'
@@ -33,6 +33,9 @@ interface Props {
   locale?: string
 }
 
+/** The narrowest view that shows the log and an operation's preview side by side, in CSS pixels. */
+const SPLIT_WIDTH = 740
+
 type Overlay = { anchor: HTMLElement } & (
   | { type: 'filters'; point: MenuPoint }
   | { type: 'actions'; point: MenuPoint; focus: OperationFocus }
@@ -53,7 +56,7 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
   const input = useRef<HTMLInputElement>(null)
   const timeline = useRef<TimelineControl | null>(null)
   const width = useElementWidth(root)
-  const narrow = width > 0 && width < layoutWidth('history')
+  const narrow = width > 0 && width < SPLIT_WIDTH
   const [text, setText] = useState(initialSearch)
   const [query, setQuery] = useState({ filter: kind === 'git' && !initialSearch ? 'HEAD' : '*', search: initialSearch })
   const [cursor, setCursor] = useState(0)
@@ -147,8 +150,9 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
   }, [notice])
 
   const focusRow = entries.length ? cursor : -1
-  const { scrollRef, first, last, indices, onScroll, onKeyDown } = useTimelineNavigation({
-    rowCount: entries.length, focusRow, selectedRow: focusRow, control: timeline, readyToRestore: !!page,
+  const keys = useMemo(() => entries.map(entry => entry.id), [entries])
+  const navigation = useTimelineNavigation({
+    keys, focusRow, selectedRow: focusRow, selection: keys[focusRow], control: timeline, readyToRestore: !!page,
     initialScrollTop: 0,
     onMove: delta => {
       const next = Math.max(0, Math.min(entries.length - 1, cursor + delta))
@@ -162,6 +166,7 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
       requestAnimationFrame(focusDetail)
     },
   })
+  const { scrollRef, onScroll, onKeyDown } = navigation
   useLayoutEffect(() => { root.current?.focus() }, [])
   useLayoutEffect(() => {
     const active = root.current?.ownerDocument.activeElement
@@ -210,10 +215,9 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
     const target = focus?.entry === entry ? focus : initialFocus(entry)
     const openMenu = (point: { clientX: number; clientY: number }, element: HTMLButtonElement) => actions(target, point, element)
     return (
-      <div className="vcs-change-row" key={id}>
+      <>
         <button type="button" className="vcs-timeline-row vcs-operation-row" data-id={id} data-timeline-index={index}
           aria-current={index === selected || undefined} tabIndex={cursor === index ? 0 : -1}
-          style={{ top: index * DEFAULT_ROW_HEIGHT, height: DEFAULT_ROW_HEIGHT, paddingLeft: gutter }}
           onClick={() => open(target)}
           onContextMenu={event => { event.preventDefault(); openMenu(event, event.currentTarget) }}
           onKeyDown={event => {
@@ -253,10 +257,10 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
             </>}
           </span>
         </button>
-        <div className="vcs-change-row-end" style={{ top: index * DEFAULT_ROW_HEIGHT, height: DEFAULT_ROW_HEIGHT }}>
+        <div className="vcs-timeline-row-end">
           <ChangeActionsButton label={t('operations.actions')} tabIndex={index === cursor ? 0 : -1} open={openMenu} />
         </div>
-      </div>
+      </>
     )
   }
   return (
@@ -296,10 +300,7 @@ function History({ api, repo, kind, writable, initialSearch, refreshKey, onClose
             : writable ? t('operations.jjRecoveryHint') : t('operations.jjHint')}</p>
           <div className="vcs-operation-list" ref={scrollRef} tabIndex={-1} onScroll={onScroll}
             onKeyDown={event => { if (!event.defaultPrevented) onKeyDown(event) }}>
-            <div className="vcs-timeline-rows" style={{ height: entries.length * DEFAULT_ROW_HEIGHT }}>
-              {indices.map(row)}
-              {layout && <Graph layout={layout} first={first} last={last} width={gutter} selectedIndex={selected} />}
-            </div>
+            <TimelineRows navigation={navigation} keys={keys} renderRow={row} layout={layout} gutter={gutter} selectedRow={selected} />
             {page && !entries.length && !page.next && <p className="vcs-note">{t('operations.empty')}</p>}
             <OperationPageEnd {...pages} t={t} loadMore={pages.error?.code === 'ref-stale'
               ? () => reset({ ...query, search: text }) : pages.loadMore} />

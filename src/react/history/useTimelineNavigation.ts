@@ -1,9 +1,11 @@
-/** The scroll window, roving focus, and movement keys shared by both timelines. */
+/** The scroll window, the open row's room, roving focus, and movement keys every timeline shares. */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { UIEvent } from 'react'
-import { DOWN, FORWARD, isDiscreteActionButton, isEditableTarget, movement, pageStep, unmodified, UP } from '../keys.js'
+import { BACK, DOWN, FORWARD, isDiscreteActionButton, isEditableTarget, movement, pageStep, unmodified, UP } from '../keys.js'
 import { DEFAULT_ROW_HEIGHT as ROW_HEIGHT } from './layout.js'
+import { rowAt, rowTop } from './rows.js'
+import type { RowGap } from './rows.js'
 
 const RENDER_BUFFER_ROWS = 10
 
@@ -26,25 +28,26 @@ export interface TimelineControl {
   handleKeyDown: (event: TimelineKeyEvent) => boolean
 }
 
-interface AnchorRows {
-  rows: readonly { key: string }[]
-  rowIndex: ReadonlyMap<string, number>
-}
-
 interface TimelineNavigationOptions {
-  rowCount: number
+  /** What each row is, in order. The first visible row keeps its place when the rows around it change. */
+  keys: readonly string[]
   focusRow: number
   selectedRow: number
+  /** What the selected row stands for; the view follows it when it changes. */
+  selection: string | null | undefined
+  /** The row that shows its step below it, or -1. */
+  openRow?: number
   /** Allow saved scroll to restore once the rows it describes have loaded. */
   readyToRestore: boolean
   initialScrollTop: number
   onScrollOffset?: (top: number) => void
   onMove: (delta: number) => void
+  /** Read the selected row's step. */
   onOpen: () => void
+  /** Close the open row's step. */
+  onClose?: () => void
   control?: { current: TimelineControl | null }
-  /** A changing row model can preserve the first visible row by key. */
-  anchors?: AnchorRows
-  /** With anchors, only explicit moves request scrolling to the selection. */
+  /** Only explicit moves scroll to the selection; without it, every new selection does. */
   scrollRequest?: number
   topInset?: number
   unshifted?: boolean
@@ -52,22 +55,30 @@ interface TimelineNavigationOptions {
 }
 
 export function useTimelineNavigation({
-  rowCount, focusRow, selectedRow, readyToRestore, initialScrollTop, onScrollOffset,
-  onMove, onOpen, control, anchors, scrollRequest, topInset = 0, unshifted = false, onKey,
+  keys, focusRow, selectedRow, selection, openRow: wantedRow = -1, readyToRestore, initialScrollTop, onScrollOffset,
+  onMove, onOpen, onClose, control, scrollRequest, topInset = 0, unshifted = false, onKey,
 }: TimelineNavigationOptions) {
+  const rowCount = keys.length
   const scrollRef = useRef<HTMLDivElement>(null)
+  const rowsRef = useRef<HTMLDivElement>(null)
   const [visibleFirst, setVisibleFirst] = useState(0)
   const [viewport, setViewport] = useState(0)
+  const [step, setStep] = useState<HTMLElement | null>(null)
+  const [stepHeight, setStepHeight] = useState(0)
+  const openRow = wantedRow < rowCount ? wantedRow : -1
+  const gap = useMemo<RowGap | null>(() => (openRow < 0 ? null : { after: openRow, height: stepHeight }), [openRow, stepHeight])
+  const gapRef = useRef(gap)
+  gapRef.current = gap
   const latestTop = useRef(0)
   const restoreRef = useRef<number | null>(initialScrollTop)
-  const previousRows = useRef<AnchorRows | undefined>(undefined)
+  const drawn = useRef({ keys, gap })
   const onScrollOffsetRef = useRef(onScrollOffset)
   onScrollOffsetRef.current = onScrollOffset
   const selectedRef = useRef(selectedRow)
   selectedRef.current = selectedRow
   const recordScroll = useCallback((top: number) => {
     latestTop.current = top
-    setVisibleFirst(Math.max(0, Math.floor(top / ROW_HEIGHT)))
+    setVisibleFirst(rowAt(top, gapRef.current))
     onScrollOffsetRef.current?.(top)
   }, [])
   const setScroll = useCallback((element: HTMLDivElement, top: number) => {
@@ -87,47 +98,78 @@ export function useTimelineNavigation({
     return () => { observer.disconnect() }
   }, [])
 
+  // The step sizes itself; the rows after it and the lanes beside it follow.
+  useLayoutEffect(() => {
+    if (step === null) return undefined
+    const measure = () => {
+      const height = step.offsetHeight
+      rowsRef.current?.style.setProperty('--vcs-step-height', `${height}px`)
+      setStepHeight(height)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(step)
+    return () => { observer.disconnect() }
+  }, [step])
+
   useEffect(() => {
     const element = scrollRef.current
     if (element === null || restoreRef.current === null || !readyToRestore) return
-    setScroll(element, restoreRef.current)
-    restoreRef.current = null
-  }, [readyToRestore, setScroll])
-
-  useLayoutEffect(() => {
-    const previous = previousRows.current
-    previousRows.current = anchors
-    const element = scrollRef.current
-    if (anchors === undefined || previous === undefined || element === null || restoreRef.current !== null) return
-    const top = latestTop.current
-    const index = Math.floor(top / ROW_HEIGHT)
-    const first = previous.rows[index]
-    const next = first === undefined ? undefined : anchors.rowIndex.get(first.key)
-    if (next !== undefined) setScroll(element, top + (next - index) * ROW_HEIGHT)
+    // Past the open row the position belongs to its step, which restores it by its own rows.
+    const own = gapRef.current === null ? Infinity : rowTop(gapRef.current.after, gapRef.current)
+    if (restoreRef.current <= own || element.scrollTop < own) setScroll(element, Math.min(restoreRef.current, own))
     else recordScroll(element.scrollTop)
-  }, [anchors, recordScroll, setScroll])
+    restoreRef.current = null
+  }, [readyToRestore, recordScroll, setScroll])
 
-  const follow = scrollRequest ?? selectedRow
+  // Rows arrive, and steps open, close, and grow. The row just chosen stays where it was
+  // pressed; otherwise the first visible row stays, with the reader's place in its step.
+  // A list at its very top stays there, so new rows show as they arrive.
+  useLayoutEffect(() => {
+    const previous = drawn.current
+    drawn.current = { keys, gap }
+    const element = scrollRef.current
+    if (element === null || restoreRef.current !== null || (previous.keys === keys && previous.gap === gap)) return
+    const top = latestTop.current
+    const opened = gap === null ? undefined : keys[gap.after]
+    const closed = previous.gap === null ? undefined : previous.keys[previous.gap.after]
+    const chosen = opened === undefined || opened === closed ? -1 : previous.keys.indexOf(opened)
+    const chosenAt = rowTop(chosen, previous.gap) - top
+    const from = chosen >= 0 && chosenAt >= 0 && chosenAt < element.clientHeight ? chosen : rowAt(top, previous.gap)
+    const to = keys.indexOf(previous.keys[from])
+    // A step that closes around the reader leaves its row at the top.
+    const offset = to >= 0 && previous.gap?.after === from && gap?.after !== to
+      ? Math.min(0, top - rowTop(from, previous.gap)) : top - rowTop(from, previous.gap)
+    const next = to < 0 || (top === 0 && from !== chosen) ? top : rowTop(to, gap) + offset
+    // An unmoved view may already have been scrolled by the step itself.
+    if (next === top) recordScroll(element.scrollTop)
+    else setScroll(element, next)
+  }, [gap, keys, recordScroll, setScroll])
+
+  const follow = scrollRequest ?? (selectedRow < 0 ? null : selection)
   const revealSelection = useCallback(() => {
     const element = scrollRef.current
     const selected = selectedRef.current
     if (element === null || selected < 0 || element.clientHeight <= 0) return
-    const top = selected * ROW_HEIGHT
+    const top = rowTop(selected, gapRef.current)
     const bottom = top + ROW_HEIGHT
+    // An open row leaves half of the view to its step.
+    const room = gapRef.current === null ? element.clientHeight : Math.max(ROW_HEIGHT, Math.floor(element.clientHeight / 2))
     let nextTop = element.scrollTop
     if (top < element.scrollTop + topInset) nextTop = Math.max(0, top - topInset)
-    else if (bottom > element.scrollTop + element.clientHeight) nextTop = Math.max(0, bottom - element.clientHeight)
+    else if (bottom > element.scrollTop + room) nextTop = Math.max(0, bottom - room)
     if (nextTop !== element.scrollTop) setScroll(element, nextTop)
   }, [setScroll, topInset])
-  useLayoutEffect(revealSelection, [follow, revealSelection])
+  const opened = openRow >= 0
+  useLayoutEffect(revealSelection, [follow, opened, revealSelection])
 
   // Include a partially visible bottom row without rerendering for each pixel.
   const first = Math.max(0, visibleFirst - RENDER_BUFFER_ROWS)
   const last = Math.min(rowCount, visibleFirst + Math.ceil(viewport / ROW_HEIGHT) + 1 + RENDER_BUFFER_ROWS)
-  const indices: number[] = []
-  if (focusRow >= 0 && focusRow < first) indices.push(focusRow)
-  for (let index = first; index < last; index += 1) indices.push(index)
-  if (focusRow >= last && focusRow < rowCount) indices.push(focusRow)
+  // The focused row and the open one stay mounted wherever the view goes.
+  const kept = [...new Set([focusRow, openRow])].filter(index => index >= 0 && index < rowCount && (index < first || index >= last))
+  const indices = [...kept, ...Array.from({ length: Math.max(0, last - first) }, (_, at) => first + at)].sort((a, b) => a - b)
   const pageRows = Math.max(1, Math.floor((viewport > 0 ? viewport : ROW_HEIGHT * 8) / ROW_HEIGHT) - 1)
 
   const runKeyDown = useCallback((event: TimelineKeyEvent) => {
@@ -150,8 +192,13 @@ export function useTimelineNavigation({
       onOpen()
       return true
     }
+    if (opened && onClose !== undefined && (direction === BACK || event.key === 'Escape')) {
+      event.preventDefault()
+      onClose()
+      return true
+    }
     return onKey?.(event) === true
-  }, [onKey, onMove, onOpen, pageRows, rowCount, unshifted])
+  }, [onClose, onKey, onMove, onOpen, opened, pageRows, rowCount, unshifted])
 
   const restoreFocus = useCallback(() => {
     const scroll = scrollRef.current
@@ -176,5 +223,10 @@ export function useTimelineNavigation({
     return () => { control.current = null }
   }, [control, restoreFocus, revealSelection, runKeyDown])
 
-  return { scrollRef, viewport, visibleFirst, first, last, indices, onScroll, onKeyDown: runKeyDown }
+  /** The keys of the rows; the step below the open one answers its own. */
+  const onKeyDown = (event: TimelineKeyEvent) => {
+    if (step === null || !step.contains(event.target as Node | null)) runKeyDown(event)
+  }
+
+  return { scrollRef, rowsRef, stepRef: setStep, openRow, gap, viewport, visibleFirst, first, last, indices, onScroll, onKeyDown }
 }

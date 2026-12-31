@@ -151,7 +151,7 @@ async function targetPanel(context, changes = {}, options = {}) {
   const view = await panel(context, { changeTargets: true, inspect: () => ({ ...selected, ...changes }), ...options })
   const { query, click } = view
   const row = () => query('.vcs-timeline-row:not(.vcs-working-copy-row)')
-  const menu = (entry = row()) => click(entry.closest('.vcs-change-row').querySelector('.vcs-change-actions'))
+  const menu = (entry = row()) => click(entry.closest('.vcs-timeline-head').querySelector('.vcs-change-actions'))
   const field = () => query('#vcs-change-description')
   const submit = () => query('.vcs-change-dialog [type="submit"]')
   const input = text => view.fill(field(), text)
@@ -330,7 +330,7 @@ test('Shift+F10 in an outer session opens a pinned description editor and follow
 
 test('the current @ menu creates a child with the same direct action as the header', async context => {
   const { calls, click, query, choose } = await targetPanel(context, {}, { inspect: () => impact })
-  await click(query('.vcs-working-copy-row').closest('.vcs-change-row').querySelector('.vcs-change-actions'))
+  await click(query('.vcs-working-copy-row').closest('.vcs-timeline-head').querySelector('.vcs-change-actions'))
   assert.ok(!query('[data-change-action="edit"], [data-change-action="merge"]'))
   await choose('new')
   assert.deepEqual(calls, [{ method: 'GET', scopeId, repo, selected: repo, head },
@@ -662,7 +662,7 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
   const { click, query, calls } = view
   const row = sha => [...document.querySelectorAll('.vcs-timeline-row')]
     .find(node => node.querySelector('.vcs-timeline-sha').textContent === revisions[sha].changeId.slice(0, 8))
-  const trigger = sha => row(sha).closest('.vcs-change-row')?.querySelector('.vcs-change-actions')
+  const trigger = sha => row(sha).closest('.vcs-timeline-head')?.querySelector('.vcs-change-actions')
   const menu = async sha => {
     assert.ok(trigger(sha), 'a concrete revision has an actions menu')
     await click(trigger(sha))
@@ -724,8 +724,7 @@ test('multiple workspaces allow a safe bookmark on review@ without enabling chan
 test('previewing only review advances a chosen bookmark to the concrete revision from the detail menu', async context => {
   const { toggleWorkspaces, click, row, query, action, choose, field, submit, calls, dialog, input, posts } = await namePanel(context)
   await toggleWorkspaces('review', 'default')
-  await click(row(review))
-  assert.ok(query('.vcs-detail .vcs-change-actions'))
+  assert.equal(row(review).getAttribute('aria-expanded'), 'true')
   await click(query('.vcs-detail .vcs-change-actions'))
   assert.ok(!query('.vcs-new-change') && !action('new') && !action('describe') && !action('advance-head'))
   assert.ok(!action('edit') && !action('merge'))

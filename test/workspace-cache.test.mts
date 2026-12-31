@@ -441,7 +441,7 @@ async function stagingPanel(context, run, multiple = false) {
   context.mock.timers.enable({ apis: ['setTimeout'] })
   const root = createRoot(document.querySelector('main'))
   const scopeId = 'stage'
-  saveState(scopeId, { ...defaultState(), repo: a.path, node: worktreeNode(a.path), nodeChosen: true, reposFolded: false,
+  saveState(scopeId, { ...defaultState(), repo: a.path, node: worktreeNode(a.path), nodeChosen: true, layout: 'repos',
     worktrees: multiple ? [a.path, primary] : [a.path] })
   const render = refresh => act(async () => { root.render(createElement(RepoAtelier, { scopeId, t, cache, workspaceKey: '/ws', refresh })) })
   const click = selector => act(async () => {

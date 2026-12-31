@@ -201,6 +201,7 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
   await withHarness(async harness => {
     const { RenderMenu } = await loadClientModule('src/react/detail/RenderMenu.tsx', harness)
     const { DetailPane } = await loadClientModule('src/react/detail/DetailPane.tsx', harness)
+    const { createCodeFrame } = await loadClientModule('src/react/detail/CodeFrame.tsx', harness)
     const { react, document } = harness
 
     await withHostTooltip(harness, async () => {
@@ -264,6 +265,7 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
       detailCache: new Map(),
       control: { current: null },
       onReading: () => {},
+      frame: createCodeFrame(),
       t,
     }
 

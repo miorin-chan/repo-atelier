@@ -2,17 +2,17 @@
  * The panel's one layout control, at the end of the rightmost title row: the
  * panel's top-right corner.
  *
- * Every way to change which columns show lives in this menu: the four
+ * Every way to change which columns show lives in this menu: the three
  * layouts, the column a panel too narrow for its layout shows, and the host's
- * cross-view jump. Step folds only for the tiles, so whenever two columns show
- * the button sits in Step's header and does not move; while tiled it ends the
- * Repositories header instead. It wears the chosen layout, so it also tells
- * which columns are folded. Names in the headers stay plain text.
+ * cross-view jump. The button ends History's title row, or that of the file
+ * open over it, and Repositories' while that column shows alone. It wears the
+ * chosen layout, so it also tells which columns are folded. Names in the
+ * headers stay plain text.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Translate } from './translate.js'
-import { layoutWidth, PANEL_LAYOUTS } from './columns.js'
+import { LAYOUT_COLUMNS, layoutWidth, PANEL_LAYOUTS } from './columns.js'
 import type { ColumnId, PanelLayout } from './columns.js'
 import { formatCount } from './format.js'
 import { Tooltip } from './primitives.js'
@@ -33,12 +33,9 @@ export interface ViewJump {
   readonly onJump: () => void
 }
 
-/** The columns a panel too narrow for its layout shows one at a time. */
+/** The column on show in a panel too narrow for its layout. */
 export interface LayoutReading {
-  /** The column on show. */
   current: ColumnId
-  /** The layout's columns, in reading order. */
-  columns: readonly ColumnId[]
   onRead: (column: ColumnId) => void
 }
 
@@ -61,10 +58,10 @@ const LAYOUT_MENU_WIDTH = 240
 const ITEMS = '[role="menuitemradio"], [role="menuitem"]'
 
 const LAYOUT_LABEL: Readonly<Record<PanelLayout, string>> = {
-  repos: 'layout.repos', history: 'layout.history', step: 'layout.step', tiles: 'layout.tiles',
+  repos: 'layout.repos', history: 'layout.history', tiles: 'layout.tiles',
 }
 
-const COLUMN_LABEL: Readonly<Record<ColumnId, string>> = { repos: 'column.repos', history: 'column.history', step: 'column.step' }
+const COLUMN_LABEL: Readonly<Record<ColumnId, string>> = { repos: 'column.repos', history: 'column.history' }
 
 /** The layout button and its menu. */
 export function LayoutMenu({ layout, width, onLayout, reading = null, jump, t, locale }: LayoutMenuProps) {
@@ -163,7 +160,7 @@ export function LayoutMenu({ layout, width, onLayout, reading = null, jump, t, l
               <div className="vcs-ref-ops-sep" role="separator" />
               <div role="group" aria-label={t('layout.reading')}>
                 <div className="vcs-picker-section-header vcs-picker-header-title" aria-hidden="true">{t('layout.reading')}</div>
-                {reading.columns.map(column => (
+                {LAYOUT_COLUMNS[layout].map(column => (
                   <button
                     key={column}
                     type="button"

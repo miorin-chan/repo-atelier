@@ -7,7 +7,8 @@
  *
  * Lane geometry comes from `layout.js` in upstream pixel space: x is already in
  * pixels (lane centers 10, 22, 34, ...) and y is in rows (commit i at row
- * center i + 0.5), so the only mapping needed here is `y * rowHeight`.
+ * center i + 0.5). What lies below the open row moves down by its step's
+ * height, and the lanes beside the step stretch over it.
  */
 
 import { useMemo } from 'react'
@@ -20,6 +21,8 @@ import {
   resolveColor,
 } from './layout.js'
 import type { GraphLayout, GraphLink } from './layout.js'
+import { rowTop, stretchLane } from './rows.js'
+import type { RowGap } from './rows.js'
 import { tokenVar } from '../theme.js'
 
 // `graphWidth`, `buildPathD` and the lane constants are re-exported so the
@@ -45,6 +48,8 @@ export interface GraphProps {
   /** Buffered row range [first, last), excluding any detached focus row. */
   first: number
   last: number
+  /** The room the open row makes for its step. */
+  gap?: RowGap | null
   width?: number
   selectedIndex?: number
   highlightStash?: boolean
@@ -55,6 +60,7 @@ export function Graph({
   layout,
   first: visibleStartRow,
   last: visibleEndRow,
+  gap = null,
   width = 120,
   selectedIndex = -1,
   highlightStash = false,
@@ -64,14 +70,14 @@ export function Graph({
   const links = layout?.links ?? []
   const dots = layout?.dots ?? []
 
-  // Geometry in content coordinates, recomputed only when the layout or row
-  // height changes: scrolling must not rebuild SVG `d` strings.
+  // Geometry in content coordinates, recomputed only when the layout or the
+  // open row's room changes: scrolling must not rebuild SVG `d` strings.
   const { pathDs, pathBounds } = useMemo(() => {
     const ds = new Array<string>(paths.length)
     const bounds = new Array<{ minY: number; maxY: number }>(paths.length)
     for (let i = 0; i < paths.length; i++) {
       const points = paths[i].points
-      ds[i] = buildPathD(points, rowHeight)
+      ds[i] = buildPathD(gap === null ? points : stretchLane(points, gap), rowHeight)
       let minY = Infinity
       let maxY = -Infinity
       for (let j = 0; j < points.length; j++) {
@@ -82,7 +88,7 @@ export function Graph({
       bounds[i] = { minY, maxY }
     }
     return { pathDs: ds, pathBounds: bounds }
-  }, [paths, rowHeight])
+  }, [gap, paths, rowHeight])
 
   // A path or link can enter the drawn window from either side, so keep
   // everything whose row span touches the buffered window.
@@ -136,8 +142,10 @@ export function Graph({
 
   if (visibleEndRow <= visibleStartRow || width <= 0) return null
 
-  const top = visibleStartRow * rowHeight
-  const height = (visibleEndRow - visibleStartRow) * rowHeight
+  /** How far one row's marks sit below where they would without an open step. */
+  const shift = (row: number) => rowTop(row, gap) - row * rowHeight
+  const top = rowTop(visibleStartRow, gap)
+  const height = rowTop(visibleEndRow, gap) - top
 
   return (
     <svg
@@ -159,7 +167,7 @@ export function Graph({
         )))}
 
         {visibleLinks.map((link) => {
-          const d = linkPathD(link, rowHeight)
+          const d = linkPathD(link, rowHeight, shift(Math.floor(link.start.y)))
           return (
             <g key={`link-${link.key}`}>
               <path className="vcs-graph-link-halo" d={d} stroke={link.color} />
@@ -170,7 +178,7 @@ export function Graph({
 
         {visibleDots.map((dot) => {
           const cx = dot.center.x
-          const cy = dot.center.y * rowHeight
+          const cy = dot.center.y * rowHeight + shift(dot.index)
           const shape = (() => {
             switch (dot.type) {
               case 'stash':
@@ -208,13 +216,13 @@ export function Graph({
   )
 }
 
-/** Build the quadratic merge-edge `d` attribute: start → control → end. */
-function linkPathD(link: Pick<GraphLink, 'start' | 'control' | 'end'>, rowHeight: number): string {
+/** Build the quadratic merge-edge `d` attribute: start → control → end. The edge stays inside its row. */
+function linkPathD(link: Pick<GraphLink, 'start' | 'control' | 'end'>, rowHeight: number, shift: number): string {
   const startX = link.start.x
-  const startY = link.start.y * rowHeight
+  const startY = link.start.y * rowHeight + shift
   const controlX = link.control.x
-  const controlY = link.control.y * rowHeight
+  const controlY = link.control.y * rowHeight + shift
   const endX = link.end.x
-  const endY = link.end.y * rowHeight
+  const endY = link.end.y * rowHeight + shift
   return `M ${startX} ${startY} Q ${controlX} ${controlY}, ${endX} ${endY}`
 }

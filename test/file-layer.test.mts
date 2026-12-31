@@ -1,7 +1,7 @@
 /**
- * The file layer in the fake DOM: it opens over the step's changes at the line
- * being read, finds any file of the version, stays open along the timeline,
- * and edits the working tree in place.
+ * The file layer in the fake DOM: it opens over the whole history at the line
+ * being read, finds any file of the version, stays open when the revision
+ * changes, and edits the working tree in place.
  */
 
 import test from 'node:test'
@@ -23,7 +23,11 @@ test('f opens the file at the line being read, and Esc returns to that line', as
     assert.deepEqual([current().text(), current().options.readOnly, current().at], ['one\ntwo\nthree\n', false, 2])
     assert.deepEqual([[...current().options.marks.changed]], [[2]], 'the lines this step changed are marked')
     assert.ok(active() === current().options.parent, 'the text has the keyboard')
-    assert.equal(body.querySelector('.vcs-detail-changes').props.inert, true, 'the changes below take no input')
+    const frame = body.querySelector('.vcs-code-frame')
+    const covered = frame.querySelector('.vcs-code-frame-base')
+    assert.deepEqual([...frame.children], [covered, pane()], 'the file takes the whole frame')
+    assert.ok(covered.querySelector('.vcs-repo-title') != null && covered.querySelector('.vcs-timeline') != null)
+    assert.equal(covered.props.inert, true, 'the history below takes no input')
     assert.equal(treeRow('src/a.js').getAttribute('aria-selected'), 'true', 'the tree opened as far as the file')
 
     // Rejected: Esc closes an open find bar first.
@@ -32,6 +36,7 @@ test('f opens the file at the line being read, and Esc returns to that line', as
     assert.ok(pane())
     await press('Escape')
     assert.ok(!pane())
+    assert.equal(covered.props.inert, false)
     assert.ok(active() === line, 'the cursor is where it was')
   })
 })
@@ -147,7 +152,7 @@ test('a search lists names and lines, and a line opens its file there while the 
   })
 })
 
-test('the layer stays on its file along the timeline, carries the line, and returns to the file’s row', async () => {
+test('the layer stays on its file when another revision is chosen, carries the line, and returns to the file’s row', async () => {
   const host = fakeHost({ compare: { kind: 'text', path: '', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: 2, lines: ['+x', '+y'] }] } })
   await withPanel(host, { scopeId: 'layer-timeline' }, async ({ harness, card, pane, current, select, press, click, active, button, openCard }) => {
     await openCard('merged|src/a.js')
@@ -310,7 +315,7 @@ test('a file the panel cannot write says why and shows its text', async () => {
 
 test('a narrow column shows the text or the finder, and keeps the editor behind the finder', async () => {
   const host = fakeHost()
-  await withPanel(host, { scopeId: 'layer-narrow', column: 420 }, async ({ card, pane, treeRow, active, current, click, openCard }) => {
+  await withPanel(host, { scopeId: 'layer-narrow', width: 420 }, async ({ card, pane, treeRow, active, current, click, openCard }) => {
     await openCard('merged|src/a.js')
     assert.ok(!pane().querySelector('.vcs-finder'))
     const editor = current()

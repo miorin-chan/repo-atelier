@@ -127,7 +127,7 @@
 /* Column headers -----------------------------------------------------------
    Every column opens with one header of the same two rows. The title rows
    stand side by side and read as a path: the names of folded columns, then
-   the subject, which yields width after them; the Step title row ends with
+   the subject, which yields width after them; History's title row ends with
    the panel's layout button. The tools rows below hold each column's actions,
    frequent ones from the start and rare ones at the end. Both rules run
    unbroken across the column seams. */
@@ -332,7 +332,7 @@
   color: var(--atelier-alias-state-error-primary);
 }
 
-/* The layout button ends the Step title row; the menu lists the layouts with their frames. */
+/* The layout button ends the last column's title row; the menu lists the layouts with their frames. */
 .vcs-layout-wrap {
   flex: none;
   margin-inline-end: -2px;
@@ -1421,8 +1421,8 @@ select.vcs-dialog-input {
 }
 
 /* Columns ------------------------------------------------------------------
-   Repositories, History, and Step side by side. A fixed column keeps its
-   width; the one that takes the rest carries `data-flex`. */
+   Repositories and History side by side. A fixed column keeps its width; the
+   one that takes the rest carries `data-flex`. */
 
 .vcs-columns {
   display: flex;
@@ -1432,7 +1432,6 @@ select.vcs-dialog-input {
 }
 
 .vcs-columns[hidden],
-.vcs-git-view .vcs-column[hidden],
 .vcs-column.vcs-operation-history[hidden] {
   display: none;
 }
@@ -1492,6 +1491,18 @@ select.vcs-dialog-input {
 
 .vcs-column[data-flex] {
   flex: 1 1 0;
+}
+
+/* The timeline, or the file open over it. The layer lies over everything the
+   column shows, so the columns beside it keep their place. */
+.vcs-code-frame,
+.vcs-code-frame-base {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }
 
 /* Columns abut with zero layout gap so header hairlines run unbroken past
@@ -1827,11 +1838,52 @@ select.vcs-dialog-input {
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  isolation: isolate;
 }
 
 .vcs-timeline-rows {
+  --vcs-timeline-row: 44px;
+  --vcs-step-inset: calc(var(--vcs-timeline-row) + var(--vcs-tools-height, 36px));
   position: relative;
   min-width: 100%;
+}
+
+/* Rows place themselves by index. The open one reserves the room its step
+   takes, and its line stays pinned while that step is read. The step itself is
+   laid over that room rather than inside the row, so a history that reloads
+   can redraw every row without touching it. */
+.vcs-timeline-entry {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.vcs-timeline-entry[data-open] {
+  height: calc(var(--vcs-timeline-row) + var(--vcs-step-height));
+}
+
+.vcs-timeline-head {
+  position: relative;
+  height: var(--vcs-timeline-row);
+}
+
+/* The band starts after the gutter: the lanes run on under the pinned row. */
+.vcs-timeline-entry[data-open] > .vcs-timeline-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: linear-gradient(to right, transparent var(--vcs-graph-width), var(--atelier-alias-bg-base) var(--vcs-graph-width));
+}
+
+.vcs-timeline-step {
+  position: absolute;
+  inset-inline: var(--vcs-graph-width) 0;
+  padding-top: var(--vcs-timeline-row);
+  pointer-events: none;
+}
+
+.vcs-timeline-step-body {
+  position: relative;
+  pointer-events: auto;
 }
 
 .vcs-timeline[data-scope='all'] .vcs-timeline-scroll {
@@ -1839,13 +1891,12 @@ select.vcs-dialog-input {
 }
 
 .vcs-activity-day {
-  position: absolute;
-  inset-inline: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
   box-sizing: border-box;
-  padding-right: 10px;
+  height: 100%;
+  padding: 0 10px 0 calc(var(--vcs-graph-width) + 8px);
   font-size: 11px;
   line-height: 16px;
 }
@@ -1937,15 +1988,15 @@ select.vcs-dialog-input {
 }
 
 .vcs-timeline-row {
-  position: absolute;
-  right: 0;
-  left: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
   gap: 1px;
   box-sizing: border-box;
-  padding-right: 10px;
+  width: 100%;
+  height: 100%;
+  padding: 0 10px 0 calc(var(--vcs-graph-width) + 8px);
   border: none;
   color: var(--atelier-alias-label-primary);
   background: transparent;
@@ -1954,12 +2005,13 @@ select.vcs-dialog-input {
   cursor: pointer;
 }
 
-.vcs-change-row .vcs-timeline-row {
+.vcs-timeline-row:not(:only-child) {
   padding-right: 36px;
 }
 
-.vcs-change-row-end {
+.vcs-timeline-row-end {
   position: absolute;
+  inset-block: 0;
   right: 4px;
   display: flex;
   align-items: center;
@@ -2190,20 +2242,24 @@ select.vcs-dialog-input {
 .vcs-detail {
   container: vcs-detail / inline-size;
   position: relative;
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
 }
 
-/* The step's changes, which the file layer lies over. */
-.vcs-detail-changes {
+/* The bar under the open row: the revision's facts, then the actions on its
+   files. It stays pinned with the row while the step is read. */
+.vcs-step-bar {
+  position: sticky;
+  top: var(--vcs-timeline-row);
+  z-index: 5;
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-step-facts {
   display: flex;
-  flex: 1;
-  flex-direction: column;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
-  min-height: 0;
+  overflow: hidden;
 }
 
 .vcs-activity-read-only .vcs-icon {
@@ -2219,20 +2275,6 @@ select.vcs-dialog-input {
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.vcs-detail-branch {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  font-size: 12px;
-}
-
-.vcs-detail-branch-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .vcs-detail-stat {
@@ -2271,10 +2313,7 @@ select.vcs-dialog-input {
   color: var(--atelier-alias-label-secondary);
   font-size: 12px;
   text-overflow: ellipsis;
-}
-
-.vcs-detail-spacer {
-  flex: 1;
+  white-space: nowrap;
 }
 
 .vcs-diff-tools {
@@ -2515,12 +2554,6 @@ select.vcs-dialog-input {
   container-type: inline-size;
   container-name: vcs-change-tree;
   position: relative;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overflow-anchor: auto;
   padding-bottom: 24px;
 }
 
@@ -2580,7 +2613,7 @@ select.vcs-dialog-input {
 
 .vcs-tree-group-head-wrap {
   position: sticky;
-  top: 0;
+  top: var(--vcs-step-inset);
   z-index: 3;
   border-bottom: 0.5px solid var(--atelier-alias-border-l1);
   background: var(--atelier-alias-bg-base);
@@ -2606,7 +2639,7 @@ select.vcs-dialog-input {
    height. */
 .vcs-tree-file-head-wrap {
   position: sticky;
-  top: 0;
+  top: var(--vcs-step-inset);
   z-index: 2;
   background: var(--atelier-alias-bg-base);
 }
@@ -2884,7 +2917,7 @@ select.vcs-dialog-input {
 }
 
 .vcs-tree[data-grouped] .vcs-tree-file-head-wrap {
-  top: var(--vcs-row-height);
+  top: calc(var(--vcs-step-inset) + var(--vcs-row-height));
 }
 
 /* File layer -----------------------------------------------------------------
@@ -3853,23 +3886,6 @@ select.vcs-dialog-input {
   opacity: 0.4;
 }
 
-.vcs-detail-stat-narrow {
-  display: none;
-}
-
-@container vcs-detail (max-width: 460px) {
-  .vcs-detail[data-stage-tools] .vcs-detail-toolbar .vcs-detail-stat {
-    display: none;
-  }
-
-  .vcs-detail-stat-narrow {
-    display: flex;
-    flex-wrap: wrap;
-    padding: 4px 10px;
-    border-bottom: 0.5px solid var(--atelier-alias-border-l1);
-  }
-}
-
 .vcs-stage-history-button[aria-disabled='true'] {
   color: var(--atelier-alias-label-tertiary);
   background: transparent;
@@ -3904,20 +3920,24 @@ select.vcs-dialog-input {
   line-height: 16px;
 }
 
-.vcs-worktree-layer {
+/* A working copy that waits for an answer keeps a glimpse of its last reading under the question. */
+.vcs-detail[data-masked] > .vcs-detail-changes {
+  max-height: 220px;
+  overflow: clip;
+}
+
+.vcs-detail[data-masked] > .vcs-worktree-mask {
   position: absolute;
   inset: 0;
   z-index: 5;
-  display: flex;
-  flex-direction: column;
   background: color-mix(in srgb, var(--atelier-alias-bg-base) 90%, transparent);
   backdrop-filter: blur(3px);
 }
 
 .vcs-worktree-mask {
   display: flex;
-  flex: 1;
-  min-height: 0;
+  box-sizing: border-box;
+  min-height: 160px;
   flex-direction: column;
   align-items: center;
   justify-content: safe center;
@@ -4293,13 +4313,6 @@ select.vcs-dialog-input {
 
 .vcs-node-heading .vcs-node-title {
   min-width: 0;
-}
-
-.vcs-detail-change {
-  flex: none;
-  color: var(--atelier-alias-label-secondary);
-  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 11px;
 }
 
 /* Repositories and the tiles ----------------------------------------------

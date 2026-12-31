@@ -12,7 +12,7 @@ import {
   pendingRevealNode,
   registerReadingReader,
 } from '../dist/react/handoff.js'
-import { clearPanelState, defaultState, isTiled, loadState, saveState, WORKING_COPY, WORKTREE, worktreeNode } from '../dist/react/state.js'
+import { clearPanelState, defaultState, loadState, saveState, WORKING_COPY, WORKTREE, worktreeNode } from '../dist/react/state.js'
 import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
 
@@ -51,8 +51,8 @@ test('extractReadingSnapshot clones reading fields and hasReadingContent guards 
   assert.equal(hasReadingContent(populated), true)
   populated.worktrees.push('/mutated')
   assert.equal(hasReadingContent(extractReadingSnapshot({ ...defaultState(), timelineScope: 'all' })), true)
-  assert.equal(hasReadingContent(extractReadingSnapshot({ ...defaultState(), reposFolded: false, historyFolded: true })), true)
-  assert.equal(hasReadingContent(extractReadingSnapshot({ ...defaultState(), historyFolded: true })), false)
+  assert.equal(hasReadingContent(extractReadingSnapshot({ ...defaultState(), layout: 'tiles' })), true)
+  assert.equal(hasReadingContent(extractReadingSnapshot({ ...defaultState(), layout: 'history' })), false)
 })
 
 test('pendingRevealNode flags commit and stash nodes only in repository timeline scope', () => {
@@ -77,9 +77,8 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
     treeDirs: ['src/'],
     folds: { 'commit|src/main.ts': true },
     anchor: { key: 'commit|src/main.ts', offset: 96 },
-    sidebarWidth: 300,
-    reposFolded: false,
-    historyFolded: true,
+    expanded: false,
+    layout: 'tiles' as const,
     overviewWidth: 320,
     split: false,
     wrap: false,
@@ -94,9 +93,7 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
     repo: '/ws/old',
     node: '9999999',
     nodeChosen: true,
-    sidebarWidth: 420,
-    reposFolded: true,
-    historyFolded: false,
+    layout: 'history' as const,
     overviewWidth: 460,
     split: true,
     wrap: true,
@@ -104,7 +101,7 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
     mergeStaging: false,
   }
 
-  // Ascending to workbench carries the tiles: Repositories opens and History folds beside it.
+  // Ascending to workbench carries the tiles, and whether the revision's step is open.
   const ascended = applyReadingSnapshot(workbench, extractReadingSnapshot(sidebar), { preserveTiled: true })
   assert.equal(ascended.repo, '/ws/alpha')
   assert.equal(ascended.node, 'abcdef1234567')
@@ -113,9 +110,8 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
   assert.deepEqual(ascended.treeDirs, ['src/'])
   assert.deepEqual(ascended.folds, { 'commit|src/main.ts': true })
   assert.deepEqual(ascended.anchor, { key: 'commit|src/main.ts', offset: 96 })
-  assert.equal(isTiled(ascended), true)
-  assert.equal(ascended.reposFolded, false)
-  assert.equal(ascended.historyFolded, true)
+  assert.equal(ascended.layout, 'tiles')
+  assert.equal(ascended.expanded, false)
   assert.equal(ascended.reposOrder, 'directory')
   assert.deepEqual(ascended.listFilters, sidebar.listFilters)
   assert.equal(ascended.overviewScroll, 42)
@@ -124,33 +120,29 @@ test('applyReadingSnapshot transfers reading content while preserving destinatio
   assert.equal(invalid.overviewScroll, 0)
   assert.deepEqual(ascended.tileExpanded, ['/ws/beta'])
   // Destination surface geometry & display toggles stay intact.
-  assert.equal(ascended.sidebarWidth, 420)
   assert.equal(ascended.overviewWidth, 460)
   assert.equal(ascended.split, true)
   assert.equal(ascended.wrap, true)
   assert.equal(ascended.wholeFile, true)
   assert.equal(ascended.mergeStaging, false)
 
-  // Descending to the narrow sidebar leaves its tiles: History unfolds and Repositories stays a list.
+  // Descending to the narrow sidebar leaves its tiles, and Repositories stays a list.
   const descended = applyReadingSnapshot(
     sidebar,
-    extractReadingSnapshot({ ...workbench, repo: '/ws/gamma', node: 'fedcba9876543', reposFolded: false, historyFolded: true }),
+    extractReadingSnapshot({ ...workbench, repo: '/ws/gamma', node: 'fedcba9876543', layout: 'tiles' }),
     { preserveTiled: false },
   )
   assert.equal(descended.repo, '/ws/gamma')
   assert.equal(descended.node, 'fedcba9876543')
-  assert.equal(isTiled(descended), false)
-  assert.equal(descended.reposFolded, false)
-  assert.equal(descended.historyFolded, false)
-  assert.equal(descended.sidebarWidth, 300)
+  assert.equal(descended.layout, 'repos')
+  assert.equal(descended.expanded, true)
   assert.equal(descended.overviewWidth, 320)
   assert.equal(descended.reposOrder, 'attention', 'the order travels with the list too')
   assert.deepEqual(descended.tileExpanded, ['/ws/beta'], 'opened spines stay with the surface that leaves its tiles')
 
-  // A destination outside the tiles keeps its own folds when the source is not tiled either.
-  const kept = applyReadingSnapshot({ ...workbench, historyFolded: true }, extractReadingSnapshot({ ...sidebar, historyFolded: false }))
-  assert.equal(kept.reposFolded, true)
-  assert.equal(kept.historyFolded, true)
+  // A destination outside the tiles keeps its own layout when the source is not tiled either.
+  const kept = applyReadingSnapshot(workbench, extractReadingSnapshot({ ...sidebar, layout: 'repos' }))
+  assert.equal(kept.layout, 'history')
 })
 
 test('handoffReadingState captures live readers, persists cold targets, notifies live targets, and rejects invalid scopes', () => {
@@ -160,7 +152,7 @@ test('handoffReadingState captures live readers, persists cold targets, notifies
   assert.equal(handoffReadingState('', 'ws:1', {}, storage), false)
   assert.equal(handoffReadingState('s1', '', {}, storage), false)
   assert.equal(handoffReadingState('s1', 's1', {}, storage), false)
-  saveState('ws:1', { ...defaultState(), repo: '/ws/existing', reposFolded: false }, storage)
+  saveState('ws:1', { ...defaultState(), repo: '/ws/existing', layout: 'repos' }, storage)
   assert.equal(handoffReadingState('s-empty', 'ws:1', {}, storage), false)
   assert.equal(loadState('ws:1', storage).repo, '/ws/existing', 'unloaded source never overwrites target')
 
@@ -179,7 +171,7 @@ test('handoffReadingState captures live readers, persists cold targets, notifies
     const persisted = loadState('ws:1', storage)
     assert.equal(persisted.repo, '/ws/fresh')
     assert.equal(persisted.node, '1234567890ab')
-    assert.equal(persisted.reposFolded, false, 'target Repositories fold is preserved')
+    assert.equal(persisted.layout, 'repos', 'the target keeps its layout')
 
     // Cold destination receives the queued handoff once on mount.
     const received: unknown[] = []

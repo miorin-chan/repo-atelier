@@ -7,7 +7,7 @@ import {
 } from '../dist/react/overview/model.js'
 import { onPanelCommand, sendPanelCommand } from '../dist/react/commands.js'
 import { createApi } from '../dist/react/api.js'
-import { isTiled, loadState, OVERVIEW_MAX, OVERVIEW_MIN, resolveReposDefault, sanitizeState, tilePatch } from '../dist/react/state.js'
+import { loadState, OVERVIEW_MAX, OVERVIEW_MIN, resolveLayoutDefault, sanitizeState } from '../dist/react/state.js'
 
 const sha = (digit: string) => digit.repeat(40)
 const checkout = (path: string, extra: Record<string, unknown> = {}) => ({
@@ -315,54 +315,30 @@ test('a pointer opens its working tree when unsaved, a stash its own node, anyth
   assert.deepEqual(pointerTarget(named('pr')), { commit: sha('a') })
 })
 
-test('the first repository listing unfolds an unset Repositories column only for multiple repositories', () => {
+test('the first repository listing chooses an unset layout: Repositories shows only for several', () => {
   const fresh = loadState('none', undefined)
-  assert.equal(fresh.reposFolded, null)
-  assert.equal(sanitizeState({ reposFolded: null }).reposFolded, null)
-  assert.equal(resolveReposDefault(fresh, 0).reposFolded, true)
-  const single = resolveReposDefault(fresh, 1)
-  const multiple = resolveReposDefault(fresh, 2)
-  assert.equal(single.reposFolded, true)
-  assert.equal(multiple.reposFolded, false)
-  assert.equal(resolveReposDefault(single, 2), single)
-  assert.equal(resolveReposDefault(multiple, 1), multiple)
+  assert.equal(fresh.layout, null)
+  assert.equal(resolveLayoutDefault(fresh, 0).layout, 'history')
+  assert.equal(resolveLayoutDefault(fresh, 1).layout, 'history')
+  assert.equal(resolveLayoutDefault(fresh, 2).layout, 'repos')
+  // A saved layout takes precedence over the repository count.
+  for (const layout of ['repos', 'history', 'tiles'] as const) {
+    const saved = sanitizeState({ layout })
+    assert.equal(saved.layout, layout)
+    for (const count of [1, 2]) assert.equal(resolveLayoutDefault(saved, count), saved)
+  }
 })
 
-test('a saved Repositories fold takes precedence over the repository count', () => {
-  const folded = sanitizeState({ reposFolded: true })
-  const open = sanitizeState({ reposFolded: false })
-  assert.equal(folded.reposFolded, true)
-  assert.equal(open.reposFolded, false)
-  assert.equal(resolveReposDefault(folded, 2), folded)
-  assert.equal(resolveReposDefault(open, 1), open)
-})
-
-test('tiling is Repositories open while History is folded', () => {
-  assert.equal(isTiled(sanitizeState({ reposFolded: false, historyFolded: true })), true)
-  // History folded alone, or both folded, leaves the changes alone instead.
-  assert.equal(isTiled(sanitizeState({ reposFolded: true, historyFolded: true })), false)
-  assert.equal(isTiled(sanitizeState({ historyFolded: true })), false)
-  assert.equal(isTiled(sanitizeState({ reposFolded: false })), false)
-  assert.equal(isTiled({ ...sanitizeState({}), ...tilePatch(true) }), true)
-  const untiled = { ...sanitizeState({ reposFolded: false, historyFolded: true }), ...tilePatch(false) }
-  assert.equal(isTiled(untiled), false)
-  assert.equal(untiled.reposFolded, false, 'leaving the tiles keeps Repositories open as a list')
-  // Earlier layout fields are not read.
-  assert.equal(isTiled(sanitizeState({ tiled: true, overview: true })), false)
-})
-
-test('panel state keeps the column folds and tile settings, clamping and dropping bad values', () => {
+test('panel state keeps the layout and tile settings, clamping and dropping bad values', () => {
   const state = sanitizeState({
-    reposFolded: false, historyFolded: true, overviewWidth: 9999, reposOrder: 'directory', tileExpanded: ['/a', '/a', 3],
+    layout: 'tiles', overviewWidth: 9999, reposOrder: 'directory', tileExpanded: ['/a', '/a', 3],
   })
-  assert.equal(state.reposFolded, false)
-  assert.equal(state.historyFolded, true)
+  assert.equal(state.layout, 'tiles')
   assert.equal(state.overviewWidth, OVERVIEW_MAX)
   assert.equal(state.reposOrder, 'directory')
   assert.deepEqual(state.tileExpanded, ['/a'])
-  const rejected = sanitizeState({ reposFolded: 'yes', historyFolded: 1, overviewWidth: 10, reposOrder: 'random', tileExpanded: 'x' })
-  assert.equal(rejected.reposFolded, null)
-  assert.equal(rejected.historyFolded, false)
+  const rejected = sanitizeState({ layout: 'step', overviewWidth: 10, reposOrder: 'random', tileExpanded: 'x' })
+  assert.equal(rejected.layout, null)
   assert.equal(rejected.overviewWidth, OVERVIEW_MIN)
   assert.equal(rejected.reposOrder, 'attention')
   assert.deepEqual(rejected.tileExpanded, [])

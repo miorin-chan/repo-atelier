@@ -26,6 +26,8 @@ export class FakeElement {
     this.parentElement = null
     this.offsetParent = null
     this.offsetTop = 0
+    this.offsetHeight = 0
+    this.style = { setProperty() {} }
     this.clientWidth = 1000
     this.clientHeight = 500
     this.scrollTop = 0
@@ -121,6 +123,14 @@ export class FakeElement {
 
   scrollIntoView() {}
 
+  /** Scroll to an offset and say so, as a browser does: to its listeners and to React. */
+  scrollByUser(top) {
+    for (const listener of this.listeners.get('wheel') ?? []) listener({})
+    this.scrollTop = top
+    for (const listener of this.listeners.get('scroll') ?? []) listener({ currentTarget: this })
+    this.props.onScroll?.({ currentTarget: this })
+  }
+
   getAttribute(name) {
     return this.attributes.get(name) ?? null
   }
@@ -191,6 +201,13 @@ export class FakeElement {
   querySelector(selector) {
     return this.querySelectorAll(selector)[0] ?? null
   }
+}
+
+/** The timeline that scrolls a change tree. */
+export function scrollerOf(tree) {
+  let cursor = tree
+  while (!cursor.classList.contains('vcs-timeline-scroll')) cursor = cursor.parentElement
+  return cursor
 }
 
 /** Compare hook dependency arrays with React's `Object.is` semantics. */
@@ -702,6 +719,11 @@ export function createHarness({ width = 1000 } = {}) {
     mount(vnode) {
       rootElement = vnode
       renderNow()
+    },
+    /** Mount a change tree as the open step of a timeline, which scrolls it. */
+    mountTree(vnode) {
+      this.mount(createElement('div', { className: 'vcs-timeline-scroll' },
+        createElement('div', { className: 'vcs-timeline-step' }, vnode)))
     },
     unmount() {
       unmountNode(rootInstance)

@@ -143,7 +143,7 @@ test('the change tree exposes disclosure semantics and one tab stop', () => {
   // Hunk jumps locate the markers the diff renderer already writes.
   assert.match(tree, /data-diff-hunk-header/u)
   // The file head sticks below the group head, so at most two rows hold the top.
-  assert.match(css, /\.vcs-tree\[data-grouped\] \.vcs-tree-file-head-wrap \{\s*top: var\(--vcs-row-height\);/u)
+  assert.match(css, /\.vcs-tree\[data-grouped\] \.vcs-tree-file-head-wrap \{\s*top: calc\(var\(--vcs-step-inset\) \+ var\(--vcs-row-height\)\);/u)
 })
 
 test('a long branch list leaves the worktree list its height in the checkout menu', () => {
@@ -208,14 +208,14 @@ test('every column header has the same two rows: a title row that yields its nam
   assert.match(css, /\.vcs-repo-base \{[^}]*flex: none;[^}]*max-width: 100%;/u)
   // The progress sweep runs along the bottom of both rows.
   assert.match(css, /\.vcs-progress \{[^}]*top: calc\(var\(--vcs-header-height, 44px\) \+ var\(--vcs-tools-height, 36px\) - 2px\);/u)
-  // The Step header is the same component, so it takes the same rows rather than its own height.
-  assert.match(read('detail/DetailPane.tsx'), /<ColumnHeader\s+column="step"\s+className="vcs-detail-toolbar"/u)
-  assert.doesNotMatch(css, /\.vcs-detail-toolbar \{[^}]*height:/u)
+  // A step's bar is one more tools row, pinned under its timeline row.
+  assert.match(read('detail/DetailPane.tsx'), /className="vcs-column-tools vcs-step-bar"/u)
+  assert.doesNotMatch(css, /\.vcs-step-bar \{[^}]*[^-]height:/u)
   // Crumbs and title jumps are gone: names in the headers are text.
   assert.doesNotMatch(css, /\.vcs-crumb|\.vcs-title-jump|\.vcs-column-fold|\.vcs-column-actions/u)
   // A column never paints past its width, so an overflowing header cannot scroll the panel sideways.
   assert.match(css, /\.vcs-column \{[^}]*overflow: clip;/u)
-  // All three columns share the base surface and abut across zero-width hairlines;
+  // Both columns share the base surface and abut across zero-width hairlines;
   // tiled cards lift onto card-fill so their outlines stay legible on bg-base.
   assert.doesNotMatch(css, /--atelier-specific-sidebar-fill/u)
   assert.match(css, /\.vcs-divider,\s*\.vcs-resizer \{[^}]*width: 0;/u)

@@ -161,26 +161,17 @@ test('a pure anchor offers Git only when its colocated sibling is selected alone
   assert.deepEqual([...inspections, ...posts], [])
 })
 
-test('the initial narrow Git refresh reveals the selected worktree', async context => {
-  const { query, press } = await panel(context, { width: 360 })
-  await press('open')
-  assert.equal(query('[data-git-view-refresh]').getAttribute('aria-label'), 'gitView.inspect')
-  await press('refresh')
-  assert.ok(query('[data-git-view] .vcs-content:not([hidden]) [data-file-key="unstaged|story"]'))
-})
-
-test('narrow Git opens the pending worktree from history and returns focus to its row', async context => {
+test('the first Git refresh opens the pending worktree under its row, even one that was closed', async context => {
   const { query, click, press } = await panel(context, { width: 360 })
-  await press('open')
   const row = () => query('[data-git-view] .vcs-worktree-row')
+  const step = () => query('[data-git-view] .vcs-timeline-step')
+  await press('open')
   assert.match(row().textContent, /gitView.pendingRow/u)
-  assert.ok(query('[data-git-view] .vcs-content').hidden)
+  assert.equal(query('[data-git-view-refresh]').getAttribute('aria-label'), 'gitView.inspect')
   await click(row())
-  assert.ok(query('[data-git-view] .vcs-content:not([hidden]) [data-git-view-inspect]'))
-  await press('inspect')
-  assert.ok(document.activeElement === query('[data-git-view-history]'))
-  await press('history')
-  assert.ok(document.activeElement === row())
+  assert.ok(!step(), 'the open row closes')
+  await press('refresh')
+  assert.ok(step().querySelector('[data-file-key="unstaged|story"]'), 'the first read shows what it found')
 })
 
 test('manual host refresh reads two Git comparisons and returning restores the Jujutsu selection', async context => {

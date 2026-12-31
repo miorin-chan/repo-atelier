@@ -82,7 +82,7 @@ async function panel(context, { preview, write = () => refusal('worktree-dirty')
   const historical = () => query('.vcs-timeline-row:not(.vcs-working-copy-row)')
   const open = async (kind, current = false) => {
     const row = current ? query('.vcs-working-copy-row') : historical()
-    await click(row.closest('.vcs-change-row').querySelector('.vcs-change-actions'))
+    await click(row.closest('.vcs-timeline-head').querySelector('.vcs-change-actions'))
     await choose(kind)
   }
   const submit = () => query('[role="dialog"] [type="submit"]')

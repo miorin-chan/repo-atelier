@@ -978,17 +978,17 @@ export function LockIcon() {
 }
 
 /**
- * A frame drawn as the columns a layout shows: three columns, two, one, or
- * the repository tiles across the whole frame. The layout button wears the current one.
+ * A frame drawn as the columns a layout shows: Repositories beside History,
+ * History alone, or the repository tiles across the whole frame. The layout
+ * button wears the current one.
  */
 export function LayoutIcon({ layout }: { layout: PanelLayout }) {
   return (
     <Icon stroke="currentColor" strokeWidth="1.1">
       <rect x="1.5" y="2.5" width="13" height="11" rx="1.6" />
-      {layout === 'repos' ? <path d="M5.5 2.5v11M9.5 2.5v11" />
-        : layout === 'history' ? <path d="M6.5 2.5v11" />
-          : layout === 'tiles' ? <path d="M4.4 5v6M6.8 5v6M9.2 5v6M11.6 5v6" strokeLinecap="round" />
-            : null}
+      {layout === 'repos' ? <path d="M6.5 2.5v11" />
+        : layout === 'tiles' ? <path d="M4.4 5v6M6.8 5v6M9.2 5v6M11.6 5v6" strokeLinecap="round" />
+          : null}
     </Icon>
   )
 }

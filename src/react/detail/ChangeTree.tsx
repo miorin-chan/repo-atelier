@@ -64,6 +64,7 @@ import { counterpartKey, isStageable, mergedStageState, STAGE, stageFiles, UNSTA
 import type { StageDirection } from './stage.js'
 import { rowBodyId } from './tree.js'
 import type { DirRow, FileEntry, FileRow, GroupRow, LoadingRow, NavRow, TreeRow } from './tree.js'
+import { offsetWithin, revealSpan, treeView } from './tree-view.js'
 import type { ReadingAnchor } from '../state.js'
 
 /** Distance beyond the viewport at which a file starts loading. */
@@ -386,17 +387,6 @@ function stopKind(element: unknown): DiffStopKind {
   if (hasAttr(element, 'data-diff-hunk-header')) return 'hunk'
   if (hasAttr(element, 'data-diff-gap')) return 'gap'
   return 'line'
-}
-
-/**
- * Scroll the least that shows a span of the tree below its sticky heads; a
- * span taller than the view keeps its top in view.
- */
-function revealSpan(root: HTMLElement, top: number, height: number, stickyBottom: number): void {
-  const viewTop = root.scrollTop + stickyBottom
-  const viewBottom = root.scrollTop + root.clientHeight
-  if (top < viewTop) root.scrollTop = Math.max(0, top - stickyBottom)
-  else if (top + height > viewBottom) root.scrollTop = Math.max(0, Math.min(top - stickyBottom, top + height - root.clientHeight))
 }
 
 /** How long a keyboard line write waits for its file's next comparison to move the cursor. */
@@ -868,7 +858,7 @@ export function ChangeTree({
   cache, initialAnchor = null, onReading, onToggleRow, onBulkFold, onLeave, control, before = null, onStage,
   partiallyStaged, stageDisabled, onInteractionChange, t, locale,
 }: ChangeTreeProps) {
-  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const treeRef = useRef<HTMLDivElement | null>(null)
   const displayedTree = useRef<DisplayedTree | null>(null)
   const [activeFiles, setActiveFiles] = useState<Set<string>>(() => new Set())
   const reportInteraction = useCallback((key: string, active: boolean) => {
@@ -999,25 +989,20 @@ export function ChangeTree({
     cursorRow.move(navRows[row]?.key ?? null)
   }, [cursorRow, navRows])
 
-  /** The top offset of one element inside the scrolling tree, ignoring sticky displacement. */
+  /** The top offset of one element inside the tree, ignoring sticky displacement. */
   const flowTop = useCallback((element: ElementLike | null | undefined): number => {
-    const root = scrollRef.current
+    const root = treeRef.current
     if (element === null || element === undefined || root === null) return 0
     // Group and file heads stick while scrolling, shifting their own
     // `offsetTop`; the static container around each head holds its layout
     // position in the tree.
-    let node: ElementLike | null | undefined = element
+    let node = element
     if (hasClass(node, 'vcs-tree-file-head')) {
       node = findAncestor(node, root, candidate => hasClass(candidate, 'vcs-tree-file')) ?? node
     } else if (hasClass(node, 'vcs-tree-group-head')) {
       node = findAncestor(node, root, candidate => hasClass(candidate, 'vcs-tree-group')) ?? node
     }
-    let top = 0
-    while (node !== null && node !== undefined && node !== root) {
-      top += node.offsetTop ?? 0
-      node = node.offsetParent ?? null
-    }
-    return top
+    return offsetWithin(node as HTMLElement, root)
   }, [])
 
   /** The tree top a row is aligned to, leaving the sticky rows in view. */
@@ -1094,8 +1079,8 @@ export function ChangeTree({
 
   // Files near the viewport, as the browser reports them.
   useEffect(() => {
-    const root = scrollRef.current
-    if (root === null || observedFiles === null) return undefined
+    const root = treeView(treeRef.current)?.scroller
+    if (root === undefined || observedFiles === null) return undefined
     const observer = new IntersectionObserver(entries => {
       for (const entry of entries) {
         const key = dataValue(entry.target, 'fileKey')
@@ -1127,9 +1112,9 @@ export function ChangeTree({
 
   /** Report the row being read and the offset below its top. */
   const report = useCallback((): ReadingAnchor | undefined => {
-    const root = scrollRef.current
-    if (root === null) return
-    // Switching away again during loading must not save a clamped scrollTop.
+    const view = treeView(treeRef.current)
+    if (view === null) return
+    // Switching away again during loading must not save a clamped position.
     if (!restoredRef.current && awaitingFolder) return
     if (awaitingBody !== null) return { key: awaitingBody.key, offset: awaitingBody.offset }
     const tops: number[] = []
@@ -1148,7 +1133,7 @@ export function ChangeTree({
       onReading(null)
       return
     }
-    const offset = root.scrollTop + 1
+    const offset = view.top + 1
     if (offset < tops[0]) {
       readingRow.move(null)
       onReading(null)
@@ -1157,25 +1142,23 @@ export function ChangeTree({
     const index = rowAt(tops, offset)
     const key = keys[index]
     readingRow.move(key)
-    const anchor = { key, offset: Math.max(0, root.scrollTop - tops[index]) }
+    const anchor = { key, offset: Math.max(0, view.top - tops[index]) }
     onReading(anchor)
     return anchor
   }, [awaitingBody, awaitingFolder, flowTop, navRows, onReading, readingRow])
 
   /** Align one row below the sticky rows, but only when it is out of view. */
   const scrollRowIntoView = useCallback((index: number) => {
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const row = navRows[index]
-    if (root === null || row === undefined) return
+    if (view === null || row === undefined) return
     const element = rowEls.current.get(row.key)
     if (element === undefined) return
     const top = flowTop(element)
     const alignment = alignmentTop(row)
-    const viewTop = root.scrollTop + alignment
-    const viewBottom = root.scrollTop + root.clientHeight
-    if (top < viewTop || top + ROW_HEIGHT > viewBottom) {
-      root.scrollTop = Math.max(0, top - alignment)
-    }
+    const aligned = Math.max(0, top - alignment)
+    if (top < view.top + alignment) view.top = Math.min(view.top, aligned)
+    else if (top + ROW_HEIGHT > view.top + view.height) view.top = aligned
   }, [alignmentTop, flowTop, navRows])
 
   /** Focus one row without letting the browser scroll it again. */
@@ -1271,8 +1254,7 @@ export function ChangeTree({
     if (pending === null || pending.key !== fileKey) return
     const index = navIndexByKey.get(fileKey)
     if (index === undefined) return
-    const root = scrollRef.current
-    const doc = root?.ownerDocument
+    const doc = treeRef.current?.ownerDocument
     const active = doc?.activeElement
     const section = sectionEls.current.get(fileKey)
     const canMoveFocus = active === doc?.body || (section !== undefined && section.contains?.(active ?? null) === true)
@@ -1369,9 +1351,9 @@ export function ChangeTree({
   const toggle = useCallback((row: NavRow, expanded: boolean) => {
     lastInputRef.current = 'keyboard'
     if (row.kind === 'file' && expanded) {
-      const root = scrollRef.current
+      const view = treeView(treeRef.current)
       const element = rowEls.current.get(row.key)
-      if (root !== null && element !== undefined && flowTop(element) <= root.scrollTop + alignmentTop(row)) {
+      if (view !== null && element !== undefined && flowTop(element) <= view.top + alignmentTop(row)) {
         pendingAlign.current = { key: row.key, alignment: alignmentTop(row) }
       }
     }
@@ -1383,12 +1365,12 @@ export function ChangeTree({
 
   /** Align one row directly below the sticky rows. */
   const alignRow = useCallback((index: number) => {
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const row = navRows[index]
-    if (root === null || row === undefined) return
+    if (view === null || row === undefined) return
     const element = rowEls.current.get(row.key)
     if (element === undefined) return
-    root.scrollTop = Math.max(0, flowTop(element) - alignmentTop(row))
+    view.top = Math.max(0, flowTop(element) - alignmentTop(row))
   }, [alignmentTop, flowTop, navRows])
 
   /** The diff stop a scroll line is reading inside one row: the lowest one at or above it, or -1 for the row itself. */
@@ -1464,7 +1446,7 @@ export function ChangeTree({
    * the visible position describe the same place.
    */
   const focusStop = useCallback((index: number, stop = -1, placement: Placement = 'reveal') => {
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const row = navRows[index]
     if (row === undefined) return
     const stickyBottom = (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
@@ -1474,13 +1456,13 @@ export function ChangeTree({
     lastInputRef.current = 'keyboard'
     if (target >= 0) {
       const { top, element } = stops[target]
-      if (root !== null) {
-        if (placement === 'align') root.scrollTop = Math.max(0, top - stickyBottom)
-        else revealSpan(root, top, element.offsetHeight || ROW_HEIGHT, stickyBottom)
+      if (view !== null) {
+        if (placement === 'align') view.top = Math.max(0, top - stickyBottom)
+        else revealSpan(view, top, element.offsetHeight || ROW_HEIGHT, stickyBottom)
       }
       element.focus?.({ preventScroll: true })
       const head = rowEls.current.get(row.key)
-      const offset = root !== null && head !== undefined ? Math.max(0, root.scrollTop - flowTop(head)) : 0
+      const offset = view !== null && head !== undefined ? Math.max(0, view.top - flowTop(head)) : 0
       markReading(row, offset)
       return
     }
@@ -1490,7 +1472,7 @@ export function ChangeTree({
     markReading(row, 0)
   }, [alignRow, diffStops, flowTop, focusRowElement, grouped, isRowFolded, markReading, navRows, scrollRowIntoView, setCursorAt])
 
-  /** Restore DOM focus to the current stop without changing scrollTop. */
+  /** Restore DOM focus to the current stop without scrolling. */
   const restoreFocus = useCallback(() => {
     if (navRows.length === 0) return false
     const rowIndex = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
@@ -1506,6 +1488,15 @@ export function ChangeTree({
     }
     return true
   }, [focusStopElement, focusRowElement, stopOffsets, isRowFolded, navRows])
+
+  /** Show what precedes the first row, such as the commit's message; false when it is on show. */
+  const scrollToStart = useCallback(() => {
+    const view = treeView(treeRef.current)
+    if (view === null || view.top <= 0) return false
+    lastInputRef.current = 'keyboard'
+    view.top = 0
+    return true
+  }, [])
 
   /** `→` / `l`: expand a collapsed row, enter an open file's first stop, or step into an expanded group or directory. */
   const forward = useCallback(() => {
@@ -1585,13 +1576,11 @@ export function ChangeTree({
       focusStop(rowIndex - 1, previousOffsets.length > 0 ? previousOffsets.length - 1 : -1)
       return
     }
-    if (scrollRef.current !== null && scrollRef.current.scrollTop > 0) {
-      lastInputRef.current = 'keyboard'
-      scrollRef.current.scrollTop = 0
+    if (scrollToStart()) {
       focusRowElement(row.key)
       report()
     }
-  }, [focusRowElement, focusStop, stopOffsets, isRowFolded, navRows, report])
+  }, [focusRowElement, focusStop, stopOffsets, isRowFolded, navRows, report, scrollToStart])
 
   /** Move one tree row, skipping the hunk level. */
   const moveRow = useCallback((direction: number) => {
@@ -1599,17 +1588,14 @@ export function ChangeTree({
     const current = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
     const target = Math.max(0, Math.min(current + direction, navRows.length - 1))
     if (target === current) {
-      if (direction < 0 && current === 0 && cursorRef.current.stop < 0
-        && scrollRef.current !== null && scrollRef.current.scrollTop > 0) {
-        lastInputRef.current = 'keyboard'
-        scrollRef.current.scrollTop = 0
+      if (direction < 0 && current === 0 && cursorRef.current.stop < 0 && scrollToStart()) {
         focusRowElement(navRows[0].key)
         report()
       }
       return
     }
     focusStop(target, -1, cursorRef.current.stop >= 0 ? 'align' : 'reveal')
-  }, [focusRowElement, focusStop, navRows, report])
+  }, [focusRowElement, focusStop, navRows, report, scrollToStart])
 
   /**
    * `]` / `[`: jump to the next or previous hunk header in the flow, across
@@ -1634,19 +1620,21 @@ export function ChangeTree({
 
   /** The distance one page move scrolls: the view less two rows, so the rows at its edge stay in sight. */
   const pageDistance = useCallback(() => {
-    const root = scrollRef.current
-    return root === null || root.clientHeight <= 0 ? 0 : Math.max(ROW_HEIGHT, root.clientHeight - ROW_HEIGHT * 2)
+    const height = treeView(treeRef.current)?.height ?? 0
+    return height <= 0 ? 0 : Math.max(ROW_HEIGHT, height - ROW_HEIGHT * 2)
   }, [])
 
-  /** Scroll the view by a distance, clamped to its ends, and say how far it moved. */
+  /** Scroll the view by a distance, as far as the tree's ends. */
   const scrollBy = useCallback((delta: number) => {
-    const root = scrollRef.current
-    if (root === null) return 0
-    const before = root.scrollTop
-    const maxTop = typeof root.scrollHeight === 'number' ? Math.max(0, root.scrollHeight - root.clientHeight) : Number.POSITIVE_INFINITY
+    const tree = treeRef.current
+    const view = treeView(tree)
+    if (tree === null || view === null) return
+    const from = view.top
     lastInputRef.current = 'keyboard'
-    root.scrollTop = Math.max(0, Math.min(maxTop, before + delta))
-    return root.scrollTop - before
+    // The timeline goes on above and below the tree; paging through the tree stays in it.
+    view.top = delta > 0
+      ? Math.max(from, Math.min(tree.offsetHeight - view.height, from + delta))
+      : Math.min(from, Math.max(0, from + delta))
   }, [])
 
   /**
@@ -1656,9 +1644,9 @@ export function ChangeTree({
    * last stop; a cursor out of view starts from the line being read.
    */
   const movePage = useCallback((direction: number) => {
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const distance = pageDistance()
-    if (root === null || navRows.length === 0 || distance === 0) return
+    if (view === null || navRows.length === 0 || distance === 0) return
     const stickyBottom = (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
     const current = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
     const row = navRows[current]
@@ -1667,8 +1655,8 @@ export function ChangeTree({
       : undefined
     const head = rowEls.current.get(row.key)
     const at = stop?.top ?? (head === undefined ? undefined : flowTop(head))
-    const shown = at !== undefined && at >= root.scrollTop + stickyBottom && at < root.scrollTop + root.clientHeight
-    const target = (shown ? at : root.scrollTop + stickyBottom) + distance * direction
+    const shown = at !== undefined && at >= view.top + stickyBottom && at < view.top + view.height
+    const target = (shown ? at : view.top + stickyBottom) + distance * direction
     scrollBy(distance * direction)
     // Going down, the last stop at or above the target; going up, the first at
     // or below it. Evenly spaced lines then make `K` land where `J` started.
@@ -1845,8 +1833,9 @@ export function ChangeTree({
    * range keeps its end, and with the setting off the cursor stays put.
    */
   const keepCursorInView = useCallback(() => {
-    const root = scrollRef.current
-    if (root === null || !cursorInView || rangeRef.current !== null || navRows.length === 0) return
+    const root = treeRef.current
+    const view = treeView(root)
+    if (root === null || view === null || !cursorInView || rangeRef.current !== null || navRows.length === 0) return
     const index = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
     const row = navRows[index]
     const stop = cursorRef.current.stop >= 0 && row.kind === 'file' && !isRowFolded(row)
@@ -1858,8 +1847,8 @@ export function ChangeTree({
     if (element === undefined || at === undefined) return
     // A wrapped line counts as shown while its first row is.
     const height = Math.min(ROW_HEIGHT, element.offsetHeight || ROW_HEIGHT)
-    const viewTop = root.scrollTop + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-    const viewBottom = root.scrollTop + root.clientHeight
+    const viewTop = view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
+    const viewBottom = view.top + view.height
     let next: Cursor
     if (at < viewTop) next = stopAtLine(viewTop, true)
     else if (at + height > viewBottom) next = stopAtLine(viewBottom - ROW_HEIGHT, false)
@@ -1907,8 +1896,8 @@ export function ChangeTree({
         pendingStopFocusRef.current = { key, stop: hunk }
       }
       const element = rowEls.current.get(key)
-      const root = scrollRef.current
-      const offset = root === null || element === undefined ? 0 : Math.max(0, root.scrollTop - flowTop(element))
+      const view = treeView(treeRef.current)
+      const offset = view === null || element === undefined ? 0 : Math.max(0, view.top - flowTop(element))
       markReading(row, offset)
       return
     }
@@ -1943,8 +1932,8 @@ export function ChangeTree({
     if (hunk >= 0) focusStopElement(key, hunk)
     else focusRowElement(key)
     const element = rowEls.current.get(key)
-    const root = scrollRef.current
-    const offset = root === null || element === undefined ? 0 : Math.max(0, root.scrollTop - flowTop(element))
+    const view = treeView(treeRef.current)
+    const offset = view === null || element === undefined ? 0 : Math.max(0, view.top - flowTop(element))
     markReading(row, offset)
   }
 
@@ -1970,10 +1959,9 @@ export function ChangeTree({
   const readingLine = useCallback((row: FileRow): number | null => {
     if (isRowFolded(row)) return null
     if (navRows[cursorRef.current.row] === row && cursorRef.current.stop >= 0) return lineAtStop(row.key, cursorRef.current.stop)
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)?.edges()
     const body = bodyEls.current.get(row.key)
-    if (root === null || body === undefined || typeof root.getBoundingClientRect !== 'function') return null
-    const view = root.getBoundingClientRect()
+    if (view === undefined || body === undefined) return null
     const box = body.getBoundingClientRect()
     const top = Math.max(view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT, box.top)
     if (box.bottom <= top || box.top >= view.bottom) return null
@@ -2002,14 +1990,14 @@ export function ChangeTree({
   }
 
   const runKeyDown = useCallback((event: KeyEvent, { fromOutside = false } = {}): boolean | 'collapsed' | 'left' => {
-    if (isEditableTarget(event.target) || isOverlayOrMenuTarget(event.target, scrollRef.current)) return false
+    if (isEditableTarget(event.target) || isOverlayOrMenuTarget(event.target, treeRef.current)) return false
     if (event.isComposing === true) return false
     // A range whose comparison is gone (folded, or redrawn) ends before the key acts.
     if (rangeRef.current !== null && rangeSpan(rangeRef.current) === null) exitRange()
     if (rangeRef.current !== null) return runRangeKey(event)
     // A key other than a staging key moves on from a pending hunk or line write.
     if (!fromOutside && event.key !== 's' && event.key !== 'u' && !MODIFIER_KEYS.has(event.key)) cancelStageRestore()
-    if ((event.key === 'Enter' || event.key === ' ') && !fromOutside && isDiscreteActionButton(event.target, scrollRef.current)) {
+    if ((event.key === 'Enter' || event.key === ' ') && !fromOutside && isDiscreteActionButton(event.target, treeRef.current)) {
       return false
     }
     // Diff stops are not buttons. Space/Enter on a gap row expands the whole
@@ -2085,7 +2073,7 @@ export function ChangeTree({
       return true
     }
     const page = pageStep(event)
-    if (page !== 0 && navRows.length > 0 && (scrollRef.current?.clientHeight ?? 0) > 0) {
+    if (page !== 0 && navRows.length > 0 && pageDistance() > 0) {
       event.preventDefault()
       movePage(page)
       return true
@@ -2094,7 +2082,7 @@ export function ChangeTree({
       if (event.key === 'Home') {
         event.preventDefault()
         lastInputRef.current = 'keyboard'
-        if (scrollRef.current !== null) scrollRef.current.scrollTop = 0
+        scrollToStart()
         setCursorAt(0, -1)
         focusRowElement(navRows[0].key)
         report()
@@ -2169,19 +2157,6 @@ export function ChangeTree({
     diffStops(key)[end]?.element.focus?.({ preventScroll: true })
   }
 
-  // Wheel and trackpad scrolling is the user moving the reading position.
-  useEffect(() => {
-    const root = scrollRef.current
-    if (root === null) return undefined
-    const markScrolled = () => { lastInputRef.current = 'scroll' }
-    root.addEventListener('wheel', markScrolled, { passive: true })
-    root.addEventListener('touchmove', markScrolled, { passive: true })
-    return () => {
-      root.removeEventListener('wheel', markScrolled)
-      root.removeEventListener('touchmove', markScrolled)
-    }
-  }, [])
-
   const scrollFrameStepRef = useRef<() => void>(() => undefined)
   scrollFrameStepRef.current = () => {
     report()
@@ -2189,13 +2164,27 @@ export function ChangeTree({
     keepCursorInView()
   }
 
-  const onScroll = () => {
-    if (frameRef.current !== 0) return
-    frameRef.current = requestAnimationFrame(() => {
-      frameRef.current = 0
-      scrollFrameStepRef.current()
-    })
-  }
+  useEffect(() => {
+    const scroller = treeView(treeRef.current)?.scroller
+    if (scroller === undefined) return undefined
+    // Wheel and trackpad scrolling is the user moving the reading position.
+    const markScrolled = () => { lastInputRef.current = 'scroll' }
+    const onScroll = () => {
+      if (frameRef.current !== 0) return
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = 0
+        scrollFrameStepRef.current()
+      })
+    }
+    scroller.addEventListener('wheel', markScrolled, { passive: true })
+    scroller.addEventListener('touchmove', markScrolled, { passive: true })
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      scroller.removeEventListener('wheel', markScrolled)
+      scroller.removeEventListener('touchmove', markScrolled)
+      scroller.removeEventListener('scroll', onScroll)
+    }
+  }, [])
 
   const lastRevisionRef = useRef(revision)
   // A refresh reloads the node's data; remember the reading row so the same
@@ -2204,11 +2193,12 @@ export function ChangeTree({
     if (lastRevisionRef.current === revision) return
     lastRevisionRef.current = revision
     if (!restoredRef.current) return
-    const root = scrollRef.current
+    const root = treeRef.current
+    const view = treeView(root)
     const staging = stageSource.current
     stageSource.current = null
     const key = staging?.key ?? readingRow.current
-    if (root === null || key === null) return
+    if (root === null || view === null || key === null) return
     const element = rowEls.current.get(key)
     const rowHeadWrap = element === undefined
       ? null
@@ -2225,7 +2215,7 @@ export function ChangeTree({
         container?.contains?.(active) === true
         || ((staging.restoreTo === 'hunk' || staging.restoreTo === 'stop') && active === root.ownerDocument.body)
       ),
-      offset: element === undefined ? 0 : Math.max(0, root.scrollTop - flowTop(element)),
+      offset: element === undefined ? 0 : Math.max(0, view.top - flowTop(element)),
       rows,
     }
   }, [revision, flowTop]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -2235,14 +2225,16 @@ export function ChangeTree({
     if (pending === null || rows === pending.rows) return
     refreshAnchor.current = null
     pendingHunkFocusRef.current = null
-    const root = scrollRef.current
-    if (root === null) return
+    const root = treeRef.current
+    const view = treeView(root)
+    if (root === null || view === null) return
     const alternateIndex = pending.alternate === undefined ? undefined : navIndexByKey.get(pending.alternate)
     const index = navIndexByKey.get(pending.key) ?? alternateIndex ?? indexOfKey(pending.key)
     const row = navRows[index < 0 && pending.focused ? 0 : index]
     const element = row === undefined ? undefined : rowEls.current.get(row.key)
-    if (element !== undefined) {
-      root.scrollTop = Math.max(0, flowTop(element) + (row.key === pending.key ? pending.offset : 0))
+    // While the revision's row is still below the top, its rows are where they were.
+    if (element !== undefined && view.top >= 0) {
+      view.top = flowTop(element) + (row.key === pending.key ? pending.offset : 0)
     }
     report()
     const doc = root.ownerDocument
@@ -2294,7 +2286,7 @@ export function ChangeTree({
         }
       }
     }
-    const line = root.scrollTop + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
+    const line = view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
     const hunk = row === undefined ? -1 : hunkAtLine(row, line)
     setCursorAt(index >= 0 ? index : 0, hunk)
     if (pending.focused && active === doc.body) {
@@ -2333,8 +2325,8 @@ export function ChangeTree({
   useLayoutEffect(() => {
     if (restoredRef.current || navRows.length === 0 || awaitingFolder) return
     restoredRef.current = true
-    const root = scrollRef.current
-    if (root === null || initialAnchor === null) {
+    const view = treeView(treeRef.current)
+    if (view === null || initialAnchor === null) {
       report()
       return
     }
@@ -2344,9 +2336,9 @@ export function ChangeTree({
     if (element !== undefined) {
       const exact = row?.key === initialAnchor.key
       // A large offset could move a short placeholder outside the lazy loading window.
-      root.scrollTop = flowTop(element) + (exact && awaitingBody === null ? initialAnchor.offset : 0)
+      view.top = flowTop(element) + (exact && awaitingBody === null ? initialAnchor.offset : 0)
     }
-    const line = root.scrollTop + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
+    const line = view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
     const hunk = row === undefined ? -1 : hunkAtLine(row, line)
     setCursorAt(index >= 0 ? index : 0, hunk)
     report()
@@ -2359,7 +2351,7 @@ export function ChangeTree({
 
   // The tree's own width can change without the rows changing (window resize).
   useEffect(() => {
-    const root = scrollRef.current
+    const root = treeRef.current
     if (root === null || typeof ResizeObserver === 'undefined') return undefined
     const observer = new ResizeObserver(() => { report() })
     observer.observe(root)
@@ -2370,19 +2362,13 @@ export function ChangeTree({
 
   /** Save the cursor row's screen position, run one change, then restore it. */
   const preserve = useCallback((callback: () => void) => {
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const row = navRows[Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))]
     const element = row === undefined ? undefined : rowEls.current.get(row.key)
-    if (root === null || element === undefined) {
-      pendingPreserve.current = null
-    } else {
-      const screenTop = typeof element.getBoundingClientRect === 'function' && typeof root.getBoundingClientRect === 'function'
-        ? element.getBoundingClientRect().top - root.getBoundingClientRect().top
-        : flowTop(element) - root.scrollTop
-      pendingPreserve.current = { key: row.key, screenTop }
-    }
+    pendingPreserve.current = view === null || element === undefined ? null
+      : { key: row.key, screenTop: element.getBoundingClientRect().top - view.edges().top }
     callback()
-  }, [flowTop, navRows])
+  }, [navRows])
 
   /**
    * Save the diff line under the reading position, run one change, and put
@@ -2397,9 +2383,8 @@ export function ChangeTree({
     const cursorRow = navRows[cursorRef.current.row]
     const cursorStop = cursorRow === undefined ? undefined : stopElements(cursorRow.key)[cursorRef.current.stop]
     if (cursorStop !== undefined) anchor.cursor = { key: cursorRow.key, held: holdLine(cursorStop) }
-    const root = scrollRef.current
-    if (root !== null && typeof root.getBoundingClientRect === 'function') {
-      const box = root.getBoundingClientRect()
+    const box = treeView(treeRef.current)?.edges()
+    if (box !== undefined) {
       const reading = box.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
       const onScreen = (rect: DOMRect) => rect.bottom > reading && rect.top < box.bottom && rect.height > 0
       // Hunk lines keep their elements and their place in the change, so the
@@ -2437,10 +2422,11 @@ export function ChangeTree({
 
   useLayoutEffect(() => {
     if (target === null || target !== drawnTarget) return
-    const root = scrollRef.current
+    const root = treeRef.current
+    const view = treeView(root)
     const index = navIndexByKey.get(target.key)
     const head = rowEls.current.get(target.key)
-    if (root === null || index === undefined || head === undefined) return
+    if (root === null || view === null || index === undefined || head === undefined) return
     const stops = target.line === null ? [] : stopElements(target.key)
     let stop = -1
     if (target.line !== null) {
@@ -2454,10 +2440,10 @@ export function ChangeTree({
     }
     if (target === resume) {
       // The saved pixel offset may have been clamped by the loading placeholder.
-      root.scrollTop = flowTop(head) + resume.offset
+      view.top = flowTop(head) + resume.offset
       setResume(null)
     } else if (stop >= 0) {
-      root.scrollTop = Math.max(0, flowTop(stops[stop]) - alignmentTop(navRows[index]) - ROW_HEIGHT)
+      view.top = Math.max(0, flowTop(stops[stop]) - alignmentTop(navRows[index]) - ROW_HEIGHT)
     } else alignRow(index)
     setCursorAt(index, stop)
     lastInputRef.current = 'keyboard'
@@ -2484,11 +2470,11 @@ export function ChangeTree({
     }
     if (anchor.reading === undefined) return
     const { key, held, screenTop } = anchor.reading
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const body = bodyEls.current.get(key)
     const target = body === undefined ? null : findHeldLine(held, body)
-    if (root === null || target === null) return
-    root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - screenTop
+    if (view === null || target === null) return
+    view.top += target.getBoundingClientRect().top - view.edges().top - screenTop
     report()
   }, [diffStyle, navIndexByKey, report, setCursorAt, stopIndexOf, wholeFile])
 
@@ -2496,10 +2482,10 @@ export function ChangeTree({
     const pending = pendingPreserve.current
     if (pending === null) return
     pendingPreserve.current = null
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const element = rowEls.current.get(pending.key)
-    if (root === null || element === undefined) return
-    root.scrollTop = Math.max(0, flowTop(element) - pending.screenTop)
+    if (view === null || element === undefined) return
+    view.top = flowTop(element) - pending.screenTop
   })
 
   // Keep a just-collapsed file head in the slot it held while stuck.
@@ -2507,10 +2493,10 @@ export function ChangeTree({
     const pending = pendingAlign.current
     if (pending === null) return
     pendingAlign.current = null
-    const root = scrollRef.current
+    const view = treeView(treeRef.current)
     const element = rowEls.current.get(pending.key)
-    if (root === null || element === undefined) return
-    root.scrollTop = Math.max(0, flowTop(element) - pending.alignment)
+    if (view === null || element === undefined) return
+    view.top = Math.max(0, flowTop(element) - pending.alignment)
     report()
   })
 
@@ -2531,13 +2517,13 @@ export function ChangeTree({
       },
       restoreFocus,
       handleKeyDown(event: KeyEvent) {
-        const root: ElementLike | null = scrollRef.current
+        const root: ElementLike | null = treeRef.current
         const fromOutside = !root?.contains?.(event.target)
         const result = runKeyDown(event, { fromOutside })
         if (result === false) return false
         if (result !== 'left') {
           const active = typeof document === 'undefined' ? null : document.activeElement
-          if (!isNavigationStop(active, scrollRef.current)) restoreFocus()
+          if (!isNavigationStop(active, treeRef.current)) restoreFocus()
         }
         return true
       },
@@ -2934,7 +2920,7 @@ export function ChangeTree({
 
   return (
     <div
-      ref={scrollRef}
+      ref={treeRef}
       className="vcs-tree"
       data-grouped={grouped ? 'true' : undefined}
       data-gutter={gutter ? 'true' : undefined}
@@ -2949,7 +2935,6 @@ export function ChangeTree({
       onClick={onTreeClick}
       onDoubleClick={onOpenFile === undefined ? undefined : onTreeDoubleClick}
       onKeyDown={onKeyDown}
-      onScroll={onScroll}
     >
       {holdTree && previous !== null ? previous.before : before}
       {renderRows()}

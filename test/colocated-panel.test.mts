@@ -188,8 +188,7 @@ test('an opening inspection cannot write after the session becomes hidden', asyn
 
 test('manual refresh reads colocated @ and keeps pure Jujutsu snapshot behavior in mixed selections', async context => {
   const { query, reads, inspections, posts, refresh, toggleWorkspaces, button } = await manualPanel(context)
-  assert.ok(!query('.vcs-sidebar .vcs-snapshot-note'))
-  assert.match(query('.vcs-content .vcs-worktree-mask').textContent, /snapshot.note/u)
+  assert.match(query('.vcs-timeline-step .vcs-worktree-mask').textContent, /snapshot.note/u)
   assert.ok(query('.vcs-detail-changes[inert]'))
   const prompt = button()
   await refresh('top.refresh')

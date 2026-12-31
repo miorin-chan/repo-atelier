@@ -15,8 +15,9 @@ import { ACTIVITY_GUTTER, activityLayout } from './activity-layout.js'
 import { localActivityDay } from './activity-model.js'
 import type { ActivityModel, ActivityStop } from './activity-model.js'
 import { hasSeveralAuthors } from './commits.js'
-import { Graph } from './Graph.jsx'
 import { DEFAULT_ROW_HEIGHT as ROW_HEIGHT, resolveColor } from './layout.js'
+import { TimelineRows } from './TimelineRows.jsx'
+import type { OpenStep } from './TimelineRows.jsx'
 import { useTimelineNavigation } from './useTimelineNavigation.js'
 import type { TimelineControl, TimelineKeyEvent } from './useTimelineNavigation.js'
 
@@ -49,13 +50,16 @@ interface ActivityTimelineProps {
   entries: readonly ActivityEntry[]
   repositories: ReadonlyMap<string, ActivityRepository>
   selectedRow: number
+  /** A click on a row, or on the open row's line again. */
   onSelect: (row: ActivityStop) => void
+  /** The keyboard moved to a row. */
+  onMove: (row: ActivityStop) => void
+  /** Read a row's step. */
   onOpen: (row: ActivityStop) => void
+  step: OpenStep | null
   onReveal: (entry: ActivityEntry, keyboard: boolean) => void
   onCopy: (text: string) => void
   onToggle: (eventKey: string, returnToEvent: boolean) => void
-  /** Whether a click opens the detail, because it is not on show beside the timeline. */
-  openOnClick: boolean
   control: { current: TimelineControl | null }
   t: Translate
   locale?: string
@@ -99,7 +103,7 @@ function rowLabel(row: ActivityStop, repo: string, subject: string, t: Translate
 
 export function ActivityTimeline({
   onCopy,
-  model, entries, repositories, selectedRow, onSelect, onOpen, onReveal, onToggle, openOnClick, control, t, locale,
+  model, entries, repositories, selectedRow, onSelect, onMove, onOpen, step, onReveal, onToggle, control, t, locale,
   loading, loadingMore, error, failures, hasMore, capped, onLoadMore, onRetry, initialScrollTop, onScrollOffset, scrollRequest,
 }: ActivityTimelineProps) {
   const { rows, rowIndex, selectable } = model
@@ -138,24 +142,26 @@ export function ActivityTimeline({
     }
     if (event.key !== ' ') return false
     event.preventDefault()
-    if (focused.kind !== 'single') {
+    if (focused.kind === 'single') onSelect(focused)
+    else {
       const child = focused.kind === 'child' || focused.kind === 'member'
       setCursor(child ? null : { key: focused.key, selection: selectedKey })
       onToggle(focused.event, child)
     }
     return true
   }
+  const keys = useMemo(() => rows.map(row => row.key), [rows])
   const navigation = useTimelineNavigation({
-    control, rowCount: rows.length, focusRow, selectedRow,
-    readyToRestore: rows.length > 0, initialScrollTop, onScrollOffset, anchors: model, scrollRequest, topInset: TOP_INSET,
-    unshifted: true, onKey, onOpen: openFocused,
+    control, keys, focusRow, selectedRow, selection: selectedKey, openRow: step?.row,
+    readyToRestore: rows.length > 0, initialScrollTop, onScrollOffset, scrollRequest, topInset: TOP_INSET,
+    unshifted: true, onKey, onOpen: openFocused, onClose: step?.onClose,
     onMove(delta) {
       if (selectable.length === 0) return
       const position = Math.max(0, selectable.indexOf(focusRow))
       const target = rows[selectable[Math.max(0, Math.min(selectable.length - 1, position + delta))]]
       if (target.kind === 'day') return
       setCursor(null)
-      onSelect(target)
+      onMove(target)
     },
   })
 
@@ -163,9 +169,8 @@ export function ActivityTimeline({
   const separator = t('all.listSeparator')
   const makeRow = (index: number) => {
     const row = rows[index]
-    const style = { top: index * ROW_HEIGHT, height: ROW_HEIGHT, paddingLeft: ACTIVITY_GUTTER + 8 }
     if (row.kind === 'day') return (
-      <div key={row.key} className="vcs-activity-day" role="presentation" style={style}>
+      <div className="vcs-activity-day" role="presentation">
         <span className="vcs-activity-day-title">{dates[index]}</span>
         <span className="vcs-activity-day-meta">
           {formatPlural(t, 'all.dayCommits', row.commits, locale)} · {formatPlural(t, 'all.count', row.repos, locale)}
@@ -209,17 +214,17 @@ export function ActivityTimeline({
     const fullTime = formatDateTime(entry.time * 1_000, locale)
     return (
       <div
-        key={row.key} className="vcs-timeline-row vcs-activity-row" data-kind={row.kind} role="button"
-        data-timeline-index={index} tabIndex={index === focusRow ? 0 : -1} style={style}
+        className="vcs-timeline-row vcs-activity-row" data-kind={row.kind} role="button"
+        data-timeline-index={index} tabIndex={index === focusRow ? 0 : -1}
         aria-current={index === selectedRow || undefined} aria-expanded={expandable?.expanded}
         aria-label={rowLabel(row, name, subject, t, locale)}
         {...(entry.kind === 'commit' && row.kind !== 'batch' && actions.handlers(entry.commit, () => onReveal(entry, true)))}
         onClick={event => {
           event.currentTarget.focus({ preventScroll: true })
+          // The second click of a double click reveals the repository.
+          if (event.detail > 1) return
           setCursor(null)
-          // Without the detail beside it, the timeline reads like the repository timeline: a click opens the detail.
-          if (openOnClick) onOpen(row)
-          else onSelect(row)
+          onSelect(row)
         }}
         onDoubleClick={() => { onReveal(entry, false) }}
       >
@@ -261,7 +266,8 @@ export function ActivityTimeline({
   }
 
   const first = navigation.visibleFirst
-  const sticky = rows[first] !== undefined && rows[first].kind !== 'day' ? dates[first] : null
+  // The open row takes the top of the view while its step is read.
+  const sticky = rows[first] !== undefined && rows[first].kind !== 'day' && first !== navigation.openRow ? dates[first] : null
   const failedNames = failures.slice(0, 5).map(({ repo }) => repositoryName(repo)).join(separator)
   const moreFailures = failures.length > 5 ? ` ${formatPlural(t, 'all.more', failures.length - 5, locale)}` : ''
 
@@ -279,11 +285,8 @@ export function ActivityTimeline({
           className="vcs-timeline-scroll" ref={navigation.scrollRef} role="region" aria-label={t('all.title')}
           tabIndex={-1} data-zone="timeline" onScroll={navigation.onScroll} onKeyDown={navigation.onKeyDown}
         >
-          <div className="vcs-timeline-rows" style={{ height: rows.length * ROW_HEIGHT }}>
-            {navigation.indices.map(makeRow)}
-            <Graph layout={layout} first={navigation.first} last={navigation.last} width={ACTIVITY_GUTTER}
-              selectedIndex={selectedRow} highlightStash />
-          </div>
+          <TimelineRows navigation={navigation} keys={keys} renderRow={makeRow} step={step}
+            layout={layout} gutter={ACTIVITY_GUTTER} selectedRow={selectedRow} highlightStash />
           {loading && rows.length === 0 ? (
             <TimelineSkeleton rows={Math.max(1, Math.ceil(navigation.viewport / ROW_HEIGHT))}
               rowHeight={ROW_HEIGHT} gutter={ACTIVITY_GUTTER} label={t('all.loading')} />

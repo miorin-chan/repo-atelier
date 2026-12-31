@@ -19,6 +19,7 @@ import { GIT_CAPABILITIES, GIT_WORKTREE_CAPABILITIES, JUJUTSU_CAPABILITIES } fro
 import {
   FakeElement,
   loadClientModule,
+  scrollerOf,
   t,
   textOf,
   withHarness,
@@ -71,7 +72,7 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
       },
     })
 
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -143,25 +144,25 @@ test('an open diff restores its offset after a short loading placeholder unless 
         folds: { [anchor.key]: false }, initialAnchor: anchor, onReading: value => positions.push(value),
         onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
       }
-      const render = rows => harness.mount(harness.react.createElement(ChangeTree, { ...props, rows }))
+      const render = rows => harness.mountTree(harness.react.createElement(ChangeTree, { ...props, rows }))
       render([])
       const tree = harness.document.body.querySelector('.vcs-tree')
       // A browser clamps scrollTop until the file body gives the tree enough height.
       let scroll = 0
-      Object.defineProperty(tree, 'scrollTop', {
+      Object.defineProperty(scrollerOf(tree), 'scrollTop', {
         get: () => scroll,
         set: value => { scroll = tree.querySelector('.vcs-tree-placeholder') === null ? value : 0 },
       })
       render(buildNodeRows([{ id: 'unstaged', entries: [{ path: 'notes.txt', status: 'A' }] }]))
       assert.ok(tree.querySelector('.vcs-tree-placeholder'))
-      assert.equal(tree.scrollTop, 0)
+      assert.equal(scrollerOf(tree).scrollTop, 0)
       assert.deepEqual(control.current.readingAnchor(), anchor, 'the placeholder cannot replace the saved position')
       assert.equal(tree.querySelector('.vcs-tree-file-head').props['aria-current'], 'location', 'the saved row is the one being read')
       if (moveOn) tree.props.onWheelCapture()
       harness.intersections[0].trigger(() => true)
       await harness.settle()
       assert.ok(tree.querySelector('[data-diff-line]'))
-      assert.equal(tree.scrollTop, moveOn ? 0 : anchor.offset)
+      assert.equal(scrollerOf(tree).scrollTop, moveOn ? 0 : anchor.offset)
       assert.equal(positions.at(-1)?.offset, moveOn ? 0 : anchor.offset)
     })
   }
@@ -176,7 +177,7 @@ test('background Diff preserves an active gutter selection and sends its origina
     const changes = []
     const writes = []
     const mount = (backgroundDiffRevision, nextRows = rows, revision = 0) => {
-      harness.mount(harness.react.createElement(ChangeTree, {
+      harness.mountTree(harness.react.createElement(ChangeTree, {
         api, repo: '/repo', rev: null, rows: nextRows, budget: new Map(),
         before: nextRows.length === 0 ? harness.react.createElement('p', { 'data-clean': '' }) : null,
         folds: { 'unstaged|notes.txt': false }, revision, backgroundDiffRevision, cache,
@@ -206,7 +207,7 @@ test('background Diff preserves an active gutter selection and sends its origina
     const tree = harness.document.body.querySelector('.vcs-tree')
     const line = tree.querySelector('[data-diff-line]')
     const gutter = tree.querySelectorAll('[data-line-stageable]')
-    tree.scrollTop = 21
+    scrollerOf(tree).scrollTop = 21
     gutter[0].props.onPointerDown({ button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {} })
     gutter[1].props.onPointerEnter()
     assert.equal(changes.at(-1), true)
@@ -214,7 +215,7 @@ test('background Diff preserves an active gutter selection and sends its origina
     mount(1)
     await harness.settle()
     assert.equal(tree.querySelector('[data-diff-line]') === line, true)
-    assert.equal(tree.scrollTop, 21)
+    assert.equal(scrollerOf(tree).scrollTop, 21)
     assert.equal(tree.querySelectorAll('[data-line-selected]').length, 2)
 
     fingerprint = 'after'
@@ -260,7 +261,7 @@ test('background Diff keeps native text selected and manual refresh discards the
         })
       },
     }
-    const mount = (backgroundDiffRevision, revision) => harness.mount(harness.react.createElement(ChangeTree, {
+    const mount = (backgroundDiffRevision, revision) => harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/repo', rev: null, rows, budget: new Map(), folds: { 'unstaged|notes.txt': false },
       revision, backgroundDiffRevision, cache, initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
@@ -329,7 +330,7 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
       },
     }
 
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -361,7 +362,7 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
 
     // Simulate scrolled layout (`scrollTop = 300`) where sticky headers report
     // stuck `offsetTop` values (300 and 328) while static containers hold true flow positions.
-    treeEl.scrollTop = 300
+    scrollerOf(treeEl).scrollTop = 300
     groupWrap.offsetTop = 0
     groupWrap.offsetParent = treeEl
     groupHead.offsetTop = 300
@@ -382,16 +383,15 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
     // headers reported `offsetTop = 300` / `328` so `report()` misread the
     // directory row (`top = 28`) instead of `src/a.js` (`top = 56`), and `{`
     // refused to scroll back to `src/a.js`.
-    treeEl.scrollTop = 300
-    treeEl.props.onScroll?.({ currentTarget: treeEl })
+    scrollerOf(treeEl).scrollByUser(300)
     harness.flushFrames()
     assert.deepEqual(readings.at(-1), { key: 'unstaged|src/a.js', offset: 244 })
 
     control.current.focusReading()
     harness.keyDown(harness.document.activeElement, '}')
-    treeEl.scrollTop = 300
+    scrollerOf(treeEl).scrollTop = 300
     harness.keyDown(harness.document.activeElement, '{')
-    assert.equal(treeEl.scrollTop, 28)
+    assert.equal(scrollerOf(treeEl).scrollTop, 28)
   })
 })
 
@@ -424,7 +424,7 @@ test('added and untracked rows carry distinct letters and labels', async () => {
       },
     }
 
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -507,7 +507,7 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
       },
     }
 
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -561,19 +561,19 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     // and each line, scrolling only when the next stop would leave the view.
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
     press('j')
     assert.ok(harness.document.activeElement === headers[0])
-    assert.equal(treeEl.scrollTop, 0, 'a stop already in view does not scroll')
+    assert.equal(scrollerOf(treeEl).scrollTop, 0, 'a stop already in view does not scroll')
     press('ArrowDown')
     assert.ok(harness.document.activeElement === lines[0])
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
     press('j')
     assert.ok(harness.document.activeElement === headers[1])
-    assert.equal(treeEl.scrollTop, 128, 'a stop below the view scrolls just far enough to show it')
+    assert.equal(scrollerOf(treeEl).scrollTop, 128, 'a stop below the view scrolls just far enough to show it')
     press('k')
     assert.ok(harness.document.activeElement === lines[0])
-    assert.equal(treeEl.scrollTop, 72, 'a stop under the sticky heads scrolls just below them')
+    assert.equal(scrollerOf(treeEl).scrollTop, 72, 'a stop under the sticky heads scrolls just below them')
 
     // Caps Lock keeps the line stride: only Shift picks the page stride.
     press('J')
@@ -585,15 +585,15 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     // heads, and cross into the next file.
     press(']')
     assert.ok(harness.document.activeElement === headers[1])
-    assert.equal(treeEl.scrollTop, 544)
+    assert.equal(scrollerOf(treeEl).scrollTop, 544)
     press('[')
     assert.ok(harness.document.activeElement === headers[0])
-    assert.equal(treeEl.scrollTop, 44)
+    assert.equal(scrollerOf(treeEl).scrollTop, 44)
     press(']')
     assert.ok(harness.document.activeElement === headers[1])
     press(']')
     assert.ok(harness.document.activeElement === headers[2])
-    assert.equal(treeEl.scrollTop, 888)
+    assert.equal(scrollerOf(treeEl).scrollTop, 888)
     assert.equal(fileHeads[1].attributes.get('aria-current'), 'location')
     assert.equal(press(']').prevented, true, 'the last hunk header holds the cursor')
     assert.ok(harness.document.activeElement === headers[2])
@@ -605,7 +605,7 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     assert.ok(harness.document.activeElement === headers[2])
     press('[')
     assert.ok(harness.document.activeElement === headers[1])
-    assert.equal(treeEl.scrollTop, 544)
+    assert.equal(scrollerOf(treeEl).scrollTop, 544)
 
     // Shift with left or right is no stride, as with `H` and `L`.
     assert.equal(press('ArrowRight', { shiftKey: true }).prevented, false)
@@ -614,10 +614,10 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     // Braces skip the hunk and line levels and move one tree row.
     press('}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
-    assert.equal(treeEl.scrollTop, 872)
+    assert.equal(scrollerOf(treeEl).scrollTop, 872)
     press('{')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
-    assert.equal(treeEl.scrollTop, 28)
+    assert.equal(scrollerOf(treeEl).scrollTop, 28)
 
     // The line list crosses file boundaries: past a file's last line is the
     // next file row, set under the sticky heads, and then that file's stops.
@@ -628,11 +628,11 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     assert.ok(harness.document.activeElement === lines[1])
     press('j')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
-    assert.equal(treeEl.scrollTop, 872)
+    assert.equal(scrollerOf(treeEl).scrollTop, 872)
     assert.equal(fileHeads[1].attributes.get('aria-current'), 'location')
     press('j')
     assert.ok(harness.document.activeElement === headers[2])
-    assert.equal(treeEl.scrollTop, 872)
+    assert.equal(scrollerOf(treeEl).scrollTop, 872)
 
     // Clicking a hunk header or a line adopts it as the same stop; the next
     // key continues from there rather than from the previous file.
@@ -656,7 +656,7 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
       entries: [{ path: 'a.js', status: 'M', added: 40, deleted: 0 }, { path: 'b.js', status: 'M', added: 1, deleted: 0 }],
     }]
     const long = Array.from({ length: 40 }, (_, at) => `+l${at + 1}`)
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff(_repo, target) {
         return {
           kind: 'text', path: target.path, before: true, after: true,
@@ -690,7 +690,7 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     lines.slice(0, 40).forEach((line, at) => { line.offsetTop = 72 + 28 * at })
     headers[1].offsetTop = 44
     lines[40].offsetTop = 72
-    treeEl.scrollHeight = 1500
+    treeEl.offsetHeight = 1500
     const active = () => harness.document.activeElement
     const press = (key, extra = {}) => harness.keyDown(active(), key, extra)
 
@@ -698,37 +698,37 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     press('j')
     press('j')
     assert.ok(active() === lines[0])
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
 
     // The view scrolls a page and the cursor moves as far, to the line now in its place.
     press('J', { shiftKey: true })
     assert.ok(active() === lines[15])
-    assert.equal(treeEl.scrollTop, 444)
+    assert.equal(scrollerOf(treeEl).scrollTop, 444)
     press('K', { shiftKey: true })
     assert.ok(active() === lines[0], 'K returns to the line J left')
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
     press('PageDown')
     assert.ok(active() === lines[15])
     press('ArrowDown', { shiftKey: true })
     assert.ok(active() === lines[30])
-    assert.equal(treeEl.scrollTop, 888)
+    assert.equal(scrollerOf(treeEl).scrollTop, 888)
 
     // Where the view cannot scroll further, the cursor goes the rest of the way.
     press('J', { shiftKey: true })
     assert.ok(active() === lines[40], 'the page crosses into the next file')
-    assert.equal(treeEl.scrollTop, 1000)
+    assert.equal(scrollerOf(treeEl).scrollTop, 1000)
     assert.equal(press('J', { shiftKey: true }).prevented, true)
     assert.ok(active() === lines[40], 'the last stop holds the cursor')
     press('PageUp')
     assert.ok(active() === lines[29])
-    assert.equal(treeEl.scrollTop, 556)
+    assert.equal(scrollerOf(treeEl).scrollTop, 556)
     press('ArrowUp', { shiftKey: true })
     press('K', { shiftKey: true })
     assert.ok(active() === headers[0])
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
     press('K', { shiftKey: true })
     assert.ok(active() === treeEl.querySelector('.vcs-tree-group-head'), 'the top page reaches the first row')
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
   })
 })
 
@@ -738,7 +738,7 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     const groups = [{ id: 'unstaged', header: true, entries: [{ path: 'a.js', status: 'M', added: 40, deleted: 0 }] }]
     const long = Array.from({ length: 40 }, (_, at) => `+l${at + 1}`)
     let cursorInView = true
-    const render = () => harness.mount(harness.react.createElement(ChangeTree, {
+    const render = () => harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff(_repo, target) {
         return {
           kind: 'text', path: target.path, before: true, after: true,
@@ -765,13 +765,11 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     fileA.offsetParent = treeEl
     treeEl.querySelector('[data-diff-hunk-header]').offsetTop = 44
     lines.forEach((line, at) => { line.offsetTop = 72 + 28 * at })
-    treeEl.scrollHeight = 1300
+    treeEl.offsetHeight = 1300
     const active = () => harness.document.activeElement
     const press = key => harness.keyDown(active(), key)
     const wheel = scrollTop => {
-      for (const listener of treeEl.listeners.get('wheel') ?? []) listener({})
-      treeEl.scrollTop = scrollTop
-      treeEl.props.onScroll({ currentTarget: treeEl })
+      scrollerOf(treeEl).scrollByUser(scrollTop)
       harness.flushFrames()
     }
 
@@ -793,7 +791,7 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     // Scrolled past the bottom, it goes to the last line wholly in view.
     for (let step = 0; step < 11; step += 1) press('j')
     assert.ok(active() === lines[20])
-    assert.equal(treeEl.scrollTop, 300, 'a line in view moves the cursor without a scroll')
+    assert.equal(scrollerOf(treeEl).scrollTop, 300, 'a line in view moves the cursor without a scroll')
     wheel(100)
     assert.ok(active() === lines[15], 'the last line ending above 600')
 
@@ -805,7 +803,7 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     assert.ok(active() === lines[15])
     press('j')
     assert.ok(active() === lines[16])
-    assert.equal(treeEl.scrollTop, 520, 'the line at 576 shows right below the sticky heads')
+    assert.equal(scrollerOf(treeEl).scrollTop, 520, 'the line at 576 shows right below the sticky heads')
   })
 })
 
@@ -834,7 +832,7 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
     const staged = []
     const expanded = []
     let context = {}
-    const render = () => harness.mount(harness.react.createElement(ChangeTree, {
+    const render = () => harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -935,7 +933,7 @@ test('ChangeTree reads a comparison again once when its full text disagrees, the
           return { kind: 'text', path: target.path, text, lines: 60, oid: fileOid }
         },
       }
-      harness.mount(harness.react.createElement(ChangeTree, {
+      harness.mountTree(harness.react.createElement(ChangeTree, {
         api, repo: '/repo', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
         context: {}, canReadContent: true, onSetContext() {},
         split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
@@ -983,7 +981,7 @@ test('ChangeTree explains why separate staged and unstaged comparisons of one ro
       },
       async file(_repo, target) { reads.push(target); return { kind: 'missing', path: target.path } },
     }
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/repo', rev: null, rows, budget, folds: { 'merged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {},
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
@@ -1020,7 +1018,7 @@ test('ChangeTree reads files whole on request, within the node budget', async ()
       },
       async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
     }
-    const render = (wholeFile, folds = { 'unstaged|a.js': false, 'unstaged|b.js': false }) => harness.mount(harness.react.createElement(ChangeTree, {
+    const render = (wholeFile, folds = { 'unstaged|a.js': false, 'unstaged|b.js': false }) => harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/whole', rev: null, rows, budget, folds,
       context: {}, canReadContent: true, onSetContext() {}, wholeFile,
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
@@ -1066,7 +1064,7 @@ test('ChangeTree keeps the line being read in place when files turn whole', asyn
     }
     let wholeFile = false
     const control = { current: null }
-    const render = () => harness.mount(harness.react.createElement(ChangeTree, {
+    const render = () => harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/anchor', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {},
       wholeFile,
@@ -1081,14 +1079,15 @@ test('ChangeTree keeps the line being read in place when files turn whole', asyn
     // Lay out a viewport with the added line 300 px below its top; 26
     // unchanged lines of 22 px appear above it once the file reads whole.
     const tree = harness.document.body.querySelector('.vcs-tree')
-    tree.scrollTop = 1000
-    tree.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
+    scrollerOf(tree).scrollTop = 1000
+    scrollerOf(tree).getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
+    tree.offsetHeight = 4000
     const body = harness.document.body.querySelector('.vcs-tree-file-body')
     body.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
     const added = body.querySelector('[data-diff-line="add"]')
     let grown = 0
     added.getBoundingClientRect = () => {
-      const top = 300 + grown - (tree.scrollTop - 1000)
+      const top = 300 + grown - (scrollerOf(tree).scrollTop - 1000)
       return { top, bottom: top + 22, height: 22, left: 0, width: 1000 }
     }
     control.current.preserveLine(() => {
@@ -1099,14 +1098,14 @@ test('ChangeTree keeps the line being read in place when files turn whole', asyn
     await harness.settle()
     assert.equal(body.querySelectorAll('[data-diff-context]').length, 53)
     assert.ok(body.querySelector('[data-diff-line="add"]') === added, 'the added line keeps its element')
-    assert.equal(tree.scrollTop, 1000 + 26 * 22, 'the tree scrolls by what appeared above the line')
+    assert.equal(scrollerOf(tree).scrollTop, 1000 + 26 * 22, 'the tree scrolls by what appeared above the line')
     assert.equal(added.getBoundingClientRect().top, 300)
 
     // Rejected: a render that keeps the choice moves nothing.
-    tree.scrollTop = 1200
+    scrollerOf(tree).scrollTop = 1200
     render()
     await harness.settle()
-    assert.equal(tree.scrollTop, 1200)
+    assert.equal(scrollerOf(tree).scrollTop, 1200)
   })
 })
 
@@ -1145,7 +1144,7 @@ test('ChangeTree renders only the cards and rows concerned as files load and the
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { reads, props } = openCards()
-    harness.mount(harness.react.createElement(ChangeTree, props))
+    harness.mountTree(harness.react.createElement(ChangeTree, props))
     await harness.settle()
     const tree = harness.document.body.querySelector('.vcs-tree')
     const card = key => tree.querySelector(`[data-file-key="${key}"]`)
@@ -1182,7 +1181,7 @@ test('ChangeTree renders only the cards and rows concerned as files load and the
     assert.deepEqual(rows.sort(), ['unstaged|', 'unstaged|a.js', 'unstaged|c.js'])
 
     // A tree that renders for reasons of its own leaves its cards alone.
-    harness.mount(harness.react.createElement(ChangeTree, { ...props, onLeave() {} }))
+    harness.mountTree(harness.react.createElement(ChangeTree, { ...props, onLeave() {} }))
     const { tree: treeRuns, cards } = ran()
     assert.equal(treeRuns, 1)
     assert.deepEqual(cards, [])
@@ -1193,7 +1192,7 @@ test('ChangeTree turns a file back to its changes once loading shows that the li
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { props } = openCards({ added: [1, 19_900, 1] })
-    harness.mount(harness.react.createElement(ChangeTree, { ...props, wholeFile: true }))
+    harness.mountTree(harness.react.createElement(ChangeTree, { ...props, wholeFile: true }))
     harness.intersections[0].trigger(() => true)
     await harness.settle()
     await harness.settle()
@@ -1207,7 +1206,7 @@ test('ChangeTree keeps its Tab stop on the same row as rows arrive above it, and
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { props } = openCards()
-    const show = (...paths) => harness.mount(harness.react.createElement(ChangeTree, {
+    const show = (...paths) => harness.mountTree(harness.react.createElement(ChangeTree, {
       ...props, rows: buildNodeRows([{ id: 'unstaged', header: true, entries: paths.map(path => ({ path, status: 'M' })) }]),
     }))
     const tabStops = () => harness.document.body.querySelectorAll('.vcs-tree-row')
@@ -1234,7 +1233,7 @@ test('clicking a directory puts the cursor on it although the same click changes
         onToggleRow(row, expanded) { setCollapsed({ [row.key]: !expanded }) },
       })
     }
-    harness.mount(harness.react.createElement(Panel, {}))
+    harness.mountTree(harness.react.createElement(Panel, {}))
     const head = key => harness.document.body.querySelector(`[data-row-key="${key}"]`)
     harness.mouseClick(head('unstaged|src/c.js'))
     harness.mouseClick(head('unstaged|docs'))
@@ -1253,7 +1252,7 @@ test('a write from inside a card uses the rows drawn last and follows its file i
     const show = (revision, onStage, { staged = [], unstaged }) => {
       const side = (id, paths) => (paths.length === 0 ? [] : [{ id, header: true, entries: paths.map(path => ({ path, status: 'M' })) }])
       const rows = buildNodeRows([...side('staged', staged), ...side('unstaged', unstaged)])
-      harness.mount(harness.react.createElement(ChangeTree, { ...props, revision, onStage, rows }))
+      harness.mountTree(harness.react.createElement(ChangeTree, { ...props, revision, onStage, rows }))
     }
     show(0, async () => { throw new Error('the first writer is out of date') }, { unstaged: ['a.js', 'b.js', 'c.js'] })
     harness.intersections[0].trigger(() => true)
@@ -1279,7 +1278,7 @@ test('ChangeTree loads every open file where the browser cannot observe the view
     delete globalThis.IntersectionObserver
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { reads, props } = openCards()
-    harness.mount(harness.react.createElement(ChangeTree, { ...props, folds: { ...props.folds, 'unstaged|b.js': true } }))
+    harness.mountTree(harness.react.createElement(ChangeTree, { ...props, folds: { ...props.folds, 'unstaged|b.js': true } }))
     await harness.settle()
     assert.deepEqual(reads, ['a.js', 'c.js'])
   })
@@ -1311,7 +1310,7 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
       },
     }
 
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -1351,13 +1350,13 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     harness.keyDown(harness.document.activeElement, 'j')
     assert.ok(harness.document.activeElement === headers[0])
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
     harness.keyDown(harness.document.activeElement, 'j')
     assert.equal(harness.document.activeElement?.attributes?.get('data-diff-stop'), 'line')
     harness.keyDown(harness.document.activeElement, 'j')
 
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
-    assert.equal(treeEl.scrollTop, 572)
+    assert.equal(scrollerOf(treeEl).scrollTop, 572)
     assert.equal(treeEl.querySelectorAll('.vcs-tree-file-head')[1].attributes.get('aria-expanded'), 'false')
   })
 })
@@ -1389,7 +1388,7 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
       },
     }
 
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -1436,18 +1435,18 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
     harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
     harness.keyDown(harness.document.activeElement, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
-    assert.equal(treeEl.scrollTop, 572)
+    assert.equal(scrollerOf(treeEl).scrollTop, 572)
 
     harness.keyDown(harness.document.activeElement, 'ArrowUp')
     assert.ok(harness.document.activeElement === lines[1])
-    assert.equal(treeEl.scrollTop, 272)
+    assert.equal(scrollerOf(treeEl).scrollTop, 272)
     assert.equal(fileHeads[0].attributes.get('aria-current'), 'location')
 
     harness.keyDown(harness.document.activeElement, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
     harness.keyDown(harness.document.activeElement, 'k')
     assert.ok(harness.document.activeElement === lines[1])
-    assert.equal(treeEl.scrollTop, 272)
+    assert.equal(scrollerOf(treeEl).scrollTop, 272)
     harness.keyDown(harness.document.activeElement, '[')
     assert.ok(harness.document.activeElement === headers[1])
   })
@@ -1505,7 +1504,7 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
       })
     }
 
-    harness.mount(harness.react.createElement(Tree))
+    harness.mountTree(harness.react.createElement(Tree))
     harness.intersections[0].trigger(() => true)
     await harness.settle()
 
@@ -1973,7 +1972,7 @@ test('useElementWidth measures on mount even without ResizeObserver', async () =
   })
 })
 
-test('RepoAtelier folds columns through the layout menu and from the left when the panel narrows', async () => {
+test('RepoAtelier shows one frame, folds Repositories through the layout menu, and shows one column when narrow', async () => {
   const sha = 'd'.repeat(40)
   const json = body => ({ ok: true, status: 200, async json() { return body } })
   const fetchImpl = async url => {
@@ -2022,18 +2021,21 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
   const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   globalThis.fetch = fetchImpl
   Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true })
-  /** The columns the layout shows, and what each header names of the folded ones. */
+  /** The columns the layout shows, and what History's header names of a folded one. */
   const columns = body => ({
     root: body.querySelector('.vcs-root'),
-    shown: body.querySelector('.vcs-root').attributes.get('data-columns'),
-    timeline: body.querySelector('.vcs-sidebar'),
-    detail: body.querySelector('.vcs-content'),
-    resizer: body.querySelector('.vcs-resizer'),
+    shown: shownColumns(body),
     layout: body.querySelector('.vcs-layout-button')?.dataset.layout,
-    folded: column => foldedNames(body, column),
+    folded: foldedNames(body, 'history'),
   })
+  const persisted = scope => JSON.parse(stored.get(`vcs:${scope}`)).layout
+  const resize = async (harness, body, width) => {
+    body.querySelector('.vcs-root').clientWidth = width
+    for (const observer of harness.resizes) observer.callback()
+    await harness.settle()
+  }
   try {
-    // A wide panel shows History beside Step; one repository leaves Repositories folded. The repository is the scope's root,
+    // One repository leaves Repositories folded, and the changes open inside History. The repository is the scope's root,
     // so History's own title already names the scope and no context repeats it.
     await withHarness({ width: 1000 }, async harness => {
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
@@ -2042,67 +2044,42 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
       const body = harness.document.body
 
       let view = columns(body)
-      assert.equal(view.shown, 'history step')
-      assert.notEqual(view.timeline, null)
-      assert.notEqual(view.detail, null)
-      assert.notEqual(view.resizer, null, 'the fixed History column resizes')
+      assert.equal(view.shown, 'history')
       assert.equal(view.layout, 'history')
-      assert.deepEqual(view.folded('history'), [], 'the scope and the repository share one name, said once')
+      assert.deepEqual(view.folded, [], 'the scope and the repository share one name, said once')
       assert.equal(textOf(body.querySelector('.vcs-sidebar').querySelector('.vcs-repo-title')), 'repo')
-      assert.deepEqual(view.folded('step'), [])
-      assert.equal(body.querySelectorAll('.vcs-column-head').length, 2, 'each shown column has one header')
-      assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1, 'one layout button, in the Step header')
-      assert.ok(body.querySelector('.vcs-content').querySelector('.vcs-layout-button') != null)
-      for (const retired of ['.vcs-crumb', '.vcs-column-fold', '.vcs-tile-button', '.vcs-title-jump']) {
-        assert.ok(body.querySelector(retired) == null, `no column carries its own ${retired} control`)
+      assert.ok(body.querySelector('.vcs-timeline').querySelector('.vcs-detail') != null, 'the changes open under their row')
+      assert.equal(body.querySelectorAll('.vcs-column-head').length, 1, 'the frame has one header')
+      assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1)
+      for (const retired of ['.vcs-content', '.vcs-resizer', '.vcs-crumb', '.vcs-column-fold', '.vcs-tile-button', '.vcs-title-jump']) {
+        assert.ok(body.querySelector(retired) == null, `the frame carries no ${retired}`)
       }
 
-      // The menu marks the chosen layout and says which layouts the panel is too narrow to show side by side.
+      // The menu marks the chosen layout.
       harness.mouseClick(body.querySelector('.vcs-layout-button'))
       await harness.settle()
       const item = layout => body.querySelector(`.vcs-layout-item[data-layout="${layout}"]`)
       assert.equal(item('history').attributes.get('aria-checked'), 'true')
-      assert.equal(item('step').attributes.get('aria-checked'), 'false')
-      assert.match(item('repos').attributes.get('aria-description'), /^layout\.narrow/u, 'three columns need 1020px')
-      assert.equal(item('history').attributes.get('aria-description'), undefined, 'two columns fit in 1000px')
+      assert.equal(item('repos').attributes.get('aria-checked'), 'false')
+      assert.equal(item('repos').attributes.get('aria-description'), undefined, 'both columns fit in 1000px')
       assert.ok(body.querySelector('.vcs-layout-reading') == null, 'every column of the layout shows, so nothing takes turns')
       assert.ok(body.querySelector('.vcs-view-jump') == null, 'no host jump, no jump item')
-      assert.deepEqual(['repos', 'history', 'step'].map(layout => textOf(item(layout))),
-        ['layout.repos', 'layout.history', 'layout.step'])
       assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history')
       harness.mouseClick(body.querySelector('.vcs-layout-button'))
       await harness.settle()
 
-      // Step only hands History's place to its name at the start of the Step header.
-      await chooseLayout(harness, body, 'step')
+      await chooseLayout(harness, body, 'repos')
       view = columns(body)
-      assert.equal(view.shown, 'step')
-      assert.equal(view.timeline, null)
-      assert.notEqual(view.detail, null, 'the changes take the full width')
-      assert.equal(view.resizer, null)
-      assert.equal(view.layout, 'step')
-      assert.deepEqual(view.folded('step'), ['history'])
-      assert.equal(textOf(body.querySelector('.vcs-column-context-name[data-column="history"]')), 'repo')
-      assert.equal(JSON.parse(stored.get('vcs:session-columns')).historyFolded, true, 'the fold is kept for the Session')
-
-      // History and step brings History back.
-      await chooseLayout(harness, body, 'history')
-      view = columns(body)
-      assert.equal(view.shown, 'history step')
-      assert.notEqual(view.resizer, null)
-      assert.equal(JSON.parse(stored.get('vcs:session-columns')).historyFolded, false)
-
-      // A Session that folded History opens with it folded.
-      await chooseLayout(harness, body, 'step')
+      assert.equal(view.shown, 'repos history')
+      assert.equal(view.layout, 'repos')
+      assert.ok(body.querySelector('.vcs-resizer') != null, 'the fixed Repositories column resizes')
+      assert.equal(persisted('session-columns'), 'repos', 'the layout is kept for the Session')
     })
     await withHarness({ width: 1000 }, async harness => {
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns', t, locale: 'en-US' }))
       await harness.settle()
-      const view = columns(harness.document.body)
-      assert.equal(view.shown, 'step', 'the restored panel keeps History folded')
-      assert.equal(view.layout, 'step')
-      assert.deepEqual(view.folded('step'), ['history'])
+      assert.equal(columns(harness.document.body).shown, 'repos history', 'the restored panel keeps its layout')
     })
     // A narrow panel shows the column being read; the layout menu offers the layout's columns in turn.
     await withHarness({ width: 620 }, async harness => {
@@ -2110,55 +2087,23 @@ test('RepoAtelier folds columns through the layout menu and from the left when t
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-columns-narrow', t, locale: 'en-US' }))
       await harness.settle()
       const body = harness.document.body
+      assert.equal(columns(body).shown, 'history')
+      assert.deepEqual(await readingChoices(harness, body), [], 'the layout has one column')
+
+      await chooseLayout(harness, body, 'repos')
       let view = columns(body)
       assert.equal(view.root.attributes.get('data-narrow'), 'true')
-      assert.equal(view.shown, 'history', 'History and Step do not fit side by side')
-      assert.equal(view.detail, null)
-      assert.equal(view.resizer, null, 'a lone column takes the whole width')
-      assert.equal(view.timeline.props.style, undefined, 'the lone timeline is not held to the column width')
-      assert.deepEqual(await readingChoices(harness, body), [['history', 'true'], ['step', 'false']])
-
-      // Three columns at 620px fit Repositories beside History; below 580px Repositories shows alone.
-      await chooseLayout(harness, body, 'repos')
-      view = columns(body)
-      assert.equal(view.shown, 'repos history')
-      view.root.clientWidth = 500
-      for (const observer of harness.resizes) observer.callback()
-      await harness.settle()
-      view = columns(body)
       assert.equal(view.shown, 'repos')
-      assert.deepEqual(await readingChoices(harness, body), [['repos', 'true'], ['history', 'false'], ['step', 'false']])
+      assert.deepEqual(await readingChoices(harness, body), [['repos', 'true'], ['history', 'false']])
       await readColumn(harness, body, 'history')
       view = columns(body)
       assert.equal(view.shown, 'history', 'reading History moves past Repositories without folding it')
-      assert.equal(JSON.parse(stored.get('vcs:session-columns-narrow')).reposFolded, false)
-      view.root.clientWidth = 620
-      for (const observer of harness.resizes) observer.callback()
-      await harness.settle()
-      await chooseLayout(harness, body, 'history')
-      view = columns(body)
-      assert.equal(view.shown, 'history')
+      assert.equal(persisted('session-columns-narrow'), 'repos', 'width folds nothing in the saved state')
 
-      // Opening a node reads it in Step; History is named before it.
-      const row = body.querySelector('[data-timeline-index="0"]')
-      assert.ok(row != null)
-      harness.keyDown(row, 'ArrowRight')
-      await harness.settle()
+      // Widening the panel brings Repositories back beside History, and nothing takes turns any more.
+      await resize(harness, body, 1000)
       view = columns(body)
-      assert.equal(view.shown, 'step')
-      assert.deepEqual(view.folded('step'), ['history'])
-      harness.keyDown(view.detail, 'Escape')
-      await harness.settle()
-      view = columns(body)
-      assert.equal(view.shown, 'history', 'Escape moves the reading back left')
-      assert.equal(JSON.parse(stored.get('vcs:session-columns-narrow')).historyFolded, false, 'width folds nothing in the saved state')
-
-      // Widening the panel brings Step back beside History, and nothing takes turns any more.
-      view.root.clientWidth = 1000
-      for (const observer of harness.resizes) observer.callback()
-      await harness.settle()
-      view = columns(body)
-      assert.equal(view.shown, 'history step')
+      assert.equal(view.shown, 'repos history')
       assert.equal(view.root.attributes.get('data-narrow'), undefined)
       assert.deepEqual(await readingChoices(harness, body), [])
     })
@@ -2263,7 +2208,7 @@ async function withGitPanel(repositories, {
   return withHarness({ width }, async harness => {
   const scopeId = 'tiled-git'
   const store = new Map([[storageKey(scopeId), JSON.stringify({
-    repo: repositories[0].path, reposFolded: false, historyFolded: true, tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
+    repo: repositories[0].path, layout: 'tiles', tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
   })]])
   Object.defineProperty(globalThis, 'sessionStorage', {
     value: { getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value) } },
@@ -2383,7 +2328,7 @@ test('locating a branch by name in a different tile opens its history without ch
     assert.equal(persisted().repo, tileBeta)
     assert.equal(persisted().node, tileTopic)
     assert.equal(persisted().ref, 'all')
-    assert.equal(persisted().historyFolded, false)
+    assert.equal(persisted().layout, 'repos')
     assert.deepEqual(writes, [])
   })
 })
@@ -2426,7 +2371,7 @@ test('opening a worktree from a tag keeps its object and commit distinct and nev
 
 test('a narrow repository browser returns to the filtered row and reports a partial push in the visible column', async () => {
   await withGitPanel([tileRepo(tileAlpha, []), tileRepo(tileBeta, [])], {
-    width: 320, panelState: { historyFolded: false }, read: refPage,
+    width: 320, panelState: { layout: 'repos' }, read: refPage,
     write: (_route, request, json) => json({ branch: request.branch, result: 'upstream-failed', pushed: true }),
   }, async ({ harness, body, writes, dialog, submit, scopeId }) => {
     if (!body.querySelector('[aria-label="overview.searchLabel"]')) await readColumn(harness, body, 'repos')
@@ -2506,7 +2451,7 @@ test('browsing in a combined history preserves the checked trees and limits the 
   const sibling = '/fixture/feature'
   const trees = [tileAlpha, sibling]
   const alpha = tileRepo(tileAlpha, [], [tileTree(tileAlpha), tileTree(sibling, { primary: false, branch: 'feature' })])
-  await withGitPanel([alpha, tileRepo(tileBeta, [])], { panelState: { historyFolded: false }, initialWorktrees: trees, read: refPage },
+  await withGitPanel([alpha, tileRepo(tileBeta, [])], { panelState: { layout: 'repos' }, initialWorktrees: trees, read: refPage },
     async ({ harness, body, persisted, dialog, writes }) => {
       if (!body.querySelector('[aria-label="overview.searchLabel"]')) await readColumn(harness, body, 'repos')
       harness.mouseClick(body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`).querySelector('.vcs-open-refs'))
@@ -3014,7 +2959,7 @@ test('a narrow panel returns from the chosen repository to the same filtered lis
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
   const gamma = tileRepo('/fixture/gamma', [], undefined, { ahead: 0, behind: 1 })
   await withGitPanel([alpha, beta, gamma], {
-    width: 620, panelState: { historyFolded: false },
+    width: 500, panelState: { layout: 'repos', expanded: false },
   }, async ({ harness, body, persisted }) => {
     const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
     const chip = state => body.querySelector(`.vcs-state-chip[data-state="${state}"]`)
@@ -3087,9 +3032,9 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.ok(harness.document.activeElement === trigger)
       assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
 
-      // The tiles fold History and Step and fill the panel; the layout button ends the Repositories header and wears the tiles.
+      // The tiles fold History and fill the panel; the layout button ends the Repositories header and wears the tiles.
       assert.equal(shownColumns(body), 'repos')
-      assert.ok((body.querySelector('[data-column="step"]')) == null, 'no change tree or diff beside the tiles')
+      assert.ok(body.querySelector('.vcs-timeline') == null, 'no history beside the tiles')
       const reposHead = body.querySelector('.vcs-column-head[data-column="repos"]')
       assert.equal(reposHead.querySelectorAll('.vcs-layout-button').length, 1)
       assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1)
@@ -3097,9 +3042,8 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.deepEqual(foldedNames(body, 'repos'), [])
       await chooseLayout(harness, body, 'repos')
       assert.ok(body.querySelector('.vcs-tiled') == null)
-      assert.equal(persisted().historyFolded, false)
-      assert.equal(persisted().reposFolded, false, 'leaving the tiles keeps Repositories open as a list')
-      assert.equal(shownColumns(body), 'history step', 'at this width the list folds behind History')
+      assert.equal(persisted().layout, 'repos', 'leaving the tiles keeps Repositories open as a list')
+      assert.equal(shownColumns(body), 'repos history')
       assert.ok(body.querySelector('.vcs-sidebar').contains(harness.document.activeElement), 'unfolding History reads it')
     })
   }
@@ -3109,7 +3053,7 @@ test('the list orders rows by the same order as the tiles and leaves out states 
   const alpha = tileRepo(tileAlpha, [tilePointer('side', tileTopic, { ahead: 1, unique: 1 })])
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   for (const reposOrder of ['attention', 'directory']) {
-    await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: false, historyFolded: false, reposOrder } }, async ({ body }) => {
+    await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'repos', reposOrder } }, async ({ body }) => {
       const rows = body.querySelector('.vcs-overview-list').querySelectorAll('[data-repository]').map(row => row.dataset.repository)
       assert.deepEqual(rows, reposOrder === 'directory' ? [tileAlpha, tileBeta] : [tileBeta, tileAlpha])
       const chips = body.querySelector('.vcs-overview').querySelectorAll('.vcs-state-chip')
@@ -3126,7 +3070,7 @@ test('overview navigation restores each repository’s worktrees, commit, range,
   const alpha = tileRepo(tileAlpha, [], [tileTree(tileAlpha), tileTree(alphaTree, { primary: false })])
   const beta = tileRepo(tileBeta, [], [tileTree(tileBeta), tileTree(betaTree, { primary: false })])
   const commits = [tileMain, ...Array.from({ length: 330 }, (_, index) => (index + 100).toString(16).padStart(40, '0'))]
-  await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: true, historyFolded: false }, commits }, async ({ harness, body, persisted, discovery }) => {
+  await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'history' }, commits }, async ({ harness, body, persisted, discovery }) => {
     const q = selector => body.querySelector(selector)
     const repoRow = path => q(`[data-overview-key="repo:${path}"]`)
     const timelineRow = index => q(`[data-timeline-index="${index}"]`)
@@ -3152,7 +3096,7 @@ test('overview navigation restores each repository’s worktrees, commit, range,
     }
 
     await chooseLayout(harness, body, 'repos')
-    assert.equal(shownColumns(body), 'repos history step', 'a wide panel shows all three columns')
+    assert.equal(shownColumns(body), 'repos history', 'a wide panel shows both columns')
     assert.ok(harness.document.activeElement === repoRow(tileAlpha))
     await setReading(alphaTree, 'HEAD', 5, 148)
     harness.mouseClick(repoRow(tileBeta))
@@ -3174,6 +3118,10 @@ test('overview navigation restores each repository’s worktrees, commit, range,
       assert.equal(timeline().scrollTop, offset)
       assert.equal(timelineRow(index).attributes.get('aria-current'), 'true')
       assert.ok(harness.document.activeElement === timelineRow(index))
+      if (body.querySelector('.vcs-timeline-step') !== null) {
+        assert.ok(harness.keyDown(timelineRow(index), 'ArrowLeft').prevented)
+        assert.ok(harness.document.activeElement === timelineRow(index), 'left closes the open row first')
+      }
       assert.ok(harness.keyDown(timelineRow(index), 'ArrowLeft').prevented)
       assert.ok(harness.document.activeElement === row, 'left returns to the overview cursor')
       assert.equal(body.querySelectorAll('.vcs-timeline').length, 1)
@@ -3194,7 +3142,7 @@ test('the active timeline follows discovery when the current repository disappea
   const first = tileRepo('/fixture/first', [])
   const enclosing = { ...tileRepo(tileAlpha, []), enclosing: true }
   const chosen = tileRepo(tileBeta, [])
-  await withGitPanel([first, enclosing, chosen], { panelState: { repo: chosen.path, reposFolded: null, historyFolded: false } }, async ({
+  await withGitPanel([first, enclosing, chosen], { panelState: { repo: chosen.path, layout: null } }, async ({
     harness, body, reads, persisted, discovery,
   }) => {
     assert.equal(persisted().repo, chosen.path)
@@ -3271,7 +3219,7 @@ test('the overview switches to pending and failed repositories and follows the f
     const title = () => q('.vcs-repo-title')
     const sections = () => list().querySelectorAll('.vcs-overview-section').map(section => textOf(section).split(':')[0])
 
-    assert.equal(shownColumns(harness.document.body), 'repos history step')
+    assert.equal(shownColumns(harness.document.body), 'repos history')
     assert.ok(row(tileAlpha), 'the default overview lists the current repository before its pointers arrive')
     row(tileAlpha).focus()
     assert.equal(textOf(row(tileAlpha).querySelector('[data-current]')), 'overview.current')
@@ -3299,6 +3247,8 @@ test('the overview switches to pending and failed repositories and follows the f
     assert.deepEqual(timelineReads, [tileAlpha, tileBeta])
     assert.ok(row(tileBeta).attributes.has('data-pending'), 'the timeline switches before overview data arrives')
     assert.ok(q('.vcs-sidebar').contains(active()))
+    harness.keyDown(active(), 'ArrowLeft')
+    assert.ok(q('.vcs-sidebar').contains(active()), 'left closes the open row first')
     harness.keyDown(active(), 'ArrowLeft')
     assert.ok(active() === row(tileBeta))
 
@@ -3336,7 +3286,7 @@ test('the overview switches to pending and failed repositories and follows the f
 test('restoring an open overview expands the current quiet group and sets its cursor without taking focus', async () => {
   const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   const beta = tileRepo(tileBeta, [])
-  await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: false, historyFolded: false, repo: tileBeta } }, async ({ harness, body }) => {
+  await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'repos', repo: tileBeta } }, async ({ harness, body }) => {
     const current = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
     assert.ok(current.classList.contains('vcs-overview-quiet-row'))
     assert.equal(current.props.tabIndex, 0)
@@ -3348,7 +3298,7 @@ test('restoring an open overview expands the current quiet group and sets its cu
 test('the in-sync heading folds its group on the same button and holds the fold while the current repository stays', async () => {
   const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   const beta = tileRepo(tileBeta, [])
-  await withGitPanel([alpha, beta], { width: 1200, panelState: { reposFolded: false, historyFolded: false, repo: tileBeta } }, async ({ harness, body }) => {
+  await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'repos', repo: tileBeta } }, async ({ harness, body }) => {
     const q = selector => body.querySelector(selector)
     const row = () => q(`[data-overview-key="repo:${tileBeta}"]`)
     const heading = q('.vcs-overview-quiet-heading')
@@ -3368,7 +3318,7 @@ test('the in-sync heading folds its group on the same button and holds the fold 
     assert.equal(q('.vcs-overview-quiet-heading'), null)
     harness.mouseClick(q(`[data-overview-key="repo:${tileAlpha}"]`))
     await harness.settle()
-    assert.equal(shownColumns(body), 'repos history step', 'a choice beside History keeps the list on show')
+    assert.equal(shownColumns(body), 'repos history', 'a choice beside History keeps the list on show')
     assert.ok(row() == null, 'switching to a repository that needs attention keeps the fold')
 
     summary.focus()
@@ -3384,13 +3334,13 @@ test('the in-sync heading folds its group on the same button and holds the fold 
 test('a narrow panel reads Repositories alone and moves the reading to History on any choice', async () => {
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
-  await withGitPanel([alpha, beta], { width: 700, panelState: { reposFolded: null, historyFolded: false } }, async ({ harness, body, reads, persisted }) => {
+  await withGitPanel([alpha, beta], { width: 700, panelState: { layout: null } }, async ({ harness, body, reads, persisted }) => {
     const q = selector => body.querySelector(selector)
     const open = async () => {
       await chooseLayout(harness, body, 'repos')
-      assert.equal(shownColumns(body), 'repos history')
+      assert.equal(shownColumns(body), 'repos')
     }
-    assert.equal(shownColumns(body), 'repos history', 'a first listing with a choice starts at Repositories')
+    assert.equal(shownColumns(body), 'repos', 'a first listing with a choice starts at Repositories')
     assert.ok(harness.document.activeElement === q(`[data-overview-key="repo:${tileAlpha}"]`),
       'keyboard focus lands on the list rather than a folded timeline')
     harness.mouseClick(q(`[data-overview-key="repo:${tileBeta}"]`))
@@ -3399,7 +3349,7 @@ test('a narrow panel reads Repositories alone and moves the reading to History o
     assert.equal(shownColumns(body), 'history')
     assert.deepEqual(foldedNames(body, 'history'), ['repos'], 'History names the Repositories column the width hides')
     assert.ok(q('.vcs-sidebar').querySelector('.vcs-layout-button') != null, 'the lone column ends with the layout button')
-    assert.equal(persisted().reposFolded, false, 'the reading moved right; nothing was folded')
+    assert.equal(persisted().layout, 'repos', 'the reading moved right; nothing was folded')
     assert.equal(reads.log.at(-1), tileBeta)
 
     await open()
@@ -3562,9 +3512,10 @@ test('Timeline +N overflow pill pairs with clickable/keyboard DetailPane ref bad
     assert.ok(timeline != null)
     assert.ok(detail != null)
 
-    // Timeline keeps row spans (no button tab stops) and summarizes 4th ref as +1.
-    assert.equal(timeline.querySelectorAll('.vcs-ref-button').length, 0)
-    const more = timeline.querySelector('.vcs-ref-more')
+    // A row keeps its refs as spans (no button tab stops) and summarizes the 4th as +1.
+    const row = timeline.querySelector('[data-timeline-index="1"]')
+    assert.equal(row.querySelectorAll('.vcs-ref-button').length, 0)
+    const more = row.querySelector('.vcs-ref-more')
     assert.ok(more != null)
     assert.equal(textOf(more), '+1')
     assert.ok(more.attributes.get('title').includes('v2.0'))
@@ -3664,21 +3615,21 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     const { LayoutMenu } = await loadClientModule('src/react/LayoutMenu.tsx', harness)
     const calls = []
     const render = (props = {}) => harness.mount(harness.react.createElement(LayoutMenu, {
-      layout: 'step', width: 0, onLayout: layout => { calls.push(`layout:${layout}`) }, t, ...props,
+      layout: 'history', width: 0, onLayout: layout => { calls.push(`layout:${layout}`) }, t, ...props,
     }))
     const body = harness.document.body
     const trigger = () => body.querySelector('.vcs-layout-button')
     render()
-    assert.equal(trigger().dataset.layout, 'step', 'the button wears the chosen layout')
+    assert.equal(trigger().dataset.layout, 'history', 'the button wears the chosen layout')
     assert.equal(trigger().attributes.get('aria-haspopup'), 'menu')
     harness.keyDown(trigger(), 'ArrowDown')
     await harness.settle()
     const items = body.querySelectorAll('.vcs-layout-item')
-    assert.deepEqual(items.map(item => item.dataset.layout), ['repos', 'history', 'step', 'tiles'])
-    assert.deepEqual(items.map(textOf), ['layout.repos', 'layout.history', 'layout.step', 'layout.tiles'])
-    assert.ok(harness.document.activeElement === items[2], 'the menu opens on the chosen layout')
+    assert.deepEqual(items.map(item => item.dataset.layout), ['repos', 'history', 'tiles'])
+    assert.deepEqual(items.map(textOf), ['layout.repos', 'layout.history', 'layout.tiles'])
+    assert.ok(harness.document.activeElement === items[1], 'the menu opens on the chosen layout')
     // Before the panel is measured no layout is called too wide.
-    assert.deepEqual(items.map(item => item.attributes.get('aria-description')), [undefined, undefined, undefined, undefined])
+    assert.deepEqual(items.map(item => item.attributes.get('aria-description')), [undefined, undefined, undefined])
     assert.ok(body.querySelector('.vcs-layout-reading') == null)
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
@@ -3695,18 +3646,18 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     assert.ok(body.querySelector('.vcs-layout-menu') == null)
 
     // A panel narrower than its layout lists the layout's columns, marks the one on show, and reads the chosen one.
-    render({ layout: 'repos', width: 500, reading: { current: 'repos', columns: ['repos', 'history', 'step'], onRead: column => { calls.push(`read:${column}`) } } })
+    render({ layout: 'repos', width: 500, reading: { current: 'repos', onRead: column => { calls.push(`read:${column}`) } } })
     harness.mouseClick(trigger())
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-layout-item[data-layout="step"]').attributes.get('aria-description'), undefined, 'Step alone fits')
-    assert.match(body.querySelector('.vcs-layout-item[data-layout="history"]').attributes.get('aria-description'), /^layout\.narrow/u)
+    assert.equal(body.querySelector('.vcs-layout-item[data-layout="history"]').attributes.get('aria-description'), undefined, 'History alone fits')
+    assert.match(body.querySelector('.vcs-layout-item[data-layout="repos"]').attributes.get('aria-description'), /^layout\.narrow/u)
     const reading = body.querySelectorAll('.vcs-layout-reading')
     assert.deepEqual(reading.map(item => [item.dataset.column, item.attributes.get('aria-checked')]),
-      [['repos', 'true'], ['history', 'false'], ['step', 'false']])
-    assert.deepEqual(reading.map(textOf), ['column.repos', 'column.history', 'column.step'])
-    harness.mouseClick(reading[2])
+      [['repos', 'true'], ['history', 'false']])
+    assert.deepEqual(reading.map(textOf), ['column.repos', 'column.history'])
+    harness.mouseClick(reading[1])
     await harness.settle()
-    assert.equal(calls.at(-1), 'read:step')
+    assert.equal(calls.at(-1), 'read:history')
     assert.ok(body.querySelector('.vcs-layout-menu') == null)
   })
 })
@@ -3798,19 +3749,16 @@ test('HistoryHeader names the repository in its title row and the folded columns
   })
 })
 
-test('a repository leads with its name in History and keeps path order where folded History leaves its name', async () => {
+test('a repository leads with its name in History', async () => {
   const nested = '/fixture/packages/deadbeaf'
-  for (const historyFolded of [false, true]) {
-    await withGitPanel([tileRepo(nested, []), tileRepo(tileAlpha, [])], {
-      width: 1000, panelState: { repo: nested, reposFolded: true, historyFolded },
-    }, async ({ body }) => {
-      const name = body.querySelector(historyFolded ? '.vcs-column-context-name[data-column="history"]' : '.vcs-repo-title')
-      assert.equal(shownColumns(body), historyFolded ? 'step' : 'history step')
-      assert.equal(textOf(name), historyFolded ? 'packages/deadbeaf' : 'deadbeaf packages')
-      assert.equal(name.querySelectorAll('.vcs-icon').length, historyFolded ? 0 : 1, 'a breadcrumb step is plain text')
-      assert.equal(name.attributes.get('title'), historyFolded ? nested : 'packages/deadbeaf')
-    })
-  }
+  await withGitPanel([tileRepo(nested, []), tileRepo(tileAlpha, [])], {
+    width: 1000, panelState: { repo: nested, layout: 'history' },
+  }, async ({ body }) => {
+    const name = body.querySelector('.vcs-repo-title')
+    assert.equal(textOf(name), 'deadbeaf packages')
+    assert.equal(name.querySelectorAll('.vcs-icon').length, 1)
+    assert.equal(name.attributes.get('title'), 'packages/deadbeaf')
+  })
 })
 
 test('RepoAtelier offers the host view jump in the layout menu and leaves titles and the SHA as names', async () => {
@@ -3825,7 +3773,7 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
   try {
     await withGitPanel([tileRepo(tileAlpha, [])], {
       width: 1000,
-      panelState: { repo: tileAlpha, reposFolded: true, historyFolded: false },
+      panelState: { repo: tileAlpha, layout: 'history' },
       commits: [sha],
     }, async ({ harness, body }) => {
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
@@ -3843,36 +3791,24 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
         harness.mouseClick(item)
       })
 
-      // Two columns: no title carries the jump; the layout menu does.
-      assert.equal(shownColumns(body), 'history step')
+      // No title carries the jump; the layout menu does.
+      assert.equal(shownColumns(body), 'history')
       assert.ok(body.querySelector('.vcs-title-jump') == null)
       assert.equal(textOf(body.querySelector('.vcs-sidebar').querySelector('.vcs-repo-title')), 'alpha')
       await jumpItem()
       assert.equal(jumps.length, 1)
       assert.ok(body.querySelector('.vcs-layout-menu') == null, 'the jump closes the menu')
 
-      // Step alone: the working tree's title is a name, and the jump is still in the menu.
-      harness.mouseClick(body.querySelector('[data-timeline-index="0"]'))
-      await harness.settle()
-      await chooseLayout(harness, body, 'step')
-      assert.equal(shownColumns(body), 'step')
-      assert.equal(body.querySelector('.vcs-content').querySelector('.vcs-detail-title').tagName, 'STRONG')
-      await jumpItem()
-      assert.equal(jumps.length, 2)
-
-      // A commit read alone: its SHA only copies.
-      await chooseLayout(harness, body, 'history')
+      // A commit's SHA only copies.
       harness.mouseClick(body.querySelector('[data-timeline-index="1"]'))
       await harness.settle()
-      await chooseLayout(harness, body, 'step')
-      assert.equal(shownColumns(body), 'step')
       assert.ok(body.querySelector('.vcs-sha-jump') == null)
-      const shaButton = body.querySelector('.vcs-content').querySelector('.vcs-sha-button')
+      const shaButton = body.querySelector('.vcs-timeline-step').querySelector('.vcs-sha-button')
       assert.match(textOf(shaButton), new RegExp(sha.slice(0, 7), 'u'))
       harness.mouseClick(shaButton)
       await harness.settle()
       assert.deepEqual(copied, [sha])
-      assert.equal(jumps.length, 2)
+      assert.equal(jumps.length, 1)
     })
   } finally {
     if (savedClipboard === undefined) delete globalThis.navigator.clipboard
@@ -4051,7 +3987,7 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
   try {
     await withGitPanel([alpha, beta], {
       width: 1200,
-      panelState: { reposFolded: true, historyFolded: false },
+      panelState: { layout: 'history' },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.sync')
         if (body.repo === tileAlpha) await sync.promise
@@ -4112,7 +4048,7 @@ test('overview rows sync their own repository in place and keep turning until th
   const answers = new Map([[tileAlpha, Promise.withResolvers()], [tileBeta, Promise.withResolvers()]])
   try {
     await withGitPanel([alpha, beta, detached], {
-      width: 1200, panelState: { reposFolded: false, historyFolded: false },
+      width: 1200, panelState: { layout: 'repos' },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.sync')
         return json(await answers.get(body.repo).promise)
@@ -4176,7 +4112,7 @@ const openContextMenu = (element, clientX = 20, clientY = 20) => {
 
 test('commit row merge keeps the subject and sends the paused choice with the displayed receiver', async () => {
   await withGitPanel([tileRepo(tileAlpha, [])], {
-    panelState: { historyFolded: false },
+    panelState: { layout: 'repos' },
     write: (_route, _request, json) => json({ sha: tileTopic, current: 'main', result: 'merge-pending' }),
   }, async ({ harness, body, dialog, submit, writes, scopeId }) => {
     openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(tileTopic.slice(0, 7))))
@@ -4246,7 +4182,7 @@ test('targeted pull shows the fetch step, refreshes after a blocked merge and ex
 test('reset confirms the displayed checkout and requires a fresh decision on a stale receiver', async () => {
   const repo = tileRepo(tileAlpha, [])
   await withGitPanel([repo], {
-    width: 1200, panelState: { historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write: (_route, _request, json) => json({
       error: { code: 'checkout-stale', currentRef: 'refs/heads/other', currentHead: tileLoose },
     }, 409),
@@ -4281,7 +4217,7 @@ test('reset confirms the displayed checkout and requires a fresh decision on a s
 
 test('choosing another reset mode clears only the hard reset obstruction', async () => {
   await withGitPanel([tileRepo(tileAlpha, [])], {
-    width: 1200, panelState: { historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write: (_route, _request, json) => json({ error: { code: 'checkout-obstructed', path: 'local.data' } }, 409),
   }, async ({ harness, body, dialog, submit, writes }) => {
     const mode = value => dialog().querySelector('[id="vcs-reset-mode"]').props.onChange({ currentTarget: { value } })
@@ -4307,7 +4243,7 @@ test('overview rows open a context menu on Sync without changing panel selection
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
   let failBetaFetch = false
   await withGitPanel([tileRepo(tileAlpha, []), beta, detached], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write(path, body, json) {
       if (path === '/api/vcs.fetch') {
         assert.equal(body.mode, 'manual')
@@ -4369,7 +4305,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
   const holdAlpha = Promise.withResolvers()
   try {
     await withGitPanel([unpub, beta], {
-      width: 1200, panelState: { reposFolded: false, historyFolded: false },
+      width: 1200, panelState: { layout: 'repos' },
       read(query) {
         if (query.pathname !== '/api/vcs.remotes') return {}
         assert.equal(query.searchParams.get('repo'), tileAlpha)
@@ -4464,7 +4400,7 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 2 })
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
   await withGitPanel([alpha, detached], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write(path, body, json) {
       if (path === '/api/vcs.fetch') return json({ outcome: 'fetched', remote: 'origin' })
       assert.equal(path, '/api/vcs.sync')
@@ -4549,7 +4485,7 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
   const delta = tileRepo(tileDelta, [], undefined, { ahead: 0, behind: 2 })
   let scopeRevision = 1
   await withGitPanel([alpha, beta, gamma, delta], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write(path, body, json, discovery) {
       if (path === '/api/vcs.batch-scope') {
         assert.equal(body.scopeId, 'tiled-git')
@@ -4633,7 +4569,7 @@ test('a narrowed scope with nothing to sync says so and keeps the batch from run
   level.pointers.at(-1).time = recent
   const diverged = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 2 })
   await withGitPanel([level, diverged], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false }, batchScope: 'clean',
+    width: 1200, panelState: { layout: 'repos' }, batchScope: 'clean',
   }, async ({ harness, body, writes }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')
     const allSync = () => body.querySelector('.vcs-batch-sync')
@@ -4652,7 +4588,7 @@ test('a batch scope save retries after another window edits the workspace config
   const beta = tileRepo(tileBeta, [])
   let attempts = 0
   await withGitPanel([alpha, beta], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write(path, body, json, discovery) {
       assert.equal(path, '/api/vcs.batch-scope')
       attempts += 1
@@ -4681,7 +4617,7 @@ test('a failed batch scope save reverts the displayed scope and reports the fail
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 1, behind: 0 })
   const beta = tileRepo(tileBeta, [])
   await withGitPanel([alpha, beta], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     write(path, body, json) {
       assert.equal(path, '/api/vcs.batch-scope')
       assert.equal(body.batchScope, 'active')
@@ -4774,7 +4710,7 @@ test('first push from a different repository row keeps the confirmed target visi
   const beta = tileRepo(tileBeta, [])
   beta.pointers[0].upstream = null
   await withGitPanel([tileRepo(tileAlpha, []), beta], {
-    width: 1200, panelState: { reposFolded: false, historyFolded: false },
+    width: 1200, panelState: { layout: 'repos' },
     read: query => query.pathname === '/api/vcs.remotes' && query.searchParams.get('repo') === tileBeta
       ? { branch: 'main', remote: 'fork' } : {},
     write: (_route, _request, json) => json({ error: { code: 'publish-stale' } }, 409),
@@ -4799,7 +4735,7 @@ test('first push from a different repository row keeps the confirmed target visi
 test('automatic fetch waits for the panel, document and window, then reattempts on return without showing failures', async () => {
   const answer = Promise.withResolvers()
   await withGitPanel([tileRepo(tileAlpha, [])], {
-    panelState: { reposFolded: true, historyFolded: false },
+    panelState: { layout: 'history' },
     async write(path, request, json) {
       assert.equal(path, '/api/vcs.fetch')
       assert.equal(request.mode, 'auto')
@@ -4855,7 +4791,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
   const first = Promise.withResolvers()
   try {
     await withGitPanel([alpha, beta, detached], {
-      width: 1200, panelState: { reposFolded: false, historyFolded: false },
+      width: 1200, panelState: { layout: 'repos' },
       async write(path, { repo }, json) {
         assert.equal(path, '/api/vcs.sync')
         if (repo === tileAlpha) {
@@ -4923,7 +4859,7 @@ test('an overview row sync is unavailable while another write holds its reposito
   const push = Promise.withResolvers()
   try {
     await withGitPanel([alpha, tileRepo(tileBeta, [])], {
-      width: 1200, panelState: { reposFolded: false, historyFolded: false },
+      width: 1200, panelState: { layout: 'repos' },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.branch')
         await push.promise
@@ -5168,7 +5104,7 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     const writes = []
     const onStage = async target => { writes.push(target); return true }
     const mount = (groups, { writable = true, stageDisabled = false } = {}) => {
-      harness.mount(harness.react.createElement(ChangeTree, {
+      harness.mountTree(harness.react.createElement(ChangeTree, {
         api: { async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
         repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false, diffStyle: 'auto',
         revision: 0, cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
@@ -5269,7 +5205,7 @@ test('ChangeTree keeps the cursor on the focused row when a refresh restores the
       { id: 'unstaged', header: true, entries: [{ path: 'src/b.js', status: 'M' }, { path: 'src/c.js', status: 'M' }] },
     ]
     const mount = revision => {
-      harness.mount(harness.react.createElement(ChangeTree, {
+      harness.mountTree(harness.react.createElement(ChangeTree, {
         api: { async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
         repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false, diffStyle: 'auto',
         revision, cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
@@ -5387,7 +5323,7 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
       kind: 'text', path: 'example.txt', before: true, after: true, indexOid: 'idx1', lineStaging: true, fingerprint: 'u'.repeat(64),
       hunks: [{ oldStart: 1, newStart: 1, oldLines: 2, newLines: 4, lines: [' ctx', ' stagedAdd', '+unstagedAdd1', '+unstagedAdd2'] }],
     }
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff(_repo, target) { return target.scope === 'staged' ? stagedDiff : unstagedDiff } },
       repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: { 'merged|example.txt': false },
       split: false, wrap: false, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
@@ -5468,7 +5404,7 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
       header: true,
       entries: [{ path: 'src/multi.js', status: 'M', added: stagedFirst ? 1 : 2, deleted: 0 }],
     }]
-    const renderTree = revision => harness.mount(harness.react.createElement(ChangeTree, {
+    const renderTree = revision => harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() { return makeDiff() } },
       repo: '/repo', rev: null, rows: buildNodeRows(makeGroups()), budget: new Map(),
       folds: { 'unstaged|src/multi.js': false }, split: false, wrap: false, diffStyle: 'auto', revision,
@@ -5541,7 +5477,7 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
         { id: 'staged', header: true, entries: [entry('a.ts')] },
         { id: 'unstaged', header: true, entries: [entry('a.ts'), entry('b.ts')] },
       ])
-      const renderTree = (revision, rows, stageDisabled = false) => harness.mount(harness.react.createElement(ChangeTree, {
+      const renderTree = (revision, rows, stageDisabled = false) => harness.mountTree(harness.react.createElement(ChangeTree, {
         api, repo: '/repo', rev: null, rows, budget: new Map(),
         folds: { 'unstaged|a.ts': false }, split: false, wrap: false, diffStyle: 'auto', revision,
         cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
@@ -5609,7 +5545,7 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
         ? { oldStart: 1, newStart: 1, oldLines: 2, newLines: 4, lines: [' a', '+new1', '+new2', ' b'] }
         : { oldStart: 1, newStart: 1, oldLines: 3, newLines: 4, lines: [' a', '-old1', '+new1', '+new2', ' b'] }],
     })
-    const renderTree = revision => harness.mount(harness.react.createElement(ChangeTree, {
+    const renderTree = revision => harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() { return makeDiff() } },
       repo: '/repo', rev: null,
       rows: buildNodeRows([{ id: 'unstaged', header: true, entries: [{ path: 'src/lines.js', status: 'M', added: 2, deleted: staged ? 0 : 1 }] }]),
@@ -5739,7 +5675,7 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
   await withHarness({ width: 1200 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const writes = []
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() {
         return {
           kind: 'text', path: 'src/pair.js', before: true, after: true, lineStaging: true, fingerprint: 'c'.repeat(64),
@@ -5800,7 +5736,7 @@ test('ChangeTree writes both halves of a rewritten line by its number, with s, a
   await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const writes = []
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() {
         return {
           kind: 'text', path: 'src/pair.js', before: true, after: true, lineStaging: true, fingerprint: 'c'.repeat(64),
@@ -5864,7 +5800,7 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
       split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
     }
-    const render = diffStyle => harness.mount(harness.react.createElement(ChangeTree, { ...props, diffStyle }))
+    const render = diffStyle => harness.mountTree(harness.react.createElement(ChangeTree, { ...props, diffStyle }))
     render('lines')
     harness.intersections.at(-1).trigger(() => true)
     await harness.settle()
@@ -5872,7 +5808,7 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
 
     // Every line is 22 px tall; the second deletion is the first line below the file header, 26 px down.
     const tree = harness.document.body.querySelector('.vcs-tree')
-    tree.scrollTop = 1000
+    scrollerOf(tree).scrollTop = 1000
     tree.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
     const body = harness.document.body.querySelector('.vcs-tree-file-body')
     body.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
@@ -5881,7 +5817,7 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
     const layOut = () => {
       for (const element of body.querySelectorAll('[data-diff-line]')) {
         element.getBoundingClientRect = () => {
-          const top = lines().indexOf(element) * 22 - 40 - (tree.scrollTop - 1000)
+          const top = lines().indexOf(element) * 22 - 40 - (scrollerOf(tree).scrollTop - 1000)
           return { top, bottom: top + 22, height: 22, left: 0, width: 1000 }
         }
       }
@@ -6272,15 +6208,15 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.ok(harness.document.activeElement === button())
     assert.ok(menu() == null)
 
-    rows()[0].props.onClick()
-    await harness.settle()
+    assert.equal(rows()[0].attributes.get('aria-expanded'), 'true')
     body.querySelector('.vcs-tree-dir-head').props.onClick()
     await harness.settle()
     assert.equal(mainDirectorySignal.aborted, false)
-    rows()[1].props.onClick()
+    harness.mouseClick(rows()[1])
     await harness.settle()
     assert.equal(mainDirectorySignal.aborted, true)
-    assert.match(textOf(body.querySelector('.vcs-detail-title')), /other tree/u)
+    assert.equal(rows()[1].attributes.get('aria-expanded'), 'true')
+    assert.match(textOf(rows()[1]), /other tree/u)
     body.querySelector('.vcs-tree-dir-head').props.onClick()
     await harness.settle()
     releaseMainDirectory()
@@ -6292,7 +6228,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.mouseClick(previewStage)
     await harness.settle()
     assert.deepEqual(writes, [], 'a sibling preview has no staging action')
-    assert.doesNotMatch(textOf(body.querySelector('.vcs-content')), /source\.txt/u)
+    assert.doesNotMatch(textOf(body.querySelector('.vcs-timeline-step')), /source\.txt/u)
     body.querySelector('.vcs-tree-file-head').props.onClick()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
@@ -6973,11 +6909,10 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.ok(body.querySelector('.vcs-branch-name') == null, 'Jujutsu offers no branch switch')
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@vvvvvvvv')
 
-    // Read the working copy in Step, as a reader would.
+    // Read the working copy's step, as a reader would.
     harness.keyClick(body.querySelector('.vcs-working-copy-row'))
     await harness.settle()
-    assert.equal(shownColumns(body), 'history step')
-    assert.match(textOf(body.querySelector('.vcs-content')), /@working copy/u)
+    assert.match(textOf(body.querySelector('.vcs-timeline-step')), /working copy/u)
 
     backend = 'git'
     clickHistoryRefresh(harness, body, 'top.refreshSnapshots')
@@ -6986,8 +6921,8 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.ok(reads.filter(read => read === 'log:git').length > 0, 'history is reread through Git')
     assert.ok(body.querySelector('.vcs-working-copy-row') == null, 'the old working-copy commit leaves the view')
     assert.equal(textOf(body.querySelector('.vcs-branch-name')), 'main')
-    assert.doesNotMatch(textOf(body.querySelector('.vcs-content')), /working copy/u, 'Step leaves the vanished working copy')
-    assert.match(textOf(body.querySelector('.vcs-content')), /git history/u)
+    assert.doesNotMatch(textOf(body.querySelector('.vcs-timeline-step')), /working copy/u, 'the step leaves the vanished working copy')
+    assert.match(textOf(body.querySelector('.vcs-timeline-step')), /git history/u)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /git history/u)
   })
 })
@@ -7171,7 +7106,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.ok((body.querySelector('[aria-label="diff.wrapAria"]')) == null, 'no display toggle stands in the header')
     assert.ok((body.querySelector('[aria-label="tree.collapseAll"]')) != null)
     // The tools row starts with collapse-all, and ends with the way into the files and the Render menu.
-    const toolbar = body.querySelector('.vcs-detail-toolbar')
+    const toolbar = body.querySelector('.vcs-step-bar')
     const toolsStart = toolbar.querySelector('.vcs-column-tools-start')
     const toolsEnd = toolbar.querySelector('.vcs-column-tools-end')
     assert.ok(toolsStart.contains(body.querySelector('[aria-label="tree.collapseAll"]')))
@@ -7511,13 +7446,13 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
       assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
 
       const treeEl = harness.document.body.querySelector('.vcs-tree')
-      treeEl.scrollTop = 75
+      scrollerOf(treeEl).scrollTop = 75
       harness.document.activeElement = harness.document.body
       harness.dispatchWindow('focus')
       harness.document.visibilityState = 'visible'
       harness.dispatchDocument('visibilitychange')
       assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
-      assert.equal(treeEl.scrollTop, 75, 'restoring window focus does not reset scroll position')
+      assert.equal(scrollerOf(treeEl).scrollTop, 75, 'restoring window focus does not reset scroll position')
     })
   } finally {
     globalThis.fetch = savedFetch
@@ -7525,7 +7460,7 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
 })
 
 test('the overview gear opens repository management with an empty drawer and refreshes after a successful save', async () => {
-  await withHarness({ width: 700 }, async harness => {
+  await withHarness({ width: 1000 }, async harness => {
   const requests = []
   const posts = []
   const scopeId = 'session-repository-config'
@@ -7620,7 +7555,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
     await harness.settle()
     assert.equal(textOf(q('.vcs-repo-title')), 'top.noRepository')
-    // An empty scope still offers the three-column layout.
+    // An empty scope still offers Repositories.
     await chooseLayout(harness, document.body, 'repos')
     assert.notEqual(q('.vcs-repos-column'), null)
     assert.ok(document.activeElement === gear(), 'an empty overview lands at the management entry')
@@ -7849,7 +7784,7 @@ test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above
   let savedConfig = null
   await withGitPanel(repos, {
     width: 1200,
-    panelState: { reposFolded: false, historyFolded: false },
+    panelState: { layout: 'repos' },
     batchConcurrency: 4,
     async write(path, body, json, discovery) {
       if (path === '/api/vcs.repository-config') {
@@ -8014,13 +7949,10 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     const all = ['/api/vcs.log', '/api/vcs.repositories', '/api/vcs.status']
     const row = path => document.body.querySelector(`[data-row-key="merged|${path}"]`)
     const emit = (source, ...domains) => source.dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains }) }))
-    const narrowStat = () => document.body.querySelector('.vcs-detail-stat-narrow')
     const grayStat = container => container?.querySelector('.vcs-untracked-stat') ?? null
     const grayText = container => textOf(grayStat(container)?.querySelector('[aria-hidden="true"]'))
     const assertUntrackedLines = expected => {
       assert.equal(grayText(document.body.querySelector('.vcs-timeline')), expected)
-      assert.equal(grayText(document.body.querySelector('.vcs-detail-toolbar')), expected)
-      assert.equal(grayText(narrowStat()), expected)
     }
 
     mount(true, 1)
@@ -8120,8 +8052,7 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     emit(currentWatch, 'working')
     await settleWatch()
     assert.ok(document.body.querySelector('.vcs-untracked-stat') == null)
-    assert.ok(narrowStat() != null)
-    assert.equal(textOf(narrowStat().querySelector('.vcs-add')), '+1')
+    assert.equal(textOf(document.body.querySelector('.vcs-timeline').querySelector('.vcs-add')), '+1')
   } finally {
     pendingStatus?.resolve()
   }
@@ -8156,6 +8087,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
         status: null,
         worktrees: [{ id: 'worktree:/repo', path: '/repo', label: 'Working tree', status: null, statusState: 'ready', refLabel: null }],
         selectedRow: selected,
+        selection: rows[selected].node,
         onSelectRow(idx) { selected = idx; renderTimeline() },
         onMove(delta) {
           selected = Math.max(0, Math.min(commits.length, selected + delta))
@@ -8249,7 +8181,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
         }
       },
     }
-    harness.mount(harness.react.createElement(ChangeTree, {
+    harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
       repo: '/repo',
       rev: null,
@@ -8273,7 +8205,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    treeEl.scrollHeight = 1500
+    treeEl.offsetHeight = 1500
     const groupWrap = treeEl.querySelector('.vcs-tree-group')
     const [fileA, fileB] = treeEl.querySelectorAll('.vcs-tree-file')
     const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
@@ -8291,9 +8223,9 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     // Row 0 (`group`) scrolled down -> `{` / `ArrowUp` scrolls scrollTop back to 0 for the commit header.
     const groupBtn = treeEl.querySelector('.vcs-tree-group-head')
     groupBtn.focus()
-    treeEl.scrollTop = 80
+    scrollerOf(treeEl).scrollTop = 80
     harness.keyDown(groupBtn, 'ArrowUp')
-    assert.equal(treeEl.scrollTop, 0, 'ArrowUp on top row scrolls header into view')
+    assert.equal(scrollerOf(treeEl).scrollTop, 0, 'ArrowUp on top row scrolls header into view')
 
     // `}` onto open file a.js, then `ArrowRight` enters hunk 0 directly.
     harness.keyDown(groupBtn, '}')
@@ -8303,13 +8235,13 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 
     // PageDown, PageUp, End, Home.
     harness.keyDown(headers[0], 'PageDown')
-    assert.equal(treeEl.scrollTop > 0, true)
+    assert.equal(scrollerOf(treeEl).scrollTop > 0, true)
     harness.keyDown(harness.document.activeElement, 'End')
     assert.ok(harness.document.activeElement === ([...treeEl.querySelectorAll('[data-diff-stop="line"]')].at(-1)))
     harness.keyDown(harness.document.activeElement, 'PageUp')
-    assert.equal(treeEl.scrollTop < 1000, true)
+    assert.equal(scrollerOf(treeEl).scrollTop < 1000, true)
     harness.keyDown(harness.document.activeElement, 'Home')
-    assert.equal(treeEl.scrollTop, 0)
+    assert.equal(scrollerOf(treeEl).scrollTop, 0)
     assert.ok(harness.document.activeElement === groupBtn)
 
     // Clicking a diff line puts the cursor on that line; a non-collapsed text selection keeps selection intact.
@@ -8392,7 +8324,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
       const body = harnessNarrow.document.body
       harnessNarrow.mouseClick(body.querySelector('[data-timeline-index="2"]'))
       await harnessNarrow.settle()
-      assert.equal(body.querySelector('.vcs-content') !== null, true)
+      assert.equal(body.querySelector('.vcs-timeline-step') !== null, true)
       assert.equal(body.querySelector('.vcs-root').contains(harnessNarrow.document.activeElement), true)
       harnessNarrow.keyDown(harnessNarrow.document.activeElement, 'ArrowLeft')
       await harnessNarrow.settle()
@@ -8427,10 +8359,102 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
   }
 })
 
+test('a timeline row opens its changes below itself, and closes them again', async () => {
+  const commits = [tileMain, tileTopic, tileLoose]
+  const file = { path: 'a.js', status: 'M', added: 1, deleted: 0 }
+  await withGitPanel([tileRepo(tileAlpha, [])], {
+    width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits,
+    read: ({ pathname, searchParams }) => pathname === '/api/vcs.commit'
+      ? { commit: { sha: searchParams.get('sha'), parents: [], refs: [], author: 'Ada', authorTime: 0, committer: 'Ada', committerTime: 0, subject: 's', message: '', files: [file] } }
+      : {},
+  }, async ({ harness, body, persisted }) => {
+    const row = index => body.querySelector(`[data-timeline-index="${index}"]`)
+    const open = () => body.querySelectorAll('.vcs-timeline-row').filter(item => item.attributes.get('aria-expanded') === 'true')
+      .map(item => item.dataset.timelineIndex)
+    const step = () => body.querySelector('.vcs-timeline').querySelector('.vcs-timeline-step')
+    const active = () => harness.document.activeElement
+    const press = async (key, target = active()) => { harness.keyDown(target, key); await harness.settle() }
+    const click = async (target, extra) => { harness.mouseClick(target, extra); await harness.settle() }
+
+    assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['1'], 1], 'the first selection starts open')
+    assert.ok(step().querySelector('[data-row-key="commit|a.js"]') != null)
+    await click(row(2))
+    assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['2'], 1], 'one step is open at a time')
+    // Rejected: the second click of a double click does not close what the first one opened.
+    await click(row(2), { detail: 2 })
+    assert.deepEqual(open(), ['2'])
+    await click(row(2))
+    assert.deepEqual([open(), step()], [[], null])
+    assert.equal(row(2).attributes.get('aria-current'), 'true', 'a closed row stays selected')
+    assert.equal(persisted().expanded, false)
+
+    // Moving keeps the timeline closed or open; Enter opens and enters.
+    await press('k')
+    assert.deepEqual([active(), open()], [row(1), []])
+    await press('Enter')
+    assert.deepEqual([active().dataset.rowKey, open(), persisted().expanded], ['commit|a.js', ['1'], true])
+    await press('Escape')
+    assert.deepEqual([active(), open()], [row(1), ['1']], 'the tree returns to its row')
+    await press('j')
+    assert.deepEqual([active(), open()], [row(2), ['2']])
+
+    // One more step back closes the row, and the next one leaves the timeline.
+    await press('ArrowLeft')
+    assert.deepEqual([active(), open()], [row(2), []])
+    await press('ArrowLeft')
+    assert.equal(active().dataset.overviewKey, `repo:${tileAlpha}`)
+  })
+})
+
+test('rows keep their place on screen while steps open, close, and grow around them', async () => {
+  await withHarness(async harness => {
+    const { Timeline, ROW_HEIGHT } = await loadClientModule('src/react/history/Timeline.tsx', harness)
+    const row = index => ({ kind: 'commit', node: `c${index}`, commit: { sha: `c${index}`, parents: [], refs: [], author: 'Ada', authorTime: 0, subject: `c-${index}` } })
+    let rows = Array.from({ length: 40 }, (_, index) => row(index))
+    const render = open => harness.mount(harness.react.createElement(Timeline, {
+      rows, layout: { paths: [], links: [], dots: rows.map((_, y) => ({ center: { x: 10, y: y + 0.5 }, color: 0, type: 'default' })) },
+      selectedRow: open, selection: rows[open].node,
+      step: { row: open, content: harness.react.createElement('p'), onClose() {} },
+      onSelectRow() {}, onMove() {}, onOpen() {}, t, locale: 'en-US',
+      loading: false, loadingMore: false, error: null, hasMore: false, truncated: false, onLoadMore() {}, onRetry() {},
+    }))
+    render(2)
+    await harness.settle()
+    const scroll = harness.document.body.querySelector('.vcs-timeline-scroll')
+    scroll.clientHeight = ROW_HEIGHT * 12
+    const grow = height => {
+      scroll.querySelector('.vcs-timeline-step-body').offsetHeight = height
+      for (const observer of harness.resizes) observer.callback()
+    }
+    grow(400)
+
+    // Pressing row 6 closes the step above it, so the list scrolls up by that step.
+    scroll.scrollByUser(500)
+    render(6)
+    assert.equal(scroll.scrollTop, 100, 'the pressed row stays under the pointer')
+
+    // A step that grows below the first visible row moves nothing; one above it does.
+    grow(700)
+    assert.equal(scroll.scrollTop, 100)
+    scroll.scrollByUser(ROW_HEIGHT * 10 + 700)
+    grow(500)
+    assert.equal(scroll.scrollTop, ROW_HEIGHT * 10 + 500)
+
+    // New commits arrive above: the reader keeps the place, unless the list was at its top.
+    rows = [row(100), row(101), ...rows]
+    render(8)
+    assert.equal(scroll.scrollTop, ROW_HEIGHT * 12 + 500)
+    scroll.scrollByUser(0)
+    rows = [row(102), ...rows]
+    render(9)
+    assert.equal(scroll.scrollTop, 0)
+  })
+})
+
 test('overview opens the stash itself; row menu and Apply/Branch dialogs keep their keyboard and check state', async () => {
   await withHarness({ width: 1600 }, async harness => {
   const scopeId = 'stash-panel'
-  let stored = JSON.stringify({ repo: tileAlpha, reposFolded: false })
+  let stored = JSON.stringify({ repo: tileAlpha, layout: 'repos' })
   Object.defineProperty(globalThis, 'sessionStorage', {
     value: { getItem: () => stored, setItem: (_key, value) => { stored = value } }, configurable: true,
   })
@@ -8564,7 +8588,7 @@ test('the overview pins All repositories through filtering and hands off the act
   const first = activityCommit(tileAlpha, tileMain, 'alpha at midnight', 1_700_000_003)
   const older = activityCommit(tileBeta, tileTopic, 'beta previous day', first.time - 86_400)
   await withGitPanel([alpha, beta], {
-    width: 1450, panelState: { reposFolded: false, historyFolded: false },
+    width: 1450, panelState: { layout: 'repos' },
     activity: () => ({ entries: [first, older], next: null, failures: [] }),
   }, async ({ harness, body, discovery, persisted, reads, writes }) => {
     const q = selector => body.querySelector(selector)
@@ -8600,6 +8624,8 @@ test('the overview pins All repositories through filtering and hands off the act
     selected = timeline().querySelector('[aria-current="true"]')
     assert.match(textOf(selected), /beta previous day/)
     assert.equal(selected.dataset.timelineIndex, '3', 'the second date heading is not a keyboard stop')
+    harness.keyDown(selected, 'ArrowLeft')
+    assert.ok(harness.document.activeElement === selected, 'left closes the open row first')
     harness.keyDown(selected, 'ArrowLeft')
     assert.ok(harness.document.activeElement === all())
 
@@ -8651,7 +8677,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
   }
   const details = []
   await withGitPanel([alpha, beta], {
-    width: 1450, panelState: { reposFolded: false, historyFolded: false, ref: 'HEAD' }, stashes: new Map([[tileBeta, [saved]]]),
+    width: 1450, panelState: { layout: 'repos', ref: 'HEAD' }, stashes: new Map([[tileBeta, [saved]]]),
     activity: params => params.has('until') ? activityResponses.older : activityResponses.first,
     read({ pathname, searchParams }) {
       if (pathname === '/api/vcs.commit') {
@@ -8748,7 +8774,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
     harness.mouseClick(stashRow)
     await harness.settle()
     assert.match(button().attributes.get('title'), /beta/)
-    assert.equal(q('.vcs-detail-toolbar').querySelector('[data-kind="stash"]').tagName, 'SPAN')
+    assert.equal(q('.vcs-step-bar').querySelector('[data-kind="stash"]').tagName, 'SPAN')
     harness.mouseClick(button())
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')

@@ -125,7 +125,7 @@ function fadeGhost(
 }
 
 /** Bring an element back in from the side after the layout returned. */
-export function slideIn(element: HTMLElement | null, offset = 32): void {
+function slideIn(element: HTMLElement | null, offset = 32): void {
   if (element === null || reducedMotion() || typeof element.animate !== 'function') return
   element.animate([{ opacity: 0, transform: translate(offset, 0) }, { opacity: 1, transform: 'none' }],
     { duration: 320, delay: 140, easing: EASE, fill: 'backwards' })
