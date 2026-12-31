@@ -1959,6 +1959,36 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
   })
 })
 
+test('a step repeats its title only while its row cuts it off or names something else', async () => {
+  await withHarness({}, async harness => {
+    const { NodeTitle } = await loadClientModule('src/react/detail/NodeTitle.tsx', harness)
+    const h = harness.react.createElement
+    const mount = rowTitle => {
+      harness.mount(h('div', { className: 'vcs-timeline-rows' },
+        h('div', { className: 'vcs-timeline-entry' }, h('span', { className: 'vcs-timeline-title' }, 'Another commit')),
+        h('div', { className: 'vcs-timeline-entry', 'data-open': '' }, h('span', { className: 'vcs-timeline-title' }, rowTitle)),
+        h('div', { className: 'vcs-timeline-step' }, h(NodeTitle, { title: 'Tune the parser' }))))
+      const row = harness.document.body.querySelector('.vcs-timeline-entry[data-open]').querySelector('.vcs-timeline-title')
+      const resize = async (scrollWidth, clientWidth) => {
+        Object.assign(row, { scrollWidth, clientWidth })
+        for (const observer of harness.resizes) if (observer.observed.size > 0) observer.callback([])
+        await harness.settle()
+      }
+      return { resize, hidden: () => harness.document.body.querySelector('.vcs-node-title').props.hidden }
+    }
+
+    const same = mount('Tune the parser')
+    assert.equal(same.hidden(), true)
+    await same.resize(400, 300)
+    assert.equal(same.hidden(), false, 'a row too narrow for the title leaves it to the step')
+    await same.resize(400, 400)
+    assert.equal(same.hidden(), true)
+    harness.unmount()
+
+    assert.equal(mount('alpha').hidden(), false, 'a row that names its repository leaves the title to the step')
+  })
+})
+
 test('useElementWidth measures on mount even without ResizeObserver', async () => {
   await withHarness({ width: 620 }, async harness => {
     globalThis.ResizeObserver = undefined
@@ -8365,7 +8395,7 @@ test('a timeline row opens its changes below itself, and closes them again', asy
   await withGitPanel([tileRepo(tileAlpha, [])], {
     width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits,
     read: ({ pathname, searchParams }) => pathname === '/api/vcs.commit'
-      ? { commit: { sha: searchParams.get('sha'), parents: [], refs: [], author: 'Ada', authorTime: 0, committer: 'Ada', committerTime: 0, subject: 's', message: '', files: [file] } }
+      ? { commit: { sha: searchParams.get('sha'), parents: [], refs: [], author: 'Ada', authorTime: 0, committer: 'Ada', committerTime: 0, subject: searchParams.get('sha'), message: '', files: [file] } }
       : {},
   }, async ({ harness, body, persisted }) => {
     const row = index => body.querySelector(`[data-timeline-index="${index}"]`)
@@ -8378,6 +8408,7 @@ test('a timeline row opens its changes below itself, and closes them again', asy
 
     assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['1'], 1], 'the first selection starts open')
     assert.ok(step().querySelector('[data-row-key="commit|a.js"]') != null)
+    assert.equal(step().querySelector('.vcs-node-title').props.hidden, true, 'the row already says the title')
     await click(row(2))
     assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['2'], 1], 'one step is open at a time')
     // Rejected: the second click of a double click does not close what the first one opened.

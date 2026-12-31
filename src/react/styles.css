@@ -4305,16 +4305,6 @@ select.vcs-dialog-input {
   font-weight: 500;
 }
 
-.vcs-node-heading {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-}
-
-.vcs-node-heading .vcs-node-title {
-  min-width: 0;
-}
-
 /* Repositories and the tiles ----------------------------------------------
    States carry one color each; the kind of pointer is its glyph's shape. */
 

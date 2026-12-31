@@ -1576,6 +1576,8 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
     新来的行因此直接可见。
   - `.vcs-timeline-step` 按空位绝对定位，与行是兄弟而不是子元素，所以历史重读时它不卸载。
     展开行 `.vcs-timeline-entry[data-open]` 与这一步的高度相同，行与工具行（`.vcs-step-bar`）在其中 `sticky`。
+  - `detail/NodeTitle.tsx` 让展开的行充当标题：它比较行里的文字与自己的标题，并看行里的文字有没有被截断，
+    行已写全就把自己设为 `hidden`。 这一步的宽度变化时由 `ResizeObserver` 重新比较。
   - 变更树没有自己的滚动容器。 `detail/tree-view.ts` 的 `treeView` 给出它看出去的窗口：
     滚动的是 `.vcs-timeline-scroll`，偏移从树的顶端算起，高度减去吸顶的行与工具行。
     `ChangeTree` 的定位、翻页、锚点与光标跟随都只经这个窗口读写滚动。

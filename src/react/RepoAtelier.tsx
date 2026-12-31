@@ -3409,7 +3409,6 @@ export function RepoAtelier({
         repo={detailRoot as string}
         node={detailNode}
         worktree={selectedWorktree}
-        workingCopies={summary?.workingCopies ?? (commitBased && selectedTree !== null ? [selectedTree] : NO_WORKTREE_ROWS)}
         snapshotError={commitBased && selectedTree !== null && detailStatus.status === 'error' ? detailStatus.error : null}
         worktreePrompt={currentCopy && (!reviewed || review.head !== workingCopyId) && <>
             {blockedCopy ? <p role="alert">{withSnapshot(t, blockedCopy.error,

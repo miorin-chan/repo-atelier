@@ -26,7 +26,7 @@ import { sharedRefs } from '../worktrees.js'
 import { errorMessage, formatCommitTime, formatCount, formatDateTime, formatPlural, shortSha } from '../format.js'
 import { messageBody } from '../history/commits.js'
 import {
-  Button, CheckIcon, CopyIcon, FoldIcon, IconButton, LineStat, RefBadge, StashIcon, WorkingCopyBadge,
+  Button, CheckIcon, CopyIcon, FoldIcon, IconButton, LineStat, RefBadge, StashIcon,
 } from '../ui.jsx'
 import type { RefActivation, RefView } from '../ui.jsx'
 import { MetaSkeleton, TreeSkeleton } from '../skeleton.jsx'
@@ -43,6 +43,7 @@ import type { CodeFrameSlot } from './CodeFrame.jsx'
 import type { FileVersion } from './browse.js'
 import { DraftDot } from './FileTree.jsx'
 import { FilePane } from './FilePane.jsx'
+import { NodeTitle } from './NodeTitle.jsx'
 import type { FileAccess, FilePaneControl, IgnoredFiles, OpenFile } from './FilePane.jsx'
 import { readingLineKey } from './reading-line.js'
 import type { ReadingLines, TextVersion } from './reading-line.js'
@@ -160,7 +161,6 @@ export interface RevisionState {
 interface CommitHeaderProps {
   reading: RevisionState
   summary: CommitNode | null | undefined
-  copyLabels: readonly string[]
   onOpenConflict?: ((path: string | null, trigger: HTMLButtonElement) => void) | undefined
   onSelectCommit: (sha: string) => void
   isLoaded: (sha: string) => boolean
@@ -212,7 +212,7 @@ function CommitConflicts({ paths, onOpenConflict, t, locale }: Pick<CommitHeader
 }
 
 /** The commit header block: subject, people, parents, and message body. */
-function CommitHeader({ reading, summary, copyLabels, onOpenConflict, onSelectCommit, isLoaded, onRetry, t, locale }: CommitHeaderProps) {
+function CommitHeader({ reading, summary, onOpenConflict, onSelectCommit, isLoaded, onRetry, t, locale }: CommitHeaderProps) {
   const detail = reading.detail?.kind === 'commit' ? reading.detail.commit : null
   const subject = detail?.subject ?? summary?.subject ?? ''
   const body = messageBody(detail?.message)
@@ -222,10 +222,7 @@ function CommitHeader({ reading, summary, copyLabels, onOpenConflict, onSelectCo
   const emptyMessage = detail?.conflict && parents.length > 1 ? 'change.noExtraChanges' : 'commit.noFiles'
   return (
     <header className="vcs-node-header">
-      <div className="vcs-node-heading">
-        <WorkingCopyBadge labels={copyLabels} title={t('timeline.workingCopy')} />
-        <h2 className="vcs-node-title">{subject === '' ? t('commit.noDescription') : subject}</h2>
-      </div>
+      <NodeTitle title={subject === '' ? t('commit.noDescription') : subject} />
       {reading.status === 'error' ? (
         <div className="vcs-node-status">
           <span>{t('commit.error')} {errorMessage(t, reading.error)}</span>
@@ -271,7 +268,7 @@ function CommitHeader({ reading, summary, copyLabels, onOpenConflict, onSelectCo
 
 /** The stash's base and what it can restore, above its read-only file tree. */
 function StashHeader({ reading, entry, onSelectCommit, isLoaded, onRetry, t, locale }:
-  Omit<CommitHeaderProps, 'summary' | 'copyLabels'> & { entry: StashEntry | null }) {
+  Omit<CommitHeaderProps, 'summary'> & { entry: StashEntry | null }) {
   const detail = reading.detail?.kind === 'stash' ? reading.detail.stash : null
   const stash = detail ?? entry
   const untracked = detail?.files.filter(file => file.untracked === true).length ?? 0
@@ -281,7 +278,7 @@ function StashHeader({ reading, entry, onSelectCommit, isLoaded, onRetry, t, loc
   ].filter(Boolean)
   return (
     <header className="vcs-node-header">
-      <h2 className="vcs-node-title">{stash?.message || t('stash.untitled')}</h2>
+      <NodeTitle title={stash?.message || t('stash.untitled')} />
       {stash === null ? null : (
         <p className="vcs-stash-meta">
           <span>{t('stash.madeOn', { branch: stash.branch ?? t('stash.detached') })}</span>
@@ -342,11 +339,6 @@ export function detailCacheKey(repo: string, node: string, revision: number): st
 
 /** The status read state the working-tree header distinguishes. */
 export type DetailStatusState = 'idle' | 'loading' | 'ready' | 'error'
-
-/** One working-copy marker the header names. */
-export interface WorkingCopyLabel {
-  label: string
-}
 
 /** The checkout the worktree header names. */
 export interface DetailWorktree {
@@ -447,7 +439,6 @@ export interface DetailPaneProps {
   onStageHistory?: (action: string, id: string) => Promise<boolean>
   onInteractionChange?: (interacting: boolean) => void
   worktree?: DetailWorktree | null
-  workingCopies?: readonly WorkingCopyLabel[]
   worktreePrompt?: ReactNode
   snapshotError?: ApiFailure | null
   showCurrentHead?: boolean
@@ -481,7 +472,7 @@ export function DetailPane({
   folded = [], layout, onLeaveNav, onSelectCommit, isLoaded, onMissing, onSettled,
   revision, backgroundDiffRevision, cache, detailCache, initialAnchor, onReading, control, capabilities, onRefActions,
   onStashActions, onSaveStash, onStage, stageDisabled, t, locale,
-  onStageHistory, onInteractionChange, worktree = null, workingCopies = [], snapshotError = null, showCurrentHead = true,
+  onStageHistory, onInteractionChange, worktree = null, snapshotError = null, showCurrentHead = true,
   subjectStart, toolsStart, notes, worktreePrompt,
 }: DetailPaneProps) {
   const isWorktree = worktree !== null
@@ -490,7 +481,6 @@ export function DetailPane({
   const merged = canMergeStaging && mergeStaging
   const stageHistory = isWorktree && onStageHistory !== undefined ? status?.stageHistory : undefined
   const saveStashReason = stashSaveReason(status, stageDisabled)
-  const copyLabels = workingCopies.map(copy => copy.label)
   const cacheKey = detailCacheKey(repo, node, revision)
   const [reading, setReading] = useState<RevisionState>(() => {
     if (!isWorktree && detailCache != null) {
@@ -810,7 +800,6 @@ export function DetailPane({
       <CommitHeader
         reading={reading}
         summary={summary}
-        copyLabels={copyLabels}
         onOpenConflict={canOpenFiles && commit === currentCommit ? (path, trigger) => {
           conflictTrigger.current = trigger
           if (path !== null) openAt({ path, line: null })

@@ -29,6 +29,7 @@ export class FakeElement {
     this.offsetHeight = 0
     this.style = { setProperty() {} }
     this.clientWidth = 1000
+    this.scrollWidth = 0
     this.clientHeight = 500
     this.scrollTop = 0
     this.listeners = new Map()
@@ -148,6 +149,10 @@ export class FakeElement {
       cursor = cursor.parentElement
     }
     return false
+  }
+
+  get textContent() {
+    return textOf(this)
   }
 
   addEventListener(type, listener) {
