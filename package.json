@@ -1,6 +1,6 @@
 {
   "name": "@miorin/repo-atelier",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "license": "MIT",
   "type": "module",
   "description": "Isomorphic version control panel for Git and Jujutsu: one timeline of working changes and history with a lane graph, a change tree with diffs and full files, a repository overview and tiles, and a Node engine behind narrow host ports.",
@@ -62,7 +62,7 @@
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.5",
-    "@miorin/workspace-repositories": "link:../workspace-repositories"
+    "@miorin/workspace-repositories": "0.1.2"
   },
   "scripts": {
     "build": "node scripts/build.mts",
