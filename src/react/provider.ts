@@ -7,8 +7,8 @@
 import { WorkspaceRepositoriesProvider } from '@miorin/workspace-repositories/react'
 import { createElement as h, useContext } from 'react'
 import type { ReactNode } from 'react'
-import { PrimitivesContext } from './primitives.js'
-import type { AtelierPrimitives } from './primitives.js'
+import { PrimitivesContext } from './tooltip.js'
+import type { AtelierPrimitives } from './tooltip.js'
 import { normalizeTokenPrefix, TokenPrefixContext } from './theme.js'
 
 export interface AtelierProviderProps {

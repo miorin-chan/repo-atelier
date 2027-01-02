@@ -58,9 +58,10 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 各请求复用同一个 `subprocess` 对象以共享 Git 并发名额。
 每个句柄用 `done` 报告直接命令结果，用幂等的 `terminate()` 和 `waitForExit()` 终止并确认整组进程退出。
 启动时传入的信号取消后，宿主应请求终止同一组进程。浏览器端注入 `atelierStyles(prefix)`，
-按需通过 `<AtelierProvider tokenPrefix={prefix} primitives={primitives}>` 或 `RepoAtelierProps` 传入自己的原语与主
-题 token 前缀，并可选传 `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
-以在打开文本文件时再加载 CodeMirror，再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
+按需通过 `<AtelierProvider tokenPrefix={prefix} primitives={primitives}>` 或 `RepoAtelierProps` 传入自己的原语与
+主题 token 前缀，并传入 `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
+（或宿主自己的分片加载函数）以在打开文本文件时再加载 CodeMirror（省略时文本文件会进入加载错误状态，
+`./react` 不会引入 CodeMirror），再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
 宿主将请求中的作用域身份解析成面板可读的目录。
 请原样转发[临时 Git 只读请求](IMPLEMENTATION.md#临时-git-只读请求)的查询参数及 `/api/vcs.watch` 事件流。
 

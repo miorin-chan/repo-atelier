@@ -7,9 +7,11 @@ import type {
 } from './api.js'
 import { shortSha } from './format.js'
 import {
-  preferredNode, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
+  preferredNode, WORKING_COPY, workingCopyLabel, WORKTREE, worktreeNode, worktreePath,
   type PanelState, type PreferredNodeStatus,
 } from './state.js'
+
+export { workingCopyLabel }
 
 /** A changed checkout or partial write invalidates the open form and its originating list. */
 export function worktreeNeedsRefresh(code: string | undefined): boolean {
@@ -82,11 +84,6 @@ export function worktreeRefLabel(
   if (commitBased) return WORKING_COPY
   if (tree.branch !== null && tree.branch !== undefined) return tree.branch
   return tree.head ? `${t('top.detached')} · ${shortSha(tree.head)}` : null
-}
-
-/** Name the working copy: the checkout's name, or the bare token when there is one checkout. */
-export function workingCopyLabel(tree: { name: string }, named: boolean): string {
-  return named ? `${tree.name}@` : WORKING_COPY
 }
 
 /** Name each checked working copy on its real commit, without cloning rows. */

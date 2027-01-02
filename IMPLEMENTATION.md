@@ -70,10 +70,17 @@
   引用在使用处解析，原有回退值保留。
 - **词条与分包。** `Translate` 是 `(key, params?) => string`；八语词条从 `./react/locales`（`DICTIONARIES`）
   或单语言 `./react/locales/<lang>` 导出（已移除 `./react` 上的 `DICTIONARIES`），宿主负责查找与回退。
-  启动期仅需的 Provider、Hooks、页签标题与回合摘要存储（经轻量 `transport.ts` 直调 `/api/vcs.turn`）、
-  阅读交接与面板命令单独从 `./react/shell` 导出，不依赖 `api.ts`、重型面板模块、CodeMirror、样式表或词条；
+  启动期仅需的 Provider、Hooks（含 `useAtelierPrimitives`、`useHasHostTooltip` 与 `Tooltip`，
+  经轻量 `tooltip.ts` 导出而不再引入 `primitives.ts` 里的控件、图标与高亮 Hook）、
+  页签标题与回合摘要存储（经轻量 `transport.ts` 直调 `/api/vcs.turn`；`formatCount`、
+  `formatPlural`、`shortChangeId` 位于 `format-core.ts`，`workingCopyLabel` 位于 `state.ts`，
+  `stashFailureFields` 位于 `transport.ts`）、阅读交接与面板命令单独从 `./react/shell` 导出，不依赖 `api.ts`、
+  `format.ts`、`primitives.ts`、`stash.ts`、`worktrees.ts`、重型面板模块、CodeMirror、样式表或词条；
   `state.ts` 与 `handoff.ts` 的纯键校验、常量与类型收拢于零依赖 `state-schema.ts`。
-  CodeMirror 适配器从 `./react/editor` 导出，经 `RepoAtelierProps.loadEditor` 与文件读取并行懒加载并按 loader 函数缓存。
+  CodeMirror 适配器仅从 `./react/editor` 导出，由宿主经 `RepoAtelierProps.loadEditor`（例
+  如 `() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)` 或宿主分片加载器）与文件
+  读取并行懒加载并按 loader 函数缓存；`./react` 不含任何对 CodeMirror 的静态或动态导入，
+  省略 `loadEditor` 时若存在 `globalThis.__TEST_EDITOR__` 则同步使用，否则文本文件直接进入错误状态（不提供重试按钮）。
 - **头部插槽、视图跳转与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
   取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
 省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
@@ -1810,9 +1817,10 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   语法颜色来自宿主的 `useCodeHighlighter`，停止输入 120 ms 后重算，期间颜色随文字移动。
   只读时换用变更树的按键（`readingKeys`）。
   比较使用 `@codemirror/merge` 的合并视图，两份文本不再有差异时自动结束。
-  CodeMirror 以静态 `import` 引入：DSH 插件的构建把动态 `import()` 的整条依赖都算进启动时就加载的 `client.js`，
-  而面板本身已在按需加载的文件里。
-- **测试。** CodeMirror 需要真实布局，假 DOM 里跑不了，测试以 `globalThis.__TEST_EDITOR__` 换掉 `editor/codemirror.ts`，
+  `FileView` 不再静态或动态导入 `editor/codemirror.ts`；
+  宿主通过 `loadEditor` 传入 `@miorin/repo-atelier/react/editor` 的懒加载函数（或宿主分片加载器），
+  省略时仅在测试注入 `globalThis.__TEST_EDITOR__` 的情况下同步回退，否则进入无重试按钮的错误状态。
+- **测试。** CodeMirror 需要真实布局，假 DOM 里跑不了，测试以 `globalThis.__TEST_EDITOR__` 代替编辑器，
   只检查这一层怎样使用编辑器。 编辑器本身、它的样式与合并视图在一次性 DSH 里检查。
 
 已知限制：从部分暂存文件的“已暂存”卡片打开时，行号来自 index，而全文读的是磁盘，两者之间有未暂存的增删时会差几行。

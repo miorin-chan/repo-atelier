@@ -69,9 +69,10 @@ Each handle must expose `done` for the direct result, idempotent `terminate()`
 and `waitForExit()` for the entire managed range.
 The spawn signal must request termination of that same range.
 In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` (or wraps it
-in `<AtelierProvider tokenPrefix={prefix} primitives={primitives}>`) after injecting `atelierStyles(prefix)` and,
-optionally, passing `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
-so CodeMirror downloads only when a text file opens.
+in `<AtelierProvider tokenPrefix={prefix} primitives={primitives}>`) after injecting `atelierStyles(prefix)`
+and passing `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
+(or a host chunk loader) so CodeMirror downloads only when a text file opens;
+omitting `loadEditor` renders an error state for text files instead of bundling CodeMirror into `./react`.
 The host resolves each scope identity to the directory the panel may read.
 Forward the [read-only Git queries](IMPLEMENTATION.md#临时-git-只读请求) and the `/api/vcs.watch` event stream unchanged.
 

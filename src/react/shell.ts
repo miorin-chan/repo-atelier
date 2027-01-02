@@ -9,7 +9,7 @@
 
 export { onPanelCommand, sendPanelCommand } from './commands.js'
 export type { PanelCommand } from './commands.js'
-export { formatCount, formatPlural, shortChangeId } from './format.js'
+export { formatCount, formatPlural, shortChangeId } from './format-core.js'
 export {
   applyReadingSnapshot,
   captureReadingSnapshot,
@@ -25,19 +25,17 @@ export type { ReadingHandoff, ReadingHandoffOptions, ReadingSnapshot } from './h
 export type { LocaleDict } from './locales/types.js'
 export {
   hasHostTooltip,
-  languageForPath,
   Tooltip,
   useAtelierPrimitives,
   useHasHostTooltip,
-  useLanguageForPath,
-} from './primitives.js'
+} from './tooltip.js'
 export type {
   AtelierPrimitives,
   HostIconName,
   PrimitiveTooltipProps,
   ShortcutHint,
   TooltipSide,
-} from './primitives.js'
+} from './tooltip.js'
 export { AtelierProvider } from './provider.js'
 export type { AtelierProviderProps } from './provider.js'
 export { clearPanelState, isRecord } from './state.js'

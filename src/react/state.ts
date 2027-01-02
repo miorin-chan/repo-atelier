@@ -53,6 +53,11 @@ export function worktreePath(node: unknown): string | null {
 /** The legacy single-workspace selection and the backend's working-copy token. */
 export const WORKING_COPY = '@'
 
+/** Name the working copy: the checkout's name, or the bare token when there is one checkout. */
+export function workingCopyLabel(tree: { name: string }, named: boolean): string {
+  return named ? `${tree.name}@` : WORKING_COPY
+}
+
 /** Ref modes a persisted range may name; the active backend narrows this list. */
 export const REFS: readonly string[] = ['HEAD', '@', 'all']
 

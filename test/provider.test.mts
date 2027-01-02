@@ -12,6 +12,7 @@ async function loadProviderSuite(harness) {
     stdin: {
       contents: `
         export * from './src/react/shell.ts'
+        export { useLanguageForPath } from './src/react/primitives.ts'
         export { AllRepositoriesIcon } from './src/react/ui.tsx'
         export { Graph } from './src/react/history/Graph.tsx'
       `,

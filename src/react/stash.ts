@@ -1,7 +1,11 @@
 /** Stable stash targets, menu items, and the dialog's preflight states. */
 
-import type { StashBlock, StashBlockInfo, StashCheck, StashPaths, StashRequest } from '../core/stash-types.js'
+import type { StashBlock, StashBlockInfo, StashCheck, StashRequest } from '../core/stash-types.js'
 import type { StatusData } from './api.js'
+import { stashSha } from './state-schema.js'
+import { stashFailureFields } from './transport.js'
+
+export { stashFailureFields, stashSha }
 
 export interface StashTarget {
   repo: string
@@ -31,9 +35,6 @@ export function stashNode(sha: string): string {
   return `stash:${sha}`
 }
 
-import { stashSha } from './state-schema.js'
-export { stashSha }
-
 export const STASH_BLOCK_COPY: Readonly<Record<StashBlock, string>> = {
   operation: 'stash.blockOperation',
   conflict: 'stash.blockConflict',
@@ -41,17 +42,6 @@ export const STASH_BLOCK_COPY: Readonly<Record<StashBlock, string>> = {
   'untracked-exists': 'stash.blockUntracked',
   'index-conflict': 'stash.blockIndex',
   dirty: 'stash.blockDirty',
-}
-
-/** Read typed fields from a Host failure; unknown or incomplete payloads stay generic. */
-export function stashFailureFields(error: Record<string, unknown> | undefined): { stashBlock?: StashBlockInfo; stashPaths?: StashPaths } {
-  if (error === undefined) return {}
-  const { code, reason, paths, pathsTruncated } = error
-  if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string') || typeof pathsTruncated !== 'boolean') return {}
-  if (code === 'stash-blocked' && typeof reason === 'string' && Object.hasOwn(STASH_BLOCK_COPY, reason)) {
-    return { stashBlock: { reason: reason as StashBlock, paths, pathsTruncated } }
-  }
-  return code === 'stash-conflict' ? { stashPaths: { paths, pathsTruncated } } : {}
 }
 
 /** The check also covers the wait for detail, which supplies the index option. */

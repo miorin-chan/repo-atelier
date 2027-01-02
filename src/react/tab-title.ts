@@ -11,9 +11,8 @@
 import type { Translate } from './translate.js'
 
 import type { RepositoryInfo, StatusData, WorktreeInfo } from './api.js'
-import { formatCount, formatPlural, shortChangeId } from './format.js'
-import { loadState, WORKING_COPY } from './state.js'
-import { workingCopyLabel } from './worktrees.js'
+import { formatCount, formatPlural, shortChangeId } from './format-core.js'
+import { loadState, WORKING_COPY, workingCopyLabel } from './state.js'
 
 /** Active head descriptor carried inside a repository snapshot. */
 export type TabHead =

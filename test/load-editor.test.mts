@@ -152,3 +152,57 @@ test('FileView surfaces editor load failures with retry without caching rejectio
     assert.ok(document.body.textContent.includes(t('browse.binary')))
   })
 })
+
+test('FileView uses globalThis.__TEST_EDITOR__ synchronously when loadEditor is omitted', async () => {
+  await withHarness(async harness => {
+    const { FileView } = await loadClientModule('src/react/detail/FileView.tsx', harness)
+    const { react, document } = harness
+    const mounted = []
+    const previous = globalThis.__TEST_EDITOR__
+    globalThis.__TEST_EDITOR__ = fakeEditorFactory(mounted)
+    try {
+      const fileApi = textApi(Promise.resolve({ kind: 'text', text: 'from test global\n', truncated: false }))
+      harness.mount(react.createElement(FileView, baseProps(fileApi, undefined)))
+      await harness.settle()
+      assert.equal(document.body.querySelector('[role="alert"]'), null)
+      assert.equal(mounted.length, 1)
+      assert.equal(mounted[0].options.text, 'from test global\n')
+    } finally {
+      if (previous === undefined) delete globalThis.__TEST_EDITOR__
+      else globalThis.__TEST_EDITOR__ = previous
+    }
+  })
+})
+
+test('FileView enters a clean error state when loadEditor is omitted and no test editor is installed', async () => {
+  await withHarness(async harness => {
+    const { FileView } = await loadClientModule('src/react/detail/FileView.tsx', harness)
+    const { react, document } = harness
+    const previous = globalThis.__TEST_EDITOR__
+    delete globalThis.__TEST_EDITOR__
+    try {
+      const fileApi = textApi(Promise.resolve({ kind: 'text', text: 'no editor\n', truncated: false }))
+      harness.mount(react.createElement(FileView, baseProps(fileApi, undefined)))
+      await harness.settle()
+      assert.equal(document.body.querySelector('.vcs-skeleton'), null)
+      const alert = document.body.querySelector('[role="alert"]')
+      assert.ok(alert !== null, 'omitted loadEditor renders an alert')
+      assert.ok(alert.textContent.includes(t('browse.fileError')))
+      assert.equal(alert.children.find(child => child.tagName === 'BUTTON'), undefined, 'unconfigured editor omits dead retry button')
+
+      // Binary files still render normally without an editor factory.
+      const binaryApi = textApi(Promise.resolve({ kind: 'binary' }))
+      harness.mount(react.createElement(FileView, {
+        ...baseProps(binaryApi, undefined),
+        key: 'binary-no-editor',
+        path: 'image.bin',
+      }))
+      await harness.settle()
+      assert.equal(document.body.querySelector('[role="alert"]'), null)
+      assert.ok(document.body.textContent.includes(t('browse.binary')))
+    } finally {
+      if (previous === undefined) delete globalThis.__TEST_EDITOR__
+      else globalThis.__TEST_EDITOR__ = previous
+    }
+  })
+})

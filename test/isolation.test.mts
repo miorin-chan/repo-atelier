@@ -31,22 +31,8 @@ test('module discovery distinguishes a quoted action from imports and re-exports
   `), ['one', 'two', 'three', 'four', 'five', 'six'])
 })
 
-/** Every module specifier statically imported or re-exported by `source` (excluding lazy `import()`). */
-function staticSpecifiersOf(source: string): string[] {
-  const sf = ts.createSourceFile('module.js', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-  const found: string[] = []
-  for (const statement of sf.statements) {
-    if ((ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
-      && statement.moduleSpecifier !== undefined
-      && ts.isStringLiteral(statement.moduleSpecifier)) {
-      found.push(statement.moduleSpecifier.text)
-    }
-  }
-  return found
-}
-
 /** Every file reachable from `entry` through relative specifiers, with the bare specifiers they name. */
-function graphOf(entry: string, readSpecifiers: (source: string) => string[] = specifiersOf): { files: string[], bare: Set<string> } {
+function graphOf(entry: string): { files: string[], bare: Set<string> } {
   const seen = new Set<string>()
   const bare = new Set<string>()
   const pending = [entry]
@@ -54,7 +40,7 @@ function graphOf(entry: string, readSpecifiers: (source: string) => string[] = s
     const file = pending.pop() as string
     if (seen.has(file)) continue
     seen.add(file)
-    for (const specifier of readSpecifiers(readFileSync(file, 'utf8'))) {
+    for (const specifier of specifiersOf(readFileSync(file, 'utf8'))) {
       if (!specifier.startsWith('.')) {
         bare.add(specifier)
         continue
@@ -90,30 +76,34 @@ test('core and react load no Node module and no engine module at runtime', () =>
     assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
     assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
   }
-  const eagerReact = graphOf(join(ROOT, 'dist/react/index.js'), staticSpecifiersOf)
+  const reactGraph = graphOf(join(ROOT, 'dist/react/index.js'))
   assert.deepEqual(
-    [...eagerReact.bare].sort(),
+    [...reactGraph.bare].sort(),
     ['@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime'],
   )
   assert.deepEqual(
-    [...eagerReact.bare].filter(specifier => specifier.startsWith('@codemirror/')),
+    [...reactGraph.bare].filter(specifier => specifier.startsWith('@codemirror/')),
     [],
-    'dist/react/index.js must not statically import @codemirror/*',
+    'dist/react/index.js must not reach @codemirror/*',
   )
   assert.deepEqual(
-    eagerReact.files.filter(file => file.endsWith(join('dist', 'react', 'editor', 'codemirror.js'))),
+    reactGraph.files.filter(file => file.endsWith(join('dist', 'react', 'editor', 'codemirror.js'))),
     [],
-    'dist/react/index.js must not statically import editor/codemirror.js',
+    'dist/react/index.js must not reach editor/codemirror.js',
   )
   assert.deepEqual(
-    eagerReact.files.filter(file => file.includes(join('dist', 'react', 'locales'))),
+    reactGraph.files.filter(file => file.includes(join('dist', 'react', 'locales'))),
     [],
-    'dist/react/index.js must not statically import locales/*',
+    'dist/react/index.js must not reach locales/*',
   )
 
   const shell = graphOf(join(ROOT, 'dist/react/shell.js'))
   const forbiddenInShell = [
     join('dist', 'react', 'api.js'),
+    join('dist', 'react', 'format.js'),
+    join('dist', 'react', 'primitives.js'),
+    join('dist', 'react', 'stash.js'),
+    join('dist', 'react', 'worktrees.js'),
     join('dist', 'react', 'RepoAtelier.js'),
     join('dist', 'react', 'detail') + '/',
     join('dist', 'react', 'diff') + '/',

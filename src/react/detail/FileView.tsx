@@ -19,6 +19,7 @@ import type { Api, ApiFailure, DiffTarget } from '../api.js'
 import { diskChange, isDraftStored, readDraft, subscribeDrafts, useDraftPaths, writeDraft } from '../drafts.js'
 import type { CreateEditor, TextEditor } from '../editor/editor.js'
 import { errorMessage, shortSha } from '../format.js'
+import { ApiError } from '../transport.js'
 import { checkoutFailure, retiredWrite } from '../writeProtection.js'
 import { useCodeHighlighter, useLanguageForPath } from '../primitives.js'
 import type { Translate } from '../translate.js'
@@ -89,7 +90,7 @@ export interface FileViewProps {
   lines: ReadingLines
   /** Write the file on disk; absent where this node's file takes no edits. */
   onSave: ((file: EditableFile) => Promise<SaveOutcome>) | undefined
-  /** Lazy loader for the text editor factory; defaults to dynamically importing CodeMirror. */
+  /** Lazy loader for the text editor factory (for example, `@miorin/repo-atelier/react/editor`). */
   loadEditor?: (() => Promise<CreateEditor>) | undefined
   /** Show the change at one line in the change tree. */
   onShowChange: (line: number) => void
@@ -107,10 +108,20 @@ type Place = { line: number, top?: number | undefined } | 'none' | 'waiting'
 
 const NO_CHANGE: readonly VcsTextDiff['hunks'][number][] = []
 
-const defaultLoadEditor = (): Promise<CreateEditor> =>
-  import('../editor/codemirror.js').then(module => module.createEditor)
+const NO_EDITOR_ERROR = new ApiError('internal', 'No text editor is configured.', 500)
+
+function testEditor(): CreateEditor | null {
+  const candidate = (globalThis as { __TEST_EDITOR__?: unknown }).__TEST_EDITOR__
+  return typeof candidate === 'function' ? candidate as CreateEditor : null
+}
 
 const editorLoaders = new WeakMap<() => Promise<CreateEditor>, CreateEditor>()
+
+interface EditorLoadState {
+  loader: () => Promise<CreateEditor>
+  create: CreateEditor | null
+  error: ApiError | null
+}
 
 /** The editor's own strings, by the phrase it asks for. */
 function editorPhrases(t: Translate): Record<string, string> {
@@ -156,36 +167,43 @@ export function FileView({
   const editorRef = useRef<TextEditor | null>(null)
   /** The file on disk the text is an edit of. */
   const baseRef = useRef<EditableFile | null>(null)
-  const loader = loadEditor ?? defaultLoadEditor
-  const [editorState, setEditorState] = useState<{
-    loader: () => Promise<CreateEditor>
-    create: CreateEditor | null
-    error: boolean
-  }>(() => ({ loader, create: editorLoaders.get(loader) ?? null, error: false }))
-  const createEditorFn = editorState.loader === loader ? editorState.create : (editorLoaders.get(loader) ?? null)
-  const editorError = editorState.loader === loader ? editorState.error : false
+  const fallbackEditor = loadEditor === undefined ? testEditor() : null
+  const [editorState, setEditorState] = useState<EditorLoadState | null>(() => {
+    if (loadEditor === undefined) return null
+    return { loader: loadEditor, create: editorLoaders.get(loadEditor) ?? null, error: null }
+  })
+  const createEditorFn = loadEditor === undefined
+    ? fallbackEditor
+    : editorState?.loader === loadEditor ? editorState.create : (editorLoaders.get(loadEditor) ?? null)
+  const editorError = loadEditor === undefined
+    ? (fallbackEditor === null ? NO_EDITOR_ERROR : null)
+    : editorState?.loader === loadEditor ? editorState.error : null
 
   useEffect(() => {
-    const cached = editorLoaders.get(loader)
+    if (loadEditor === undefined) return undefined
+    const cached = editorLoaders.get(loadEditor)
     if (cached !== undefined) {
-      setEditorState(prev => (prev.loader === loader && prev.create === cached && !prev.error
+      setEditorState(prev => (prev?.loader === loadEditor && prev.create === cached && prev.error === null
         ? prev
-        : { loader, create: cached, error: false }))
+        : { loader: loadEditor, create: cached, error: null }))
       return undefined
     }
     let active = true
-    setEditorState(prev => (prev.loader === loader && prev.create === null && !prev.error
+    setEditorState(prev => (prev?.loader === loadEditor && prev.create === null && prev.error === null
       ? prev
-      : { loader, create: null, error: false }))
-    loader().then(factory => {
+      : { loader: loadEditor, create: null, error: null }))
+    loadEditor().then(factory => {
       if (typeof factory !== 'function') throw new TypeError('Editor loader did not return a function.')
-      editorLoaders.set(loader, factory)
-      if (active) setEditorState({ loader, create: factory, error: false })
-    }).catch(() => {
-      if (active) setEditorState({ loader, create: null, error: true })
+      editorLoaders.set(loadEditor, factory)
+      if (active) setEditorState({ loader: loadEditor, create: factory, error: null })
+    }).catch(reason => {
+      const error = reason instanceof ApiError
+        ? reason
+        : new ApiError('internal', 'The text editor could not be loaded.', 500)
+      if (active) setEditorState({ loader: loadEditor, create: null, error })
     })
     return () => { active = false }
-  }, [attempt, loader])
+  }, [attempt, loadEditor])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -505,11 +523,11 @@ export function FileView({
     }
     return <p className="vcs-file-status">{message}</p>
   }
-  if (editorError) {
+  if (editorError !== null) {
     return (
       <p className="vcs-file-status" role="alert">
         {t('browse.fileError')}
-        <Button onClick={retry}>{t('error.retry')}</Button>
+        {loadEditor === undefined ? null : <Button onClick={retry}>{t('error.retry')}</Button>}
       </p>
     )
   }

@@ -6,9 +6,28 @@
 
 import type { MergeReason } from '../core/errors.js'
 import { UNRECORDED_SAMPLE_MAX } from '../core/files.js'
-import type { StashBlockInfo, StashPaths } from '../core/stash-types.js'
-import { stashFailureFields } from './stash.js'
+import type { StashBlock, StashBlockInfo, StashPaths } from '../core/stash-types.js'
 import { isRecord } from './state-schema.js'
+
+const STASH_BLOCK_REASONS: Readonly<Record<StashBlock, true>> = {
+  operation: true,
+  conflict: true,
+  overwrite: true,
+  'untracked-exists': true,
+  'index-conflict': true,
+  dirty: true,
+}
+
+/** Read typed fields from a Host failure; unknown or incomplete payloads stay generic. */
+export function stashFailureFields(error: Record<string, unknown> | undefined): { stashBlock?: StashBlockInfo; stashPaths?: StashPaths } {
+  if (error === undefined) return {}
+  const { code, reason, paths, pathsTruncated } = error
+  if (!Array.isArray(paths) || !paths.every(path => typeof path === 'string') || typeof pathsTruncated !== 'boolean') return {}
+  if (code === 'stash-blocked' && typeof reason === 'string' && Object.hasOwn(STASH_BLOCK_REASONS, reason)) {
+    return { stashBlock: { reason: reason as StashBlock, paths, pathsTruncated } }
+  }
+  return code === 'stash-conflict' ? { stashPaths: { paths, pathsTruncated } } : {}
+}
 
 /** One query value a request may carry. */
 export type QueryParam = string | number | string[] | undefined | null

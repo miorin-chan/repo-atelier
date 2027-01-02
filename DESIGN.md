@@ -1360,8 +1360,11 @@ Git 的比较带 `--full-index` 时，文件头的 `index <旧>..<新>` 写出�
 [CodeMirror 6](https://codemirror.net/) 以模块提供这些能力，按需取用状态、视图、命令、查找与比较几个包，
 MIT 许可，只渲染视口内的行，所以数万行的文件也能直接读到底，不再分段追加。
 历史版本也用它显示，只是不接受输入，于是只读与可编辑只差一个状态，行号、改动标记、查找与键盘移动只有一份实现。
-它独立从 `@miorin/repo-atelier/react/editor` 导出，经 `loadEditor` 在打开文本文件时按需加载（压缩并 gzip 后约 110 KB），
-不进入启动文件或面板初始包；加载完成后的工厂函数按 loader 引用缓存，后续打开即时挂载。
+它独立从 `@miorin/repo-atelier/react/editor` 导出，
+由宿主通过 `loadEditor`（如 `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
+或宿主分片加载器）在打开文本文件时按需加载（压缩并 gzip 后约 110 KB），不进入启动文件或面板初始包；
+`./react` 本身不再引入或回退到 CodeMirror，省略 `loadEditor` 时文本文件进入错误状态。
+加载完成后的工厂函数按 loader 引用缓存，后续打开即时挂载。
 语法高亮不用它的语言包，而是把宿主高亮器的结果画上去，因此颜色与 diff 一致，面板也不必为每种语言多带一份语法。
 
 ### 键盘按行、页、改动与树行四种步幅移动
