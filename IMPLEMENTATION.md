@@ -49,10 +49,12 @@
 
 - **请求客户端。** `createApi(scope, { base, fetchImpl, EventSourceImpl, clientId })` 发出下文路由表的请求；
   非浏览器宿主（如编辑器 webview）可用消息通道实现 `fetch` 与 `EventSource`。
-- **原语。** `provideAtelierPrimitives(primitives)` 在面板渲染前装入宿主的控件（含 `Tooltip`）、
-  `HostIconName` 列出的宿主产品图标（搜索与「渲染」菜单的暂存层、
-  左右对比、自动换行）、`languageForPath` 与 `useCodeHighlighter`；
-  缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现（`Tooltip` 缺失时退回锚点原生 `title` 属性）。
+- **原语。** `<AtelierProvider primitives={primitives}>`（或 `RepoAtelierProps.primitives`）通过 React Context
+  向子树提供宿主的控件（含 `Tooltip`）、`HostIconName` 列出的宿主产品图标（搜索与「渲染」菜单的暂存层、左右对比、
+  自动换行）、`languageForPath` 与 `useCodeHighlighter`，并同步透传给 `<WorkspaceRepositoriesProvider>`；
+  `useAtelierPrimitives()`、`useHasHostTooltip()` 与 `useLanguageForPath()` 读取当前子树配置，
+  省略参数时继承外层 Provider，传 `null` 退回本地实现（`Tooltip` 缺失时退回锚点原生 `title` 属性）。
+  缺失的成员各自退回 `[data-vcs-fallback]` 的本地实现。
   宿主的 `Tooltip` 存在时，所有按钮、菜单触发器、徽章与行项统一走 `portal: true` 的宿主气
   泡并省略原生 `title` 避免双重提示（下拉菜单打开期间经 `disabled` 抑制触发器气泡）；
   差异行与全文改动标记等数千行级槽位改用 `useDelegatedTooltip` 单个委托的 `document.body` 气泡，
@@ -63,8 +65,15 @@
   失焦、点击、指针进入与卸载都会取消它；`PrimitiveTooltipProps` 不再接受 `focusDelayMs`。
 - **主题。** 样式源码只写 `--atelier-*` token，且仅包含面板本体样式（不包含特定宿主的入口样式）。
   `atelierStyles(prefix)` 返回样式文本，把 token 前缀换成宿主的前缀；
-  `provideAtelierTokenPrefix(prefix)` 让内联 SVG 颜色经 `tokenVar` 解析到同一前缀。 引用在使用处解析，原有回退值保留。
-- **词条。** `Translate` 是 `(key, params?) => string`；`DICTIONARIES` 是八语面板词条，宿主负责查找与回退。
+  `<AtelierProvider tokenPrefix={prefix}>`（或 `RepoAtelierProps.tokenPrefix`）经 React Context 让内联
+  SVG 颜色通过 `useTokenVar()` 解析到同一前缀（无状态 `tokenVar(name, prefix)` 仍可用于纯函数场景）。
+  引用在使用处解析，原有回退值保留。
+- **词条与分包。** `Translate` 是 `(key, params?) => string`；八语词条从 `./react/locales`（`DICTIONARIES`）
+  或单语言 `./react/locales/<lang>` 导出（已移除 `./react` 上的 `DICTIONARIES`），宿主负责查找与回退。
+  启动期仅需的 Provider、Hooks、页签标题与回合摘要存储（经轻量 `transport.ts` 直调 `/api/vcs.turn`）、
+  阅读交接与面板命令单独从 `./react/shell` 导出，不依赖 `api.ts`、重型面板模块、CodeMirror、样式表或词条；
+  `state.ts` 与 `handoff.ts` 的纯键校验、常量与类型收拢于零依赖 `state-schema.ts`。
+  CodeMirror 适配器从 `./react/editor` 导出，经 `RepoAtelierProps.loadEditor` 与文件读取并行懒加载并按 loader 函数缓存。
 - **头部插槽、视图跳转与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
   取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
 省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
@@ -1445,8 +1454,10 @@ type TurnSummary = {
 `tsc -p tsconfig.json` 以 `strict` 检查 `src/` 与构建脚本。 Node 原生擦除 `test/*.test.mts` 的类型，
 测试从 `dist/` 导入模块，[键盘测试](test/keyboard.test.mts)用 esbuild 在内存里编译 `.tsx` 组件。
 
-八种界面语言各自保存在 `src/react/locales/{zh,en,ja,es,fr,de,ru,pt}.ts` 并由 `src/react/locales.ts` 导出；宿主的词条查
-找只需做扁平 `{name}` 插值。 需要按数量变化词形的键以 CLDR 复数类别后缀（`.one` / `.few` / `.many` / `.other`）存放，
+八种界面语言的原始词条保存在 `src/react/locales/own/{zh,en,ja,es,fr,de,ru,pt}.ts`，
+由 `src/react/locales/{zh,en,ja,es,fr,de,ru,pt}.ts` 各自叠加在 `@miorin/workspace-repositories/react/locales/<lang>` 之
+上单独默认导出（供 `./react/locales/<lang>` 按语言分包），再由 `src/react/locales.ts` 汇总为 `DICTIONARIES`；宿主的词条
+查找只需做扁平 `{name}` 插值。 需要按数量变化词形的键以 CLDR 复数类别后缀（`.one` / `.few` / `.many` / `.other`）存放，
 由 `format.ts` 的 `formatPlural` / `pluralKey` 按 `Intl.PluralRules` 与各语言提供的类别集合（`PLURAL_CATEGORIES`：
 `zh`/`ja` 为 `other`，`en`/`de`/`es`/`fr`/`pt` 为 `one`/`other`，`ru` 为 `one`/`few`/`many`/`other`）选键并格式化数字，
 未声明的类别（如 `es`/`fr`/`pt` 面向简写词的 `many`）回落到 `other`。
@@ -1931,8 +1942,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
 
 ## 复用与来源
 
-- **宿主基础控件与主题**：`src/react/primitives.ts` 使用宿主经 `provideAtelierPrimitives` 装入的控件（`Button`、
-  `Input`、`SegmentedControl`、`Checkbox`、`StateDot`、`Tooltip`、`IconSearchOutlineRegular`、
+- **宿主基础控件与主题**：
+  `src/react/primitives.ts` 使用宿主经 `<AtelierProvider primitives={...}>` 提供的控件（`Button`、`Input`、
+  `SegmentedControl`、`Checkbox`、`StateDot`、`Tooltip`、`IconSearchOutlineRegular`、
   `IconLayersOutlineRegular`、`IconCompareSplitOutlineRegular`、`IconWrapLinesOutlineRegular`、
   `languageForPath`、`useCodeHighlighter`；DSH 插件装入 `@deepseek-ai/dsh-client-ui-primitives`），
   用于两栏头部、仓库管理弹窗、共享操作弹窗、仓库栏与平铺控件、时间线、变更树与 diff 视图，

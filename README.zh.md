@@ -42,7 +42,14 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 - `@miorin/repo-atelier/node`：宿主端口（`AtelierHost`）、提供全部 HTTP 路由的 `createAtelierRoutes`、
   Git 与 Jujutsu 后端、仓库发现、暂存、写入与刷新信号。
 - `@miorin/repo-atelier/react`：`<RepoAtelier>` 面板、请求客户端、`atelierStyles()`、主题 token、
-  可插拔的宿主原语与八语词条。
+  `<AtelierProvider>` 与可插拔的宿主原语。
+- `@miorin/repo-atelier/react/shell`：轻量启动辅助（`AtelierProvider`、主题与原语 Hooks、
+  页签标题与回合摘要存储、阅读交接、面板命令与工作区缓存辅助），不含面板本体、API 校验器、CodeMirror、样式表与词条。
+- `@miorin/repo-atelier/react/editor`：独立的 CodeMirror 适配器（`createEditor`），
+  配合 `RepoAtelierProps.loadEditor` 按需加载。
+- `@miorin/repo-atelier/react/locales` 与 `@miorin/repo-atelier/react/locales/<lang>`：
+  八语合并词条表（`DICTIONARIES`）或单语言默认导出（`en`、`zh`、`ja`、`de`、`es`、`fr`、
+  `pt`、`ru`），避免把其余七语打入同一包。
 
 ## 接入面板
 
@@ -50,9 +57,10 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 回合记录、取作者头像用的联网读取与日志），并提供 `createAtelierRoutes(host, { signal })` 返回的路由。
 各请求复用同一个 `subprocess` 对象以共享 Git 并发名额。
 每个句柄用 `done` 报告直接命令结果，用幂等的 `terminate()` 和 `waitForExit()` 终止并确认整组进程退出。
-启动时传入的信号取消后，宿主应请求终止同一组进程。
-浏览器端注入 `atelierStyles(prefix)`，按需装入自己的原语与主题 token 前缀，
-再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
+启动时传入的信号取消后，宿主应请求终止同一组进程。浏览器端注入 `atelierStyles(prefix)`，
+按需通过 `<AtelierProvider tokenPrefix={prefix} primitives={primitives}>` 或 `RepoAtelierProps` 传入自己的原语与主
+题 token 前缀，并可选传 `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
+以在打开文本文件时再加载 CodeMirror，再渲染 `<RepoAtelier scopeId={scope} t={translate} />`。
 宿主将请求中的作用域身份解析成面板可读的目录。
 请原样转发[临时 Git 只读请求](IMPLEMENTATION.md#临时-git-只读请求)的查询参数及 `/api/vcs.watch` 事件流。
 

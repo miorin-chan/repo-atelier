@@ -49,7 +49,15 @@ Other hosts can embed it in an editor extension.
 - `@miorin/repo-atelier/node`: the host ports (`AtelierHost`), `createAtelierRoutes` with every HTTP route,
   the Git and Jujutsu backends, repository discovery, staging, writes, and refresh signals.
 - `@miorin/repo-atelier/react`: the `<RepoAtelier>` panel, its request client, `atelierStyles()`, theme tokens,
-  pluggable host primitives, and eight-locale dictionaries.
+  `<AtelierProvider>`, and pluggable host primitives.
+- `@miorin/repo-atelier/react/shell`: lightweight startup helpers (`AtelierProvider`, token and primitive hooks,
+  tab title and turn summary stores, reading handoff, panel commands, and workspace cache helpers) with no panel,
+  API validator, CodeMirror, stylesheet, or dictionary dependency.
+- `@miorin/repo-atelier/react/editor`: standalone CodeMirror adapter (`createEditor`) for lazy loading
+  via `RepoAtelierProps.loadEditor`.
+- `@miorin/repo-atelier/react/locales` and `@miorin/repo-atelier/react/locales/<lang>`:
+  all eight merged dictionaries (`DICTIONARIES`) or one language (`en`, `zh`, `ja`, `de`,
+  `es`, `fr`, `pt`, `ru`) without bundling the other seven.
 
 ## Hosting the panel
 
@@ -60,8 +68,10 @@ Reuse one `subprocess` object across requests so Git runners share capacity.
 Each handle must expose `done` for the direct result, idempotent `terminate()`
 and `waitForExit()` for the entire managed range.
 The spawn signal must request termination of that same range.
-In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` after injecting `atelierStyles(prefix)`
-and, optionally, its own primitives and theme token prefix.
+In the browser, it renders `<RepoAtelier scopeId={scope} t={translate} />` (or wraps it
+in `<AtelierProvider tokenPrefix={prefix} primitives={primitives}>`) after injecting `atelierStyles(prefix)` and,
+optionally, passing `loadEditor={() => import('@miorin/repo-atelier/react/editor').then(m => m.createEditor)}`
+so CodeMirror downloads only when a text file opens.
 The host resolves each scope identity to the directory the panel may read.
 Forward the [read-only Git queries](IMPLEMENTATION.md#临时-git-只读请求) and the `/api/vcs.watch` event stream unchanged.
 
