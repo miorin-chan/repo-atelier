@@ -73,14 +73,14 @@ function makeFetch(repos = REPOSITORIES) {
   }
 }
 
-test('repositoryActions renders before the layout control with repository.path across single-repo views only', async t => {
-  const seen: Array<{ name: string; path: string }> = []
-  const repositoryActions = (repository: { name: string; path: string }) => {
-    seen.push(repository)
+test('repositoryActions renders before the layout control with repositoryPath across single-repo views only', async t => {
+  const seen: string[] = []
+  const repositoryActions = (repositoryPath: string) => {
+    seen.push(repositoryPath)
     return react.createElement('button', {
       type: 'button',
-      'data-repo-action-probe': `${repository.name}:${repository.path}`,
-    }, repository.name)
+      'data-repo-action-probe': repositoryPath,
+    }, repositoryPath)
   }
 
   const panel = await mountPanel(t, 'repo-actions-test', makeFetch(), 1000, { repositoryActions })
@@ -93,7 +93,7 @@ test('repositoryActions renders before the layout control with repository.path a
   assert.ok(trailing, 'expected .vcs-title-trailing in history title row')
   assert.ok(layoutWrap, 'expected .vcs-layout-wrap in history title row')
   assert.equal(trailing.nextElementSibling, layoutWrap, 'repositoryActions must sit immediately before the layout control')
-  assert.equal(trailing.querySelector('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), 'alpha:/ws/alpha')
+  assert.equal(trailing.querySelector('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), '/ws/alpha')
 
   // Checking a sibling worktree keeps passing the repository root path, not the worktree path.
   await panel.click(panel.query('.vcs-checkout-button'))
@@ -101,7 +101,7 @@ test('repositoryActions renders before the layout control with repository.path a
   assert.ok(topicBox, 'expected sibling worktree checkbox')
   await panel.click(topicBox)
   await panel.click(panel.query('.vcs-checkout-button'))
-  assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), 'alpha:/ws/alpha')
+  assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), '/ws/alpha')
 
   // All repositories hides repositoryActions.
   await panel.click(panel.query('[data-all-repositories]'))
@@ -110,7 +110,7 @@ test('repositoryActions renders before the layout control with repository.path a
 
   // Returning to a single repository restores repositoryActions.
   await panel.click(panel.query('[data-overview-key="repo:/ws/alpha"]'))
-  assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), 'alpha:/ws/alpha')
+  assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), '/ws/alpha')
 
   // Tiled view hides the history column and must not render repositoryActions in tile columns.
   await panel.click(panel.query('.vcs-layout-button'))
@@ -119,7 +119,7 @@ test('repositoryActions renders before the layout control with repository.path a
 
   await panel.click(panel.query('.vcs-layout-button'))
   await panel.click(panel.query('.vcs-layout-item[data-layout="repos"]'))
-  assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), 'alpha:/ws/alpha')
+  assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), '/ws/alpha')
 
   // Opening the operation history hides repositoryActions.
   const opsBtn = panel.query('[data-operation-history]')
@@ -127,14 +127,14 @@ test('repositoryActions renders before the layout control with repository.path a
     await panel.click(opsBtn)
     assert.ok(!panel.query('[data-repo-action-probe]'), 'Operation history must omit repositoryActions')
     await panel.click(panel.query('.vcs-operation-close'))
-    assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), 'alpha:/ws/alpha')
+    assert.equal(panel.query('[data-repo-action-probe]').getAttribute('data-repo-action-probe'), '/ws/alpha')
   }
 
   // Opening the file layer replaces the history column header and omits repositoryActions.
   await panel.click(panel.query('.vcs-tree-file-head'))
   await panel.click(panel.query('.vcs-card-open'))
   assert.ok(!panel.query('[data-repo-action-probe]'), 'File layer must omit repositoryActions')
-  assert.ok(seen.every(item => item.path === '/ws/alpha'))
+  assert.ok(seen.every(path => path === '/ws/alpha'))
 })
 
 test('repositoryActions is omitted when no repositories exist', async t => {
