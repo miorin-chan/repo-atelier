@@ -19,7 +19,8 @@ function fixture(t: TestContext, vcs: 'colocated' | 'linked' | 'jujutsu' | 'unbo
   })
   const { repo, routes, env, field, op, jj } = context
   const endpoint = routes.find(item => item.path === path)
-  assert.ok(endpoint?.methods.includes('GET') && endpoint.methods.includes('POST'))
+  assert.ok(endpoint && endpoint.methods.includes('GET') && endpoint.methods.includes('POST'))
+  const fetchRoute = endpoint.fetch
   const git = (...args: string[]) => gitRaw(repo, args, env)
   const put = (text: string) => writeFileSync(join(repo, 'story'), text)
   if (vcs !== 'unborn') {
@@ -32,7 +33,7 @@ function fixture(t: TestContext, vcs: 'colocated' | 'linked' | 'jujutsu' | 'unbo
   put('60\n')
   const stage = () => { put('30\n'); git('add', 'story'); put('60\n') }
   const query = () => ({ scopeId: 'session', repo, selected: repo, head: field('commit_id') })
-  const get = (extra: Record<string, string | string[]> = {}) => callJson(endpoint.fetch, route(path,
+  const get = (extra: Record<string, string | string[]> = {}) => callJson(fetchRoute, route(path,
     { scopeId: 'session', repo, selected: repo, head: extra.head ?? field('commit_id'), ...extra }))
   const preview = async () => {
     const { body, status } = await get()
@@ -44,7 +45,7 @@ function fixture(t: TestContext, vcs: 'colocated' | 'linked' | 'jujutsu' | 'unbo
   }
   const state = () => ({ op: op(), at: field('commit_id'), head: git('rev-parse', 'HEAD'), entries: git('ls-files', '--stage'),
     refs: git('for-each-ref'), disk: readFileSync(join(repo, 'story'), 'utf8') })
-  return { ...context, git, put, stage, get, preview, post: (form: object) => postJson(endpoint.fetch, path, form),
+  return { ...context, git, put, stage, get, preview, post: (form: object) => postJson(fetchRoute, path, form),
     attempts: () => attempts, inject: (fn: typeof injecting) => { injecting = fn }, state }
 }
 

@@ -9,12 +9,12 @@ import test from 'node:test'
 import { compareLine, isDiffStyle, isLocalChange, pairRewrites, sliceSpans } from '@miorin/workbench-ui/diff'
 
 /** A comparison as text: `[-old-]` and `{+new+}` around the parts one side alone has. */
-function marked(segments) {
+function marked(segments: ReturnType<typeof compareLine>['segments']) {
   return segments.map(({ kind, text }) => (kind === 'del' ? `[-${text}-]` : kind === 'add' ? `{+${text}+}` : text)).join('')
 }
 
 /** The pairs of a change as `[del, add]`. */
-function pairs(...args) {
+function pairs(...args: Parameters<typeof pairRewrites>) {
   return pairRewrites(...args).map(({ del, add }) => [del, add])
 }
 
@@ -52,7 +52,7 @@ test('compareLine joins changes around an island shorter than both, and keeps a 
 })
 
 test('a change is local while most of the text stays and few places change', () => {
-  const local = (before, after) => isLocalChange(compareLine(before, after))
+  const local = (before: string, after: string) => isLocalChange(compareLine(before, after))
   assert.equal(local('const size = readSize(path, 10)', 'const size = readSize(path, 20)'), true)
   assert.equal(local('    value', 'value'), true, 'an indentation change keeps all visible text')
   // Rejected: too little stays, although one place changed.
@@ -79,14 +79,14 @@ test('local pairs never cross and keep the most text', () => {
 
 test('a refused pair stays apart in every style', () => {
   const [dels, adds] = [['const a = 1'], ['const a = 2']]
-  for (const style of ['auto', 'inline']) {
+  for (const style of ['auto', 'inline'] as const) {
     assert.deepEqual(pairs(dels, adds, style), [[0, 0]])
     assert.deepEqual(pairs(dels, adds, style, () => false), [])
     // Merged, a changed line ending would show nothing.
     assert.deepEqual(pairs(['same\r'], ['same'], style), [])
     assert.deepEqual(pairs(['same'], ['same'], style), [])
   }
-  assert.deepEqual(pairs(['one', 'two'], ['uno', 'dos'], 'inline', (del, add) => del === 1 && add === 1), [[1, 1]])
+  assert.deepEqual(pairs(['one', 'two'], ['uno', 'dos'], 'inline', (del: number, add: number) => del === 1 && add === 1), [[1, 1]])
 })
 
 test('oversized changes fall back without weighing every pair', () => {
@@ -97,7 +97,7 @@ test('oversized changes fall back without weighing every pair', () => {
   assert.deepEqual(pairs(lines, ['added()', ...next], 'auto').some(([del, add]) => add === del + 1), false)
   assert.deepEqual(pairs(lines.slice(0, 31), ['added()', ...next.slice(0, 31)], 'auto'), lines.slice(0, 31).map((_, at) => [at, at + 1]))
   // Past the word limit the differing middle is one change, though every other word in it stayed.
-  const words = suffix => Array.from({ length: 150 }, (_, at) => (at % 2 === 0 ? `w${at}${suffix}` : `unchanged${at}`)).join(' ')
+  const words = (suffix: string) => Array.from({ length: 150 }, (_, at) => (at % 2 === 0 ? `w${at}${suffix}` : `unchanged${at}`)).join(' ')
   assert.deepEqual(compareLine(`head ${words('')} tail`, `head ${words('x')} tail`).segments.map(({ kind }) => kind), ['same', 'del', 'add', 'same'])
 })
 

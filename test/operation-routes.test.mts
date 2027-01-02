@@ -62,9 +62,9 @@ test('only the enclosing conversation checkout can turn a reflog selection into 
 test('history routes reject duplicate fields, invalid boundaries and selectors from another backend', async t => {
   const { get } = fixture(t, 'git')
   for (const params of [{ skip: '-1' }, { limit: '201' }, { skip: '1' }, { anchor: 'invalid' }, { search: 's'.repeat(201) },
-    { search: ['one', 'two'] }, { filter: 'a\0b' }, { option: 'reset' }]) refused(await get('operations', params))
+    { search: ['one', 'two'] }, { filter: 'a\0b' }, { option: 'reset' }] as Record<string, string | string[]>[]) refused(await get('operations', params))
   for (const params of [{ id: 'a'.repeat(128), view: 'before' }, { id: '0'.repeat(64), view: 'after' },
-    { id: 'a'.repeat(64), selector: 'HEAD@{1}', view: 'restore' }]) refused(await get('operation', params))
+    { id: 'a'.repeat(64), selector: 'HEAD@{1}', view: 'restore' }] as Record<string, string | string[]>[]) refused(await get('operation', params))
 })
 
 test('operation inspection and recovery preview leave unrecorded files outside the jj log', { skip: !HAS_JJ }, async t => {

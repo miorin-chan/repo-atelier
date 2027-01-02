@@ -24,7 +24,11 @@ function fixture(t: TestContext, kind: 'jujutsu' | 'colocated') {
     turns: { summary: () => ({ turn: 1, cwd: repo, total: paths.length, added: 1, deleted: 0, files: paths.map(path => ({ path })) }) },
   } as never
   const backends = createBackends(host)
-  const backend = backends.get('jujutsu')!
+  const rawBackend = backends.get('jujutsu')!
+  const backend = rawBackend as typeof rawBackend & {
+    snapshot: NonNullable<typeof rawBackend['snapshot']>
+    recordSnapshot: NonNullable<typeof rawBackend['recordSnapshot']>
+  }
   const snapshots = t.mock.method(backend, 'snapshot')
   const files = { directory: () => null, tree: async () => () => {} }
   const watchHub = createWatchHub(host, { signal: lifetime.signal, files })
@@ -68,7 +72,7 @@ for (const outcome of ['no-op', 'external change during no-op', 'recorded', 'par
     const changed = outcome === 'recorded' || outcome === 'partial failure'
     if (changed) writeFileSync(join(repo, 'story'), 'edit')
     const observer = await open('observer')
-    const record = backend.recordSnapshot!.bind(backend)
+    const record = backend.recordSnapshot.bind(backend)
     t.mock.method(backend, 'recordSnapshot', async (...args: Parameters<typeof record>) => {
       const result = await record(...args)
       if (outcome === 'partial failure') throw new VcsError('worktree-partial', 'Verification failed after dispatch.')

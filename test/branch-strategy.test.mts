@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { runGitBranchOp, type GitBranchRequest } from '../dist/node/git/branch-ops.js'
+import { VcsError } from '../dist/core/errors.js'
+import { runGitBranchOp, type GitBranchOpResult, type GitBranchRequest } from '../dist/node/git/branch-ops.js'
 import { GitRunner } from '../dist/node/git/runner.js'
 import { applyGitTestEnv, createFakeFs, createFakeSubprocess, git, initRepo } from './.helpers/host-harness.mts'
 
@@ -300,11 +301,14 @@ test('pull never merges a replacement tracking tip, even on a no-op fetch', asyn
   assert.equal(oid('refs/remotes/origin/topic'), start)
 })
 
+const mergeResult = (res: GitBranchOpResult) => ('result' in res ? res.result : undefined)
+
 test('a failed fetch has no partial merge outcome and leaves the checkout untouched', async t => {
   const { op, expected, remote, snapshot } = fixture(t)
   const before = snapshot()
   await assert.rejects(op({ action: 'pull-remote', ...remote, expected: expected() }),
-    error => error.code === 'remote-failed' && error.fields?.fetched === undefined)
+    error => error instanceof VcsError && error.code === 'remote-failed'
+      && (!error.fields || !('fetched' in error.fields) || error.fields.fetched === undefined))
   assert.deepEqual(snapshot(), before)
 })
 
@@ -572,7 +576,7 @@ for (const [option, path] of [['--strategy=ours', 'incoming'], ['-Xours', 'share
     add('shared', 'local work')
     run('config', 'branch.main.mergeOptions', `--squash ${option}`)
     const before = snapshot()
-    assert.equal((await op({ action: 'merge', ...local, expected: expected() })).result, 'up-to-date')
+    assert.equal(mergeResult(await op({ action: 'merge', ...local, expected: expected() })), 'up-to-date')
     assert.deepEqual(snapshot(), before)
   })
 }
@@ -585,7 +589,7 @@ test('configured -Xours keeps nonconflicting additions and applies only the resu
   const head = add('shared', 'local work')
   run('config', 'branch.main.mergeOptions', '"--squash" -X ours')
   write('ignored', 'private')
-  assert.equal((await op({ action: 'merge', ...local, expectedTip, expected: expected() })).result, 'squashed')
+  assert.equal(mergeResult(await op({ action: 'merge', ...local, expectedTip, expected: expected() })), 'squashed')
   assert.equal(oid('HEAD'), head)
   assert.equal(run('status', '--porcelain'), 'A  incoming')
   assert.equal(read('shared'), 'local work')
@@ -602,7 +606,7 @@ test('default squash honors the fast-forward policy without constraining an expl
   await assert.rejects(op(request), { code: 'merge-blocked', fields: { mergeReason: 'ff-only' } })
   assert.deepEqual(snapshot(), before)
   run('config', 'branch.main.mergeOptions', '--squash --ff')
-  assert.equal((await op(request)).result, 'squashed')
+  assert.equal(mergeResult(await op(request)), 'squashed')
   assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
 })
 
@@ -613,7 +617,7 @@ test('configured squash succeeds without ambient git identity when useConfigOnly
   run('config', '--unset', 'user.name')
   run('config', '--unset', 'user.email')
   run('config', 'branch.main.mergeOptions', '--squash')
-  assert.equal((await op({ action: 'merge', ...local, expected: expected() })).result, 'squashed')
+  assert.equal(mergeResult(await op({ action: 'merge', ...local, expected: expected() })), 'squashed')
   assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
 })
 
@@ -640,7 +644,7 @@ test('squash distinguishes an empty verification setting from a valueless switch
   await assert.rejects(op(request), { code: 'merge-blocked', fields: { mergeReason: 'verify-signatures' } })
   assert.deepEqual(snapshot(), before)
   run('config', 'merge.verifySignatures', '')
-  assert.equal((await op(request)).result, 'squashed')
+  assert.equal(mergeResult(await op(request)), 'squashed')
   assert.equal(run('diff', '--cached', '--name-only'), 'incoming')
 })
 

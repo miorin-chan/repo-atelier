@@ -1,22 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { adoptComparison, keepsActiveFiles } from '../dist/react/detail/comparison.js'
+import type { TreeRow } from '../dist/react/detail/tree.js'
 
 const load = () => {}
-const comparison = (worktreeRevision, revision = 0, targetsKey = 'unstaged') => ({
+const comparison = (worktreeRevision: number, revision = 0, targetsKey = 'unstaged') => ({
   load, revision, worktreeRevision, targetsKey,
 })
-const text = (fingerprint, line = '+first') => ({
+const text = (fingerprint: string, line = '+first') => ({
   kind: 'text', path: 'notes.txt', lineStaging: true, fingerprint,
   hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-before', line] }],
 })
-const source = (target, diff) => ({ target, diff, status: 'ready' })
-const answer = (request, ...results) => ({ request, results })
+const source = (target: string, diff: ReturnType<typeof text>) => ({ target, diff, status: 'ready' })
+const answer = <Req extends { load: unknown; revision: number }>(request: Req, ...results: ReturnType<typeof source>[]) => ({ request, results })
 
 test('identical background payloads keep the displayed comparison and staging source identity', () => {
   const shown = answer(comparison(0), source('unstaged', text('current')))
   const loaded = answer(comparison(1), source('unstaged', structuredClone(shown.results[0].diff)))
   const adopted = adoptComparison(shown, loaded, loaded.request, true)
+  assert.ok(adopted !== null)
   assert.equal(adopted.request, loaded.request)
   assert.equal(adopted.results, shown.results)
   assert.equal(adopted.results[0].diff, shown.results[0].diff)
@@ -31,6 +33,7 @@ test('changed staging fingerprint defers a merged comparison and retains its ori
   assert.equal(held, shown)
   assert.equal(held.results[1].diff.fingerprint, 'original')
   const adopted = adoptComparison(held, loaded, loaded.request, false)
+  assert.ok(adopted !== null)
   assert.equal(adopted.request, loaded.request)
   assert.equal(adopted.results[0], staged)
   assert.equal(adopted.results[1].diff.fingerprint, 'replacement')
@@ -48,7 +51,7 @@ test('the latest request supersedes buffered results after a manual refresh or s
   const nextTarget = answer(comparison(2, 0, 'staged'), source('staged', text('target')))
   assert.equal(adoptComparison(shown, buffered, nextTarget.request, false), shown)
   assert.equal(adoptComparison(shown, nextTarget, nextTarget.request, true), shown)
-  assert.equal(adoptComparison(shown, nextTarget, nextTarget.request, false).results[0].target, 'staged')
+  assert.equal(adoptComparison(shown, nextTarget, nextTarget.request, false)!.results[0].target, 'staged')
 
   const anotherWorktree = answer({ ...comparison(2), load() {} }, source('unstaged', text('other')))
   assert.equal(adoptComparison(shown, buffered, anotherWorktree.request, false), shown)
@@ -59,14 +62,15 @@ test('an active file keeps its row when status becomes clean or changes its dire
   const group = { kind: 'group', key: 'unstaged|' }
   const dir = { kind: 'dir', key: 'unstaged|src/nested', depth: 0 }
   const file = { kind: 'file', key: 'unstaged|src/nested/notes.txt', depth: 1 }
-  const previous = [group, dir, file]
+  const rows = (items: { kind: string; key: string; depth?: number }[]) => items as unknown as readonly TreeRow[]
+  const previous = rows([group, dir, file])
   const active = new Set([file.key])
   assert.equal(keepsActiveFiles(previous, [], active), false)
   assert.equal(keepsActiveFiles(previous, [], new Set()), true)
 
-  const directorySplit = [group, { ...dir, key: 'unstaged|src' }, { ...dir, depth: 1 }, { ...file, depth: 2 }]
+  const directorySplit = rows([group, { ...dir, key: 'unstaged|src' }, { ...dir, depth: 1 }, { ...file, depth: 2 }])
   assert.equal(keepsActiveFiles(previous, directorySplit, active), false)
   const adjacentFile = { kind: 'file', key: 'unstaged|README.md', depth: 0 }
-  assert.equal(keepsActiveFiles(previous, [group, dir, file, adjacentFile], active), true)
-  assert.equal(keepsActiveFiles(previous, [group, { ...dir }, { ...file }], active), true)
+  assert.equal(keepsActiveFiles(previous, rows([group, dir, file, adjacentFile]), active), true)
+  assert.equal(keepsActiveFiles(previous, rows([group, { ...dir }, { ...file }]), active), true)
 })

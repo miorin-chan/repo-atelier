@@ -1,9 +1,11 @@
 import { execFileSync, spawn as spawnProcess } from 'node:child_process'
 import { accessSync, constants, createReadStream, mkdirSync, mkdtempSync, rmSync, watch as fsWatch, writeFileSync } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
-import { lstat, readFile, readdir, realpath, stat } from 'node:fs/promises'
+import { lstat, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, join, resolve as resolvePath, sep } from 'node:path'
+
+import type { AtelierFileSystem, AtelierFsDirEntry, AtelierFsPathInfo, AtelierFsTarget } from '../../dist/node/host.js'
 
 export const GIT_TEST_ENV = {
   GIT_CONFIG_GLOBAL: '/dev/null',
@@ -100,25 +102,26 @@ export interface FakeFsOptions {
 }
 
 /** A filesystem adapter matching the `ctx.fs` contract the handlers use. */
-export function createFakeFs(options: FakeFsOptions = {}) {
+export function createFakeFs(options: FakeFsOptions = {}): AtelierFileSystem {
   const { symlinkAsDir = false } = options
-  const target = async (path: string) => {
+  const target = async (path: string): Promise<AtelierFsTarget> => {
     const canonical = await canonicalize(path)
     return { targetKey: canonical, displayPath: canonical }
   }
 
   return {
     resolve: (path: string) => target(path),
-    processPath: (resolved: { displayPath: string }) => resolved.displayPath,
-    contains: (parent: { targetKey: string }, child: { targetKey: string }) =>
+    processPath: (resolved: AtelierFsTarget) => resolved.displayPath,
+    contains: (parent: AtelierFsTarget, child: AtelierFsTarget) =>
       child.targetKey === parent.targetKey
       || child.targetKey.startsWith(parent.targetKey.endsWith(sep) ? parent.targetKey : `${parent.targetKey}${sep}`),
-    stat: async (resolved: { targetKey: string }) => {
+    stat: async (resolved: AtelierFsTarget) => {
       try {
         const info = await stat(resolved.targetKey)
+        const type: 'file' | 'directory' | 'other' = info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other'
         return {
           version: 'fixture',
-          type: info.isFile() ? 'file' : info.isDirectory() ? 'directory' : 'other',
+          type,
           size: info.size,
         }
       } catch (error: any) {
@@ -129,15 +132,16 @@ export function createFakeFs(options: FakeFsOptions = {}) {
     lstat: async (path: string, _options?: unknown, _signal?: AbortSignal) => {
       try {
         const info = await lstat(path)
+        const type: AtelierFsPathInfo['type'] = info.isFile()
+          ? 'file'
+          : info.isDirectory()
+            ? 'directory'
+            : info.isSymbolicLink()
+              ? 'symlink'
+              : 'other'
         return {
           version: 'fixture',
-          type: info.isFile()
-            ? 'file'
-            : info.isDirectory()
-              ? 'directory'
-              : info.isSymbolicLink()
-                ? 'symlink'
-                : 'other',
+          type,
           size: info.size,
         }
       } catch (error: any) {
@@ -145,14 +149,14 @@ export function createFakeFs(options: FakeFsOptions = {}) {
         throw error
       }
     },
-    readBytes: async (resolved: { targetKey: string }, _signal?: AbortSignal, maxBytes?: number) => {
+    readBytes: async (resolved: AtelierFsTarget, _signal?: AbortSignal, maxBytes?: number) => {
       const bytes = await readFile(resolved.targetKey)
       if (maxBytes !== undefined && bytes.byteLength > maxBytes) {
         throw Object.assign(new Error('File too large'), { code: 'FS_TOO_LARGE' })
       }
       return new Uint8Array(bytes)
     },
-    async *streamText(resolved: { targetKey: string }, signal?: AbortSignal) {
+    streamText: async (resolved: AtelierFsTarget, signal?: AbortSignal): Promise<AsyncIterable<string>> => (async function* () {
       const decoder = new TextDecoder('utf8', { fatal: true })
       const stream = createReadStream(resolved.targetKey, { signal })
       try {
@@ -162,10 +166,10 @@ export function createFakeFs(options: FakeFsOptions = {}) {
         if (error instanceof TypeError) throw Object.assign(error, { code: 'FS_NOT_TEXT' })
         throw error
       }
-    },
-    listDir: async (resolved: { targetKey: string }) => {
+    })(),
+    listDir: async (resolved: AtelierFsTarget) => {
       const dirents = await readdir(resolved.targetKey, { withFileTypes: true })
-      const entries = []
+      const entries: AtelierFsDirEntry[] = []
       for (const dirent of dirents) {
         entries.push({
           name: dirent.name,
@@ -175,6 +179,10 @@ export function createFakeFs(options: FakeFsOptions = {}) {
       }
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       return entries
+    },
+    writeText: async (resolved: AtelierFsTarget, content: string) => {
+      await writeFile(resolved.targetKey, content, 'utf8')
+      return { version: 'fixture' }
     },
   }
 }
@@ -325,11 +333,12 @@ export function createFakeSubprocess(options: FakeSubprocessOptions = {}) {
 }
 
 /** Build one route URL with encoded query parameters. */
-export function route(path: string, params: Record<string, string | string[]>): string {
+export function route(path: string, params: Record<string, unknown> = {}): string {
   const query = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {
-    if (Array.isArray(value)) for (const item of value) query.append(key, item)
-    else query.set(key, value)
+    if (value === undefined) continue
+    if (Array.isArray(value)) for (const item of value) query.append(key, String(item))
+    else query.set(key, String(value))
   }
   return `${path}?${query}`
 }

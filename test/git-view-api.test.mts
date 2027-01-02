@@ -8,12 +8,12 @@ const scopeId = 'reader 1'
 const path = 'one file'
 const viewKey = 'key'
 const target = { anchor, root, viewKey }
-const parse = url => new URL(url, 'http://localhost').searchParams
+const parse = (url: RequestInfo | URL) => new URL(String(url), 'http://localhost').searchParams
 
 test('a bound reader targets one sibling and sends freshness tokens only to the relevant reads', async () => {
-  const calls = []
-  const fetchImpl = async (url, init) => {
-    assert.equal(init.method, 'GET')
+  const calls: URLSearchParams[] = []
+  const fetchImpl: typeof fetch = async (url, init) => {
+    assert.equal(init?.method, 'GET')
     const params = parse(url)
     assert.equal(params.get('scopeId'), scopeId)
     assert.equal(params.get('repo'), anchor)
@@ -37,7 +37,7 @@ test('a bound reader targets one sibling and sends freshness tokens only to the 
   await api.status(root)
   const first = await api.log(root, { ref: 'all' })
   await api.log(root, { ref: 'all', skip: 10, historyVersion: first.historyVersion })
-  assert.equal(calls.at(-1).get('historyVersion'), 'page')
+  assert.equal(calls.at(-1)!.get('historyVersion'), 'page')
   await api.refs(root, { kind: 'branch', search: 'a' })
   await api.commit(root, 'a')
   await api.diff(root, { scope: 'commit', path, rev: 'a' })
@@ -59,8 +59,8 @@ test('a bound reader targets one sibling and sends freshness tokens only to the 
 })
 
 test('read-only transport rejects ordinary actions, remote previews and multi-tree selectors before dispatch', async () => {
-  const calls = []
-  const fetchImpl = async url => {
+  const calls: (RequestInfo | URL)[] = []
+  const fetchImpl: typeof fetch = async url => {
     calls.push(url)
     return Response.json({ viewKey })
   }
@@ -81,8 +81,8 @@ test('read-only transport rejects ordinary actions, remote previews and multi-tr
 })
 
 test('retired identities and stale results invalidate the right view without reporting cancellations or ordinary failures', async () => {
-  const failures = []
-  let response
+  const failures: string[] = []
+  let response: Response
   const api = createGitViewApi(scopeId, target, { onFailure: code => failures.push(code), fetchImpl: async () => response })
   for (const code of ['stale-diff', 'ref-stale', 'no-session', 'no-cwd', 'forbidden', 'not-a-repo', 'not-found']) {
     response = Response.json({ error: { code } }, { status: 409 })
@@ -99,17 +99,20 @@ test('retired identities and stale results invalidate the right view without rep
 })
 
 test('watch binds the same target, distinguishes manual fallback from recovery and drops late events', () => {
-  const events = []
-  let source
+  const events: unknown[] = []
+  let source!: Stream
   class Stream extends EventTarget {
-    static CLOSED = 2
+    static readonly CONNECTING = 0
+    static readonly OPEN = 1
+    static readonly CLOSED = 2
     readyState = 1
-    constructor(url) { super(); this.query = parse(url); source = this }
+    query: URLSearchParams
+    constructor(url: string | URL) { super(); this.query = parse(url); source = this }
     close() { this.readyState = Stream.CLOSED }
   }
-  const watch = root => createGitViewApi(scopeId, { anchor, root, viewKey }, {
-    EventSourceImpl: Stream, onManual: manual => events.push(manual),
-  }).watch(root, [], () => events.push('ready'), domains => events.push(domains), () => events.push('reconnect'))
+  const watch = (watchRoot: string) => createGitViewApi(scopeId, { anchor, root: watchRoot, viewKey }, {
+    EventSourceImpl: Stream as unknown as typeof EventSource, onManual: manual => events.push(manual),
+  }).watch(watchRoot, [], () => events.push('ready'), domains => events.push(domains), () => events.push('reconnect'))
   const stop = watch(root)
   assert.deepEqual(Object.fromEntries(source.query), { scopeId, repo: anchor, worktree: root, view: 'git-readonly', viewKey })
   source.dispatchEvent(new MessageEvent('ready', { data: '{"manual":true}' }))

@@ -156,7 +156,7 @@ test('contentTarget names the new side of each comparison scope', () => {
 
 test('canFillGaps accepts only exact text comparisons of a file present on both sides', () => {
   const oid = 'a'.repeat(40)
-  const diff = { kind: 'text', path: 'a.js', before: true, after: true, hunks: [MIDDLE], newOid: oid }
+  const diff = { kind: 'text' as const, path: 'a.js', before: true, after: true, hunks: [MIDDLE], newOid: oid }
   assert.equal(canFillGaps(diff), true)
   assert.equal(canFillGaps({ ...diff, newOid: undefined }), false)
   assert.equal(canFillGaps({ ...diff, before: false }), false, 'a created file has no unchanged lines')

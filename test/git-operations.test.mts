@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
+import type { OperationEntry, OperationQuery, OperationSelection, OperationView, RecoveryQuery } from '../dist/core/operations.js'
 import { GitRunner } from '../dist/node/git/runner.js'
 import { gitOperationDetail, gitOperations, previewGitRecovery, runGitRecovery } from '../dist/node/git/operations.js'
 import { applyGitTestEnv, createFakeFs, createFakeSubprocess, git, initRepo } from './.helpers/host-harness.mts'
+
+type GitOperationEntry = Extract<OperationEntry, { kind: 'git' }>
 
 applyGitTestEnv()
 const signal = new AbortController().signal
@@ -30,11 +33,16 @@ function fixture(t: TestContext, format: 'sha1' | 'sha256' | 'reftable' = 'sha1'
     run('commit', '-qm', text)
     return run('rev-parse', 'HEAD')
   }
-  const list = (query = {}) => gitOperations(runner, root, { ...page, ...query }, signal)
-  const detail = (key: object, view: string, query = {}) => gitOperationDetail(runner, root, { ...page, ...key, view, ...query }, signal)
-  const preview = (input: object) => previewGitRecovery(runner, root, input, signal)
+  const list = async (query: Partial<OperationQuery> = {}) => {
+    const result = await gitOperations(runner, root, { ...page, ...query }, signal)
+    return { ...result, entries: result.entries as GitOperationEntry[] }
+  }
+  const detail = (key: OperationSelection, view: OperationView['view'], query: Partial<OperationView> = {}) =>
+    gitOperationDetail(runner, root, { ...page, ...key, view, ...query }, signal)
+  const preview = (input: RecoveryQuery) => previewGitRecovery(runner, root, input, signal)
   let writes = 0
-  const recover = (input: object, fingerprint: string) => runGitRecovery(runner, root, { ...input, fingerprint }, signal, () => writes++)
+  const recover = (input: RecoveryQuery, fingerprint: string) =>
+    runGitRecovery(runner, root, { ...input, fingerprint }, signal, () => writes++)
   return { root, runner, run, commit, list, detail, preview, recover, writes: () => writes }
 }
 
@@ -69,11 +77,11 @@ test('reset retains the true old id across reflog gaps, even for now-unreachable
   const graph = await detail(entry, 'before', { limit: 1 })
   assert.deepEqual(graph.commits, [{ sha: lost, parents: [base], subject: 'second' }])
   assert.equal(graph.next, 1)
-  assert.deepEqual((await detail(entry, 'before', { skip: graph.next })).commits, [{ sha: base, parents: [], subject: 'first' }])
+  assert.deepEqual((await detail(entry, 'before', { skip: graph.next! })).commits, [{ sha: base, parents: [], subject: 'first' }])
   assert.equal((await detail(entry, 'after')).to, base)
   assert.equal((await detail(entry, 'compareBefore')).diff, diff.diff)
   assert.equal((await detail(entry, 'compareAfter')).diff, '')
-  const input = { ...entry, action: 'branch', name: 'save/lost', side: 'before' }
+  const input = { ...entry, action: 'branch' as const, name: 'save/lost', side: 'before' as const }
   const impact = await preview(input)
   assert.deepEqual([impact.name, impact.from, impact.to], ['save/lost', null, lost])
   assert.deepEqual(status(), initial)
@@ -94,7 +102,10 @@ test('linked checkout reads its own HEAD and the common local and remote logs, w
   const linked = join(root, 'linked')
   run('worktree', 'add', '-qb', 'topic', linked, first)
   git(linked, ['reset', '--hard', second])
-  const read = (input = {}) => gitOperations(runner, linked, { ...page, ...input }, signal)
+  const read = async (input: Partial<OperationQuery> = {}) => {
+    const result = await gitOperations(runner, linked, { ...page, ...input }, signal)
+    return { ...result, entries: result.entries as GitOperationEntry[] }
+  }
   const { entries: [head] } = await read()
   assert.match(head.description, /^reset:/u)
   assert.match((await list()).entries[0].description, /^commit:/u)
@@ -103,13 +114,13 @@ test('linked checkout reads its own HEAD and the common local and remote logs, w
   assert.ok(merged.entries.every((row, i) => !i || row.time <= merged.entries[i - 1].time))
   const firstPage = await read({ filter: '*', limit: 2 })
   assert.equal(firstPage.next, 2)
-  const rest = await read({ filter: '*', skip: firstPage.next, anchor: firstPage.anchor })
+  const rest = await read({ filter: '*', skip: firstPage.next!, anchor: firstPage.anchor })
   assert.deepEqual([...firstPage.entries, ...rest.entries], merged.entries)
   assert.equal(rest.next, null)
   assert.deepEqual((await read({ filter: '*', search: 'TRACKING' })).entries.map(row => row.ref), ['refs/remotes/origin/main'])
   const local = (await read({ filter: topic })).entries[0]
   assert.equal(local.before, first)
-  await assert.rejects(previewGitRecovery(runner, linked, { ...local, action: 'moveBranch', side: 'before' }, signal), { code: 'branch-in-use' })
+  await assert.rejects(previewGitRecovery(runner, linked, { ...local, action: 'moveBranch' as const, side: 'before' as const }, signal), { code: 'branch-in-use' })
   await assert.rejects(read({ filter: 'refs/heads/../../HEAD' }), { code: 'bad-request' })
   git(linked, ['reset', '--hard', first])
   await assert.rejects(read({ filter: '*', skip: 2, anchor: firstPage.anchor }), { code: 'ref-stale' })
@@ -118,7 +129,7 @@ test('linked checkout reads its own HEAD and the common local and remote logs, w
 test('a preview is invalidated by a log rewrite or a shifted selector even if the same commit remains', async t => {
   const { root, run, commit, list, preview, recover, writes } = fixture(t)
   const sha = commit('original')
-  const input = { ...(await list()).entries[0], action: 'branch', side: 'after', name: 'save' }
+  const input = { ...(await list()).entries[0], action: 'branch' as const, side: 'after' as const, name: 'save' }
   const { fingerprint } = await preview(input)
   const log = join(root, '.git/logs/HEAD')
   const line = readFileSync(log, 'utf8')
@@ -140,11 +151,11 @@ test('only idle local branches can move, including detached worktree reservation
   run('branch', 'topic', second)
   run('branch', '-f', 'topic', first)
   run('update-ref', 'refs/remotes/origin/topic', first)
-  const move = async (filter: string) => ({ ...(await list({ filter })).entries[0], action: 'moveBranch', side: 'after' })
+  const move = async (filter: string) => ({ ...(await list({ filter })).entries[0], action: 'moveBranch' as const, side: 'after' as const })
   for (const filter of ['HEAD', 'refs/remotes/origin/topic']) await assert.rejects(preview(await move(filter)), { code: 'bad-request' })
   await assert.rejects(preview(await move('refs/heads/main')), { code: 'branch-in-use' })
   await assert.rejects(preview(await move(topic)), { code: 'bad-request' })
-  const input = { ...await move(topic), side: 'before' }
+  const input = { ...await move(topic), side: 'before' as const }
   const { name, from, to, diff, fingerprint } = await preview(input)
   assert.deepEqual([name, from, to], ['topic', first, second])
   assert.match(diff, /file/u)
@@ -159,8 +170,8 @@ test('only idle local branches can move, including detached worktree reservation
   run('symbolic-ref', 'refs/heads/alias', topic)
   await assert.rejects(preview(await move('refs/heads/alias')), { code: 'branch-invalid' })
   run('symbolic-ref', 'refs/heads/dangling', 'refs/heads/missing')
-  await assert.rejects(preview({ ...input, action: 'branch', name: 'dangling' }), { code: 'branch-exists' })
-  await assert.rejects(preview({ ...input, action: 'branch', name: '-bad' }), { code: 'branch-invalid' })
+  await assert.rejects(preview({ ...input, action: 'branch' as const, name: 'dangling' }), { code: 'branch-exists' })
+  await assert.rejects(preview({ ...input, action: 'branch' as const, name: '-bad' }), { code: 'branch-invalid' })
   assert.equal(writes(), 0)
   assert.equal(run('rev-parse', topic), first)
   const current = await preview(input)
@@ -178,7 +189,7 @@ test('a concurrent branch update at publication wins the Git compare-and-swap', 
   const intervening = commit('third')
   run('branch', 'topic', second)
   run('branch', '-f', 'topic', first)
-  const input = { ...(await list({ filter: topic })).entries[0], action: 'moveBranch', side: 'before' }
+  const input = { ...(await list({ filter: topic })).entries[0], action: 'moveBranch' as const, side: 'before' as const }
   const { fingerprint } = await preview(input)
   await assert.rejects(runGitRecovery(runner, root, { ...input, fingerprint }, signal, () => {
     run('update-ref', topic, intervening, first)
@@ -189,7 +200,7 @@ test('a concurrent branch update at publication wins the Git compare-and-swap', 
 test('a failed lock and a successful command followed by a symbolic replacement cannot report success', async t => {
   const { runner, root, run, commit, list, preview, recover } = fixture(t)
   const tip = commit('first')
-  const input = { ...(await list()).entries[0], action: 'branch', side: 'after', name: 'save' }
+  const input = { ...(await list()).entries[0], action: 'branch' as const, side: 'after' as const, name: 'save' }
   const { fingerprint } = await preview(input)
   writeFileSync(join(root, '.git/refs/heads/save.lock'), '')
   await assert.rejects(recover(input, fingerprint), { code: 'branch-failed' })
@@ -213,7 +224,7 @@ test('a failed lock and a successful command followed by a symbolic replacement 
 test('a redirected log directory cannot receive a branch creation through a safe HEAD log', async t => {
   const { root, run, commit, list, preview, recover, writes } = fixture(t)
   commit('first')
-  const input = { ...(await list()).entries[0], action: 'branch', side: 'after', name: 'redirect/save' }
+  const input = { ...(await list()).entries[0], action: 'branch' as const, side: 'after' as const, name: 'redirect/save' }
   const { fingerprint } = await preview(input)
   symlinkSync(root, join(root, '.git/logs/refs/heads/redirect'), 'dir')
   await assert.rejects(recover(input, fingerprint), { code: 'branch-invalid' })
@@ -249,5 +260,5 @@ test('reftable exposes after without turning an adjacent record into a recovery 
   assert.equal(entry.after, tip)
   assert.equal(entry.before, null)
   assert.equal((await detail(entry, 'after')).commits.length, 2)
-  await assert.rejects(preview({ ...entry, action: 'branch', side: 'before', name: 'save' }), { code: 'not-found' })
+  await assert.rejects(preview({ ...entry, action: 'branch' as const, side: 'before' as const, name: 'save' }), { code: 'not-found' })
 })

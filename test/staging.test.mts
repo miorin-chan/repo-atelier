@@ -1,4 +1,4 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -6,30 +6,39 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { createHandlers } from './.helpers/fake-host.mts'
-import { createFakeFs, createFakeSubprocess, GIT_TEST_ENV } from './.helpers/host-harness.mts'
+import { createFakeFs, createFakeSubprocess, type FakeSpawnSpec, GIT_TEST_ENV } from './.helpers/host-harness.mts'
 
 const env = { ...process.env, ...GIT_TEST_ENV }
 
-function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
+interface PostOptions {
+  headers?: Record<string, string>
+  expected?: number
+  query?: string
+}
+
+type RouteHandler = (request: Request) => Promise<Response>
+type SessionEntry = { header: { cwd: string } } | undefined
+
+function fixture(t: TestContext, { unborn = false, objectFormat = 'sha1' }: { unborn?: boolean; objectFormat?: string } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-staging-')))
   t.after(() => rmSync(root, { recursive: true }))
-  const git = (...args) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: root, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
   git('init', '-q', '-b', 'main', `--object-format=${objectFormat}`)
   git('config', 'user.name', 'Staging Test')
   git('config', 'user.email', 'test@example.com')
   const path = 'test file "quoted".txt'
   const original = Array.from({ length: 20 }, (_, i) => `line ${i + 1}\n`)
-  const write = (name, text) => writeFileSync(join(root, name), text)
-  const read = name => readFileSync(join(root, name), 'utf8')
+  const write = (name: string, text: string | Uint8Array) => writeFileSync(join(root, name), text)
+  const read = (name: string) => readFileSync(join(root, name), 'utf8')
   if (!unborn) {
     write(path, original.join(''))
     git('add', '--', path)
     git('commit', '-qm', 'Base')
   }
 
-  let beforeSpawn
+  let beforeSpawn: ((spec: FakeSpawnSpec) => unknown) | undefined
   const ctx = {
-    sessions: { get: id => id === 'session' ? { header: { cwd: root } } : undefined },
+    sessions: { get: (id: string): SessionEntry => id === 'session' ? { header: { cwd: root } } : undefined },
     fs: createFakeFs(),
     subprocess: createFakeSubprocess({
       env,
@@ -39,14 +48,19 @@ function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
   }
   const handlers = createHandlers(ctx)
   const identify = { scopeId: 'session', repo: root, path }
-  const diff = async (scope, target = {}) => {
+  const diff = async (scope: string, target: Record<string, string> = {}) => {
     const query = new URLSearchParams({ ...identify, scope, ...target })
     const response = await handlers.diff(new Request(`http://localhost/api/vcs.diff?${query}`))
     const body = await response.json()
     assert.equal(response.status, 200, JSON.stringify(body))
     return body
   }
-  const post = async (handler, route, payload, { headers = {}, expected = 200, query = '' } = {}) => {
+  const post = async (
+    handler: RouteHandler,
+    route: string,
+    payload: Record<string, unknown>,
+    { headers = {}, expected = 200, query = '' }: PostOptions = {},
+  ) => {
     const response = await handler(new Request(`http://localhost/api/vcs.${route}${query}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', ...headers },
@@ -56,7 +70,7 @@ function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
     assert.equal(response.status, expected, JSON.stringify(body))
     return body
   }
-  const status = async (target = {}) => {
+  const status = async (target: Record<string, string> = {}) => {
     const query = new URLSearchParams({ ...identify, ...target })
     const response = await handlers.status(new Request(`http://localhost/api/vcs.status?${query}`))
     const body = await response.json()
@@ -65,17 +79,19 @@ function fixture(t, { unborn = false, objectFormat = 'sha1' } = {}) {
   }
   return {
     git, root, path, original, write, read, diff, status, ctx,
-    stage: (scope, target, options) => post(handlers.stage, 'stage', { scope, ...target }, options),
-    history: (action, id, target, options) => post(handlers.stageHistory, 'stage-history', { action, id, ...target }, options),
-    switchBranch: branch => post(handlers.switchBranch, 'switch', { branch }),
-    commitOp: (target, options) => post(handlers.commitOp, 'commit-op', target, options),
-    beforeSpawn: hook => { beforeSpawn = hook },
+    stage: (scope: string, target: Record<string, unknown> = {}, options?: PostOptions) =>
+      post(handlers.stage, 'stage', { scope, ...target }, options),
+    history: (action: string, id: string, target: Record<string, unknown> = {}, options?: PostOptions) =>
+      post(handlers.stageHistory, 'stage-history', { action, id, ...target }, options),
+    switchBranch: (branch: string) => post(handlers.switchBranch, 'switch', { branch }),
+    commitOp: (target: Record<string, unknown>, options?: PostOptions) => post(handlers.commitOp, 'commit-op', target, options),
+    beforeSpawn: (hook: ((spec: FakeSpawnSpec) => unknown) | undefined) => { beforeSpawn = hook },
     index: (name = path) => git('show', `:${name}`),
     indexNames: () => git('ls-files', '-z').split('\0').filter(Boolean),
   }
 }
 
-function select(diff, ...texts) {
+function select(diff: { hunks: Array<{ lines: string[] }> }, ...texts: string[]) {
   return texts.map(text => {
     const hunk = diff.hunks.findIndex(item => item.lines.includes(text))
     assert.notEqual(hunk, -1, text)
@@ -280,7 +296,7 @@ test('line staging holds the real index lock through scratch patch application',
   f.beforeSpawn(({ argv, env }) => {
     if (!argv.includes('apply')) return
     attempts += 1
-    assert.notEqual(env.GIT_INDEX_FILE, join(f.root, '.git', 'index'))
+    assert.notEqual(env?.GIT_INDEX_FILE, join(f.root, '.git', 'index'))
     assert.throws(() => f.git('add', '--', f.path), /index\.lock/u)
     assert.equal(f.index(), f.original.join(''))
   })
@@ -325,10 +341,10 @@ test('a staged rename permits line staging its separate worktree modification', 
 test('staging shares the repository write lock with other mutations', async t => {
   const f = fixture(t)
   f.write(f.path, 'first\n')
-  let entered
-  let release
-  const waiting = new Promise(resolve => { entered = resolve })
-  const gate = new Promise(resolve => { release = resolve })
+  let entered!: () => void
+  let release!: () => void
+  const waiting = new Promise<void>(resolve => { entered = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
   f.beforeSpawn(async ({ argv }) => {
     if (argv.includes('update-index')) {
       entered()
@@ -347,7 +363,7 @@ test('staging shares the repository write lock with other mutations', async t =>
 })
 
 
-function assertIndexClean(f, dir = join(f.root, '.git')) {
+function assertIndexClean(f: { root: string }, dir = join(f.root, '.git')) {
   assert(!readdirSync(dir).some(name => name === 'index.lock' || name.startsWith('dsh-vcs-index-')))
 }
 
@@ -435,7 +451,7 @@ test('undo and redo restore both legs of a staged rename', async t => {
 
 test('a folder or group write stages tracked, deleted, and untracked files in one undoable step', async t => {
   const f = fixture(t)
-  const files = (...paths) => ({ path: undefined, files: paths.map(path => ({ path })) })
+  const files = (...paths: string[]) => ({ path: undefined, files: paths.map(path => ({ path })) })
   mkdirSync(join(f.root, 'src'))
   f.write('src/a.txt', 'a\n')
   f.write('src/b.txt', 'b\n')
@@ -483,17 +499,17 @@ test('a folder or group write stages tracked, deleted, and untracked files in on
 
 test('folder and group writes reject malformed, stale, and unsupported files without changing the index', async t => {
   const f = fixture(t)
-  const write = (scope, list, options) => f.stage(scope, { path: undefined, files: list }, options)
+  const write = (scope: string, list: unknown, options?: PostOptions) => f.stage(scope, { path: undefined, files: list }, options)
   const renamed = 'renamed.txt'
   f.git('mv', '--', f.path, renamed)
   f.write('other.txt', 'other\n')
   const index = f.git('ls-files', '--stage')
-  const rejected = async (scope, list, code, status, extra = {}) => {
+  const rejected = async (scope: string, list: unknown, code: string, status: number, extra: Record<string, unknown> = {}) => {
     const body = await f.stage(scope, { path: undefined, files: list, ...extra }, { expected: status })
     assert.equal(body.error.code, code, JSON.stringify({ scope, list, extra }))
     assert.equal(f.git('ls-files', '--stage'), index)
   }
-  for (const [scope, list, extra] of [
+  const cases: Array<[string, unknown, Record<string, unknown>?]> = [
     ['untracked', [{ path: 'other.txt' }]],
     ['unstaged', []],
     ['unstaged', 'other.txt'],
@@ -506,7 +522,8 @@ test('folder and group writes reject malformed, stale, and unsupported files wit
     ['staged', [{ path: renamed, oldPath: renamed }]],
     ['unstaged', [{ path: 'notes/', oldPath: 'other.txt' }]],
     ['unstaged', Array.from({ length: 1001 }, (_, i) => ({ path: `f${i}` }))],
-  ]) await rejected(scope, list, 'bad-request', 400, extra)
+  ]
+  for (const [scope, list, extra] of cases) await rejected(scope, list, 'bad-request', 400, extra)
 
   await rejected('unstaged', [{ path: 'other.txt' }, { path: 'missing.txt' }], 'stale-diff', 409)
   await rejected('staged', [{ path: 'other.txt' }], 'stale-diff', 409)

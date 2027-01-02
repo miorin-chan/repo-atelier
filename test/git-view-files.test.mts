@@ -26,8 +26,8 @@ test('direct file paths, directory listings and searches respect the visible che
   const scope = 'worktree'
   const answer = await get('tree', { scope })
   assert.equal(answer.status, 200)
-  const paths = answer.body.entries.map(entry => entry.path)
-  assert.ok(paths.includes('visible') && !paths.some(path => ['.git/', '.jj/', 'hidden'].includes(path)))
+  const paths = answer.body.entries.map((entry: { path: string }) => entry.path)
+  assert.ok(paths.includes('visible') && !paths.some((path: string) => ['.git/', '.jj/', 'hidden'].includes(path)))
   for (const path of ['.git/HEAD', '.jj/repo/store/git_target', 'hidden', 'alias/repo/store/git_target', 'nested/note']) {
     const rejected = await get('file', { scope, path })
     assert.equal(rejected.body.error?.code, path.startsWith('.') ? 'bad-request' : 'not-found', path)
@@ -36,7 +36,7 @@ test('direct file paths, directory listings and searches respect the visible che
   assert.equal((await get('tree', { scope, ignored: '1' })).body.error?.code, 'bad-request')
   assert.equal((await get('file', { scope: 'stash', path: 'hidden' })).body.error?.code, 'bad-request')
   assert.equal((await get('diff', { scope: 'unstaged', oldPath: '.jj/file', path: 'visible' })).body.error?.code, 'bad-request')
-  assert.deepEqual((await get('content-search', { scope, query: 'sample text' })).body.files.map(row => row.path), ['visible'])
+  assert.deepEqual((await get('content-search', { scope, query: 'sample text' })).body.files.map((row: { path: string }) => row.path), ['visible'])
 })
 
 test('file and diff reads check the requested local revision and the reviewed disk version', { skip: !HAS_JJ }, async t => {
@@ -50,7 +50,7 @@ test('file and diff reads check the requested local revision and the reviewed di
   const rev = field('commit_id')
   const scope = 'commit'
   for (const name of ['file', 'diff', 'tree', 'tree-search', 'content-search']) {
-    const fields = name.endsWith('search') ? { query: 'private' } : { path: name === 'tree' ? '' : path }
+    const fields: Record<string, string> = name.endsWith('search') ? { query: 'private' } : { path: name === 'tree' ? '' : path }
     const result = await get(name, { ...fields, scope, rev })
     assert.equal(result.body.error?.code, 'not-found', name)
   }

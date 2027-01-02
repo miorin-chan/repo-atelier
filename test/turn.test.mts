@@ -7,33 +7,7 @@ import {
   createTurnSummaryStore, normalizeTurnHead, normalizeTurnSummary,
 } from '../dist/react/turn-summary.js'
 
-/** One tool/call event in turn 3. */
-function call(callId, name, args) {
-  return { type: 'tool/call', data: { turn: 3, callId, name, arguments: JSON.stringify(args) } }
-}
-
-/** One successful tool/result in turn 3. */
-function result(callId, { isError = false, surfaceOp = 'append' } = {}) {
-  return {
-    type: 'tool/result',
-    surfaceOp,
-    data: { turn: 3, message: { isError, source: { callId } } },
-  }
-}
-
-/** Start the definition's Turn-3 context. */
-function startContext(definition) {
-  const match = {
-    event: { type: 'turn/start', data: { turn: 3 } },
-    role: 'start',
-  }
-  return { state: definition.start({ key: 'vcs-changes:3' }, match) }
-}
-
-/** Apply one event as an update. */
-function apply(definition, context, event) {
-  return definition.update(context, { event, role: 'update' })
-}
+const headName = (head: ReturnType<typeof normalizeTurnHead>) => (head?.kind === 'branch' ? head.name : undefined)
 
 test('pickRepository prefers the persisted path, then the enclosing repository, then the first', () => {
   const list = [
@@ -44,7 +18,7 @@ test('pickRepository prefers the persisted path, then the enclosing repository, 
   assert.deepEqual(pickRepository(list, '/gone'), { path: '/w', enclosing: true })
   assert.deepEqual(pickRepository([{ path: '/w/sub', enclosing: false }], null), { path: '/w/sub', enclosing: false })
   assert.equal(pickRepository([], '/w'), null)
-  assert.equal(pickRepository(null, '/w'), null)
+  assert.equal(pickRepository(null as unknown as typeof list, '/w'), null)
 })
 
 test('normalizeTurnHead and normalizeTurnSummary validate per-turn payloads', () => {
@@ -152,7 +126,7 @@ async function settle() {
 }
 
 /** Build a minimal JSON `Response` for mocked `fetchImpl` calls. */
-function jsonResponse(body, status = 200) {
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
@@ -160,12 +134,12 @@ function jsonResponse(body, status = 200) {
 }
 
 test('the turn-summary store caches resolved turns, remembers missing ones, and retries transient failures', async () => {
-  const calls = []
+  const calls: [string | null, number, number | undefined][] = []
   let failNetworkOnce = true
   const store = createTurnSummaryStore({
     maxIdle: 2,
     fetchImpl: async url => {
-      const parsed = new URL(url, 'http://localhost')
+      const parsed = new URL(String(url), 'http://localhost')
       assert.equal(parsed.pathname, '/api/vcs.turn')
       const scopeId = parsed.searchParams.get('scopeId')
       const turn = Number(parsed.searchParams.get('turn'))
@@ -240,15 +214,15 @@ test('the turn-summary store caches resolved turns, remembers missing ones, and 
     deleted: 0,
   })
   // Settled turn 1 survived `reset()`.
-  assert.equal(store.get('s1', 1, 10)?.head?.name, 'main')
+  assert.equal(headName(store.get('s1', 1, 10)?.head ?? null), 'main')
   off3()
 
   // Unsubscribed entries past `maxIdle` evict in LRU order.
   store.observe('s1', 4, 40)
   await settle()
   assert.equal(store.get('s1', 1, 10), null, 'oldest idle turn evicted past maxIdle=2')
-  assert.equal(store.get('s1', 3, 30)?.head?.name, 'branch-3')
-  assert.equal(store.get('s1', 4, 40)?.head?.name, 'branch-4')
+  assert.equal(headName(store.get('s1', 3, 30)?.head ?? null), 'branch-3')
+  assert.equal(headName(store.get('s1', 4, 40)?.head ?? null), 'branch-4')
 
   store.dispose()
 })
@@ -261,6 +235,7 @@ test('the turn-summary store aborts an in-flight read when its last banner unmou
       requests += 1
       if (requests === 1) {
         return new Promise((_, reject) => {
+          assert.ok(init?.signal)
           init.signal.addEventListener('abort', () => {
             aborted = true
             const err = new Error('aborted')
@@ -312,7 +287,7 @@ test('the turn-summary store marks empty 200 payloads missing and malformed 200 
   ]
   const store = createTurnSummaryStore({
     fetchImpl: async url => {
-      const turn = Number(new URL(url, 'http://localhost').searchParams.get('turn'))
+      const turn = Number(new URL(String(url), 'http://localhost').searchParams.get('turn'))
       const count = (attempts.get(turn) ?? 0) + 1
       attempts.set(turn, count)
       if (turn === 10) return jsonResponse({ turn: 10, head: null, changed: null, added: null, deleted: null })

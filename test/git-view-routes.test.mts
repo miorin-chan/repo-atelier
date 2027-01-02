@@ -35,7 +35,7 @@ function fixture(t: TestContext, kind: 'colocated' | 'jujutsu' | 'git' = 'coloca
   return { ...context, target, endpoint, commands, get, read, git, put }
 }
 
-function rejected({ status, body }: Awaited<ReturnType<typeof callJson>>, expected: number, code: string, label: string) {
+function rejected({ status, body }: { status: number; body: any }, expected: number, code: string, label: string) {
   assert.deepEqual([status, body.error?.code], [expected, code], label)
 }
 
@@ -52,7 +52,7 @@ test('unsupported reads, ambiguous targets and POSTs marked in either URL or JSO
     }
   }
   for (const params of [{ view: '' }, { view: 'git' }, { view: [view, view] }, { scopeId: ['session', 'session'] },
-    { repo: [repo, repo] }, { worktree: [repo, repo] }]) {
+    { repo: [repo, repo] }, { worktree: [repo, repo] }] as Params[]) {
     rejected(await get('status', { view, ...params }), 400, 'bad-request', JSON.stringify(params))
   }
   assert.deepEqual(commands, [])
@@ -97,7 +97,7 @@ test('viewing staged, unstaged and untracked versions preserves the recorded Juj
   for (const [scope, path, lines] of [['staged', 'story', ['-10', '+30']], ['unstaged', 'story', ['-30', '+60']],
     ['untracked', 'drafts/note', ['+draft']]] as const) {
     const diff = await read('diff', { scope, path })
-    assert.deepEqual(diff.hunks.flatMap(h => h.lines), lines)
+    assert.deepEqual(diff.hunks.flatMap((h: { lines: string[] }) => h.lines), lines)
     assert.ok(!Object.hasOwn(diff, 'lineStaging') && !Object.hasOwn(diff, 'fingerprint'))
     if (scope !== 'untracked') assert.equal(diff.indexOid, index)
   }
@@ -110,7 +110,7 @@ test('viewing staged, unstaged and untracked versions preserves the recorded Juj
   assert.equal((await read('content-search', { scope: 'worktree', query: 'draft' })).files[0].path, 'drafts/note')
   for (const ref of ['HEAD', 'all']) {
     const page = await read('log', { ref })
-    assert.deepEqual(page.commits.map(entry => entry.sha), [before.head])
+    assert.deepEqual(page.commits.map((entry: { sha: string }) => entry.sha), [before.head])
     assert.ok(!Object.hasOwn(page, 'stashes'))
   }
   assert.equal((await read('commit', { sha: before.head })).commit.sha, before.head)

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { act, createElement } from 'react'
@@ -123,8 +124,8 @@ test('repo snapshots bound each domain, keep readings scope-local and advance di
     a.sweptAt = clock
     cache.saveReading(a, 's-1', 'r1', { ref: 'HEAD' }, 150)
     cache.saveReading(a, 'ws:id', 'r1', { ref: 'all' }, 42)
-    assert.equal(a.readings.get('s-1').get('r1').timelineScroll, 150)
-    assert.equal(a.readings.get('ws:id').get('r1').ref, 'all')
+    assert.equal(a.readings.get('s-1')!.get('r1')!.timelineScroll, 150)
+    assert.equal(a.readings.get('ws:id')!.get('r1')!.ref, 'all')
     assert.ok(!a.readings.has('other'))
 
     // Per-repo LRU bound inside one workspace.
@@ -192,7 +193,7 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
     const repoB = makeRepo('repo-b')
     const reads: string[] = []
     let failNoCwd = false
-    let holdRepos: { resolve: () => void } | null = null
+    const holdRepos: { resolve: (() => void) | null } = { resolve: null }
     let holdReposGate: Promise<void> | null = null
 
     globalThis.fetch = (async (url: string) => {
@@ -301,15 +302,15 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
       takeReads()
 
       // 5. Next mount past dirty state runs full background SWR sweep and shows ProgressLine busy state.
-      holdReposGate = new Promise<void>(resolve => { holdRepos = { resolve } })
+      holdReposGate = new Promise<void>(resolve => { holdRepos.resolve = resolve })
       mount('session-4', entry.sweptAt + 1)
       await harness.settle()
       es.latest()?.dispatchEvent(new Event('ready'))
       await settleWatch()
-      const progress = harness.document.body.querySelector('.vcs-progress')
+      const progress = harness.document.body.querySelector('.vcs-progress')!
       assert.equal(progress.attributes.get('data-busy'), 'true', 'background catch-up drives ProgressLine')
       assert.ok(reads.includes('/api/vcs.repositories'))
-      holdRepos?.resolve()
+      holdRepos.resolve?.()
       holdReposGate = null
       await harness.settle()
       assert.equal(progress.attributes.get('data-busy'), undefined, 'ProgressLine clears once catch-up settles')
@@ -344,12 +345,12 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
 
       // 7b. Explicit refresh while All repositories/Overview is inactive marks the workspace dirty.
       const beforeRefreshDirty = entry.dirtyAt
-      holdReposGate = new Promise<void>(resolve => { holdRepos = { resolve } })
+      holdReposGate = new Promise<void>(resolve => { holdRepos.resolve = resolve })
       mount('session-5', null, { reason: 'manual', revision: 1 })
       await harness.settle()
       assert.ok(entry.dirtyAt > beforeRefreshDirty && entry.dirtyAt > entry.sweptAt,
         'explicit refresh with inactive overview or activity marks entry dirty')
-      holdRepos?.resolve()
+      holdRepos.resolve?.()
       holdReposGate = null
       await harness.settle()
 
@@ -368,22 +369,42 @@ test('RepoAtelier shares warm workspace cache across scopes, tiers revalidation,
   })
 })
 
+interface StagingContext {
+  a: string
+  b: string
+  primary: string
+  entry: any
+  reads: Array<string | null>
+  writes: Array<[string, string]>
+  statuses: string[]
+  hold: { overview: Promise<void> | null; stage: Promise<void> | null; status: Promise<void> | null }
+  render: (refresh: unknown) => Promise<void>
+  disk: { operation: string | null; dirty: number; primary: number; other: number; branch: string; staged: boolean; failStatus: boolean }
+  forced: string[]
+  invalidate: (worktrees?: string[]) => Promise<void>
+  toggle: () => Promise<void>
+  select: (path: string) => Promise<void>
+  remount: () => Promise<void>
+  ready: () => Promise<void>
+  tick: () => Promise<void>
+}
+
 // Keep the real panel effects and the host's response ordering independent. No watch
 // events are needed to refresh the originating panel after its own index write.
-async function stagingPanel(context, run, multiple = false) {
+async function stagingPanel(context: TestContext, run: (ctx: StagingContext) => Promise<void>, multiple = false) {
   const { window } = new JSDOM('<main></main>', { url: 'http://localhost', pretendToBeVisual: true })
   const { document } = window
   const es = installEventSources()
   const cache = createWorkspaceCache({ createStore, now: () => 10_000 })
   const a = makeRepo('linked'), b = makeRepo('other'), primary = '/ws/main'
-  const tree = (path, primary) => ({ path, name: path.split('/').at(-1), primary, branch: primary ? 'main' : 'topic', head: '1'.repeat(40) })
+  const tree = (path: string, primary: boolean) => ({ path, name: path.split('/').at(-1)!, primary, branch: primary ? 'main' : 'topic', head: '1'.repeat(40) })
   const repositories = [{ ...a, worktrees: [tree(a.path, false), tree(primary, true)] }, b]
-  const reads = [], writes = [], statuses = []
-  const hold = { overview: null, stage: null, status: null }
-  const disk = { operation: null, dirty: 1, primary: 7, other: 0, branch: 'topic', staged: false, failStatus: false }
-  const forced = []
+  const reads: Array<string | null> = [], writes: Array<[string, string]> = [], statuses: string[] = []
+  const hold: StagingContext['hold'] = { overview: null, stage: null, status: null }
+  const disk: StagingContext['disk'] = { operation: null, dirty: 1, primary: 7, other: 0, branch: 'topic', staged: false, failStatus: false }
+  const forced: string[] = []
   let staged = false
-  const fetch = async (url, init) => {
+  const fetch = async (url: string, init?: RequestInit) => {
     const query = new URL(url, window.location.href)
     const repo = query.searchParams.get('repo')
     if (query.searchParams.get('fresh') === '1') forced.push(query.pathname)
@@ -391,10 +412,10 @@ async function stagingPanel(context, run, multiple = false) {
       case '/api/vcs.repositories': return Response.json({ cwd: '/ws', repositories })
       case '/api/vcs.log': return Response.json({ commits: [], truncated: false })
       case '/api/vcs.status': {
-        const path = query.searchParams.get('worktree') ?? repo
+        const path = query.searchParams.get('worktree') ?? repo ?? ''
         statuses.push(path)
         if (disk.failStatus) return Response.json({ error: { code: 'internal' } }, { status: 500 })
-        const status = makeStatus(path === a.path ? a : path === primary ? makeRepo('main', primary) : b)
+        const status: Record<string, any> = makeStatus(path === a.path ? a : path === primary ? makeRepo('main', primary) : b)
         if (path === primary) status.checkout = { dirty: disk.primary, operation: null }
         if (path === a.path) {
           status.branch.name = disk.branch
@@ -405,7 +426,7 @@ async function stagingPanel(context, run, multiple = false) {
         return Response.json(status)
       }
       case '/api/vcs.stage': {
-        const body = JSON.parse(init.body)
+        const body = JSON.parse(String(init?.body))
         writes.push([body.repo, body.scope])
         await hold.stage
         staged = body.scope === 'unstaged'
@@ -414,7 +435,7 @@ async function stagingPanel(context, run, multiple = false) {
       }
       case '/api/vcs.overview': {
         reads.push(repo)
-        const linked = makeOverviewRepo(a.path, a.name)
+        const linked: Record<string, any> = makeOverviewRepo(a.path, a.name)
         linked.checkouts = [{ ...tree(a.path, false), branch: disk.branch, dirty: disk.dirty, operation: disk.operation }, { ...tree(primary, true), dirty: disk.primary }]
         const rows = [linked, makeOverviewRepo(b.path, b.name, { dirty: disk.other })].filter(row => !repo || row.path === repo)
         await hold.overview // Deliberately let superseded responses arrive after cancellation.
@@ -424,9 +445,10 @@ async function stagingPanel(context, run, multiple = false) {
       default: throw new Error(query.pathname)
     }
   }
-  const globals = { window, document, fetch, IS_REACT_ACT_ENVIRONMENT: true }
+  const winRecord = window as unknown as Record<string, unknown>
+  const globals: Record<string, unknown> = { window, document, fetch, IS_REACT_ACT_ENVIRONMENT: true }
   for (const key of ['sessionStorage', 'HTMLElement', 'Element', 'Node', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
-    globals[key] = window[key]
+    globals[key] = winRecord[key]
   }
   Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', { get: () => 1600 })
   window.HTMLElement.prototype.scrollIntoView = () => {}
@@ -435,17 +457,17 @@ async function stagingPanel(context, run, multiple = false) {
     Object.defineProperty(globalThis, key, { configurable: true, value })
     context.after(() => {
       if (previous) Object.defineProperty(globalThis, key, previous)
-      else delete globalThis[key]
+      else delete (globalThis as Record<string, unknown>)[key]
     })
   }
   context.mock.timers.enable({ apis: ['setTimeout'] })
-  const root = createRoot(document.querySelector('main'))
+  const root = createRoot(document.querySelector('main')!)
   const scopeId = 'stage'
   saveState(scopeId, { ...defaultState(), repo: a.path, node: worktreeNode(a.path), nodeChosen: true, layout: 'repos',
     worktrees: multiple ? [a.path, primary] : [a.path] })
-  const render = refresh => act(async () => { root.render(createElement(RepoAtelier, { scopeId, t, cache, workspaceKey: '/ws', refresh })) })
-  const click = selector => act(async () => {
-    const button = document.querySelector(selector)
+  const render = (refresh: unknown) => act(async () => { root.render(createElement(RepoAtelier, { scopeId, t, cache, workspaceKey: '/ws', refresh } as any)) })
+  const click = (selector: string) => act(async () => {
+    const button = document.querySelector<HTMLElement>(selector)
     assert.ok(button, selector)
     button.click()
   })
@@ -454,15 +476,15 @@ async function stagingPanel(context, run, multiple = false) {
     assert.deepEqual(reads.splice(0), [null])
     const entry = cache.resolve(scopeId, '/ws')
     await run({ a: a.path, b: b.path, primary, entry, reads, writes, statuses, hold, render, disk, forced,
-      invalidate: worktrees => act(async () => {
-        es.latest().dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'], worktrees }) }))
+      invalidate: (worktrees?: string[]) => act(async () => {
+        es.latest()!.dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'], worktrees }) }))
       }),
-      toggle: () => click('.vcs-stage-file'), select: path => click(`[data-repository="${path}"]`),
+      toggle: () => click('.vcs-stage-file'), select: (path: string) => click(`[data-repository="${path}"]`),
       remount: async () => {
         await act(async () => { root.render(null) })
         await render(null)
       },
-      ready: () => act(async () => { es.latest().dispatchEvent(new Event('ready')) }),
+      ready: () => act(async () => { es.latest()!.dispatchEvent(new Event('ready')) }),
       tick: () => act(async () => { context.mock.timers.tick(500) }),
     })
   } finally {
@@ -501,7 +523,7 @@ test('a slow save and queued index replacements share one detail read per round,
     assert.deepEqual(reads, [])
     assert.equal(entry.repos.get(a).statuses[a].data.groups.staged.length, 1)
     assert.equal(row().checkouts[0].operation, 'merge')
-    assert.deepEqual(row().checkouts.map(tree => [tree.path, tree.dirty]), [[a, 1], [primary, 7]])
+    assert.deepEqual(row().checkouts.map((tree: { path: string; dirty: number }) => [tree.path, tree.dirty]), [[a, 1], [primary, 7]])
     assert.equal(row().pointers, original.pointers)
   })
 })
@@ -516,7 +538,7 @@ test('a multi-selection reads only changed worktrees and widens the batch on an 
     await tick()
     assert.deepEqual(statuses.splice(0), [primary])
     assert.equal(entry.repos.get(a).statuses[a].data, original)
-    assert.deepEqual(entry.overview.repositories.get(a).checkouts.map(tree => tree.dirty), [1, 8])
+    assert.deepEqual(entry.overview.repositories.get(a).checkouts.map((tree: { dirty: number }) => tree.dirty), [1, 8])
     for (const extra of [[a], undefined, ['/unknown']]) {
       await invalidate([primary])
       await invalidate(extra)
@@ -578,7 +600,7 @@ test('stage and unstage refresh the linked entry and its checkouts without sweep
       await tick()
       assert.deepEqual(writes.splice(0), [[a, scope]])
       assert.deepEqual(reads.splice(0), [a])
-      assert.deepEqual(entry.overview.repositories.get(a).checkouts.map(tree => [tree.path, tree.dirty]), [[a, dirty], [primary, 7]])
+      assert.deepEqual(entry.overview.repositories.get(a).checkouts.map((tree: { path: string; dirty: number }) => [tree.path, tree.dirty]), [[a, dirty], [primary, 7]])
     }
   })
 })
@@ -714,7 +736,7 @@ test('OverviewPane freezes attention order and section membership while hovered 
     assert.ok(quietHeading() == null, 'both repos start in attention section')
 
     // Hover the list, then start background loading with flipped metrics.
-    const list = harness.document.body.querySelector('.vcs-overview-list')
+    const list = harness.document.body.querySelector('.vcs-overview-list')!
     list.props.onPointerEnter()
     await harness.settle()
     renderPane('loading', rawA2, rawB2)
@@ -727,7 +749,7 @@ test('OverviewPane freezes attention order and section membership while hovered 
     assert.ok(quietHeading() != null, 'clean repo moves to quiet section once settled')
 
     // Verify pointer leave during loading also unfreezes.
-    const list2 = harness.document.body.querySelector('.vcs-overview-list')
+    const list2 = harness.document.body.querySelector('.vcs-overview-list')!
     list2.props.onPointerEnter()
     await harness.settle()
     renderPane('loading', rawA1, rawB1)

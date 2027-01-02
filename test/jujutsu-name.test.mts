@@ -56,11 +56,11 @@ function fixture(t: TestContext, vcs: 'jujutsu' | 'git' = 'jujutsu', beforeSpawn
   } as never, { signal: lifetime.signal })
   const naming = routes.find(entry => entry.path === path)
   const get = (params: Record<string, string | string[]>) => {
-    assert.ok(naming?.methods.includes('GET'), `GET ${path} is registered`)
+    assert.ok(naming && naming.methods.includes('GET'), `GET ${path} is registered`)
     return callJson(naming.fetch, route(path, params))
   }
   const post = (body: object) => {
-    assert.ok(naming?.methods.includes('POST'), `POST ${path} is registered`)
+    assert.ok(naming && naming.methods.includes('POST'), `POST ${path} is registered`)
     return postJson(naming.fetch, path, body)
   }
   const query = (action: NameAction, name: string, target: string, selected = [repo]) => ({

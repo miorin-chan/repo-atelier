@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 
 import { joinRefs } from '../dist/react/refs.js'
 import {
-  defaultState, isNode, loadState, nodePatch, preferredNode, saveState, sanitizeState,
+  defaultState, isNode, loadState, nodePatch, type PanelState, preferredNode, saveState, sanitizeState,
   storageKey, WORKING_COPY, WORKTREE, worktreeNode,
 } from '../dist/react/state.js'
 import {
@@ -15,20 +15,24 @@ import { executeRefCommand, refChoices } from '../dist/react/ref-management.js'
 import { stashActionMeta, stashActions, stashCheckView, stashNode, stashSaveReason } from '../dist/react/stash.js'
 import { commitActionMeta, commitActions } from '../dist/react/commit.js'
 import {
-  buildNodeRows, buildRows, dirKey, isRowKey, rowBodyId, sectionKey, summarizeEntries,
+  buildNodeRows, buildRows, dirKey, type DirRow, type FileEntry, type FileRow, type GroupRow, isRowKey, rowBodyId, sectionKey, summarizeEntries,
 } from '../dist/react/detail/tree.js'
 import {
   FOLD_LINES, SPLIT_MIN_WIDTH, STREAM_BUDGET, allFileFolds, budgetFolds, changedLines, revisionGroups, wholeStreamLimits,
   commitSummary, diffTarget, estimateHeight, expandedFileFolds, hasUnfoldedFile, isFolded,
-  diffTargets, mergedWorktreeGroups, rememberLru, rowAt, streamSections, worktreeGroups,
+  diffTargets, mergedWorktreeGroups, rememberLru, rowAt, type Section, streamSections, worktreeGroups,
 } from '../dist/react/detail/detail.js'
 import { TaskPool } from '../dist/core/concurrency.js'
 import { counterpartKey, isStageable, mergedStageState, STAGE, stageFiles, UNSTAGE } from '../dist/react/detail/stage.js'
 import { graphInput, indexTimelineRows, nodeAt, rowOf, timelineRows, worktreeSummary } from '../dist/react/history/timeline-model.js'
 import { buildGraph } from '../dist/react/history/layout.js'
 import { authorColor, authorInitials } from '../dist/react/history/AuthorAvatar.js'
-import { attachWorkingCopies, checkedWorktrees, preferredViewNode, sharedRefs, toggleWorktree } from '../dist/react/worktrees.js'
-import { ApiError, createApi, queryString } from '../dist/react/api.js'
+import { attachWorkingCopies, checkedWorktrees, preferredViewNode, sharedRefs, toggleWorktree, type WorktreeChoice } from '../dist/react/worktrees.js'
+import { type Api, ApiError, type CommitNode, createApi, queryString, type StatusData } from '../dist/react/api.js'
+import type { NameAction } from '../dist/core/protocol.js'
+import type { MergeOutcome, TagRequest, TagResult } from '../dist/core/refs.js'
+import type { Translate } from '../dist/react/translate.js'
+import type { RefView } from '../dist/react/ui.js'
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
 import { buildStatusGroups } from '../dist/core/status.js'
 import { mountPanel } from './.helpers/jujutsu-panel.mts'
@@ -37,6 +41,17 @@ import {
 } from '../dist/react/history/commits.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
 import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX } from '@miorin/workbench-ui/diff'
+
+interface MockInit {
+  method?: string
+  credentials?: RequestCredentials
+  headers?: Record<string, string>
+  body?: string
+  signal?: AbortSignal
+}
+
+const mockFetch = (fn: (url: string, init: MockInit) => Promise<unknown>): typeof fetch =>
+  fn as unknown as typeof fetch
 
 test('defaultState is fresh each time', () => {
   const first = defaultState()
@@ -143,7 +158,7 @@ test('sanitizeState keeps a known style of rewritten lines and falls back to aut
 })
 
 test('sanitizeState keeps default-on choices unless an explicit false turns them off', () => {
-  for (const field of ['wrap', 'mergeStaging', 'expanded']) {
+  for (const field of ['wrap', 'mergeStaging', 'expanded'] as const) {
     assert.equal(defaultState()[field], true, `${field} defaults on`)
     assert.equal(sanitizeState({})[field], true, `older state without ${field} keeps it on`)
     assert.equal(sanitizeState({ [field]: false })[field], false, `explicit false disables ${field}`)
@@ -223,7 +238,7 @@ test('preferredNode follows the working tree until the user chooses', () => {
 })
 
 test('nodePatch resets reading state and commit folders only when the node changes', () => {
-  const state = {
+  const state: PanelState = {
     ...defaultState(),
     node: WORKTREE,
     nodeChosen: false,
@@ -254,7 +269,7 @@ test('formatCount follows the supplied locale', () => {
 
 test('loadState and saveState round-trip through sessionStorage', () => {
   const storage = fakeStorage()
-  const stored = { ...defaultState(), repo: '/r', node: WORKTREE, nodeChosen: true, timelineScroll: 9,
+  const stored: PanelState = { ...defaultState(), repo: '/r', node: WORKTREE, nodeChosen: true, timelineScroll: 9,
     mergeStaging: true, anchor: { key: 'merged|a', offset: 4 }, folds: { 'merged|a': false },
     context: { 'merged|a': [[1, 3], [40, 60]] } }
   saveState('session-1', stored, storage)
@@ -267,7 +282,7 @@ test('loadState survives unreadable storage', () => {
   const storage = {
     getItem() { throw new Error('denied') },
     setItem() { throw new Error('denied') },
-  }
+  } as unknown as Storage
   assert.deepEqual(loadState('s', storage), defaultState())
   assert.doesNotThrow(() => saveState('s', defaultState(), storage))
 })
@@ -286,7 +301,7 @@ test('repository paths use the session directory without stripping unrelated pre
 })
 
 test('repositoryTitle writes the workspace path only for a repository inside the workspace', () => {
-  const title = (cwd, path, name) => repositoryTitle(cwd, { path, name })
+  const title = (cwd: string | null, path: string, name: string) => repositoryTitle(cwd, { path, name })
   assert.deepEqual(title('/project', '/project/packages/deadbeaf', 'deadbeaf'), { dir: 'packages/', base: 'deadbeaf' })
   assert.deepEqual(title('/project/', '/project/packages/frontend/shared', 'shared'), { dir: 'packages/frontend/', base: 'shared' })
   assert.deepEqual(title('/project', '/project/alpha', 'alpha'), { dir: '', base: 'alpha' })
@@ -315,7 +330,7 @@ test('format helpers describe paths, ids, and statuses', () => {
 })
 
 test('errorMessage localizes known codes and falls back to the Host message', () => {
-  const t = key => `t:${key}`
+  const t: Translate = key => `t:${key}`
   assert.equal(errorMessage(t, { code: 'timeout', message: 'raw' }), 't:error.timeout')
   assert.equal(errorMessage(t, { code: 'network', message: 'raw' }), 't:error.network')
   assert.equal(errorMessage(t, { code: 'switch-blocked', message: 'raw' }), 't:error.switchBlocked')
@@ -332,16 +347,16 @@ test('errorMessage localizes known codes and falls back to the Host message', ()
 })
 
 test('worktree trash messages distinguish retained paths from unverified recovery data', () => {
-  const t = (key, params) => params ? `${key} ${params.paths}` : key
-  const notice = paths => errorMessage(t, new ApiError('worktree-trash', 'raw', 409, { paths }))
+  const t: Translate = (key, params) => params ? `${key} ${params.paths}` : key
+  const notice = (paths: unknown) => errorMessage(t, new ApiError('worktree-trash', 'raw', 409, { paths }))
   assert.equal(notice(['a', 'dir/b']), 'error.worktreeTrash a · dir/b')
   assert.equal(notice([]), 'error.worktreeTrashUnknown')
   assert.equal(notice([null, {}]), 'error.worktreeTrashUnknown')
 })
 
 test('merge errors distinguish a local obstruction from a merge conflict', () => {
-  const t = (key, params) => [key, params?.path, params?.sha, params?.reason].filter(Boolean).join(' ')
-  const notice = fields => errorMessage(t, new ApiError('merge-blocked', 'raw', 409, fields))
+  const t: Translate = (key, params) => [key, params?.path, params?.sha, params?.reason].filter(Boolean).join(' ')
+  const notice = (fields: Record<string, unknown>) => errorMessage(t, new ApiError('merge-blocked', 'raw', 409, fields))
   assert.equal(notice({ path: 'cache/config' }), 'error.mergeObstructed cache/config')
   assert.equal(notice({}), 'error.mergeBlocked')
   assert.equal(notice({ mergeReason: 'conflict', fetched: 'a'.repeat(40) }), 'error.pullPartial aaaaaaa error.commitConflict')
@@ -355,8 +370,8 @@ test('merge errors distinguish a local obstruction from a merge conflict', () =>
 test('shortChangeId keeps change ids readable in a row', () => {
   assert.equal(shortChangeId('abcdefghijkl'), 'abcdefgh')
   assert.equal(shortChangeId('abc'), 'abc')
-  assert.equal(shortChangeId(undefined), '')
-  assert.equal(shortSha(undefined), '')
+  assert.equal(shortChangeId(undefined as unknown as string), '')
+  assert.equal(shortSha(undefined as unknown as string), '')
   assert.equal(formatDateTime(1e20, 'en-US'), '')
 })
 
@@ -377,17 +392,17 @@ test('buildRows nests staged files and respects collapsed directories', () => {
   ]
   const rows = buildRows('staged', entries)
   assert.deepEqual(rows.map(row => row.kind), ['dir', 'file', 'file', 'file'])
-  assert.equal(rows[0].name, 'src')
-  assert.equal(rows[0].expanded, true)
-  assert.deepEqual(rows.filter(row => row.kind === 'file').map(row => row.name), ['a.js', 'b.js', 'README.md'])
+  assert.equal((rows[0] as DirRow).name, 'src')
+  assert.equal((rows[0] as DirRow).expanded, true)
+  assert.deepEqual(rows.filter((row): row is FileRow => row.kind === 'file').map(row => row.name), ['a.js', 'b.js', 'README.md'])
   assert.equal(rows[0].key, dirKey('staged', 'src'))
   assert.equal(rows[1].key, sectionKey('staged', 'src/a.js'))
   assert.equal(rows[0].depth, 0)
   assert.equal(rows[1].depth, 1)
 
   const collapsed = buildRows('staged', entries, { collapsed: { [dirKey('staged', 'src')]: true } })
-  assert.deepEqual(collapsed.filter(row => row.kind === 'file').map(row => row.name), ['README.md'])
-  assert.equal(collapsed[0].expanded, false)
+  assert.deepEqual(collapsed.filter((row): row is FileRow => row.kind === 'file').map(row => row.name), ['README.md'])
+  assert.equal((collapsed[0] as DirRow).expanded, false)
 })
 
 test('buildRows starts a working-tree group with a group row that counts its files', () => {
@@ -397,16 +412,17 @@ test('buildRows starts a working-tree group with a group row that counts its fil
     { path: 'docs/', status: 'U', untracked: true, directory: true, added: 0, deleted: 0 },
   ]
   const rows = buildRows('unstaged', entries, {}, { header: true })
-  assert.equal(rows[0].kind, 'group')
-  assert.equal(rows[0].key, dirKey('unstaged', ''))
-  assert.equal(rows[0].expanded, true)
-  assert.equal(rows[0].count, 3, 'untracked files and directories count')
-  assert.equal(rows[0].added, 3)
-  assert.equal(rows[0].deleted, 1)
+  const header = rows[0] as GroupRow
+  assert.equal(header.kind, 'group')
+  assert.equal(header.key, dirKey('unstaged', ''))
+  assert.equal(header.expanded, true)
+  assert.equal(header.count, 3, 'untracked files and directories count')
+  assert.equal(header.added, 3)
+  assert.equal(header.deleted, 1)
 
   const closed = buildRows('unstaged', entries, { collapsed: { [dirKey('unstaged', '')]: true } }, { header: true })
   assert.deepEqual(closed.map(row => row.kind), ['group'])
-  assert.equal(closed[0].expanded, false)
+  assert.equal((closed[0] as GroupRow).expanded, false)
 })
 
 test('buildRows compresses a chain of single-child directories into one row', () => {
@@ -416,10 +432,10 @@ test('buildRows compresses a chain of single-child directories into one row', ()
     { path: 'top.txt', status: 'M', added: 1, deleted: 0 },
   ]
   const rows = buildRows('commit', entries)
-  assert.deepEqual(rows.map(row => `${row.kind}:${row.name}`), [
+  assert.deepEqual(rows.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), [
     'dir:src/client/detail', 'file:a.js', 'file:b.js', 'file:top.txt',
   ])
-  assert.equal(rows[0].path, 'src/client/detail/')
+  assert.equal((rows[0] as DirRow).path, 'src/client/detail/')
   assert.equal(rows[0].key, dirKey('commit', 'src/client/detail'))
   assert.equal(rows[1].depth, 1)
   assert.equal(rows[3].depth, 0)
@@ -440,8 +456,8 @@ test('group and directory rows carry the entries one staging write names', () =>
       { name: 'x.txt', path: 'src/notes/x.txt', type: 'file' },
     ] },
   }, { header: true })
-  const row = name => rows.find(item => item.name === name)
-  assert.deepEqual(rows[0].entries, entries, 'a group row stands for its whole group')
+  const row = (name: string) => rows.find((item): item is DirRow => item.kind === 'dir' && item.name === name)!
+  assert.deepEqual((rows[0] as GroupRow).entries, entries, 'a group row stands for its whole group')
   assert.deepEqual(row('src').entries.map(entry => entry.path), ['src/a.js', 'src/lib/b.js', 'src/notes/', 'src/conflict.js'])
   assert.deepEqual(row('notes').entries, [entries[2]], 'an untracked directory stands for itself, not its loaded children')
   assert.deepEqual(stageFiles('unstaged', row('src').entries, STAGE), [
@@ -453,8 +469,8 @@ test('group and directory rows carry the entries one staging write names', () =>
   assert.equal(isStageable(entries[3]), false)
 
   const merged = mergedWorktreeGroups([
-    { id: 'staged', entries: [{ path: 'a.js', status: 'M' }, { path: 'only-staged.js', status: 'A' }] },
-    { id: 'unstaged', entries: [{ path: 'a.js', status: 'M' }, { path: 'n/', status: 'U', untracked: true, directory: true }] },
+    { id: 'staged', header: true, entries: [{ path: 'a.js', status: 'M' }, { path: 'only-staged.js', status: 'A' }] },
+    { id: 'unstaged', header: true, entries: [{ path: 'a.js', status: 'M' }, { path: 'n/', status: 'U', untracked: true, directory: true }] },
   ])[0].entries
   assert.deepEqual(stageFiles('merged', merged, STAGE), [{ path: 'a.js' }, { path: 'n/' }])
   assert.deepEqual(stageFiles('merged', merged, UNSTAGE), [{ path: 'a.js' }, { path: 'only-staged.js' }])
@@ -473,9 +489,9 @@ test('buildRows expands untracked directories only after their children load', (
   ]
   const key = dirKey('unstaged', 'notes/')
   const closed = buildRows('unstaged', entries)
-  assert.deepEqual(closed.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'file:scratch.txt'])
-  assert.equal(closed[0].expanded, false)
-  assert.equal(closed[0].loadable, true, 'a directory Git reported whole loads on demand')
+  assert.deepEqual(closed.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'file:scratch.txt'])
+  assert.equal((closed[0] as DirRow).expanded, false)
+  assert.equal((closed[0] as DirRow).loadable, true, 'a directory Git reported whole loads on demand')
 
   const loading = buildRows('unstaged', entries, { dirs: { [key]: true }, loadingDirs: { [key]: true } })
   assert.deepEqual(loading.map(row => row.kind), ['dir', 'loading', 'file'])
@@ -489,9 +505,9 @@ test('buildRows expands untracked directories only after their children load', (
       ],
     },
   })
-  assert.deepEqual(opened.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'dir:inner', 'file:a.txt', 'file:scratch.txt'])
+  assert.deepEqual(opened.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'dir:inner', 'file:a.txt', 'file:scratch.txt'])
   const innerKey = dirKey('unstaged', 'notes/inner/')
-  assert.equal(opened[1].expanded, false)
+  assert.equal((opened[1] as DirRow).expanded, false)
   const deeper = buildRows('unstaged', entries, {
     dirs: { [key]: true, [innerKey]: true },
     dirChildren: {
@@ -499,7 +515,7 @@ test('buildRows expands untracked directories only after their children load', (
       [innerKey]: [{ name: 'b.txt', path: 'notes/inner/b.txt', type: 'file' }],
     },
   })
-  assert.deepEqual(deeper.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'dir:inner', 'file:b.txt', 'file:scratch.txt'])
+  assert.deepEqual(deeper.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'dir:inner', 'file:b.txt', 'file:scratch.txt'])
 })
 
 test('buildRows expands untracked directories only after their children load', () => {
@@ -509,8 +525,8 @@ test('buildRows expands untracked directories only after their children load', (
   ]
   const key = dirKey('untracked', 'notes/')
   const closed = buildRows('untracked', entries)
-  assert.deepEqual(closed.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'file:scratch.txt'])
-  assert.equal(closed[0].expanded, false)
+  assert.deepEqual(closed.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'file:scratch.txt'])
+  assert.equal((closed[0] as DirRow).expanded, false)
 
   const loading = buildRows('untracked', entries, { dirs: { [key]: true }, loadingDirs: { [key]: true } })
   assert.deepEqual(loading.map(row => row.kind), ['dir', 'loading', 'file'])
@@ -524,9 +540,9 @@ test('buildRows expands untracked directories only after their children load', (
       ],
     },
   })
-  assert.deepEqual(opened.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'dir:inner', 'file:a.txt', 'file:scratch.txt'])
+  assert.deepEqual(opened.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'dir:inner', 'file:a.txt', 'file:scratch.txt'])
   const innerKey = dirKey('untracked', 'notes/inner/')
-  assert.equal(opened[1].expanded, false)
+  assert.equal((opened[1] as DirRow).expanded, false)
   const deeper = buildRows('untracked', entries, {
     dirs: { [key]: true, [innerKey]: true },
     dirChildren: {
@@ -534,7 +550,7 @@ test('buildRows expands untracked directories only after their children load', (
       [innerKey]: [{ name: 'b.txt', path: 'notes/inner/b.txt', type: 'file' }],
     },
   })
-  assert.deepEqual(deeper.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'dir:inner', 'file:b.txt', 'file:scratch.txt'])
+  assert.deepEqual(deeper.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'dir:inner', 'file:b.txt', 'file:scratch.txt'])
 })
 
 test('queryString skips absent values and escapes the rest', () => {
@@ -543,15 +559,15 @@ test('queryString skips absent values and escapes the rest', () => {
 })
 
 test('createApi builds exact Host routes', async () => {
-  const calls = []
+  const calls: string[] = []
   const api = createApi('session 1', {
-    fetchImpl: async (url) => {
+    fetchImpl: mockFetch(async (url) => {
       calls.push(url)
       return {
         ok: true,
         async json() { return { ok: true } },
       }
-    },
+    }),
   })
   assert.deepEqual(await api.repositories(), { ok: true })
   await api.status('/repo')
@@ -578,32 +594,42 @@ test('createApi builds exact Host routes', async () => {
 })
 
 test('watch handles reconnect, ignores own writes, and closes its subscription', async () => {
-  let source
-  const requests = []
+  interface FakeSource extends EventTarget {
+    url?: string
+    closed: boolean
+    readyState: number
+    close(): void
+  }
+  let source!: FakeSource
+  const requests: Array<{ url: string; init: MockInit }> = []
   const api = createApi('session 1', {
     clientId: 'local-panel',
     EventSourceImpl: class extends EventTarget {
+      static CONNECTING = 0
+      static OPEN = 1
       static CLOSED = 2
       readyState = 0
-      constructor(url) {
+      url: string
+      closed: boolean
+      constructor(url: string) {
         super()
         this.url = url
         this.closed = false
         source = this
       }
       close() { this.closed = true }
-    },
-    fetchImpl: async (url, init) => {
+    } as unknown as typeof EventSource,
+    fetchImpl: mockFetch(async (url, init) => {
       requests.push({ url, init })
       return Response.json({})
-    },
+    }),
   })
   let ready = 0
   let reconnects = 0
-  const invalidations = []
+  const invalidations: unknown[][] = []
   const close = api.watch('/repo', ['/tree 1', '/tree 2'], () => { ready += 1 },
     domains => invalidations.push(domains), () => { reconnects += 1 })
-  const target = new URL(source.url, 'http://127.0.0.1')
+  const target = new URL(source.url!, 'http://127.0.0.1')
   assert.equal(target.pathname, '/api/vcs.watch')
   assert.equal(target.searchParams.get('scopeId'), 'session 1')
   assert.equal(target.searchParams.get('repo'), '/repo')
@@ -626,21 +652,24 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
   assert.equal(source.closed, true)
 
   for (const bad of ['bad json', '{}', '{"domains":[]}', '{"domains":[1]}', '{"domains":[""]}']) {
-    let badSource
+    let badSource!: FakeSource
     let badReady = 0
     let badReconnects = 0
-    const badInvalidations = []
+    const badInvalidations: unknown[][] = []
     const badApi = createApi('session 1', {
       EventSourceImpl: class extends EventTarget {
+        static CONNECTING = 0
+        static OPEN = 1
         static CLOSED = 2
         readyState = 0
+        closed: boolean
         constructor() {
           super()
           this.closed = false
           badSource = this
         }
         close() { this.closed = true }
-      },
+      } as unknown as typeof EventSource,
       fetchImpl: async () => Response.json({}),
     })
     badApi.watch('/repo', [], () => { badReady += 1 },
@@ -656,14 +685,14 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
   await api.status('/repo', undefined, { readOnly: true })
   await api.sync('/repo')
   assert.match(requests[0].url, /&readOnly=1$/)
-  assert.equal(requests[1].init.headers['X-VCS-Client'], 'local-panel')
+  assert.equal(requests[1].init.headers!['X-VCS-Client'], 'local-panel')
 })
 
 test('worktree content reads carry the allowed repository and the selected checkout separately', async () => {
-  const calls = []
+  const calls: string[] = []
   const api = createApi('s', {
     worktreeOf: '/repo',
-    fetchImpl: async (url, init) => {
+    fetchImpl: mockFetch(async (url, init) => {
       const parsed = new URL(url, 'http://127.0.0.1')
       assert.equal(init.method, 'GET')
       assert.equal(parsed.searchParams.get('scopeId'), 's')
@@ -671,7 +700,7 @@ test('worktree content reads carry the allowed repository and the selected check
       assert.equal(parsed.searchParams.get('worktree'), '/cwd/other tree')
       calls.push(parsed.pathname)
       return Response.json({})
-    },
+    }),
   })
   const checkout = '/cwd/other tree'
   await api.status(checkout)
@@ -684,7 +713,7 @@ test('worktree content reads carry the allowed repository and the selected check
 test('the history request carries all checked worktree paths in one GET', async () => {
   const worktrees = ['/repo', '/another tree']
   const api = createApi('s', {
-    fetchImpl: async (url, init) => {
+    fetchImpl: mockFetch(async (url, init) => {
       const parsed = new URL(url, 'http://127.0.0.1')
       assert.equal(init.method, 'GET')
       assert.equal(parsed.pathname, '/api/vcs.log')
@@ -692,18 +721,18 @@ test('the history request carries all checked worktree paths in one GET', async 
       assert.deepEqual(parsed.searchParams.getAll('worktree'), worktrees)
       assert.equal(parsed.searchParams.get('skip'), '300')
       return Response.json({ commits: [] })
-    },
+    }),
   })
   assert.deepEqual(await api.log('/repo', { ref: 'HEAD', worktrees, skip: 300 }), { commits: [] })
 })
 
 test('createApi sends sync as an uncancellable same-origin JSON POST and maps its refusals', async () => {
-  const calls = []
+  const calls: Array<{ url: string; init: MockInit }> = []
   const api = createApi('session 1', {
-    fetchImpl: async (url, init) => {
+    fetchImpl: mockFetch(async (url, init) => {
       calls.push({ url, init })
       return { ok: true, async json() { return { upstream: 'origin/main', pulled: 0, pushed: 2 } } }
-    },
+    }),
   })
   assert.deepEqual(await api.sync('/repo'), { upstream: 'origin/main', pulled: 0, pushed: 2 })
   assert.equal(calls.length, 1)
@@ -711,23 +740,23 @@ test('createApi sends sync as an uncancellable same-origin JSON POST and maps it
   assert.equal(url, '/api/vcs.sync', 'the session and repository travel in the body, not the URL')
   assert.equal(init.method, 'POST')
   assert.equal(init.credentials, 'same-origin')
-  assert.equal(init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(init.body), { scopeId: 'session 1', repo: '/repo' })
+  assert.equal(init.headers!['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(init.body!), { scopeId: 'session 1', repo: '/repo' })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a push short')
 
   await api.sync('/repo', 'sync')
-  assert.deepEqual(JSON.parse(calls[1].init.body), { scopeId: 'session 1', repo: '/repo' })
-  for (const mode of ['pull', 'pull-rebase', 'push']) {
+  assert.deepEqual(JSON.parse(calls[1].init.body!), { scopeId: 'session 1', repo: '/repo' })
+  for (const mode of ['pull', 'pull-rebase', 'push'] as const) {
     await api.sync('/repo', mode)
-    assert.deepEqual(JSON.parse(calls.at(-1).init.body), { scopeId: 'session 1', repo: '/repo', mode })
+    assert.deepEqual(JSON.parse(calls.at(-1)!.init.body!), { scopeId: 'session 1', repo: '/repo', mode })
   }
 
   const diverged = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: false,
       status: 409,
       async json() { return { error: { code: 'diverged', message: 'The branch and its upstream have diverged.' } } },
-    }),
+    })),
   })
   await assert.rejects(diverged.sync('/r'), error => {
     assert.ok(error instanceof ApiError)
@@ -737,16 +766,16 @@ test('createApi sends sync as an uncancellable same-origin JSON POST and maps it
   })
 
   const offline = createApi('s', { fetchImpl: async () => { throw new TypeError('offline') } })
-  await assert.rejects(offline.sync('/r'), error => error.code === 'network')
+  await assert.rejects(offline.sync('/r'), (error: unknown) => error instanceof ApiError && error.code === 'network')
 })
 
 test('createApi sends switch as a same-origin JSON POST and maps a refusal', async () => {
-  const calls = []
+  const calls: Array<{ url: string; init: MockInit }> = []
   const api = createApi('session 1', {
-    fetchImpl: async (url, init) => {
+    fetchImpl: mockFetch(async (url, init) => {
       calls.push({ url, init })
       return { ok: true, async json() { return { branch: 'topic' } } }
-    },
+    }),
   })
   assert.deepEqual(await api.switchBranch('/repo', 'topic'), { branch: 'topic' })
   assert.equal(calls.length, 1)
@@ -754,18 +783,18 @@ test('createApi sends switch as a same-origin JSON POST and maps a refusal', asy
   assert.equal(url, '/api/vcs.switch', 'the session, repository, and branch travel in the body')
   assert.equal(init.method, 'POST')
   assert.equal(init.credentials, 'same-origin')
-  assert.equal(init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(init.body), { scopeId: 'session 1', repo: '/repo', branch: 'topic' })
+  assert.equal(init.headers!['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(init.body!), { scopeId: 'session 1', repo: '/repo', branch: 'topic' })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a switch short')
 
   const blocked = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: false,
       status: 409,
       async json() {
         return { error: { code: 'switch-blocked', message: 'Git refused to switch because local changes would be overwritten.' } }
       },
-    }),
+    })),
   })
   await assert.rejects(blocked.switchBranch('/r', 'topic'), error => {
     assert.ok(error instanceof ApiError)
@@ -776,14 +805,14 @@ test('createApi sends switch as a same-origin JSON POST and maps a refusal', asy
 })
 
 test('switchMessage names the branch now checked out', () => {
-  const t = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
+  const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
   assert.equal(switchMessage(t, { branch: 'topic' }, 'requested'), 'switch.done:{"branch":"topic"}')
   assert.equal(switchMessage(t, { branch: '' }, 'requested'), 'switch.done:{"branch":"requested"}', 'a malformed answer falls back to the pick')
   assert.equal(switchMessage(t, null, 'topic'), 'switch.done:{"branch":"topic"}')
 })
 
 test('syncMessage names what moved, preferring the push, and reports a level branch', () => {
-  const t = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
+  const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
   assert.equal(syncMessage(t, { upstream: 'origin/main', pulled: 0, pushed: 1 }), 'sync.pushed.one:{"upstream":"origin/main","count":"1"}')
   assert.equal(
     syncMessage(t, { upstream: 'origin/main', pulled: 0, pushed: 1200 }, 'en-US'),
@@ -807,16 +836,16 @@ test('syncMessage names what moved, preferring the push, and reports a level bra
     'sync.rebased:{"upstream":"origin/main"}')
   assert.equal(syncMessage(t, { upstream: 'origin/main', pulled: 0, pushed: 2 }, 'en-US', 'push'),
     'sync.pushed.other:{"upstream":"origin/main","count":"2"}')
-  assert.equal(syncMessage(t, { pushed: -1, pulled: 'many' }), 'sync.level:{"upstream":""}', 'a malformed answer reads as level')
+  assert.equal(syncMessage(t, { pushed: -1, pulled: 'many' as unknown as number }), 'sync.level:{"upstream":""}', 'a malformed answer reads as level')
 })
 
 test('createApi sends branch actions as a same-origin JSON POST', async () => {
-  const calls = []
+  const calls: Array<{ url: string; init: MockInit }> = []
   const api = createApi('session 1', {
-    fetchImpl: async (url, init) => {
+    fetchImpl: mockFetch(async (url, init) => {
       calls.push({ url, init })
       return { ok: true, async json() { return { from: 'old', branch: 'new' } } }
-    },
+    }),
   })
   assert.deepEqual(
     await api.branchOp('/repo', 'rename', { branch: 'old', name: 'new' }),
@@ -826,40 +855,40 @@ test('createApi sends branch actions as a same-origin JSON POST', async () => {
   assert.equal(url, '/api/vcs.branch', 'the session, repository, action, and target travel in the body')
   assert.equal(init.method, 'POST')
   assert.equal(init.credentials, 'same-origin')
-  assert.equal(init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(init.body), {
+  assert.equal(init.headers!['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'rename', branch: 'old', name: 'new',
   })
   assert.equal(init.signal, undefined, 'leaving the panel does not cut a branch action short')
 
   assert.deepEqual(await api.branchOp('/repo', 'delete', { branch: 'old', force: true }), { from: 'old', branch: 'new' })
-  assert.deepEqual(JSON.parse(calls[1].init.body), {
+  assert.deepEqual(JSON.parse(calls[1].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'delete', branch: 'old', force: true,
   })
 
   await api.branchOp('/repo', 'push', { branch: 'old' })
-  assert.deepEqual(JSON.parse(calls[2].init.body), {
+  assert.deepEqual(JSON.parse(calls[2].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'push', branch: 'old',
   })
 
   await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic' })
-  assert.deepEqual(JSON.parse(calls[3].init.body), {
+  assert.deepEqual(JSON.parse(calls[3].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic',
   })
 
   const localTip = '3'.repeat(40)
   await api.branchOp('/repo', 'checkout-remote', { branch: 'origin/topic', local: 'topic', fastForward: true, localTip, localCurrent: false })
-  assert.deepEqual(JSON.parse(calls[4].init.body), {
+  assert.deepEqual(JSON.parse(calls[4].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'checkout-remote', branch: 'origin/topic', local: 'topic', fastForward: true,
     localTip, localCurrent: false,
   })
 
   const unmerged = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: false,
       status: 409,
       async json() { return { error: { code: 'branch-unmerged', message: 'This branch is not fully merged.' } } },
-    }),
+    })),
   })
   await assert.rejects(unmerged.branchOp('/r', 'delete', { branch: 'topic' }), error => {
     assert.ok(error instanceof ApiError)
@@ -870,15 +899,15 @@ test('createApi sends branch actions as a same-origin JSON POST', async () => {
 })
 
 test('createApi loads remotes and sends tag actions as same-origin JSON POSTs', async () => {
-  const calls = []
+  const calls: Array<{ url: string; init: MockInit }> = []
   const api = createApi('session 1', {
-    fetchImpl: async (url, init = {}) => {
+    fetchImpl: mockFetch(async (url, init = {}) => {
       calls.push({ url, init })
       if (url.startsWith('/api/vcs.remotes')) {
         return { ok: true, async json() { return { remotes: ['origin'], truncated: false } } }
       }
       return { ok: true, async json() { return { tag: 'v1', remote: 'origin', pushed: true } } }
-    },
+    }),
   })
 
   const controller = new AbortController()
@@ -895,25 +924,25 @@ test('createApi loads remotes and sends tag actions as same-origin JSON POSTs', 
   assert.equal(calls[1].url, '/api/vcs.tag')
   assert.equal(calls[1].init.method, 'POST')
   assert.equal(calls[1].init.credentials, 'same-origin')
-  assert.equal(calls[1].init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(calls[1].init.body), {
+  assert.equal(calls[1].init.headers!['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[1].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'push', tag: 'v1', remote: 'origin', expectedTip,
   })
   assert.equal(calls[1].init.signal, undefined, 'leaving the panel does not cut a tag action short')
 
   await api.tagOp('/repo', { action: 'delete', tag: 'v1', expectedTip })
-  assert.deepEqual(JSON.parse(calls[2].init.body), {
+  assert.deepEqual(JSON.parse(calls[2].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'delete', tag: 'v1', expectedTip,
   })
 })
 
 test('createApi sends commit actions as same-origin JSON POSTs', async () => {
-  const calls = []
+  const calls: Array<{ url: string; init: MockInit }> = []
   const api = createApi('session 1', {
-    fetchImpl: async (url, init) => {
+    fetchImpl: mockFetch(async (url, init) => {
       calls.push({ url, init })
       return { ok: true, async json() { return { tag: 'v1', sha: 'a'.repeat(40) } } }
-    },
+    }),
   })
 
   assert.deepEqual(
@@ -923,15 +952,15 @@ test('createApi sends commit actions as same-origin JSON POSTs', async () => {
   assert.equal(calls[0].url, '/api/vcs.commit-op')
   assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.credentials, 'same-origin')
-  assert.equal(calls[0].init.headers['content-type'], 'application/json')
-  assert.deepEqual(JSON.parse(calls[0].init.body), {
+  assert.equal(calls[0].init.headers!['content-type'], 'application/json')
+  assert.deepEqual(JSON.parse(calls[0].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'tag', sha: 'a'.repeat(40), name: 'v1', message: 'release',
   })
   assert.equal(calls[0].init.signal, undefined, 'leaving the panel does not cut a commit action short')
 
-  const expected = { worktree: '/repo', ref: 'refs/heads/topic', head: 'c'.repeat(40) }
+  const expected = { worktree: '/repo', ref: 'refs/heads/topic' as const, head: 'c'.repeat(40) }
   await api.commitOp('/repo', 'reset', { sha: 'b'.repeat(40), mode: 'soft', expected })
-  assert.deepEqual(JSON.parse(calls[1].init.body), {
+  assert.deepEqual(JSON.parse(calls[1].init.body!), {
     scopeId: 'session 1', repo: '/repo', action: 'reset', sha: 'b'.repeat(40), mode: 'soft', expected,
   })
 })
@@ -947,9 +976,9 @@ test('branchActions keeps merge and rebase on a named current branch only', () =
     ['checkout', 'rename', 'delete', 'push'],
     'a detached HEAD has no current branch to merge or rebase',
   )
-  assert.equal(branchActionMeta('delete').destructive, true)
-  assert.equal(branchActionMeta('delete-remote').destructive, true)
-  assert.equal(branchActionMeta('merge').destructive, false)
+  assert.equal(branchActionMeta('delete')!.destructive, true)
+  assert.equal(branchActionMeta('delete-remote')!.destructive, true)
+  assert.equal(branchActionMeta('merge')!.destructive, false)
 })
 
 test('remoteBranchActions offers checkout and delete always, merge and pull on a branch', () => {
@@ -965,7 +994,7 @@ test('remoteBranchActions offers checkout and delete always, merge and pull on a
 })
 
 test('branchOpMessage names the ref each branch action moved', () => {
-  const t = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
+  const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
   assert.equal(
     branchOpMessage(t, 'rename', 'old', { from: 'old', branch: 'new' }),
     'branch.renamed:{"from":"old","branch":"new"}',
@@ -1034,7 +1063,7 @@ test('branchOpMessage names the ref each branch action moved', () => {
   for (const [result, key] of Object.entries({
     'fast-forward': 'branch.fastForwarded', 'up-to-date': 'branch.upToDate', merged: 'branch.merged',
     'merge-pending': 'refs.mergePending', squashed: 'refs.squashed',
-  })) {
+  }) as Array<[MergeOutcome, string]>) {
     assert.equal(branchOpMessage(t, 'pull-remote', 'origin/topic', { current: 'main', result, fetched: 'f'.repeat(40) }),
       `${key}:{"current":"main","branch":"origin/topic (fffffff)"}`)
   }
@@ -1046,7 +1075,7 @@ test('branchOpMessage names the ref each branch action moved', () => {
 })
 
 test('errorMessage maps every branch action refusal to localized copy', () => {
-  const t = key => key
+  const t: Translate = key => key
   for (const code of [
     'branch-invalid', 'branch-exists', 'branch-not-fast-forward', 'branch-unmerged', 'branch-in-use',
     'merge-blocked', 'rebase-blocked', 'branch-failed', 'remote-branch-missing',
@@ -1056,28 +1085,28 @@ test('errorMessage maps every branch action refusal to localized copy', () => {
 })
 
 test('tag and branch menus keep legal operations available for non-commits and occupied branches', () => {
-  const choices = target => new Map(refChoices(target, 'main', true, key => key).map(row => [row.id, row]))
+  const choices = (target: Parameters<typeof refChoices>[0]) => new Map(refChoices(target, 'main', true, key => key).map(row => [row.id, row]))
   const tag = choices({ kind: 'tag', name: 'tree', sha: null })
-  assert.equal(tag.get('delete-tag').danger, true)
-  assert.equal(tag.get('push-tag').disabled, undefined)
-  for (const id of ['worktree', 'detach', 'create-branch', 'copy-id']) assert.equal(tag.get(id).disabled, 'refs.nonCommit')
+  assert.equal(tag.get('delete-tag')!.danger, true)
+  assert.equal(tag.get('push-tag')!.disabled, undefined)
+  for (const id of ['worktree', 'detach', 'create-branch', 'copy-id'] as const) assert.equal(tag.get(id)!.disabled, 'refs.nonCommit')
   const remote = choices({ kind: 'remote-tag', name: 'release', remote: 'fork', oid: '2'.repeat(40) })
   assert.equal(remote.get('copy-name')?.label, 'refs.copyTag')
   assert.equal(remote.get('copy-id')?.label, 'refs.copyObject')
   const branch = choices({ kind: 'branch', name: 'release', checkout: '/other', upstream: null })
-  assert.equal(branch.get('delete').disabled, 'refs.checkedOut')
-  assert.equal(branch.get('checkout').disabled, 'refs.checkedOut')
-  assert.equal(branch.get('push').disabled, 'top.syncNoUpstream')
-  for (const id of ['push-to', 'set-upstream', 'create-tag', 'merge']) assert.equal(branch.get(id).disabled, undefined)
+  assert.equal(branch.get('delete')!.disabled, 'refs.checkedOut')
+  assert.equal(branch.get('checkout')!.disabled, 'refs.checkedOut')
+  assert.equal(branch.get('push')!.disabled, 'top.syncNoUpstream')
+  for (const id of ['push-to', 'set-upstream', 'create-tag', 'merge'] as const) assert.equal(branch.get(id)!.disabled, undefined)
 })
 
 test('tag publication binds the exact creation result and refuses to guess a missing or mismatched object', async () => {
   const sha = '1'.repeat(40), oid = '2'.repeat(40), tag = 'release'
-  const writes = []
-  const publish = created => executeRefCommand({
+  const writes: Array<{ repo: string; request: TagRequest }> = []
+  const publish = (created: unknown) => executeRefCommand({
     commitOp: async () => created,
-    tagOp: async (repo, request) => { writes.push({ repo, request }); throw { code: 'tag-push-failed' } },
-  }, '/repo', { domain: 'commit', publishTo: 'fork', request: {
+    tagOp: async (repo: string, request: TagRequest) => { writes.push({ repo, request }); throw { code: 'tag-push-failed' } },
+  } as unknown as Api, '/repo', { domain: 'commit', publishTo: 'fork', request: {
     action: 'tag', name: tag, sha, tagType: 'annotated', message: 'release',
   } }, key => key)
   await assert.rejects(publish({ tag, sha }), { code: 'ref-stale' })
@@ -1089,14 +1118,14 @@ test('tag publication binds the exact creation result and refuses to guess a mis
 })
 
 test('tagOpMessage names the tag and the remote it reached', () => {
-  const t = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
-  assert.equal(tagOpMessage(t, 'delete', 'v1', { tag: 'v1' }), 'tag.deleted:{"tag":"v1"}')
+  const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
+  assert.equal(tagOpMessage(t, 'delete', 'v1', { tag: 'v1' } as TagResult), 'tag.deleted:{"tag":"v1"}')
   assert.equal(
-    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: true }),
+    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: true } as TagResult),
     'tag.pushed:{"tag":"v1","remote":"origin"}',
   )
   assert.equal(
-    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: false }),
+    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: false } as TagResult),
     'tag.pushLevel:{"tag":"v1","remote":"origin"}',
   )
   assert.equal(
@@ -1137,14 +1166,14 @@ test('commitActions follows the commit position and current branch', () => {
     ['add-tag', 'create-branch', 'checkout', 'checkout-worktree'],
     'a repository that can add worktrees offers this commit in a new one',
   )
-  assert.equal(commitActionMeta('checkout-worktree').destructive, false)
-  assert.equal(commitActionMeta('drop').destructive, true)
-  assert.equal(commitActionMeta('reset').destructive, true)
-  assert.equal(commitActionMeta('revert').destructive, false)
+  assert.equal(commitActionMeta('checkout-worktree')!.destructive, false)
+  assert.equal(commitActionMeta('drop')!.destructive, true)
+  assert.equal(commitActionMeta('reset')!.destructive, true)
+  assert.equal(commitActionMeta('revert')!.destructive, false)
 })
 
 test('commitOpMessage names the commit and ref each action changed', () => {
-  const t = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
+  const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
   const sha = 'a'.repeat(40)
   assert.equal(
     commitOpMessage(t, 'tag', { sha, name: 'v1' }, { tag: 'v1', sha }),
@@ -1197,7 +1226,7 @@ test('commitOpMessage names the commit and ref each action changed', () => {
 })
 
 test('errorMessage maps every tag action refusal to localized copy', () => {
-  const t = key => key
+  const t: Translate = key => key
   for (const code of ['tag-invalid', 'tag-exists', 'tag-missing', 'remote-missing', 'tag-push-failed', 'tag-failed']) {
     assert.notEqual(errorMessage(t, { code }), 'error.internal', code)
   }
@@ -1209,11 +1238,11 @@ test('errorMessage maps every tag action refusal to localized copy', () => {
 
 test('createApi maps failure bodies and transport failures', async () => {
   const failing = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: false,
       status: 404,
       async json() { return { error: { code: 'not-found', message: 'File unavailable.' } } },
-    }),
+    })),
   })
   await assert.rejects(failing.diff('/r', { scope: 'unstaged', path: 'x' }), error => {
     assert.ok(error instanceof ApiError)
@@ -1226,18 +1255,19 @@ test('createApi maps failure bodies and transport failures', async () => {
   const offline = createApi('s', {
     fetchImpl: async () => { throw new TypeError('offline') },
   })
-  await assert.rejects(offline.repositories(), error => {
+  await assert.rejects(offline.repositories(), (error: unknown) => {
+    assert.ok(error instanceof ApiError)
     assert.equal(error.code, 'network')
     return true
   })
 
   // A body-less non-2xx failure still carries its HTTP status.
   const gateway = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: false,
       status: 502,
       async json() { throw new SyntaxError('bad gateway html') },
-    }),
+    })),
   })
   await assert.rejects(gateway.status('/r'), error => {
     assert.ok(error instanceof ApiError)
@@ -1253,20 +1283,20 @@ test('createApi preserves AbortError when cancelled during response body decodin
   // resolving null into FileDiff.
   const midBodyController = new AbortController()
   const abortedMidBody = createApi('s', {
-    fetchImpl: async (_url, options) => ({
+    fetchImpl: mockFetch(async (_url, options) => ({
       ok: true,
       status: 200,
       async json() {
         midBodyController.abort()
-        assert.equal(options.signal.aborted, true)
+        assert.equal(options.signal!.aborted, true)
         throw new DOMException('The request was aborted.', 'AbortError')
       },
-    }),
+    })),
   })
   await assert.rejects(
     abortedMidBody.diff('/r', { scope: 'unstaged', path: 'a.js' }, midBodyController.signal),
-    error => {
-      assert.equal(error.name, 'AbortError')
+    (error: unknown) => {
+      assert.equal((error as { name?: string }).name, 'AbortError')
       return true
     },
   )
@@ -1275,19 +1305,19 @@ test('createApi preserves AbortError when cancelled during response body decodin
   // signal.aborted is true; that is still an abort, not a null payload.
   const streamAbortController = new AbortController()
   const abortedStream = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: true,
       status: 200,
       async json() {
         streamAbortController.abort()
         throw new TypeError('BodyStreamBuffer was aborted')
       },
-    }),
+    })),
   })
   await assert.rejects(
     abortedStream.diff('/r', { scope: 'unstaged', path: 'a.js' }, streamAbortController.signal),
-    error => {
-      assert.equal(error.name, 'AbortError')
+    (error: unknown) => {
+      assert.equal((error as { name?: string }).name, 'AbortError')
       return true
     },
   )
@@ -1300,19 +1330,19 @@ test('createApi preserves AbortError when cancelled during response body decodin
   })
   await assert.rejects(
     abortedFetch.repositories(fetchAbortController.signal),
-    error => {
-      assert.equal(error.name, 'AbortError')
+    (error: unknown) => {
+      assert.equal((error as { name?: string }).name, 'AbortError')
       return true
     },
   )
 
   // An uncancelled 200 response with unreadable JSON or a null body fails cleanly.
   const truncated200 = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: true,
       status: 200,
       async json() { throw new SyntaxError('Unexpected end of JSON input') },
-    }),
+    })),
   })
   await assert.rejects(truncated200.diff('/r', { scope: 'unstaged', path: 'a.js' }), error => {
     assert.ok(error instanceof ApiError)
@@ -1321,11 +1351,11 @@ test('createApi preserves AbortError when cancelled during response body decodin
   })
 
   const null200 = createApi('s', {
-    fetchImpl: async () => ({
+    fetchImpl: mockFetch(async () => ({
       ok: true,
       status: 200,
       async json() { return null },
-    }),
+    })),
   })
   await assert.rejects(null200.diff('/r', { scope: 'unstaged', path: 'a.js' }), error => {
     assert.ok(error instanceof ApiError)
@@ -1349,7 +1379,7 @@ test('messageBody drops the subject paragraph and keeps the body verbatim', () =
 })
 
 test('authorChanges finds the rows where another author takes over, and none for a single author', () => {
-  const rows = (...authors) => [...authorChanges(authors)]
+  const rows = (...authors: Array<string | null>) => [...authorChanges(authors)]
   assert.deepEqual(rows(), [])
   assert.deepEqual(rows(null, 'Ada', 'Ada'), [], 'one author needs no introduction')
   assert.deepEqual(rows(null, 'Ada', 'Ada', 'Bob', null, 'Bob', 'Ada'), [1, 3, 6], 'a row that is no commit interrupts nobody')
@@ -1364,8 +1394,8 @@ test('an avatar takes the first and last initial of any name, and one color per 
 
 test('row times are rough on a closed row and exact on the open one, and name a year only when it is another', () => {
   const now = new Date(2026, 11, 31, 12).getTime()
-  const at = (...date) => new Date(...date).getTime()
-  const plain = text => text.replaceAll(/\s/gu, ' ')
+  const at = (...date: [number, number, number, number, number]) => new Date(...date).getTime()
+  const plain = (text: string) => text.replaceAll(/\s/gu, ' ')
   assert.match(formatRowTime(now - 3 * 3_600_000, now, 'en-US'), /3 hr/u)
   assert.equal(formatRowTime(at(2026, 8, 18, 7, 5), now, 'en-US'), 'Sep 18')
   assert.equal(formatRowTime(at(2025, 8, 18, 7, 5), now, 'en-US'), 'Sep 18, 2025')
@@ -1413,7 +1443,10 @@ test('timeline rows map independent worktrees above one shared commit sequence',
 test('Jujutsu workspace paths index real commits, including two workspaces sharing one head', () => {
   const main = { path: '/repo', head: 'c1' }
   const sibling = { path: '/sibling', head: 'c1' }
-  const commits = attachWorkingCopies([{ sha: 'c1' }, { sha: 'c2', workingCopy: true }], [main, sibling])
+  const commits = attachWorkingCopies(
+    [{ sha: 'c1' }, { sha: 'c2', workingCopy: true }] as unknown as CommitNode[],
+    [main, sibling] as unknown as WorktreeChoice[],
+  )
   assert.equal(commits.length, 2)
   assert.deepEqual(commits[0].workingCopies, [main, sibling])
   assert.equal(commits[0].workingCopy, true)
@@ -1425,15 +1458,15 @@ test('Jujutsu workspace paths index real commits, including two workspaces shari
   assert.equal(index.get('c1'), 0)
   assert.equal(nodeAt(rows, 1), 'c2')
   assert.deepEqual(graphInput(rows), commits)
-  const legacy = { repo: '/repo', node: WORKING_COPY, nodeChosen: true }
-  assert.equal(preferredViewNode(legacy, [main, sibling], null, true), worktreeNode(main.path))
-  assert.equal(preferredViewNode(legacy, [sibling], null, true), worktreeNode(sibling.path))
+  const legacy: PanelState = { ...defaultState(), repo: '/repo', node: WORKING_COPY, nodeChosen: true }
+  assert.equal(preferredViewNode(legacy, [main, sibling] as unknown as WorktreeChoice[], null, true), worktreeNode(main.path))
+  assert.equal(preferredViewNode(legacy, [sibling] as unknown as WorktreeChoice[], null, true), worktreeNode(sibling.path))
 })
 
 test('the checklist restores valid choices, defaults to the anchor, and refuses an empty set', () => {
   const main = { path: '/repo', status: { total: 0 } }
   const sibling = { path: '/sibling', status: { total: 1 } }
-  const trees = [main, sibling]
+  const trees = [main, sibling] as unknown as WorktreeChoice[]
   const state = sanitizeState({ repo: '/repo', node: worktreeNode('/missing'), nodeChosen: true, worktrees: ['/sibling', 'gone', '/sibling', 1] })
   assert.deepEqual(state.worktrees, ['/sibling', 'gone'])
   assert.deepEqual(checkedWorktrees(trees, state.worktrees), [sibling])
@@ -1442,7 +1475,7 @@ test('the checklist restores valid choices, defaults to the anchor, and refuses 
   assert.deepEqual(toggleWorktree(trees, [], sibling.path), [main.path, sibling.path])
   assert.deepEqual(toggleWorktree(trees, [sibling.path, main.path], main.path), [sibling.path])
   assert.equal(preferredViewNode(state, trees, null), worktreeNode(sibling.path))
-  assert.equal(preferredViewNode({ ...state, node: WORKTREE }, [main], null), worktreeNode(main.path))
+  assert.equal(preferredViewNode({ ...state, node: WORKTREE }, [main as unknown as WorktreeChoice], null), worktreeNode(main.path))
   assert.deepEqual(nodePatch({ ...state, dirs: { 'unstaged|docs': true } }, worktreeNode(sibling.path), true).dirs, {})
   assert.deepEqual(sharedRefs([{ kind: 'head', name: 'HEAD' }, { kind: 'branch', name: 'main', current: true }]), [{ kind: 'branch', name: 'main' }])
 })
@@ -1478,7 +1511,7 @@ test('the working tree has staged and unstaged groups, with untracked files merg
   assert.deepEqual(groups.map(group => group.header), [true, true])
   assert.deepEqual(groups[1].entries.map(entry => entry.path), ['u.js', 'n.txt'])
   const cappedGroup = worktreeGroups({ ...status, untrackedTotal: 501, untrackedAdded: 730 })[1]
-  const [cappedRow] = buildNodeRows([cappedGroup])
+  const cappedRow = buildNodeRows([cappedGroup])[0] as GroupRow
   assert.equal(cappedRow.count, 502)
   assert.equal(cappedRow.untracked, 501)
   assert.equal(cappedRow.untrackedAdded, 730)
@@ -1508,11 +1541,11 @@ test('merged worktree keeps both file sources and same-name untracked directorie
     dirChildren: { 'unstaged|replace': [{ name: 'new', path: 'replace/new', type: 'file' }] },
   })
   assert.deepEqual(rows.map(row => row.key), ['unstaged|replace', 'merged|replace/new', 'merged|replace', 'merged|shared'])
-  const shared = rows.at(-1)
+  const shared = rows.at(-1) as FileRow
   assert.deepEqual(diffTargets(shared.group, shared.entry, null), [
     { scope: 'staged', path: 'shared', oldPath: 'old' }, { scope: 'unstaged', path: 'shared' },
   ])
-  const child = rows[1]
+  const child = rows[1] as FileRow
   assert.deepEqual(diffTargets(child.group, child.entry, null), [{ scope: 'untracked', path: 'replace/new' }])
 })
 
@@ -1551,7 +1584,7 @@ test('rememberLru evicts by last write and leaves the order intact on reads', ()
 })
 
 test('diffTarget takes its scope from the file, not from its group', () => {
-  assert.deepEqual(diffTarget('commit', { path: 'new.js', origPath: 'old.js' }, 'c1'), {
+  assert.deepEqual(diffTarget('commit', { path: 'new.js', origPath: 'old.js' } as unknown as FileEntry, 'c1'), {
     scope: 'commit', path: 'new.js', oldPath: 'old.js', rev: 'c1',
   })
   assert.deepEqual(diffTarget('unstaged', { path: 'a.js', status: 'M' }, 'ignored'), { scope: 'unstaged', path: 'a.js' })
@@ -1579,7 +1612,7 @@ test('wholeStreamLimits keeps whole files to their changes once the open files p
 })
 
 test('budgetFolds reports the files that stay folded when every file is expanded', () => {
-  const section = (key, added) => ({ key, entry: { added, deleted: 0 } })
+  const section = (key: string, added: number) => ({ key, entry: { added, deleted: 0 } })
   // Sections at the per-file limit fill the budget after this many.
   const fill = STREAM_BUDGET / FOLD_LINES
   const sections = [
@@ -1589,13 +1622,13 @@ test('budgetFolds reports the files that stay folded when every file is expanded
     section('c', 1),
     section('d', 1),
   ]
-  const folds = budgetFolds(sections)
+  const folds = budgetFolds(sections as unknown as Section[])
   assert.equal(folds.get('huge'), 'large')
   assert.equal(folds.has('a'), false)
   assert.equal(folds.has(`full${fill - 1}`), false, 'the section that crosses the budget still renders')
   assert.equal(folds.get('c'), 'budget')
   assert.equal(folds.get('d'), 'budget')
-  assert.equal(budgetFolds([section('edge', FOLD_LINES)]).size, 0, 'exactly the limit stays open')
+  assert.equal(budgetFolds([section('edge', FOLD_LINES)] as unknown as Section[]).size, 0, 'exactly the limit stays open')
 
   assert.equal(isFolded('c', {}), true, 'files start folded')
   assert.equal(isFolded('c', { c: false }), false, 'the user can open a budget fold')
@@ -1604,13 +1637,13 @@ test('budgetFolds reports the files that stay folded when every file is expanded
 })
 
 test('changedLines and estimateHeight treat binaries and unknown counts as small', () => {
-  assert.equal(changedLines({ added: 3, deleted: 2 }), 5)
-  assert.equal(changedLines({ added: 3, deleted: 2, binary: true }), 0)
-  assert.equal(changedLines({}), 0)
-  assert.equal(estimateHeight({ binary: true }), 56)
-  assert.equal(estimateHeight({ added: 0, deleted: 0 }), 120)
-  assert.ok(estimateHeight({ added: 40, deleted: 0 }) > 40 * 22)
-  assert.equal(estimateHeight({ added: 1e6, deleted: 0 }), 5000 * 22 + 24, 'capped at the rendered line limit')
+  assert.equal(changedLines({ added: 3, deleted: 2 } as unknown as FileEntry), 5)
+  assert.equal(changedLines({ added: 3, deleted: 2, binary: true } as unknown as FileEntry), 0)
+  assert.equal(changedLines({} as unknown as FileEntry), 0)
+  assert.equal(estimateHeight({ binary: true } as unknown as FileEntry), 56)
+  assert.equal(estimateHeight({ added: 0, deleted: 0 } as unknown as FileEntry), 120)
+  assert.ok(estimateHeight({ added: 40, deleted: 0 } as unknown as FileEntry) > 40 * 22)
+  assert.equal(estimateHeight({ added: 1e6, deleted: 0 } as unknown as FileEntry), 5000 * 22 + 24, 'capped at the rendered line limit')
 })
 
 test('rowAt finds the row a scroll offset is reading', () => {
@@ -1624,11 +1657,11 @@ test('rowAt finds the row a scroll offset is reading', () => {
 
 test('the shared pool limits concurrency and drops cancelled waiting tasks', async () => {
   const queue = new TaskPool(2)
-  const started = []
-  const releases = []
-  const task = name => () => {
+  const started: string[] = []
+  const releases: Array<() => void> = []
+  const task = (name: string) => () => {
     started.push(name)
-    return new Promise(resolve => { releases.push(resolve) })
+    return new Promise<void>(resolve => { releases.push(resolve) })
   }
   const controller = new AbortController()
   const a = queue.run(task('a'))
@@ -1653,7 +1686,7 @@ test('the shared pool limits concurrency and drops cancelled waiting tasks', asy
 
   // A failing task frees its slot too.
   const failing = new TaskPool(1)
-  const order = []
+  const order: string[] = []
   await Promise.all([
     assert.rejects(failing.run(() => Promise.reject(new Error('boom'))), /boom/u),
     failing.run(async () => { order.push('next') }),
@@ -1684,7 +1717,7 @@ test('summarizeEntries counts untracked paths separately from measured lines', (
     { path: 'a', status: 'U', added: 3, deleted: 1 },
     { path: 'dir/', status: 'U', untracked: true, added: 0, deleted: 0, directory: true },
     { path: 'draft.txt', status: 'U', untracked: true },
-    { path: 'b', added: null, deleted: null },
+    { path: 'b', added: null, deleted: null } as unknown as FileEntry,
   ]), { count: 4, added: 3, deleted: 1, untracked: 2 })
 })
 
@@ -1701,8 +1734,8 @@ test('row keys, body ids, and the row key predicate agree', () => {
 })
 
 test('joinRefs makes one badge of a branch and the remotes that agree with it', () => {
-  const names = refs => joinRefs(refs).map(({ reference, remotes }) => [reference.name, ...remotes.map(({ remote }) => remote)])
-  const remote = (remote, branch) => ({ kind: 'remote', name: `${remote}/${branch}`, remote, branch })
+  const names = (refs: RefView[]) => joinRefs(refs).map(({ reference, remotes }) => [reference.name, ...remotes.map(({ remote }) => remote)])
+  const remote = (remote: string, branch: string): RefView => ({ kind: 'remote', name: `${remote}/${branch}`, remote, branch })
   assert.deepEqual(names([
     remote('origin', 'main'), { kind: 'branch', name: 'main' }, remote('fork/me', 'main'), { kind: 'tag', name: 'v1' },
   ]), [['main', 'origin', 'fork/me'], ['v1']])
@@ -1711,12 +1744,12 @@ test('joinRefs makes one badge of a branch and the remotes that agree with it', 
     { kind: 'remote', name: 'main@git' }, { kind: 'remote', name: 'gone@git' },
   ]), [['main', 'origin'], ['main-2@origin'], ['gone@git']])
   // Rejected: another branch, a tag of the same name, and a ref whose remote is unknown.
-  const apart = [{ kind: 'branch', name: 'topic' }, { kind: 'tag', name: 'main' }, remote('origin', 'main'), { kind: 'remote', name: 'gone/topic' }]
+  const apart: RefView[] = [{ kind: 'branch', name: 'topic' }, { kind: 'tag', name: 'main' }, remote('origin', 'main'), { kind: 'remote', name: 'gone/topic' }]
   assert.deepEqual(names(apart), apart.map(({ name }) => [name]))
 })
 
 test('commitSummary counts the files and lines of a commit toolbar', () => {
-  assert.deepEqual(commitSummary([{ added: 2, deleted: 1 }, { added: 5, deleted: 0 }, { binary: true, added: 0, deleted: 0 }]), {
+  assert.deepEqual(commitSummary([{ added: 2, deleted: 1 }, { added: 5, deleted: 0 }, { binary: true, added: 0, deleted: 0 }] as unknown as FileEntry[]), {
     count: 3, added: 7, deleted: 1, untracked: 0,
   })
   assert.deepEqual(commitSummary(null), { count: 0, added: 0, deleted: 0, untracked: 0 })
@@ -1726,7 +1759,7 @@ test('the bulk fold button collapses every file and expansion follows the budget
   const large = { key: 'commit|large.js', entry: { added: FOLD_LINES + 1, deleted: 0 } }
   const small = { key: 'commit|small.js', entry: { added: 4, deleted: 0 } }
   const sections = [small, large]
-  const budget = budgetFolds(sections)
+  const budget = budgetFolds(sections as unknown as Section[])
   assert.equal(isFolded(small.key, {}), true, 'every file starts collapsed')
   assert.equal(hasUnfoldedFile(sections, {}), false)
   assert.equal(budget.get(large.key), 'large')
@@ -1767,20 +1800,20 @@ test('untracked files sort next to tracked files in the same directory', () => {
     { path: 'notes/', status: 'U', untracked: true, directory: true, added: 0, deleted: 0 },
   ]
   const rows = buildRows('unstaged', entries)
-  assert.deepEqual(rows.map(row => `${row.kind}:${row.name}`), ['dir:notes', 'dir:src', 'file:a.js', 'file:b.txt'])
+  assert.deepEqual(rows.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:notes', 'dir:src', 'file:a.js', 'file:b.txt'])
   assert.equal(rows[1].depth, 0)
   assert.equal(rows[2].depth, 1)
   assert.equal(rows[3].depth, 1)
-  assert.equal(rows[3].entry.status, 'U')
-  assert.equal(rows[3].entry.untracked, true, 'a new file stays untracked')
-  assert.equal(rows[0].loadable, true, 'the untracked directory stays a load-on-demand row')
+  assert.equal((rows[3] as FileRow).entry.status, 'U')
+  assert.equal((rows[3] as FileRow).entry.untracked, true, 'a new file stays untracked')
+  assert.equal((rows[0] as DirRow).loadable, true, 'the untracked directory stays a load-on-demand row')
 })
 
 test('a loadable directory is not compressed into the directory above it', () => {
   const entries = [{ path: 'src/tmp/', status: 'U', untracked: true, directory: true, added: 0, deleted: 0 }]
   const rows = buildRows('unstaged', entries)
-  assert.deepEqual(rows.map(row => `${row.kind}:${row.name}`), ['dir:src', 'dir:tmp'])
-  assert.equal(rows[1].loadable, true)
+  assert.deepEqual(rows.map(row => `${row.kind}:${(row as DirRow | FileRow).name}`), ['dir:src', 'dir:tmp'])
+  assert.equal((rows[1] as DirRow).loadable, true)
 })
 
 test('the split fallback width is the documented one', () => {
@@ -1803,7 +1836,7 @@ test('reachableCommits and commitBranchRelation classify on-branch, off-branch, 
     { sha: mainMid, parents: [root] },
     { sha: root, parents: [] },
   ]
-  const completeIndex = indexCommits(completeCommits, null)
+  const completeIndex = indexCommits(completeCommits)
   const completeReach = reachableCommits(completeCommits, head)
 
   assert.equal(completeReach.complete, true)
@@ -1823,7 +1856,7 @@ test('reachableCommits and commitBranchRelation classify on-branch, off-branch, 
     { sha: mainMid, parents: [missingParent] },
     { sha: truncatedAncestor, parents: [] },
   ]
-  const pagedIndex = indexCommits(pagedCommits, null)
+  const pagedIndex = indexCommits(pagedCommits)
   const pagedReach = reachableCommits(pagedCommits, head)
   assert.equal(pagedReach.complete, false)
   assert.equal(
@@ -1863,7 +1896,7 @@ test('commitActions prunes actions by commit branch relation', () => {
 })
 
 test('commitOpMessage and createApi.commitOp handle branch checkout option', async () => {
-  const t = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
+  const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
   const sha = 'a'.repeat(40)
   const target = { sha, name: 'topic' }
   assert.equal(
@@ -1875,12 +1908,12 @@ test('commitOpMessage and createApi.commitOp handle branch checkout option', asy
     `commit.branchCreated:${JSON.stringify({ branch: 'topic', sha: sha.slice(0, 7) })}`,
   )
 
-  const calls = []
+  const calls: Array<{ url: string; body: Record<string, unknown> }> = []
   const savedFetch = globalThis.fetch
-  globalThis.fetch = async (url, init) => {
-    calls.push({ url, body: JSON.parse(init.body) })
+  globalThis.fetch = mockFetch(async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body!) })
     return { ok: true, status: 200, async json() { return { branch: 'topic', sha, checkedOut: true } } }
-  }
+  })
   try {
     const api = createApi('session-1')
     await api.commitOp('/repo', 'branch', { sha, name: 'topic', checkout: true })
@@ -1895,7 +1928,7 @@ test('commitOpMessage and createApi.commitOp handle branch checkout option', asy
 test('stash graph input places rows at each loaded base rather than sorting by date', () => {
   const commits = [{ sha: 'base1', parents: ['base2'], refs: [] }, { sha: 'base2', parents: [], refs: [] }]
   const worktrees = [{ id: worktreeNode('/repo'), head: 'base1' }]
-  const stash = (n, base) => ({
+  const stash = (n: number, base: string) => ({
     sha: n.toString(16).padStart(40, 'a'), selector: 'stash@{' + n + '}', base,
     index: 'b'.repeat(40), untracked: null, branch: null, message: 'test', time: 0,
   })
@@ -1913,9 +1946,9 @@ test('stash graph input places rows at each loaded base rather than sorting by d
   const input = graphInput(rows)
   assert.deepEqual(input[1], { sha: stashNode(fresh.sha), kind: 'stash', parents: ['base1'], refs: [] })
   const graph = buildGraph(input)
-  assert.deepEqual(graph.dots.map(dot => dot.type), ['worktree', 'stash', 'stash', 'default', 'stash', 'default'])
-  assert.equal(graph.dots[1].center.x, graph.dots[2].center.x, 'several stashes on one base can share a lane')
-  assert.ok(graph.paths.some(path => path.dashed && path.points.at(-1)?.y === graph.dots[3].center.y))
+  assert.deepEqual(graph.dots.map(dot => dot!.type), ['worktree', 'stash', 'stash', 'default', 'stash', 'default'])
+  assert.equal(graph.dots[1]!.center.x, graph.dots[2]!.center.x, 'several stashes on one base can share a lane')
+  assert.ok(graph.paths.some(path => path.dashed && path.points.at(-1)?.y === graph.dots[3]!.center.y))
 
   const token = stashNode(fresh.sha)
   assert.equal(sanitizeState({ node: token, nodeChosen: true }).node, token)
@@ -1935,7 +1968,7 @@ test('stash detail keeps both comparisons on one read-only tree, even for the sa
   assert.deepEqual(groups.map(group => [group.id, group.header]), [['stash', false]])
   const rows = buildNodeRows(groups)
   assert.deepEqual(rows.map(row => row.key), ['stash-dir|a', 'stash|a/new.txt', 'stash|a/x.txt', 'stash-untracked|a/x.txt'])
-  assert.ok(rows.every(row => row.kind !== 'group' && row.loadable !== true))
+  assert.ok(rows.every(row => row.kind !== 'group' && (row.kind !== 'dir' || row.loadable !== true)))
   assert.deepEqual(streamSections(groups, {}, rev).map(section => section.target), [
     { scope: 'stash', path: 'a/new.txt', oldPath: 'old.txt', rev },
     { scope: 'stash', path: 'a/x.txt', rev },
@@ -1946,15 +1979,15 @@ test('stash detail keeps both comparisons on one read-only tree, even for the sa
 test('stash menu, save availability and apply-dialog states are capability- and reason-driven', () => {
   assert.deepEqual(stashActions(true), ['apply', 'branch', 'drop'])
   assert.deepEqual(stashActions(false), [])
-  assert.equal(stashActionMeta('drop').destructive, true)
-  assert.equal(stashActionMeta('apply').group, stashActionMeta('branch').group)
-  assert.notEqual(stashActionMeta('apply').group, stashActionMeta('drop').group)
+  assert.equal(stashActionMeta('drop')!.destructive, true)
+  assert.equal(stashActionMeta('apply')!.group, stashActionMeta('branch')!.group)
+  assert.notEqual(stashActionMeta('apply')!.group, stashActionMeta('drop')!.group)
   assert.equal(stashActionMeta('anything-else'), undefined)
 
-  assert.equal(stashSaveReason({ total: 0, groups: {} }, true), 'stash.saveEmpty')
-  assert.equal(stashSaveReason({ total: 1, groups: { unstaged: [{ conflict: true }] } }, true), 'stash.saveConflict')
-  assert.equal(stashSaveReason({ total: 1, groups: {} }, true), 'error.busy')
-  assert.equal(stashSaveReason({ total: 1, groups: {} }, false), undefined)
+  assert.equal(stashSaveReason({ total: 0, groups: {} } as unknown as StatusData, true), 'stash.saveEmpty')
+  assert.equal(stashSaveReason({ total: 1, groups: { unstaged: [{ conflict: true }] } } as unknown as StatusData, true), 'stash.saveConflict')
+  assert.equal(stashSaveReason({ total: 1, groups: {} } as unknown as StatusData, true), 'error.busy')
+  assert.equal(stashSaveReason({ total: 1, groups: {} } as unknown as StatusData, false), undefined)
   assert.equal(validNewBranchName('recover/topic'), true)
   for (const name of ['', '-topic', 'topic..more', '@{-1}', 'topic/.lock', 'space name', 'HEAD']) {
     assert.equal(validNewBranchName(name), false, name)
@@ -1963,7 +1996,7 @@ test('stash menu, save availability and apply-dialog states are capability- and 
   assert.deepEqual(stashCheckView(null), { state: 'checking', block: null, canConfirm: false, offerBranch: false })
   const clean = { head: 'on-head', baseIsHead: true, block: null }
   assert.deepEqual(stashCheckView(clean), { state: 'ok', block: null, canConfirm: true, offerBranch: false })
-  for (const reason of ['operation', 'dirty', 'untracked-exists', 'overwrite', 'index-conflict', 'conflict']) {
+  for (const reason of ['operation', 'dirty', 'untracked-exists', 'overwrite', 'index-conflict', 'conflict'] as const) {
     const block = { reason, paths: ['folder/file.txt'], pathsTruncated: false }
     const blocked = { state: 'blocked', block, canConfirm: false, offerBranch: reason === 'conflict' }
     assert.deepEqual(stashCheckView({ ...clean, block }), blocked)
@@ -1974,29 +2007,30 @@ test('stash menu, save availability and apply-dialog states are capability- and 
 test('stash API sends full ids and returns structured blocked failures', async () => {
   const sha = 'd'.repeat(40)
   const repo = '/repo'
-  const calls = []
-  const api = createApi('session', { fetchImpl: async (url, options) => {
+  const calls: Array<[string, MockInit]> = []
+  const api = createApi('session', { fetchImpl: mockFetch(async (url, options) => {
     calls.push([url, options])
     return options.method === 'POST'
       ? Response.json({ error: { code: 'stash-blocked', reason: 'conflict', paths: ['f'], pathsTruncated: false } }, { status: 409 })
       : Response.json({ head: null, baseIsHead: false, block: null })
-  } })
+  }) })
   const abort = new AbortController()
   await api.stashCheck(repo, sha, 'apply', true, abort.signal)
   assert.equal(calls[0][0], '/api/vcs.stash-check?scopeId=session&repo=%2Frepo&sha=' + sha + '&mode=apply&index=1')
   assert.equal(calls[0][1].signal, abort.signal)
-  await assert.rejects(api.stashOp(repo, { action: 'apply', sha, index: true, drop: false }), error => {
+  await assert.rejects(api.stashOp(repo, { action: 'apply', sha, index: true, drop: false }), (error: unknown) => {
+    assert.ok(error instanceof ApiError)
     assert.equal(error.status, 409)
     assert.equal(error.code, 'stash-blocked')
     assert.deepEqual(error.stashBlock, { reason: 'conflict', paths: ['f'], pathsTruncated: false })
     return true
   })
   assert.equal(calls[1][0], '/api/vcs.stash')
-  assert.deepEqual(JSON.parse(calls[1][1].body), { scopeId: 'session', repo, action: 'apply', sha, index: true, drop: false })
+  assert.deepEqual(JSON.parse(calls[1][1].body!), { scopeId: 'session', repo, action: 'apply', sha, index: true, drop: false })
   assert.equal(calls[1][1].signal, undefined)
-  for (const scope of ['stash', 'stash-untracked']) {
+  for (const scope of ['stash', 'stash-untracked'] as const) {
     await api.diff(repo, { scope, path: 'draft/theme.js', rev: sha }, abort.signal)
-    const query = new URL(calls.at(-1)[0], 'http://localhost').searchParams
+    const query = new URL(calls.at(-1)![0], 'http://localhost').searchParams
     assert.equal(query.get('scope'), scope)
     assert.equal(query.get('path'), 'draft/theme.js')
     assert.equal(query.get('rev'), sha, 'opening either stash file scope sends the W id')
@@ -2004,15 +2038,15 @@ test('stash API sends full ids and returns structured blocked failures', async (
 })
 
 test('api.activity sends only the session and optional time-page parameters', async () => {
-  const queries = []
+  const queries: URL[] = []
   const signal = new AbortController().signal
   const page = { entries: [], next: null, failures: [] }
-  const api = createApi('activity session', { fetchImpl: async (url, options) => {
+  const api = createApi('activity session', { fetchImpl: mockFetch(async (url, options) => {
     queries.push(new URL(url, 'http://localhost'))
     assert.equal(options.signal, signal)
     assert.equal(options.method, 'GET')
     return Response.json(page)
-  } })
+  }) })
   assert.deepEqual(await api.activity({ limit: 200 }, signal), page)
   assert.deepEqual(await api.activity({ limit: 200, until: 0 }, signal), page)
   assert.deepEqual(queries.map(url => [url.pathname, ...url.searchParams.entries()]), [
@@ -2043,7 +2077,7 @@ test('api.commit validates conflictFiles with validateRelPath instead of deletin
 })
 
 test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and reject invalid ids', async () => {
-  const sha = digit => digit.repeat(64)
+  const sha = (digit: string) => digit.repeat(64)
   const head = sha('1')
   const target = sha('2')
   const nextHead = sha('3')
@@ -2059,7 +2093,7 @@ test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and
   const changeImpact = {
     head, workspace: 'default', changeId, conflict: false, immutable: false, affectedWorkspaces: [],
     target, targetChangeId, headEmpty: false, headMerge: false, headSubject: 'head',
-    relation: 'ancestor', description: 'target', targetConflict: false, targetImmutable: false,
+    relation: 'ancestor' as const, description: 'target', targetConflict: false, targetImmutable: false,
     descendants: 0, rewriteWorkspaces: [], mayAbandon: false, fingerprint,
   }
   const changeResult = {
@@ -2082,25 +2116,27 @@ test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and
   const nameResult = {
     name: 'topic', workspace: 'default', target, targetChangeId, conflict: false, head, changeId,
   }
-  const makeApi = respond => createApi('s', { fetchImpl: async (url, init) => Response.json(respond(new URL(url, 'http://localhost'), init)) })
+  const makeApi = (respond: (url: URL, init: MockInit) => unknown) =>
+    createApi('s', { fetchImpl: mockFetch(async (url, init) => Response.json(respond(new URL(url, 'http://localhost'), init))) })
 
   const valid = makeApi((url, init) => {
     if (url.pathname === '/api/vcs.change') return init.method === 'GET' ? changeImpact : changeResult
     if (url.pathname === '/api/vcs.revision') return init.method === 'GET' ? revisionImpact : revisionResult
     if (url.pathname === '/api/vcs.name') return init.method === 'GET' ? nameImpact : nameResult
     if (url.pathname === '/api/vcs.snapshot') return init.method === 'GET' ? { head, changeId, workspace: 'default', fingerprint } : { head: nextHead, changeId, workspace: 'default', changed: true }
-    if (url.pathname === '/api/vcs.recovery') return init.method === 'GET' || JSON.parse(init.body).fingerprint === undefined ? { action: 'restore', name: 'op', diff: '', to: target, from: head, fingerprint } : { action: 'restore', name: 'op', to: target }
+    if (url.pathname === '/api/vcs.recovery') return init.method === 'GET' || JSON.parse(init.body!).fingerprint === undefined ? { action: 'restore', name: 'op', diff: '', to: target, from: head, fingerprint } : { action: 'restore', name: 'op', to: target }
     throw new Error(url.pathname)
   })
-  assert.equal((await valid.changeTargetImpact('/repo', head, target)).target, target)
+  const signal = new AbortController().signal
+  assert.equal((await valid.changeTargetImpact('/repo', head, target, signal)).target, target)
   assert.equal((await valid.changeTarget('/repo', changeImpact, { action: 'edit' })).head, target)
-  assert.equal((await valid.revisionImpact('/repo', { action: 'abandon', target, head })).head, head)
+  assert.equal((await valid.revisionImpact('/repo', { action: 'abandon', target, head }, signal)).head, head)
   assert.equal((await valid.writeRevision('/repo', { action: 'abandon', target, head, workspace: 'default', fingerprint }, revisionImpact)).head, nextHead)
-  assert.equal((await valid.nameImpact('/repo', ['/repo'], target, 'create', 'topic')).target, target)
-  assert.equal((await valid.writeName('/repo', ['/repo'], 'create', 'topic', nameImpact)).target, target)
-  assert.equal((await valid.snapshotImpact('/repo', head)).head, head)
+  assert.equal((await valid.nameImpact('/repo', ['/repo'], target, 'create' as unknown as NameAction, 'topic', signal)).target, target)
+  assert.equal((await valid.writeName('/repo', ['/repo'], 'create' as unknown as NameAction, 'topic', nameImpact)).target, target)
+  assert.equal((await valid.snapshotImpact('/repo', head, signal)).head, head)
   assert.equal((await valid.writeSnapshot('/repo', { head, workspace: 'default', fingerprint, changeId })).head, nextHead)
-  assert.equal((await valid.previewRecovery('/repo', { action: 'restore', id: '0'.repeat(128) })).to, target)
+  assert.equal((await valid.previewRecovery('/repo', { action: 'restore', id: '0'.repeat(128) }, signal)).to, target)
   assert.equal((await valid.recover('/repo', { action: 'restore', id: '0'.repeat(128), fingerprint })).to, target)
 
   for (const badId of ['a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64)]) {
@@ -2110,17 +2146,17 @@ test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and
         ? { ...revisionImpact, source: { ...sourcePoint, parents: [badId] } }
         : { ...changeResult, head: badId })
     await assert.rejects(invalid.changeTarget('/repo', changeImpact, { action: 'edit' }), { code: 'worktree-partial', status: 409 })
-    await assert.rejects(invalid.revisionImpact('/repo', { action: 'abandon', target, head }), { code: 'worktree-protected', status: 409 })
-    await assert.rejects(invalid.nameImpact('/repo', ['/repo'], target, 'create', 'topic'), { code: 'worktree-protected', status: 409 })
+    await assert.rejects(invalid.revisionImpact('/repo', { action: 'abandon', target, head }, signal), { code: 'worktree-protected', status: 409 })
+    await assert.rejects(invalid.nameImpact('/repo', ['/repo'], target, 'create' as unknown as NameAction, 'topic', signal), { code: 'worktree-protected', status: 409 })
   }
 })
 
 test('conflict detection distinguishes conflicted entries from untracked status U entries', () => {
   const { groups, total } = buildStatusGroups([{ path: 'conflict.txt', conflict: true }], new Map(), new Map())
-  assert.equal(stashSaveReason({ total, groups }, false), 'stash.saveConflict')
+  assert.equal(stashSaveReason({ total, groups } as unknown as StatusData, false), 'stash.saveConflict')
 
   const untrackedOnly = { total: 1, groups: { unstaged: [{ path: 'new.txt', status: 'U', untracked: true, added: 0, deleted: 0 }] } }
-  assert.equal(stashSaveReason(untrackedOnly, false), undefined)
+  assert.equal(stashSaveReason(untrackedOnly as unknown as StatusData, false), undefined)
   assert.equal(isStageable({ path: 'new.txt', status: 'U', untracked: true }), true)
   assert.equal(isStageable({ path: 'conflict.txt', status: 'U' }), false)
   assert.equal(isStageable({ path: 'conflict.txt', status: 'U', conflict: true }), false)

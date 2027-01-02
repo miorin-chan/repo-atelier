@@ -1,20 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { loadClientModule, t, withHarness } from './.helpers/keyboard-harness.mts'
+import { loadClientModule, t, withHarness, type FakeElement } from './.helpers/keyboard-harness.mts'
 
-function deferred() {
-  let resolve
-  let reject
-  const promise = new Promise((res, rej) => {
+interface MountedEditor {
+  options: any
+  destroyed: boolean
+}
+
+function deferred<T = unknown>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((res, rej) => {
     resolve = res
     reject = rej
   })
   return { promise, resolve, reject }
 }
 
-function fakeEditorFactory(mounted) {
-  return options => {
+function fakeEditorFactory(mounted: MountedEditor[]) {
+  return (options: any) => {
     const editor = {
       options,
       destroyed: false,
@@ -34,7 +39,7 @@ function fakeEditorFactory(mounted) {
   }
 }
 
-function textApi(filePromise) {
+function textApi(filePromise: Promise<unknown>) {
   return {
     file: () => filePromise,
     editableFile: () => filePromise,
@@ -43,7 +48,7 @@ function textApi(filePromise) {
   }
 }
 
-function baseProps(api, loadEditor) {
+function baseProps(api: ReturnType<typeof textApi>, loadEditor: (() => Promise<unknown>) | undefined) {
   return {
     api,
     repo: '/repo',
@@ -72,7 +77,7 @@ test('FileView loads editor in parallel with file text and caches resolved loade
     const { react, document } = harness
     const fileRead = deferred()
     const editorLoad = deferred()
-    const mounted = []
+    const mounted: MountedEditor[] = []
     let loadCalls = 0
     const loader = () => {
       loadCalls += 1
@@ -116,7 +121,7 @@ test('FileView surfaces editor load failures with retry without caching rejectio
   await withHarness(async harness => {
     const { FileView } = await loadClientModule('src/react/detail/FileView.tsx', harness)
     const { react, document } = harness
-    const mounted = []
+    const mounted: MountedEditor[] = []
     let attempts = 0
     const flakyLoader = () => {
       attempts += 1
@@ -131,7 +136,7 @@ test('FileView surfaces editor load failures with retry without caching rejectio
     assert.ok(alert !== null, 'failed editor load renders an alert')
     assert.equal(mounted.length, 0)
 
-    const retry = alert.children.find(child => child.tagName === 'BUTTON')
+    const retry = alert.children.find((child): child is FakeElement => child !== null && typeof child === 'object' && child.tagName === 'BUTTON')
     assert.ok(retry !== undefined, 'failed editor load offers a retry button')
     harness.mouseClick(retry)
     await harness.settle()
@@ -157,7 +162,7 @@ test('FileView uses globalThis.__TEST_EDITOR__ synchronously when loadEditor is 
   await withHarness(async harness => {
     const { FileView } = await loadClientModule('src/react/detail/FileView.tsx', harness)
     const { react, document } = harness
-    const mounted = []
+    const mounted: MountedEditor[] = []
     const previous = globalThis.__TEST_EDITOR__
     globalThis.__TEST_EDITOR__ = fakeEditorFactory(mounted)
     try {
@@ -188,7 +193,7 @@ test('FileView enters a clean error state when loadEditor is omitted and no test
       const alert = document.body.querySelector('[role="alert"]')
       assert.ok(alert !== null, 'omitted loadEditor renders an alert')
       assert.ok(alert.textContent.includes(t('browse.fileError')))
-      assert.ok(alert.children.find(child => child.tagName === 'BUTTON') === undefined, 'unconfigured editor omits dead retry button')
+      assert.ok(alert.children.find((child): child is FakeElement => child !== null && typeof child === 'object' && child.tagName === 'BUTTON') === undefined, 'unconfigured editor omits dead retry button')
 
       // Binary files still render normally without an editor factory.
       const binaryApi = textApi(Promise.resolve({ kind: 'binary' }))

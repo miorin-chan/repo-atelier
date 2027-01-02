@@ -52,7 +52,7 @@ test('Dialog inherits IME Escape guard from ModalDialog', async () => {
       onCancel: () => { cancels += 1 },
       onSubmit: () => {},
     }, react.createElement('input', { id: 'name', 'data-autofocus': '' })))
-    const input = document.body.querySelector('[id="name"]')
+    const input = document.body.querySelector('[id="name"]')!
     harness.keyDown(input, 'Escape', { isComposing: true })
     harness.keyDown(input, 'Escape', { keyCode: 229 })
     assert.equal(cancels, 0)

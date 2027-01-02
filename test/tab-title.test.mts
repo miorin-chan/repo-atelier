@@ -6,15 +6,18 @@ import { DICTIONARIES } from '../dist/react/locales.js'
 import { saveState, defaultState } from '../dist/react/state.js'
 import {
   buildTabTitleSnapshot, createTabTitleStore, fallbackTabTitleSnapshot, formatTabTitle,
-  repoBaseName, sameTabTitleSnapshot,
+  repoBaseName, sameTabTitleSnapshot, type TabTitleSnapshot,
 } from '../dist/react/tab-title.js'
-import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
+import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES, type VcsCapabilities } from '../dist/core/capabilities.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
 
-function translatorFor(locale) {
-  const chain = locale === 'en' || DICTIONARIES[locale] === undefined ? ['en'] : [locale, 'en']
-  return (key, params) => {
-    let template
+type Locale = keyof typeof DICTIONARIES
+const headOf = (snap: TabTitleSnapshot | null) => (snap?.mode === 'repository' ? snap.head : undefined)
+
+function translatorFor(locale: Locale) {
+  const chain: readonly Locale[] = locale === 'en' || DICTIONARIES[locale] === undefined ? ['en'] : [locale, 'en']
+  return (key: string, params?: Record<string, unknown>) => {
+    let template: string | undefined
     for (const loc of chain) {
       if (DICTIONARIES[loc]?.[key] !== undefined) {
         template = DICTIONARIES[loc][key]
@@ -23,14 +26,14 @@ function translatorFor(locale) {
     }
     if (template === undefined) return key
     if (params === undefined) return template
-    return template.replace(/\{(\w+)\}/gu, (match, name) => (name in params ? String(params[name]) : match))
+    return template.replace(/\{(\w+)\}/gu, (match, name: string) => (name in params ? String(params[name]) : match))
   }
 }
 
 const gitCapabilities = (overrides = {}) => ({ ...GIT_CAPABILITIES, ranges: [], ...overrides })
 const jjCapabilities = (overrides = {}) => ({ ...JUJUTSU_CAPABILITIES, ranges: [], ...overrides })
 
-function makeStatus(capabilities, overrides = {}) {
+function makeStatus(capabilities: VcsCapabilities, overrides: Record<string, unknown> = {}) {
   return {
     branch: null,
     groups: {},
@@ -87,7 +90,7 @@ test('fallbackTabTitleSnapshot restores persisted views and survives unreadable 
 
   const brokenStorage = {
     getItem() { throw new Error('storage blocked') },
-  }
+  } as unknown as Storage
   assert.equal(fallbackTabTitleSnapshot('s-repo', brokenStorage), null)
 })
 
@@ -216,7 +219,7 @@ test('buildTabTitleSnapshot captures single/multi-repo, Git, and Jujutsu states'
   })
 
   // Git detached, unborn, and catalog fallback before status arrives.
-  assert.deepEqual(buildTabTitleSnapshot({
+  assert.deepEqual(headOf(buildTabTitleSnapshot({
     repositoriesStatus: 'ready',
     repositoryCount: 1,
     tiled: false,
@@ -227,9 +230,9 @@ test('buildTabTitleSnapshot captures single/multi-repo, Git, and Jujutsu states'
     status: makeStatus(gitCaps, {
       branch: { name: null, oid: 'aaa', detached: true, unborn: false, upstream: null, ahead: 0, behind: 0 },
     }),
-  })?.head, { kind: 'detached' })
+  })), { kind: 'detached' })
 
-  assert.deepEqual(buildTabTitleSnapshot({
+  assert.deepEqual(headOf(buildTabTitleSnapshot({
     repositoriesStatus: 'ready',
     repositoryCount: 1,
     tiled: false,
@@ -240,9 +243,9 @@ test('buildTabTitleSnapshot captures single/multi-repo, Git, and Jujutsu states'
     status: makeStatus(gitCaps, {
       branch: { name: null, oid: null, detached: false, unborn: true, upstream: null, ahead: 0, behind: 0 },
     }),
-  })?.head, { kind: 'unborn' })
+  })), { kind: 'unborn' })
 
-  assert.deepEqual(buildTabTitleSnapshot({
+  assert.deepEqual(headOf(buildTabTitleSnapshot({
     repositoriesStatus: 'ready',
     repositoryCount: 1,
     tiled: false,
@@ -251,7 +254,7 @@ test('buildTabTitleSnapshot captures single/multi-repo, Git, and Jujutsu states'
     checkedTrees: [tree1],
     worktrees: [tree1],
     status: null,
-  })?.head, { kind: 'branch', name: 'main' })
+  })), { kind: 'branch', name: 'main' })
 
   // Multiple checked worktrees clear single-head and changedCount.
   assert.deepEqual(buildTabTitleSnapshot({
@@ -317,7 +320,7 @@ test('buildTabTitleSnapshot captures single/multi-repo, Git, and Jujutsu states'
     behind: 0,
   })
 
-  assert.deepEqual(buildTabTitleSnapshot({
+  assert.deepEqual(headOf(buildTabTitleSnapshot({
     repositoriesStatus: 'ready',
     repositoryCount: 1,
     tiled: false,
@@ -340,7 +343,7 @@ test('buildTabTitleSnapshot captures single/multi-repo, Git, and Jujutsu states'
         summary: { changed: 0, added: 0, deleted: 0 },
       },
     }),
-  })?.head, { kind: 'workingCopy', label: 'review@', changeId: 'kmpzabcd', bookmark: null })
+  })), { kind: 'workingCopy', label: 'review@', changeId: 'kmpzabcd', bookmark: null })
 
   // Multi-repo: all, tiled, and single-repo guard for allScope.
   assert.deepEqual(buildTabTitleSnapshot({
@@ -580,19 +583,20 @@ test('formatTabTitle formats chip labels, userNamed flags, and tooltips in zh an
 })
 
 test('sameTabTitleSnapshot compares modes, scalar counts, and heads accurately', () => {
-  const base = {
+  const head = { kind: 'workingCopy' as const, label: '@', changeId: 'abcd1234', bookmark: 'main' as string | null }
+  const base: Extract<TabTitleSnapshot, { mode: 'repository' }> = {
     mode: 'repository',
     repositoryCount: 1,
     repoName: 'repo',
-    head: { kind: 'workingCopy', label: '@', changeId: 'abcd1234', bookmark: 'main' },
+    head,
     checkoutCount: 1,
     commitBased: true,
     changedCount: 2,
     ahead: 0,
     behind: 0,
   }
-  assert.equal(sameTabTitleSnapshot(base, { ...base, head: { ...base.head } }), true)
-  assert.equal(sameTabTitleSnapshot(base, { ...base, head: { ...base.head, bookmark: null } }), false)
+  assert.equal(sameTabTitleSnapshot(base, { ...base, head: { ...head } }), true)
+  assert.equal(sameTabTitleSnapshot(base, { ...base, head: { ...head, bookmark: null } }), false)
   assert.equal(sameTabTitleSnapshot(base, { ...base, changedCount: 3 }), false)
   assert.equal(sameTabTitleSnapshot({ mode: 'tiled', repositoryCount: 2 }, { mode: 'all', repositoryCount: 2 }), false)
   assert.equal(sameTabTitleSnapshot(null, { mode: 'empty' }), false)
@@ -607,7 +611,7 @@ test('createTabTitleStore notifies session subscribers, avoids redundant emits, 
   const unsub1 = store.subscribe('s1', () => { s1Calls += 1 })
   const unsub2 = store.subscribe('s2', () => { s2Calls += 1 })
 
-  const snap1 = { mode: 'all', repositoryCount: 3 }
+  const snap1 = { mode: 'all' as const, repositoryCount: 3 }
   store.set('s1', snap1)
   store.set('s2', { mode: 'tiled', repositoryCount: 2 })
   assert.deepEqual(store.get('s1'), snap1)

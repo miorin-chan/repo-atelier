@@ -14,7 +14,7 @@ const ready = (path: string, entries: [string, string][], total = entries.length
 })
 
 test('open directories list their children in place, and only the ones in view are asked for', () => {
-  const listings = new Map([
+  const listings = new Map<string, ReturnType<typeof ready> | { status: 'error' }>([
     ['', ready('', [['docs/guide/', 'docs/guide'], ['src/', 'src'], ['README.md', 'README.md']])],
     ['src/', ready('src/', [['src/deep/', 'deep'], ['src/a.js', 'a.js']], 5)],
   ])

@@ -264,7 +264,7 @@ test('manual status and overview cannot join older scans after a missed event', 
   let finished = 0
   const traced = createHandlers(host({ subprocess: {
     ...subprocess,
-    spawn(spec) {
+    spawn(spec: Parameters<typeof subprocess.spawn>[0]) {
       const handle = subprocess.spawn(spec)
       if (!spec.argv.includes('status')) return handle
       return { ...handle, done: handle.done.then(async result => {
@@ -302,7 +302,7 @@ test('overlapping overviews share the same checkout scan and the next refresh re
   const subprocess = fakeSubprocess()
   const traced = createHandlers(host({ subprocess: {
     ...subprocess,
-    spawn(spec) {
+    spawn(spec: Parameters<typeof subprocess.spawn>[0]) {
       const handle = subprocess.spawn(spec)
       // Stash and status are siblings in each overview. Let both issue their reads before returning status.
       if (spec.argv.includes('stash') && ++lists === 2) setImmediate(gate.resolve)
@@ -360,8 +360,9 @@ test('a linked checkout replaced after discovery never supplies overview status'
     },
   }) })
   const backends = createBackends(testHost(ctx) as never)
-  const gitBackend = backends.get('git')!
-  const read = gitBackend.overview!.bind(gitBackend)
+  const rawGitBackend = backends.get('git')!
+  const gitBackend = rawGitBackend as typeof rawGitBackend & { overview: NonNullable<typeof rawGitBackend['overview']> }
+  const read = gitBackend.overview.bind(gitBackend)
   t.mock.method(gitBackend, 'overview', async (...[root, options]: Parameters<typeof read>) => {
     if (root === fixture.local || root === linked) {
       const marker = join(linked, '.git')
@@ -421,7 +422,7 @@ test('overview skips unpublished history only while every local tip is known on 
 
 test('overview does not walk nested directories or stream unlisted roots', async () => {
   const listings: string[] = []
-  const traced = createHandlers(host({ fs: { ...fakeFs, listDir: (resolved: { targetKey: string }) => {
+  const traced = createHandlers(host({ fs: { ...fakeFs, listDir: (resolved: Parameters<typeof fakeFs.listDir>[0]) => {
     listings.push(resolved.targetKey)
     return fakeFs.listDir(resolved)
   } } }) as never)
@@ -476,7 +477,7 @@ test('manual scan stops when the request aborts during the directory walk', asyn
   const cancellation = new AbortController()
   const reason = new DOMException('Scan cancelled', 'AbortError')
   const listings: string[] = []
-  const traced = createHandlers(host({ fs: { ...fakeFs, listDir: async (resolved: { targetKey: string }, signal: AbortSignal) => {
+  const traced = createHandlers(host({ fs: { ...fakeFs, listDir: async (resolved: Parameters<typeof fakeFs.listDir>[0], signal: AbortSignal) => {
     listings.push(resolved.targetKey)
     if (resolved.targetKey === join(fixture.session, 'deep')) cancellation.abort(reason)
     signal.throwIfAborted()

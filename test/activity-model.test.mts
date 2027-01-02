@@ -80,7 +80,7 @@ test('activity ties use discovery order first and input order within each reposi
   const first = stash(alpha, 2, 5000, 'save')
   const second = commit(alpha, 3, 5000)
   const activity = model([secondRepo, first, second])
-  assert.deepEqual(activity.rows.slice(1).map(row => row.entry), [first, second, secondRepo])
+  assert.deepEqual(activity.rows.slice(1).map(row => ('entry' in row ? row.entry : undefined)), [first, second, secondRepo])
 })
 
 test('expanded activities are followed by their own rows; extending them retains their keys and indexes', () => {
@@ -135,6 +135,7 @@ test('activity layout has a neutral spine for each day and follows expansion wit
   const [dayDot, burst, mergeDot, square, firstMember, secondMember, diamond, previousDay, last] = graph.dots
   assert.equal(dayDot, null)
   assert.equal(previousDay, null)
+  assert.ok(burst && mergeDot && square && firstMember && secondMember && diamond && last)
   assert.equal(burst.type, 'burst')
   assert.equal(burst.color, 0)
   assert.equal(square.type, 'batch')

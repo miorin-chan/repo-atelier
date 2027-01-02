@@ -1,6 +1,6 @@
 /** Exercise the operation log through the mounted panel and its HTTP client. */
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { act } from 'react'
 import { GIT_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import type { OperationDetail, OperationEntry, OperationPage, RecoveryQuery } from '../src/core/operations.ts'
@@ -38,7 +38,7 @@ interface Host {
   recover?: (body: RecoveryQuery & { fingerprint?: string }) => Response | Promise<Response>
 }
 
-async function panel(context, entry: OperationEntry = reset, {
+async function panel(context: TestContext, entry: OperationEntry = reset, {
   enabled = true, enclosing = true, list = () => page([entry]), detail = () => ({}), recover,
 }: Host = {}) {
   const jj = entry.kind === 'jj'
@@ -49,10 +49,10 @@ async function panel(context, entry: OperationEntry = reset, {
     ...(jj && { workingCopy: !index, changeId: (index ? 'q' : 'p').repeat(32) }) }))
   const pages: Params[] = []
   const views: Params[] = []
-  const posts = []
-  const reads = []
-  const unexpected = []
-  const fetch = async (url, init) => {
+  const posts: any[] = []
+  const reads: (string | undefined)[] = []
+  const unexpected: [string, string][] = []
+  const fetch = async (url: string | URL, init: RequestInit) => {
     const { pathname, searchParams } = new URL(url, window.location.href)
     const request = Object.fromEntries(searchParams)
     if (init.method === 'GET') switch (pathname) {
@@ -75,8 +75,8 @@ async function panel(context, entry: OperationEntry = reset, {
         views.push(request)
         const before = request.view === 'before'
         const preview = before || request.view === 'after'
-        const from = jj ? request.parent ?? entry.parents[0] : entry.before
-        const to = jj ? request.id : entry.after
+        const from = entry.kind === 'jj' ? request.parent ?? entry.parents[0] : entry.before
+        const to = entry.kind === 'jj' ? request.id : entry.after
         return Response.json({ from: preview ? null : from, to: before ? from : to,
           diff: preview ? '' : `native ${request.view}`, next: null, truncated: false,
           commits: [{ sha: before ? lost : head, parents: [base], subject: before ? 'Discarded draft' : 'Current work' }],
@@ -84,11 +84,11 @@ async function panel(context, entry: OperationEntry = reset, {
       }
     }
     if (init.method === 'POST' && pathname === '/api/vcs.recovery') {
-      const body = JSON.parse(init.body)
+      const body = JSON.parse(String(init.body))
       posts.push(body)
       if (recover) return recover(body)
     }
-    unexpected.push([init.method, pathname])
+    unexpected.push([init.method ?? 'GET', pathname])
     return new Response(null, { status: 404 })
   }
   const ui = await mountPanel(context, scopeId, fetch)
@@ -97,7 +97,7 @@ async function panel(context, entry: OperationEntry = reset, {
     if (jj) assert.ok(reads.length && reads.every(value => value === '1'), 'reading history must not snapshot')
   })
   const { click, query } = ui
-  const press = selector => {
+  const press = (selector: string) => {
     const button = query(selector)
     assert.ok(button, `expected ${selector}`)
     return click(button)
@@ -111,10 +111,10 @@ async function panel(context, entry: OperationEntry = reset, {
     assert.ok(event.defaultPrevented)
     assert.ok(query('[data-ref-kind="operation"]'))
   }
-  const view = mode => press(`.vcs-operation-detail button[data-view="${mode}"]`)
+  const view = (mode: string) => press(`.vcs-operation-detail button[data-view="${mode}"]`)
   const dialog = () => query('.vcs-recovery-dialog')
   const submit = () => dialog().querySelector('button[type="submit"]')
-  const name = value => ui.fill(query('#vcs-recovery-name'), value)
+  const name = (value: string) => ui.fill(query('#vcs-recovery-name'), value)
   return { ...ui, open, press, row, menu, view, dialog, submit, name, pages, views, posts, reads }
 }
 
@@ -128,14 +128,14 @@ test('a host without operation history keeps the commit timeline only', async co
 
 test('Git reads the reflog on demand and returns to the selected commit after a read-only comparison', async context => {
   const { query, click, press, open, row, pages, views, view, posts } = await panel(context)
-  const previous = [...document.querySelectorAll('.vcs-timeline-row')].find(node => node.textContent.includes('Earlier work'))
+  const previous = [...document.querySelectorAll('.vcs-timeline-row')].find(node => node.textContent?.includes('Earlier work'))
   await click(previous)
   assert.deepEqual(pages, [])
   await open()
   assert.ok(query('.vcs-operations[data-kind="git"]'))
   assert.equal(query('.vcs-operation-list .vcs-timeline-rows').style.height, '44px', 'an operation keeps the room for its two lines')
-  assert.equal(pages[0].filter ?? 'HEAD', 'HEAD')
-  assert.equal(pages[0].search ?? '', '')
+  assert.equal((pages as Params[])[0].filter ?? 'HEAD', 'HEAD')
+  assert.equal((pages as Params[])[0].search ?? '', '')
   assert.match(row().textContent, /reset: moving to main/u)
   assert.match(row().textContent, /HEAD@\{0\}/u)
   assert.deepEqual(views, [])
@@ -181,12 +181,12 @@ test('a selected commit starts a related search and the preview locates a differ
   assert.match(query('.vcs-timeline-row[aria-current="true"]').textContent, /Earlier work/u)
 })
 
-function clipboard(context, writeText: (text: string) => Promise<void>) {
+function clipboard(context: TestContext, writeText: (text: string) => Promise<void>) {
   const saved = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   context.after(() => {
     if (saved) Object.defineProperty(navigator, 'clipboard', saved)
-    else delete navigator.clipboard
+    else delete (navigator as { clipboard?: Clipboard }).clipboard
   })
 }
 
@@ -376,7 +376,7 @@ test('an unchanged Git tip offers each kind of recovery only once', async contex
   const { open, menu } = await panel(context, { ...local, before: local.after })
   await open()
   await menu()
-  const choices = [...document.querySelectorAll('[data-recovery]')]
+  const choices = [...document.querySelectorAll<HTMLElement>('[data-recovery]')]
   assert.deepEqual(choices.map(item => item.dataset.recovery).sort(), ['branch', 'moveBranch'])
   assert.ok(choices.every(item => item.dataset.side === 'after'))
 })

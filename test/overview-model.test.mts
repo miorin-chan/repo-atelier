@@ -158,8 +158,8 @@ test('headlines and gauges carry the number that matters', () => {
   const old = gauge(named('old'))
   assert.ok(old.behind > 0 && old.unique === 0)
   // Logarithmic: 1 and 66 are both visible and neither overflows the half width.
-  assert.ok(gauge({ ...named('old'), behind: 1 } as never).behind > 3)
-  assert.ok(gauge({ ...named('old'), behind: 100_000 } as never).behind <= 29)
+  assert.ok(gauge({ ...(named('old') as object), behind: 1 } as never).behind > 3)
+  assert.ok(gauge({ ...(named('old') as object), behind: 100_000 } as never).behind <= 29)
 })
 
 test('Jujutsu workspaces and bookmarks have distinct conflict headlines; an anonymous head keeps its change id', () => {

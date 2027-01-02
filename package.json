@@ -116,7 +116,7 @@
   "scripts": {
     "build": "node scripts/build.mts",
     "prepare": "pnpm run build 1>&2",
-    "typecheck": "tsc -p tsconfig.core.json && tsc -p tsconfig.node.json && tsc -p tsconfig.react.json && tsc -p tsconfig.scripts.json",
+    "typecheck": "tsc -p tsconfig.core.json && tsc -p tsconfig.node.json && tsc -p tsconfig.react.json && tsc -p tsconfig.scripts.json && tsc -p tsconfig.test.json",
     "test:unit": "node --test",
     "test": "pnpm run build && pnpm run test:unit",
     "check": "pnpm run build && pnpm run typecheck && pnpm run test:unit && node scripts/build.mts --check"

@@ -12,7 +12,8 @@ import { ERROR_STATUS } from '../dist/core/errors.js'
 import { REVISION_ACTIONS, REVISION_BLOCKS } from '../dist/core/revision.js'
 
 /** Languages DSH supports and this panel must ship. */
-const LOCALES = ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
+type Locale = keyof typeof DICTIONARIES
+const LOCALES: readonly Locale[] = ['zh', 'en', 'ja', 'es', 'fr', 'de', 'ru', 'pt']
 
 /** CLDR plural category suffixes recognized on dictionary keys. */
 const PLURAL_SUFFIX = /^(.*)\.(one|few|many|other)$/u
@@ -29,14 +30,14 @@ const INVARIANT_COUNT_KEYS = new Set([
 ])
 
 /** Placeholders a dictionary value interpolates. */
-function placeholders(text) {
+function placeholders(text: string) {
   return [...text.matchAll(/\{(\w+)\}/gu)].map(match => match[1]).sort()
 }
 
 /** Split one dictionary's keys into plain keys and plural base -> category sets. */
-function splitKeys(dict) {
-  const plain = new Set()
-  const plural = new Map()
+function splitKeys(dict: Record<string, string>) {
+  const plain = new Set<string>()
+  const plural = new Map<string, Set<string>>()
   for (const key of Object.keys(dict)) {
     const match = PLURAL_SUFFIX.exec(key)
     if (match === null) {
@@ -55,10 +56,10 @@ function splitKeys(dict) {
 }
 
 /** Mirror DSH's LocaleRuntime.translate lookup (active locale -> en fallback, flat `{name}` interpolation). */
-function translatorFor(locale) {
-  const chain = locale === 'en' || DICTIONARIES[locale] === undefined ? ['en'] : [locale, 'en']
-  return (key, params) => {
-    let template
+function translatorFor(locale: Locale) {
+  const chain: readonly Locale[] = locale === 'en' || DICTIONARIES[locale] === undefined ? ['en'] : [locale, 'en']
+  return (key: string, params?: Record<string, unknown>) => {
+    let template: string | undefined
     for (const loc of chain) {
       if (DICTIONARIES[loc]?.[key] !== undefined) {
         template = DICTIONARIES[loc][key]
@@ -67,12 +68,12 @@ function translatorFor(locale) {
     }
     if (template === undefined) return key
     if (params === undefined) return template
-    return template.replace(/\{(\w+)\}/gu, (match, name) => (name in params ? String(params[name]) : match))
+    return template.replace(/\{(\w+)\}/gu, (match, name: string) => (name in params ? String(params[name]) : match))
   }
 }
 
 /** Approximate display width, counting CJK/fullwidth glyphs as two columns. */
-function displayWidth(text) {
+function displayWidth(text: string) {
   let width = 0
   for (const char of text) {
     width += /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6]/u.test(char) ? 2 : 1
@@ -81,7 +82,7 @@ function displayWidth(text) {
 }
 
 /** Every source file below a directory. */
-function sourceFiles(directory) {
+function sourceFiles(directory: string): string[] {
   const files = []
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name)
@@ -108,7 +109,7 @@ test('all eight dictionaries carry the same plain keys and complete plural forms
     for (const base of expectedPlural) {
       assert.equal(plain.has(base), false, `${locale} ${base} must not collide with a plain key`)
       assert.deepEqual(
-        [...plural.get(base)].sort(),
+        [...plural.get(base)!].sort(),
         [...PLURAL_CATEGORIES[locale]].sort(),
         `${locale} ${base} plural categories`,
       )
@@ -150,8 +151,8 @@ test('translations keep every placeholder the English text declares, and counted
 test('every literal t(key), formatPlural(baseKey), and dynamic key resolves in every dictionary', () => {
   const directory = fileURLToPath(new URL('../src/react', import.meta.url))
   const { plain, plural } = splitKeys(DICTIONARIES.en)
-  const usedPlain = new Set()
-  const usedPlural = new Set()
+  const usedPlain = new Set<string>()
+  const usedPlural = new Set<string>()
   const withPlaceholders = new Set(
     [...plain].filter(key => placeholders(DICTIONARIES.en[key]).length > 0),
   )
@@ -178,10 +179,10 @@ test('every literal t(key), formatPlural(baseKey), and dynamic key resolves in e
   for (const key of ['diff.created', 'diff.deleted', 'diff.unchanged']) usedPlain.add(key)
   for (const letter of ['M', 'A', 'D', 'R', 'C', 'U']) usedPlain.add(statusKey(letter))
   for (const code of Object.keys(ERROR_STATUS)) {
-    let key = null
+    let key: string | null = null
     errorMessage(next => { key = next; return next }, { code })
     assert.notEqual(key, null, code)
-    usedPlain.add(key)
+    usedPlain.add(key!)
   }
   usedPlain.add('error.network')
 
@@ -192,7 +193,7 @@ test('every literal t(key), formatPlural(baseKey), and dynamic key resolves in e
 })
 
 test('all eight locales select the right plural form for 0, 1, 2, 5, and 21', () => {
-  const expectedCategories = {
+  const expectedCategories: Record<Locale, Record<number, string>> = {
     zh: { 0: 'other', 1: 'other', 2: 'other', 5: 'other', 21: 'other' },
     ja: { 0: 'other', 1: 'other', 2: 'other', 5: 'other', 21: 'other' },
     en: { 0: 'other', 1: 'one', 2: 'other', 5: 'other', 21: 'other' },
@@ -214,7 +215,7 @@ test('all eight locales select the right plural form for 0, 1, 2, 5, and 21', ()
   }
 
   // Concrete rendered examples across all 8 languages at 0, 1, 2, 5, 21.
-  const expectedFileCount = {
+  const expectedFileCount: Record<Locale, Record<number, string>> = {
     zh: { 0: '0 个文件', 1: '1 个文件', 2: '2 个文件', 5: '5 个文件', 21: '21 个文件' },
     ja: { 0: '0 ファイル', 1: '1 ファイル', 2: '2 ファイル', 5: '5 ファイル', 21: '21 ファイル' },
     en: { 0: '0 files', 1: '1 file', 2: '2 files', 5: '5 files', 21: '21 files' },
@@ -297,8 +298,8 @@ test('every locale module defines each key at most once', () => {
 test('every dictionary key is referenced in client or capability sources', () => {
   const clientDir = fileURLToPath(new URL('../src/react', import.meta.url))
   const capabilitiesFile = fileURLToPath(new URL('../dist/core/capabilities.js', import.meta.url))
-  const referenced = new Set()
-  const scan = source => {
+  const referenced = new Set<string>()
+  const scan = (source: string) => {
     for (const match of source.matchAll(/['"]([a-z][a-zA-Z0-9_.-]*\.[a-zA-Z0-9_.-]+)['"]/gu)) {
       referenced.add(match[1])
     }
@@ -323,9 +324,9 @@ test('every dictionary key is referenced in client or capability sources', () =>
   for (const key of ['diff.created', 'diff.deleted', 'diff.unchanged']) referenced.add(key)
   for (const letter of ['M', 'A', 'D', 'R', 'C', 'U']) referenced.add(statusKey(letter))
   for (const code of Object.keys(ERROR_STATUS)) {
-    let key = null
+    let key: string | null = null
     errorMessage(next => { key = next; return next }, { code })
-    referenced.add(key)
+    referenced.add(key!)
   }
   referenced.add('error.network')
 

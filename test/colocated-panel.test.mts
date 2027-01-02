@@ -1,6 +1,7 @@
 /** Exercise the real panel, including the read/write boundary and the selected workspaces. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import { act } from 'react'
 import { JUJUTSU_CAPABILITIES as capabilities } from '../dist/core/capabilities.js'
 import { mountPanel } from './.helpers/jujutsu-panel.mts'
@@ -18,14 +19,29 @@ const success = { workspace, head: updated, changeId, changed: true }
 const unchanged = { workspace, head, changeId, changed: false }
 const request = { scopeId, repo, selected: [repo], head }
 const record = { ...request, workspace, fingerprint }
-const reject = code => Response.json({ error: { code } }, { status: 409 })
+const reject = (code: string) => Response.json({ error: { code } }, { status: 409 })
 
-async function panel(context, { initial, enclosing = true, configError, colocated = [repo], diverged = () => false,
-  inspect = () => Response.json(impact), write = () => Response.json(unchanged) } = {}) {
-  const reads = []
-  const inspections = []
-  const posts = []
-  const unexpected = []
+interface PanelOptions {
+  initial?: Record<string, unknown>
+  enclosing?: boolean
+  configError?: string
+  colocated?: string[]
+  diverged?: () => boolean
+  inspect?: (signal: AbortSignal | undefined, sha: string | undefined) => Response | Promise<Response>
+  write?: (sha: string | undefined) => Response | Promise<Response>
+}
+
+interface ManualPanelOptions {
+  inspect?: (signal: AbortSignal | undefined) => Response | Promise<Response>
+  write?: () => Response | Promise<Response>
+}
+
+async function panel(context: TestContext, { initial, enclosing = true, configError, colocated = [repo], diverged = () => false,
+  inspect = () => Response.json(impact), write = () => Response.json(unchanged) }: PanelOptions = {}) {
+  const reads: Array<[string | undefined, string | undefined]> = []
+  const inspections: Array<Record<string, unknown>> = []
+  const posts: Array<Record<string, unknown>> = []
+  const unexpected: Array<[string, string]> = []
   let current = head
   const view = await mountPanel(context, scopeId, async (url, init) => {
     const { pathname, searchParams } = new URL(url, window.location.href)
@@ -34,8 +50,9 @@ async function panel(context, { initial, enclosing = true, configError, colocate
     const commits = worktrees.map(({ head: sha }, i) => ({ sha, changeId: i ? 'q'.repeat(32) : changeId, parents: i ? [] : [base],
       subject: i ? 'Earlier work' : 'Current work', workingCopy: !i, refs: [], author: 'Ada', authorTime: 1700000000000 }))
     if (pathname === '/api/vcs.snapshot' && init.method === 'POST') {
-      posts.push(JSON.parse(init.body))
-      const result = await write(posts.at(-1).head)
+      const body = JSON.parse(init.body) as { head?: string; [key: string]: unknown }
+      posts.push(body)
+      const result = await write(body.head)
       if (result.ok) current = (await result.clone().json()).head
       return result
     }
@@ -49,7 +66,7 @@ async function panel(context, { initial, enclosing = true, configError, colocate
         const path = params.worktree ?? params.repo
         reads.push([path, params.readOnly])
         if (diverged()) return reject('diverged')
-        const copy = commits[path === repo ? 0 : 1]
+        const copy = commits[path === repo ? 0 : 1]!
         return Response.json({ capabilities, defaultNode: '@', workingCopy: { node: '@', commitId: copy.sha,
           changeId: copy.changeId, refs: [], conflict: false,
           summary: copy.sha === updated ? { changed: 1, added: 1, deleted: 0 } : { changed: 0, added: 0, deleted: 0 },
@@ -66,10 +83,10 @@ async function panel(context, { initial, enclosing = true, configError, colocate
   }, undefined, initial)
   context.after(() => {
     assert.deepEqual(unexpected, [])
-    assert.ok(reads.every(([path, readOnly]) => !colocated.includes(path) || readOnly === '1'))
+    assert.ok(reads.every(([path, readOnly]) => (path === undefined || !colocated.includes(path)) || readOnly === '1'))
   })
   const { query, click } = view
-  const refresh = async label => {
+  const refresh = async (label: string) => {
     await click(query('.vcs-history-more'))
     const item = query('.vcs-history-more-menu [role="menuitem"]')
     assert.equal(item.getAttribute('aria-label'), label)
@@ -83,11 +100,11 @@ async function panel(context, { initial, enclosing = true, configError, colocate
   const submit = () => query('[role="dialog"] [type="submit"]')
   const alert = () => query('[role="dialog"] [role="alert"]')?.textContent
   return { ...view, reads, inspections, posts, button, submit, alert, refresh, fromMenu,
-    moveHead: sha => { current = sha } }
+    moveHead: (sha: string) => { current = sha } }
 }
 
 // Make the opening request distinct from any later manual confirmation.
-async function manualPanel(context, { inspect = () => Response.json(impact), write = () => Response.json(success) } = {}) {
+async function manualPanel(context: TestContext, { inspect = () => Response.json(impact), write = () => Response.json(success) }: ManualPanelOptions = {}) {
   let opened = false
   const view = await panel(context, {
     inspect: signal => opened ? inspect(signal) : Response.json(impact),
@@ -107,7 +124,7 @@ async function manualPanel(context, { inspect = () => Response.json(impact), wri
 }
 
 test('opening records disk once, follows the new @ and silently checks it again on reopen', async context => {
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Response>()
   const { mount, query, notice, inspections, posts, fromMenu } = await panel(context, {
     inspect: (_signal, sha) => sha === head ? pending.promise : Response.json({ ...impact, head: sha }),
     write: sha => Response.json(sha === head ? success : { ...unchanged, head: sha }),
@@ -129,7 +146,7 @@ test('opening records disk once, follows the new @ and silently checks it again 
   assert.ok(!query('.vcs-worktree-mask, .vcs-detail-changes[inert]'))
   assert.equal(notice(), undefined)
   await fromMenu()
-  assert.equal(inspections.at(-1).head, updated)
+  assert.equal(inspections.at(-1)!.head, updated)
 })
 
 test('reopening after an external jj command checks the new working copy, not the hidden one', async context => {
@@ -156,15 +173,15 @@ test('a rejected opening write rereads @ once and offers a choice without resubm
 })
 
 test('an unchanged opening snapshot keeps a menu opened on @ during inspection', async context => {
-  const pending = Promise.withResolvers()
-  let signal
+  const pending = Promise.withResolvers<Response>()
+  let signal: AbortSignal | undefined
   const { query, posts, inspections } = await panel(context, { inspect: s => { signal = s; return pending.promise } })
   const row = query('.vcs-working-copy-row')
   await act(async () => {
     row.dispatchEvent(new window.MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true }))
   })
   assert.ok(query('[data-ref-kind="change"]'))
-  assert.equal(signal.aborted, false)
+  assert.equal(signal!.aborted, false)
   assert.deepEqual(inspections, [request])
   assert.deepEqual(posts, [])
   await act(async () => pending.resolve(Response.json(impact)))
@@ -173,8 +190,8 @@ test('an unchanged opening snapshot keeps a menu opened on @ during inspection',
 })
 
 test('an opening inspection cannot write after the session becomes hidden', async context => {
-  const pending = Promise.withResolvers()
-  let signal
+  const pending = Promise.withResolvers<Response>()
+  let signal: AbortSignal | undefined
   const { mount, posts, inspections } = await panel(context, {
     initial: { visible: false }, inspect: s => { signal = s; return pending.promise },
   })
@@ -182,7 +199,7 @@ test('an opening inspection cannot write after the session becomes hidden', asyn
   await mount()
   assert.deepEqual(inspections, [request])
   await mount({ visible: false })
-  assert.ok(signal.aborted)
+  assert.ok(signal!.aborted)
   await act(async () => pending.resolve(Response.json(impact)))
   assert.deepEqual(posts, [])
 })
@@ -274,8 +291,8 @@ test('pure Jujutsu resumes manual snapshots after a read confirms the fork was r
 })
 
 test('Escape aborts a pending inspection and late answers cannot submit', async context => {
-  const pending = Promise.withResolvers()
-  let signal
+  const pending = Promise.withResolvers<Response>()
+  let signal: AbortSignal | undefined
   const { query, escape, button, submit, posts, click } = await manualPanel(context, {
     inspect: s => { signal = s; return pending.promise },
   })
@@ -283,7 +300,7 @@ test('Escape aborts a pending inspection and late answers cannot submit', async 
   assert.equal(submit().getAttribute('aria-disabled'), 'true')
   await click(submit())
   await escape(submit())
-  assert.ok(signal.aborted)
+  assert.ok(signal!.aborted)
   await act(async () => pending.resolve(Response.json(impact)))
   assert.ok(!query('[role="dialog"]'))
   assert.ok(document.activeElement === button())
@@ -292,7 +309,7 @@ test('Escape aborts a pending inspection and late answers cannot submit', async 
 
 test('confirmation uses a fresh inspection once and rereads @ without losing the selected revision', async context => {
   const { fromMenu, submit, click, query, reads, inspections, posts, notice, alert } = await manualPanel(context)
-  const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent.includes('Earlier work'))
+  const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent?.includes('Earlier work'))
   await click(earlier())
   assert.ok(!query('.vcs-worktree-mask'))
   await fromMenu()
@@ -307,11 +324,11 @@ test('confirmation uses a fresh inspection once and rereads @ without losing the
   assert.ok(!submit())
   assert.equal(notice(), 'snapshot.done')
   assert.deepEqual(reads, [[repo, '1']])
-  assert.equal(earlier().getAttribute('aria-current'), 'true')
+  assert.equal(earlier()!.getAttribute('aria-current'), 'true')
   await click(query('.vcs-working-copy-row'))
   assert.ok(!query('.vcs-worktree-mask'))
   await fromMenu()
-  assert.equal(inspections.at(-1).head, updated)
+  assert.equal(inspections.at(-1)!.head, updated)
   assert.equal(alert(), 'snapshot.stale')
 })
 
@@ -334,7 +351,7 @@ test('an unchanged snapshot reports no change and stays on the same working copy
   assert.equal(notice(), 'snapshot.unchanged')
   assert.ok(!button())
   await fromMenu()
-  assert.equal(inspections.at(-1).head, head)
+  assert.equal(inspections.at(-1)!.head, head)
 })
 
 for (const [code, message] of [['worktree-dirty', 'snapshot.dirty'], ['worktree-protected', 'snapshot.protected'],
@@ -352,14 +369,15 @@ for (const [code, message] of [['worktree-dirty', 'snapshot.dirty'], ['worktree-
   })
 }
 
-for (const [name, write, message] of [
+const writeCases: Array<[string, () => Response, string]> = [
   ['late staging', () => reject('worktree-dirty'), 'snapshot.dirty'],
   ['stale checkout', () => reject('worktree-stale'), 'snapshot.stale'],
   ['verified snapshot with uncertain checkout', () => Response.json({ error: { code: 'worktree-partial', snapshotRecorded: true } },
     { status: 409 }), 'change.snapshotRecorded change.checkoutUnknown'],
   ['lost response', () => { throw new Error('offline') }, 'change.unknown'],
   ['mismatched result', () => Response.json({ ...success, changeId: 's'.repeat(32) }), 'change.unknown'],
-]) {
+]
+for (const [name, write, message] of writeCases) {
   test(`${name} retires the confirmation and rereads without retrying`, async context => {
     const { click, button, submit, alert, reads, posts } = await manualPanel(context, { write })
     await click(button())

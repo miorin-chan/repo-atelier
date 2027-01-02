@@ -1,6 +1,7 @@
 /** Revision dialogs, wire requests and readback through the mounted React panel. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import { act } from 'react'
 import { JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import { mountPanel } from './.helpers/jujutsu-panel.mts'
@@ -11,7 +12,18 @@ const workspace = 'default'
 const fingerprint = '1'.repeat(64)
 const rechecked = '2'.repeat(64)
 
-function point(hash, id, description, parents, bookmarks = []) {
+interface RevisionPoint {
+  sha: string
+  changeId: string
+  description: string
+  parents: string[]
+  conflict: boolean
+  empty: boolean
+  immutable: boolean
+  bookmarks: string[]
+}
+
+function point(hash: string, id: string, description: string, parents: RevisionPoint[], bookmarks: string[] = []): RevisionPoint {
   return { sha: hash.repeat(40), changeId: id.repeat(32), description, parents: parents.map(parent => parent.sha),
     conflict: false, empty: false, immutable: false, bookmarks }
 }
@@ -26,22 +38,37 @@ const paths = ['src/名字 with spaces.ts', 'tests/search.ts']
 const read = { method: 'GET', scopeId, repo, selected: repo, head, target }
 const write = { method: 'POST', scopeId, repo, selected: [repo], head, target, workspace, fingerprint }
 
+interface PanelResult {
+  focus: RevisionPoint
+  current?: RevisionPoint
+  rows: RevisionPoint[]
+  remainder?: RevisionPoint
+  conflicts?: string[]
+}
+
+interface PanelOptions {
+  inspect?: (request: Record<string, string>, signal: AbortSignal | undefined) => Record<string, unknown> | Promise<Record<string, unknown>>
+  result?: PanelResult
+  fail?: (request: Record<string, unknown>) => Response | Promise<Response>
+  initial?: RevisionPoint
+}
+
 /** A test supplies just the graph visible after its operation, independently of the posted body. */
-async function panel(context, { inspect = () => ({}), result, fail, initial = working } = {}) {
+async function panel(context: TestContext, { inspect = () => ({}), result, fail, initial = working }: PanelOptions = {}) {
   let checkout = initial
   let history = initial === source ? [source, other, base] : [initial, source, other, base]
-  const calls = []
-  const reads = []
-  const details = []
-  const unexpected = []
+  const calls: Array<Record<string, unknown>> = []
+  const reads: Array<string | null> = []
+  const details: Array<string | null> = []
+  const unexpected: unknown[] = []
   const capabilities = { ...JUJUTSU_CAPABILITIES, revisionOps: true }
-  const fetch = async (url, init) => {
+  const fetch = async (url: string, init: RequestInit) => {
     const { pathname, searchParams } = new URL(url, window.location.href)
     if (pathname === '/api/vcs.revision' && init.method === 'POST') {
-      const request = { method: 'POST', ...JSON.parse(init.body) }
+      const request = { method: 'POST', ...JSON.parse(String(init.body)) }
       calls.push(request)
       if (fail) return fail(request)
-      const { focus, current = working, rows, remainder, conflicts = [] } = result
+      const { focus, current = working, rows, remainder, conflicts = [] } = result!
       checkout = current
       history = rows
       return Response.json({ action: request.action, target, head: current.sha, changeId: current.changeId,
@@ -64,14 +91,14 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
         return Response.json({ commit: { parents: [], ...commits.find(row => row.sha === sha), files: [] } })
       }
       case '/api/vcs.revision': {
-        const request = { method: 'GET', ...Object.fromEntries(searchParams) }
+        const request: Record<string, string> = { method: 'GET', ...Object.fromEntries(searchParams) }
         if (searchParams.getAll('selected').length !== 1) unexpected.push(searchParams.toString())
         calls.push(request)
         const destination = history.find(item => item.sha === request.destination)
         const needsDestination = request.action === 'rebase' || request.action === 'squash'
         return Response.json({ workspace, head: initial.sha, source, destination, affected: 2, affectedWorkspaces: [], bookmarks: [],
           mayAbandon: false, files: request.action === 'split' ? paths : [], fingerprint,
-          blocked: needsDestination && !destination ? 'destination' : null, ...await inspect(request, init.signal) })
+          blocked: needsDestination && !destination ? 'destination' : null, ...await inspect(request, init.signal ?? undefined) })
       }
     }
     unexpected.push([init.method, pathname])
@@ -83,11 +110,11 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
     assert.ok(reads.length > 0 && reads.every(value => value === '1'), 'refreshes must not snapshot')
   })
   const { query, click, choose } = view
-  const row = revision => [...document.querySelectorAll('.vcs-timeline-row')]
-    .find(node => node.title.includes(revision.changeId))
-  const open = async (action, opened = false) => {
+  const row = (revision: RevisionPoint) => [...document.querySelectorAll('.vcs-timeline-row')]
+    .find(node => (node as HTMLElement).title.includes(revision.changeId))!
+  const open = async (action: string, opened = false) => {
     if (opened) await click(row(source))
-    const menu = row(source).closest('.vcs-timeline-head').querySelector('.vcs-change-actions')
+    const menu = row(source).closest('.vcs-timeline-head')!.querySelector('.vcs-change-actions')
     assert.ok(menu, 'expected a revision menu')
     await click(menu)
     assert.deepEqual(calls, [], 'opening the menu does not inspect or write')
@@ -100,15 +127,15 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
   const destination = () => query('#vcs-revision-destination')
   const description = () => query('#vcs-revision-description')
   const option = () => query('.vcs-revision-option input[type="checkbox"]')
-  const checkResult = action => {
-    const { focus, current = working } = result
+  const checkResult = (action: string) => {
+    const { focus, current = working } = result!
     assert.ok(!dialog())
     assert.deepEqual(reads, ['1', '1'])
     assert.equal(details.at(-1), focus.sha)
     assert.equal(row(focus).getAttribute('aria-current'), 'true')
     assert.ok(row(current).classList.contains('vcs-working-copy-row'))
-    assert.ok(view.notice().includes(`revision.done.${action}`))
-    assert.ok(view.notice().includes(`${focus.changeId.slice(0, 8)} · ${focus.sha.slice(0, 7)}`))
+    assert.ok(view.notice()!.includes(`revision.done.${action}`))
+    assert.ok(view.notice()!.includes(`${focus.changeId.slice(0, 8)} · ${focus.sha.slice(0, 7)}`))
   }
   return { ...view, open, calls, reads, dialog, submit, cancel, alert, destination, description, option, checkResult }
 }
@@ -151,7 +178,7 @@ for (const action of ['insertBefore', 'insertAfter']) {
 
 test('rebase checks the chosen destination and descendants together before allowing a write', async context => {
   const action = 'rebase'
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Record<string, unknown>>()
   const focus = { ...point('e', 'q', source.description, [other], ['search']), conflict: true }
   const current = { ...point('f', 'r', working.description, [focus]), conflict: true }
   const { open, submit, query, fill, destination, click, option, calls, checkResult, notice, dialog } = await panel(context, {
@@ -177,12 +204,12 @@ test('rebase checks the chosen destination and descendants together before allow
   await click(submit())
   assert.deepEqual(calls, [...previews, { ...write, action, destination: other.sha, descendants: true, fingerprint: rechecked }])
   checkResult(action)
-  assert.match(notice(), /revision.conflictCount.other.*2/u)
+  assert.match(notice()!, /revision.conflictCount.other.*2/u)
 })
 
 test('rebase cannot reuse a late approval for another destination after a cycle rejection', async context => {
   const action = 'rebase'
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Record<string, unknown>>()
   const { open, fill, destination, click, option, submit, calls, alert } = await panel(context, {
     inspect: request => {
       if (request.destination === other.sha) return pending.promise
@@ -271,7 +298,7 @@ test('split requires a proper file subset, preserves the source change and repor
   await click(submit())
   assert.deepEqual(calls, [{ ...read, action }, { ...write, action, files: [paths[0]], description: text }])
   checkResult(action)
-  assert.match(notice(), /remainder.*fffffff/u)
+  assert.match(notice()!, /remainder.*fffffff/u)
 })
 
 test('splitting @ keeps the rewritten original selected while the remaining child becomes @', async context => {
@@ -327,14 +354,15 @@ test('abandoning @ warns about replacement and follows the new empty checkout', 
   checkResult(action)
 })
 
-for (const [action, blocked, message] of [
+const blockCases: Array<[string, string, RegExp]> = [
   ['abandon', 'shared', /revision.blocked.shared.*review/u],
   ['split', 'immutable', /revision.blocked.immutable/u],
   ['split', 'gitIndex', /revision.blocked.gitIndex/u],
   ['insertAfter', 'conflict', /revision.blocked.conflict/u],
   ['revert', 'empty', /revision.blocked.empty/u],
   ['duplicate', 'unknown', /change.unsafe/u],
-]) {
+]
+for (const [action, blocked, message] of blockCases) {
   test(`${action} rejects ${blocked} before any write or refresh`, async context => {
     const { open, alert, submit, calls, reads, click } = await panel(context, { inspect: () => ({ blocked,
       source: { ...source, immutable: blocked === 'immutable', empty: blocked === 'empty' },
@@ -359,8 +387,8 @@ test('a changed source in a preview expires the confirmation without submitting 
 })
 
 test('canceling a pending abandon aborts its preview and ignores a late answer', async context => {
-  const pending = Promise.withResolvers()
-  let signal
+  const pending = Promise.withResolvers<Record<string, unknown>>()
+  let signal: AbortSignal | undefined
   const { open, cancel, submit, click, calls, reads, dialog, notice } = await panel(context, {
     inspect: (_, incoming) => {
       signal = incoming
@@ -370,20 +398,21 @@ test('canceling a pending abandon aborts its preview and ignores a late answer',
   await open('abandon')
   assert.equal(submit().getAttribute('aria-disabled'), 'true')
   await click(cancel())
-  assert.ok(signal.aborted)
+  assert.ok(signal!.aborted)
   await act(async () => pending.resolve({}))
   assert.ok(!dialog() && !notice())
   assert.deepEqual(calls, [{ ...read, action: 'abandon' }])
   assert.deepEqual(reads, ['1'])
 })
 
-for (const [reason, fail, message] of [
+const splitFailCases: Array<[string, () => Response, RegExp]> = [
   ['an expired confirmation', () => Response.json({ error: { code: 'worktree-stale' } }, { status: 409 }), /revision.expired/u],
   ['a late Git index change', () => Response.json({ error: { code: 'worktree-dirty' } }, { status: 409 }), /revision.blocked.gitIndex/u],
   ['a missing remainder', () => Response.json({ action: 'split', target, head, changeId: working.changeId,
     focus: 'e'.repeat(40), focusChangeId: source.changeId, conflicts: [] }), /change.unknown/u],
   ['a lost reply', () => { throw new TypeError('network') }, /change.unknown/u],
-]) {
+]
+for (const [reason, fail, message] of splitFailCases) {
   test(`split after ${reason} keeps the file selection and draft without replaying the write`, async context => {
     const action = 'split'
     const text = 'Still editing\n\nDo not lose this'

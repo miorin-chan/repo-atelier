@@ -137,7 +137,7 @@ test('tag pages peel nested tags, retaining the direct object and complete annot
   const inner = run('rev-parse', 'refs/tags/release/one')
   run('-c', 'advice.nestedTag=false', 'tag', '-a', 'outer', '-m', 'wrapper', 'refs/tags/release/one')
   const page = await refs('tag')
-  assert.deepEqual(page.entries.map(({ name, sha, detail }) => [name, sha, detail]), [
+  assert.deepEqual(page.entries.map(({ name, sha, detail }: { name: string; sha: string | null; detail?: unknown }) => [name, sha, detail]), [
     ['file', null, undefined], ['main', head, undefined], ['outer', head, undefined],
     ['release/one', head, undefined], ['tree', null, undefined],
   ])

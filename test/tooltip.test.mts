@@ -2,11 +2,28 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { loadClientModule, t, withHarness } from './.helpers/keyboard-harness.mts'
+import type { Harness } from './.helpers/keyboard-harness.mts'
+
+interface HostTooltipProps {
+  label?: string
+  shortcutKeys?: string[]
+  side?: string
+  align?: string
+  delayMs?: number
+  focusDelayMs?: number
+  disabled?: boolean
+  portal?: boolean
+  onlyWhenClipped?: boolean
+  maxWidth?: number
+  children: unknown
+}
+
+const testGlobals = globalThis as Record<string, unknown>
 
 /** Install a recording host Tooltip primitive on `globalThis.__ATELIER_TEST_PRIMITIVES__` for the duration of `run`. */
-async function withHostTooltip(harness, run) {
-  const previous = globalThis.__ATELIER_TEST_PRIMITIVES__
-  const HostTooltip = ({ label, shortcutKeys, side, align, delayMs, focusDelayMs, disabled, portal, onlyWhenClipped, maxWidth, children }) =>
+async function withHostTooltip(harness: Harness, run: () => Promise<void> | void) {
+  const previous = testGlobals.__ATELIER_TEST_PRIMITIVES__
+  const HostTooltip = ({ label, shortcutKeys, side, align, delayMs, focusDelayMs, disabled, portal, onlyWhenClipped, maxWidth, children }: HostTooltipProps) =>
     harness.react.cloneElement(children, {
       'data-host-tip-label': label,
       'data-host-tip-side': side,
@@ -19,12 +36,12 @@ async function withHostTooltip(harness, run) {
       'data-host-tip-max': maxWidth === undefined ? undefined : String(maxWidth),
       'data-host-tip-keys': shortcutKeys?.length ? shortcutKeys.join('+') : undefined,
     })
-  globalThis.__ATELIER_TEST_PRIMITIVES__ = { Tooltip: HostTooltip }
+  testGlobals.__ATELIER_TEST_PRIMITIVES__ = { Tooltip: HostTooltip }
   try {
     await run()
   } finally {
-    if (previous === undefined) delete globalThis.__ATELIER_TEST_PRIMITIVES__
-    else globalThis.__ATELIER_TEST_PRIMITIVES__ = previous
+    if (previous === undefined) delete testGlobals.__ATELIER_TEST_PRIMITIVES__
+    else testGlobals.__ATELIER_TEST_PRIMITIVES__ = previous
   }
 }
 
@@ -39,19 +56,19 @@ test('Tooltip primitive delegates to host Tooltip without native title and falls
       react.createElement(Tooltip, { label: 'Copy hash', side: 'bottom' }, react.createElement('button', { id: 'a' }, 'a')),
       react.createElement(Tooltip, { label: undefined, side: 'bottom' }, react.createElement('button', { id: 'b' }, 'b')),
     ))
-    assert.equal(document.body.querySelector('[id="a"]').attributes.get('title'), 'Copy hash')
-    assert.equal(document.body.querySelector('[id="b"]').attributes.get('title'), undefined)
+    assert.equal(document.body.querySelector('[id="a"]')!.attributes.get('title'), 'Copy hash')
+    assert.equal(document.body.querySelector('[id="b"]')!.attributes.get('title'), undefined)
 
     // Host mode: wraps in host Tooltip with portal=true, sets no native title, and keeps anchor mounted when disabled/empty.
     await withHostTooltip(harness, async () => {
-      assert.equal(hasHostTooltip(globalThis.__ATELIER_TEST_PRIMITIVES__), true)
+      assert.equal(hasHostTooltip(testGlobals.__ATELIER_TEST_PRIMITIVES__), true)
       harness.mount(react.createElement('div', null,
         react.createElement(Tooltip, { label: 'Copy hash', shortcutKeys: ['C'], side: 'top', align: 'end', onlyWhenClipped: true },
           react.createElement('button', { id: 'c' }, 'c')),
         react.createElement(Tooltip, { label: '', side: 'bottom' },
           react.createElement('button', { id: 'd' }, 'd')),
       ))
-      const c = document.body.querySelector('[id="c"]')
+      const c = document.body.querySelector('[id="c"]')!
       assert.equal(c.attributes.get('title'), undefined, 'no native title when host Tooltip is active')
       assert.equal(c.attributes.get('data-host-tip-label'), 'Copy hash')
       assert.equal(c.attributes.get('data-host-tip-side'), 'top')
@@ -61,7 +78,7 @@ test('Tooltip primitive delegates to host Tooltip without native title and falls
       assert.equal(c.attributes.get('data-host-tip-keys'), 'C')
       assert.equal(c.attributes.get('data-host-tip-disabled'), 'false')
 
-      const d = document.body.querySelector('[id="d"]')
+      const d = document.body.querySelector('[id="d"]')!
       assert.equal(d.attributes.get('title'), undefined)
       assert.equal(d.attributes.get('data-host-tip-disabled'), 'true', 'empty label suppresses bubble without remounting')
     })
@@ -85,13 +102,13 @@ test('Tooltip primitive shows only on hover: keyboard focus never raises the hos
         react.createElement(Tooltip, { label: 'Focus request', focusDelayMs: 0 }, react.createElement('button', { id: 'focus-request' }, 'c')),
       ))
       const never = String(TOOLTIP_FOCUS_DELAY_NEVER_MS)
-      const hoverDefault = document.body.querySelector('[id="hover-default"]')
+      const hoverDefault = document.body.querySelector('[id="hover-default"]')!
       assert.equal(hoverDefault.attributes.get('data-host-tip-delay'), '250', 'hover keeps a default delay')
       assert.equal(hoverDefault.attributes.get('data-host-tip-focus-delay'), never)
-      const hoverSlow = document.body.querySelector('[id="hover-slow"]')
+      const hoverSlow = document.body.querySelector('[id="hover-slow"]')!
       assert.equal(hoverSlow.attributes.get('data-host-tip-delay'), '450')
       assert.equal(hoverSlow.attributes.get('data-host-tip-focus-delay'), never)
-      const focusRequest = document.body.querySelector('[id="focus-request"]')
+      const focusRequest = document.body.querySelector('[id="focus-request"]')!
       assert.equal(focusRequest.attributes.get('data-host-tip-focus-delay'), never, 'focusDelayMs is ignored')
       assert.equal(focusRequest.attributes.get('data-host-tip-disabled'), 'false', 'hover still shows the label')
     })
@@ -153,27 +170,27 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
       }
 
       // The folded Repositories column is a name with its path in the tooltip, not a button.
-      const context = document.body.querySelector('.vcs-column-context-name')
+      const context = document.body.querySelector('.vcs-column-context-name')!
       assert.equal(context.tagName, 'SPAN')
       assert.equal(context.attributes.get('data-host-tip-label'), '/project')
       assert.equal(context.attributes.get('data-host-tip-side'), 'bottom')
-      const title = document.body.querySelector('.vcs-repo-title')
+      const title = document.body.querySelector('.vcs-repo-title')!
       assert.equal(title.attributes.get('data-host-tip-label'), 'sub')
 
       // Opening the checkout menu disables its trigger tooltip so it cannot overlap the menu.
-      const checkoutBtn = document.body.querySelector('.vcs-checkout-button')
+      const checkoutBtn = document.body.querySelector('.vcs-checkout-button')!
       assert.equal(checkoutBtn.attributes.get('data-host-tip-disabled'), 'false')
       checkoutBtn.props.onClick({ detail: 1 })
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-checkout-button').attributes.get('data-host-tip-disabled'), 'true')
+      assert.equal(document.body.querySelector('.vcs-checkout-button')!.attributes.get('data-host-tip-disabled'), 'true')
 
       // Opening the history overflow menu disables its trigger tooltip and carries no native titles.
-      const moreBtn = document.body.querySelector('.vcs-history-more')
+      const moreBtn = document.body.querySelector('.vcs-history-more')!
       assert.equal(moreBtn.attributes.get('data-host-tip-disabled'), 'false')
       moreBtn.props.onClick()
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-history-more').attributes.get('data-host-tip-disabled'), 'true')
-      const refreshItem = document.body.querySelector('[aria-label="top.refresh"]')
+      assert.equal(document.body.querySelector('.vcs-history-more')!.attributes.get('data-host-tip-disabled'), 'true')
+      const refreshItem = document.body.querySelector('[aria-label="top.refresh"]')!
       assert.equal(refreshItem.attributes.get('title'), undefined)
       assert.equal(refreshItem.attributes.get('data-host-tip-label'), 'top.refresh')
 
@@ -183,14 +200,14 @@ test('HistoryHeader delegates tooltips to host primitive, suppresses open picker
         jump: { direction: 'down-right', label: 'Open in session', title: 'Open in session (Chat)', onJump: () => {} },
         t,
       }))
-      const layoutBtn = document.body.querySelector('.vcs-layout-button')
+      const layoutBtn = document.body.querySelector('.vcs-layout-button')!
       assert.equal(layoutBtn.attributes.get('title'), undefined)
       assert.equal(layoutBtn.attributes.get('data-host-tip-label'), 'layout.menu · layout.history')
       assert.equal(layoutBtn.attributes.get('data-host-tip-align'), 'end')
       layoutBtn.props.onClick()
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-layout-button').attributes.get('data-host-tip-disabled'), 'true')
-      const jumpItem = document.body.querySelector('.vcs-view-jump')
+      assert.equal(document.body.querySelector('.vcs-layout-button')!.attributes.get('data-host-tip-disabled'), 'true')
+      const jumpItem = document.body.querySelector('.vcs-view-jump')!
       assert.equal(jumpItem.attributes.get('title'), undefined)
       assert.equal(jumpItem.attributes.get('data-host-tip-label'), 'Open in session (Chat)')
     })
@@ -214,13 +231,13 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
         sideBySide: false,
         onDiffStyle: () => {},
       }))
-      const trigger = document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]')
+      const trigger = document.body.querySelector('.vcs-render-menu')!.querySelector('[type="button"]')!
       assert.equal(trigger.attributes.get('title'), undefined)
       assert.equal(trigger.attributes.get('data-host-tip-disabled'), 'false')
       trigger.props.onClick()
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]').attributes.get('data-host-tip-disabled'), 'true')
-      const opt = document.body.querySelector('[data-render-option="split"]')
+      assert.equal(document.body.querySelector('.vcs-render-menu')!.querySelector('[type="button"]')!.attributes.get('data-host-tip-disabled'), 'true')
+      const opt = document.body.querySelector('[data-render-option="split"]')!
       assert.equal(opt.attributes.get('title'), undefined)
       assert.equal(opt.attributes.get('data-host-tip-label'), 'Too narrow')
     })
@@ -264,15 +281,15 @@ test('RenderMenu suppresses trigger tooltip while open and StageHistoryButton ex
     // Fallback mode explains the target through the native hover `title`, with no focus-shown preview.
     harness.mount(react.createElement(DetailPane, detailProps))
     assert.ok(document.body.querySelector('.vcs-stage-history-preview') == null, 'no focus-shown preview')
-    assert.match(document.body.querySelector('[data-stage-history="undo"]').attributes.get('title'), /stage\.undoTarget/u)
+    assert.match(document.body.querySelector('[data-stage-history="undo"]')!.attributes.get('title')!, /stage\.undoTarget/u)
 
     // Host Tooltip mode carries the same text in the hover-only host bubble.
     await withHostTooltip(harness, async () => {
       harness.mount(react.createElement(DetailPane, detailProps))
       assert.ok(document.body.querySelector('.vcs-stage-history-preview') == null, 'no focus-shown preview')
-      const undo = document.body.querySelector('[data-stage-history="undo"]')
+      const undo = document.body.querySelector('[data-stage-history="undo"]')!
       assert.equal(undo.attributes.get('title'), undefined)
-      assert.match(undo.attributes.get('data-host-tip-label'), /stage\.undoTarget/u)
+      assert.match(undo.attributes.get('data-host-tip-label')!, /stage\.undoTarget/u)
     })
   })
 })
@@ -305,17 +322,17 @@ test('FileDiff stamps data-vcs-tip without native title on per-line stage button
 
     // Fallback mode keeps native title on line-stage button and hunk button.
     harness.mount(react.createElement(FileDiff, baseProps))
-    const fallbackLineBtn = document.body.querySelector('.vcs-diff-line-stage')
+    const fallbackLineBtn = document.body.querySelector('.vcs-diff-line-stage')!
     assert.ok(fallbackLineBtn.attributes.get('title'))
     assert.equal(fallbackLineBtn.attributes.get('data-vcs-tip'), undefined)
 
     // Host Tooltip mode switches line-stage buttons to delegated data-vcs-tip and hunk buttons to host Tooltip.
     await withHostTooltip(harness, async () => {
       harness.mount(react.createElement(FileDiff, baseProps))
-      const lineBtn = document.body.querySelector('.vcs-diff-line-stage')
+      const lineBtn = document.body.querySelector('.vcs-diff-line-stage')!
       assert.equal(lineBtn.attributes.get('title'), undefined)
       assert.ok(lineBtn.attributes.get('data-vcs-tip'))
-      const hunkBtn = document.body.querySelector('.vcs-diff-hunk-btn')
+      const hunkBtn = document.body.querySelector('.vcs-diff-hunk-btn')!
       assert.equal(hunkBtn.attributes.get('title'), undefined)
       assert.ok(hunkBtn.attributes.get('data-host-tip-label'))
     })

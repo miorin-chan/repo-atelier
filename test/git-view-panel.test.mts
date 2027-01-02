@@ -1,6 +1,7 @@
 /** Exercise the temporary reader through the full panel, including its return to Jujutsu. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import { act } from 'react'
 import { GIT_VIEW_CAPABILITIES, JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import { mountPanel } from './.helpers/jujutsu-panel.mts'
@@ -19,12 +20,26 @@ const gitCommit = { sha: base, parents: [], subject: 'Git base', refs: [], autho
 const commits = [{ ...gitCommit, sha: head, parents: [base], subject: 'Current work', workingCopy: true, changeId },
   { ...gitCommit, subject: 'Earlier work', changeId: 'q'.repeat(32) }]
 
-async function panel(context, { width, initial, colocated = [repo], update = 'staged', indexOnly = false, missingJj = false,
-  status = (_signal, answer) => answer } = {}) {
-  const reads = []
-  const inspections = []
-  const posts = []
-  const unexpected = []
+interface ReadEntry extends Record<string, string | undefined> {
+  name: string
+}
+
+interface PanelOptions {
+  width?: number
+  initial?: Record<string, unknown>
+  colocated?: string[]
+  update?: string
+  indexOnly?: boolean
+  missingJj?: boolean
+  status?: (signal: AbortSignal | undefined, answer: Response) => Response | Promise<Response>
+}
+
+async function panel(context: TestContext, { width, initial, colocated = [repo], update = 'staged', indexOnly = false, missingJj = false,
+  status = (_signal, answer) => answer }: PanelOptions = {}) {
+  const reads: ReadEntry[] = []
+  const inspections: Array<Record<string, unknown>> = []
+  const posts: Array<Record<string, unknown>> = []
+  const unexpected: Array<[string, string, Record<string, string>]> = []
   const view = await mountPanel(context, scopeId, async (url, init) => {
     const { pathname, searchParams } = new URL(url, window.location.href)
     const params = Object.fromEntries(searchParams)
@@ -35,7 +50,7 @@ async function panel(context, { width, initial, colocated = [repo], update = 'st
     if (get) reads.push({ name, ...params })
     if (get && params.view === 'git-readonly') {
       const viewKey = (path === repo ? 'a' : 'b').repeat(64)
-      const json = data => Response.json({ ...data, viewKey })
+      const json = (data: Record<string, unknown>) => Response.json({ ...data, viewKey })
       if (!colocated.includes(path)) return Response.json({ error: { code: 'not-a-repo' } }, { status: 404 })
       switch (name) {
         case 'status': {
@@ -68,7 +83,7 @@ async function panel(context, { width, initial, colocated = [repo], update = 'st
           capabilities: JUJUTSU_CAPABILITIES, worktrees }] })
         case 'status': {
           if (missingJj) return Response.json({ error: { code: 'vcs-missing' } }, { status: 503 })
-          const copy = commits[path === repo ? 0 : 1]
+          const copy = commits[path === repo ? 0 : 1]!
           return Response.json({ repo: target, vcs: 'jujutsu', capabilities: JUJUTSU_CAPABILITIES, defaultNode: '@',
             workingCopy: { node: '@', commitId: copy.sha, changeId: copy.changeId, refs: [], conflict: false,
               summary: { changed: 0, added: 0, deleted: 0 }, colocated: colocated.includes(path) || undefined } })
@@ -99,12 +114,12 @@ async function panel(context, { width, initial, colocated = [repo], update = 'st
     assert.ok(reads.every(read => read.name !== 'status' || read.view || read.readOnly === '1'))
   })
   const { query, click } = view
-  const press = async action => {
+  const press = async (action: string) => {
     const button = query(`[data-git-view-${action}]`)
     assert.ok(button, `expected ${action} button`)
     await click(button)
   }
-  const expand = async group => {
+  const expand = async (group: string) => {
     const file = query(`[data-git-view] [data-file-key="${group}|story"]`)
     assert.ok(file, `expected ${group} comparison`)
     const row = file.querySelector('.vcs-tree-file-head')
@@ -112,23 +127,23 @@ async function panel(context, { width, initial, colocated = [repo], update = 'st
     return file
   }
   const submit = () => query('[role="dialog"] [type="submit"]')
-  return { ...view, press, expand, submit, reads, inspections, posts, setUpdate: next => { update = next } }
+  return { ...view, press, expand, submit, reads, inspections, posts, setUpdate: (next: string) => { update = next } }
 }
 
 // mountPanel restores EventSource after unmount. Observe only the temporary subscriptions.
 function observeGit() {
-  const streams = new Set()
+  const streams = new Set<EventTarget>()
   globalThis.EventSource = class extends window.EventTarget {
-    constructor(url) {
+    constructor(url: string | URL) {
       super()
-      if (new URL(url, window.location.href).searchParams.get('view') === 'git-readonly') streams.add(this)
+      if (new URL(String(url), window.location.href).searchParams.get('view') === 'git-readonly') streams.add(this)
     }
     close() { streams.delete(this) }
-  }
+  } as unknown as typeof EventSource
   return () => {
     assert.equal(streams.size, 1)
     const [stream] = streams
-    stream.dispatchEvent(new window.MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'] }) }))
+    stream!.dispatchEvent(new window.MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'] }) }))
   }
 }
 
@@ -176,7 +191,7 @@ test('the first Git refresh opens the pending worktree under its row, even one t
 
 test('manual host refresh reads two Git comparisons and returning restores the Jujutsu selection', async context => {
   const { query, click, mount, press, expand, reads, inspections, posts } = await panel(context)
-  const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent.includes('Earlier work'))
+  const earlier = () => [...document.querySelectorAll('.vcs-timeline-row')].find(row => row.textContent?.includes('Earlier work'))
   await click(earlier())
   assert.ok(reads.every(read => !read.view || read.probe === '1'))
   reads.length = 0
@@ -194,15 +209,15 @@ test('manual host refresh reads two Git comparisons and returning restores the J
   const diffs = reads.filter(read => read.name === 'diff')
   assert.deepEqual(diffs.map(read => read.scope).sort(), ['staged', 'unstaged'])
   assert.ok(diffs.every(read => read.indexVersion === indexVersion && read.path === 'story'))
-  assert.equal(diffs.find(read => read.scope === 'unstaged').fileVersion, fileVersion)
-  const row = [...document.querySelectorAll('[data-git-view] .vcs-timeline-row')].find(row => row.textContent.includes('Git base'))
+  assert.equal(diffs.find(read => read.scope === 'unstaged')!.fileVersion, fileVersion)
+  const row = [...document.querySelectorAll('[data-git-view] .vcs-timeline-row')].find(row => row.textContent?.includes('Git base'))
   assert.ok(row)
   await click(row)
   assert.ok(reads.some(read => read.name === 'commit' && read.sha === base), 'Git must not reuse the Jujutsu detail at the same SHA')
   assert.ok(reads.every(read => read.view === 'git-readonly' && read.scopeId === scopeId && read.repo === repo && !read.worktree))
   await press('back')
   assert.ok(!query('[data-git-view]'))
-  assert.equal(earlier().getAttribute('aria-current'), 'true')
+  assert.equal(earlier()!.getAttribute('aria-current'), 'true')
   assert.deepEqual([...inspections, ...posts], [])
 })
 
@@ -211,23 +226,23 @@ test('inspecting from the keyboard keeps a navigation stop after the wide panel 
   await press('open')
   await act(async () => query('[data-git-view-inspect]').focus())
   await press('inspect')
-  assert.ok(document.activeElement.matches('[data-git-view] .vcs-worktree-row[aria-current="true"]'))
+  assert.ok(document.activeElement!.matches('[data-git-view] .vcs-worktree-row[aria-current="true"]'))
 })
 
 for (const group of ['staged', 'unstaged']) test(`refreshing ${group} text keeps focus only while the reader owns it`, async context => {
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<void>()
   let pause = false
   const { query, press, mount, expand, click } = await panel(context, { status: async (_signal, answer) => {
     if (pause) await pending.promise
     return answer
   } })
-  const create = globalThis.__TEST_EDITOR__
+  const create = globalThis.__TEST_EDITOR__!
   globalThis.__TEST_EDITOR__ = options => {
     options.parent.tabIndex = -1
     return create(options)
   }
   const text = () => query('[data-git-view] .vcs-editor')
-  const refresh = revision => mount({ refresh: { reason: 'manual', revision } })
+  const refresh = (revision: number) => mount({ refresh: { reason: 'manual', revision } })
   await press('open')
   await press('inspect')
   await click((await expand(group)).querySelector('.vcs-card-open'))
@@ -304,8 +319,8 @@ test('a global Git view offers JJ confirmation for a ready hint and does not ref
 })
 
 test('a late identity failure cannot evict a newly opened view of the same tree', async context => {
-  const pending = Promise.withResolvers()
-  let first
+  const pending = Promise.withResolvers<Response>()
+  let first: AbortSignal | undefined
   const { query, press, inspections, posts } = await panel(context, { status: (signal, answer) => {
     if (first) return answer
     first = signal
@@ -314,7 +329,7 @@ test('a late identity failure cannot evict a newly opened view of the same tree'
   await press('open')
   await press('inspect')
   await press('back')
-  assert.ok(first.aborted)
+  assert.ok(first!.aborted)
   await press('open')
   if (query('[data-git-view-inspect]')) await press('inspect')
   assert.ok(query('[data-git-view-staged]'))
@@ -324,8 +339,8 @@ test('a late identity failure cannot evict a newly opened view of the same tree'
 })
 
 test('repeated notifications during a status read retire its hint and schedule one follow-up', async context => {
-  const pending = Promise.withResolvers()
-  let first
+  const pending = Promise.withResolvers<Response>()
+  let first: Response | undefined
   const { query, press, reads, inspections, posts } = await panel(context, { update: 'ready', status: (_signal, answer) => {
     if (first) return answer
     first = answer
@@ -339,7 +354,7 @@ test('repeated notifications during a status read retire its hint and schedule o
   assert.equal(count(), 1)
   context.mock.timers.enable({ apis: ['setTimeout'] })
   try {
-    await act(async () => { invalidate(); invalidate(); pending.resolve(first) })
+    await act(async () => { invalidate(); invalidate(); pending.resolve(first!) })
     assert.ok(!query('[data-git-view-update]'))
     assert.ok(!query('[data-git-view] [data-file-key]'), 'the superseded file list must not become visible')
     await act(async () => context.mock.timers.tick(500))

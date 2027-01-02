@@ -8,29 +8,44 @@
 import { GIT_CAPABILITIES } from '../../dist/core/capabilities.js'
 import { isAtOrBelow, movedPath, plainPath } from '../../dist/core/files.js'
 import { fakeStorage, loadClientModule, t, textOf, withHarness } from './keyboard-harness.mts'
+import type { FakeElement, Harness } from './keyboard-harness.mts'
 
 const HEAD = 'b'.repeat(40)
 const ROOT = 'a'.repeat(40)
 
 /** One directory of a set of files, as the Host lists it: directories first. */
-function listing(paths, dir) {
-  const children = new Map()
+function listing(paths: string[], dir: string) {
+  const children = new Map<string, { name: string; path: string; type: 'dir' | 'file' }>()
   for (const path of paths) {
     if (!path.startsWith(dir) || path === dir) continue
     const [name, ...rest] = path.slice(dir.length).split('/')
     const child = rest.length > 0 ? `${dir}${name}/` : `${dir}${name}`
     children.set(child, { name, path: child, type: rest.length > 0 ? 'dir' : 'file' })
   }
-  const rank = entry => (entry.type === 'dir' ? 0 : 1)
+  const rank = (entry: { type: 'dir' | 'file' }) => (entry.type === 'dir' ? 0 : 1)
   return [...children.values()].sort((a, b) => rank(a) - rank(b) || (a.path < b.path ? -1 : 1))
 }
 
 /** A repository with a dirty working tree and two commits, served by a fake Host that records its reads and saves. */
-export function fakeHost(overrides = {}) {
-  const reads = { tree: [], file: [], edit: [], search: [], content: [], compare: [] }
-  const saves = []
-  const actions = []
-  const state = {
+export function fakeHost(overrides: Record<string, any> = {}) {
+  const reads: Record<string, any[]> = { tree: [], file: [], edit: [], search: [], content: [], compare: [] }
+  const saves: any[] = []
+  const actions: any[] = []
+  const state: {
+    capabilities: typeof GIT_CAPABILITIES
+    unstaged: any[]
+    disk: Record<string, [string, number]>
+    refuseEdit: string | null
+    refuseSave: string | null
+    dirs: string[]
+    unrecorded: string[]
+    ignored: string[]
+    refuseAction: [string, string?] | null
+    matches: string[]
+    lines: any[]
+    compare: Record<string, any>
+    [key: string]: any
+  } = {
     capabilities: GIT_CAPABILITIES,
     unstaged: [
       { path: 'README.md', status: 'M', added: 1, deleted: 1 }, { path: 'src/a.js', status: 'M', added: 1, deleted: 1 },
@@ -51,19 +66,19 @@ export function fakeHost(overrides = {}) {
     compare: { kind: 'text', path: '', hunks: [] },
     ...overrides,
   }
-  const json = (body, status = 200) => ({ ok: status < 400, status, async json() { return body } })
-  const refuse = (code, path) => json({ error: { code, message: 'refused', ...path === undefined ? {} : { path } } }, 409)
-  const trash = new Map()
+  const json = (body: unknown, status = 200) => ({ ok: status < 400, status, async json() { return body } })
+  const refuse = (code: string, path?: string) => json({ error: { code, message: 'refused', ...path === undefined ? {} : { path } } }, 409)
+  const trash = new Map<string, Array<[string, [string, number]]>>()
   const paths = () => [...Object.keys(state.disk), ...state.dirs]
   /** Carry out one action on the files, by the Host's rules. */
-  const organize = action => {
+  const organize = (action: any) => {
     if (state.refuseAction !== null) return refuse(...state.refuseAction)
-    const taken = path => paths().some(known => plainPath(known) === plainPath(path))
-    const put = path => {
+    const taken = (path: string) => paths().some(known => plainPath(known) === plainPath(path))
+    const put = (path: string) => {
       if (path.endsWith('/')) state.dirs.push(path)
       else state.disk[path] = ['', 1]
     }
-    const move = moves => {
+    const move = (moves: Array<{ from: string; to: string }>) => {
       const occupied = moves.find(({ to }) => taken(to))
       if (occupied !== undefined) return refuse('file-exists', plainPath(occupied.to))
       state.disk = Object.fromEntries(Object.entries(state.disk).map(([path, file]) => [movedPath(path, moves), file]))
@@ -75,10 +90,10 @@ export function fakeHost(overrides = {}) {
       return json({ outcome: 'done', undo: { kind: 'create', path: action.path, version: action.path.endsWith('/') ? null : 'v1', dirs: [] } })
     }
     if (action.action === 'move') {
-      return move(action.moves) ?? json({ outcome: 'done', undo: { kind: 'move', moves: action.moves.map(({ from, to }) => ({ from: to, to: from })), dirs: [] } })
+      return move(action.moves) ?? json({ outcome: 'done', undo: { kind: 'move', moves: action.moves.map(({ from, to }: { from: string; to: string }) => ({ from: to, to: from })), dirs: [] } })
     }
     if (action.action === 'delete') {
-      const within = path => action.paths.some(target => isAtOrBelow(path, target))
+      const within = (path: string) => action.paths.some((target: string) => isAtOrBelow(path, target))
       const unrecorded = state.unrecorded.filter(within)
       if (action.ask === 'always' || (action.ask === 'unrecorded' && unrecorded.length > 0)) {
         return json({ outcome: 'confirm', unrecorded: { paths: unrecorded, total: unrecorded.length, more: false } })
@@ -90,17 +105,18 @@ export function fakeHost(overrides = {}) {
       return json({ outcome: 'done', undo: { kind: 'delete', id } })
     }
     const { undo } = action
-    if (undo.kind === 'delete') Object.assign(state.disk, Object.fromEntries(trash.get(undo.id)))
+    if (undo.kind === 'delete') Object.assign(state.disk, Object.fromEntries(trash.get(undo.id) ?? []))
     else if (undo.kind === 'create') {
       delete state.disk[undo.path]
       state.dirs = state.dirs.filter(dir => dir !== undo.path)
     } else return move(undo.moves) ?? json({ outcome: 'undone' })
     return json({ outcome: 'undone' })
   }
-  const fetchImpl = async (url, init) => {
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const query = new URL(url, 'http://127.0.0.1')
-    const param = name => query.searchParams.get(name)
-    const path = param('path')
+    const param = (name: string) => query.searchParams.get(name)
+    const path = param('path') ?? ''
     switch (query.pathname) {
       case '/api/vcs.repositories':
         return json({ cwd: '/repo', truncated: false, repositories: [{ path: '/repo', name: 'repo', enclosing: true, vcs: 'git', capabilities: state.capabilities }] })
@@ -121,10 +137,10 @@ export function fakeHost(overrides = {}) {
           files: [{ path: 'src/a.js', status: 'M', added: 1, deleted: 1 }],
         } })
       case '/api/vcs.tree': {
-        reads.tree.push([param('scope'), path ?? ''])
+        reads.tree.push([param('scope'), path])
         const hidden = param('ignored') === '1' ? state.ignored : []
-        const entries = [...listing(paths(), path ?? ''), ...listing(hidden, path ?? '').map(entry => ({ ...entry, ignored: true }))]
-        return json({ kind: 'dir', path: path ?? '', total: entries.length, truncated: false, entries })
+        const entries = [...listing(paths(), path), ...listing(hidden, path).map(entry => ({ ...entry, ignored: true }))]
+        return json({ kind: 'dir', path, total: entries.length, truncated: false, entries })
       }
       case '/api/vcs.tree-search':
         reads.search.push(param('query'))
@@ -133,7 +149,7 @@ export function fakeHost(overrides = {}) {
         reads.content.push([param('scope'), param('query')])
         return json({ files: state.lines, truncated: false })
       case '/api/vcs.files': {
-        const { scopeId, repo, ...action } = JSON.parse(init.body)
+        const { scopeId: _scopeId, repo: _repo, ...action } = JSON.parse(String(init?.body))
         actions.push(action)
         return organize(action)
       }
@@ -151,7 +167,7 @@ export function fakeHost(overrides = {}) {
           return file === undefined ? json({ error: { code: 'not-found', message: 'gone' } }, 404)
             : json({ path, text: file[0], lineEnding: 'crlf', version: `v${file[1]}` })
         }
-        const { scopeId, repo, ...body } = JSON.parse(init.body)
+        const { scopeId: _scopeId, repo: _repo, ...body } = JSON.parse(String(init.body))
         saves.push(body)
         if (state.refuseSave !== null) return refuse(state.refuseSave)
         state.disk[body.path] = [body.text, (state.disk[body.path]?.[1] ?? 0) + 1]
@@ -163,27 +179,46 @@ export function fakeHost(overrides = {}) {
           hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 2, lines: [' one', '-zwei', '-drei', '+two'] }],
         })
     }
-  }
+  }) as typeof fetch
   return { reads, saves, actions, state, fetchImpl }
 }
 
+interface FakeEditor {
+  options: any
+  disk: string
+  comparing: any
+  at: number
+  finding: boolean
+  destroyed: boolean
+  text: () => string
+  setDisk: (disk: string) => void
+  replace: (next: string) => void
+  configure: (settings: Record<string, unknown>) => void
+  compare: (other: any) => void
+  position: () => { line: number; top: number }
+  showLine: (line: number) => void
+  focus: () => void
+  closeSearch: () => boolean
+  destroy: () => void
+}
+
 /** An editor without a layout: it holds the text and records what it was told. */
-function fakeEditors(harness) {
-  const editors = []
-  globalThis.__TEST_EDITOR__ = options => {
-    let text = options.text
-    const editor = {
+function fakeEditors(harness: Harness) {
+  const editors: FakeEditor[] = []
+  globalThis.__TEST_EDITOR__ = (options: any) => {
+    let text: string = options.text
+    const editor: FakeEditor = {
       options, disk: options.text, comparing: null, at: 1, finding: false, destroyed: false,
       text: () => text,
-      setDisk(disk) { editor.disk = disk },
-      replace(next) {
+      setDisk(disk: string) { editor.disk = disk },
+      replace(next: string) {
         text = next
         options.onChange()
       },
-      configure(settings) { Object.assign(options, settings) },
-      compare(other) { editor.comparing = other },
+      configure(settings: Record<string, unknown>) { Object.assign(options, settings) },
+      compare(other: any) { editor.comparing = other },
       position: () => ({ line: editor.at, top: 40 }),
-      showLine(line) { editor.at = line },
+      showLine(line: number) { editor.at = line },
       focus() { harness.document.activeElement = options.parent },
       closeSearch() {
         const open = editor.finding
@@ -198,23 +233,56 @@ function fakeEditors(harness) {
   return { editors, current: () => editors.filter(editor => !editor.destroyed).at(-1) }
 }
 
+export interface FileLayerPanel {
+  harness: Harness
+  body: FakeElement
+  arrive: () => Promise<void>
+  pane: () => FakeElement | null
+  editors: FakeEditor[]
+  current: () => FakeEditor | undefined
+  active: () => FakeElement
+  head: (key: string) => FakeElement | undefined
+  card: (key: string) => FakeElement | null
+  treeRow: (path: string) => FakeElement | null
+  button: (name: string) => FakeElement | undefined
+  notice: () => FakeElement | null
+  step: () => FakeElement | null
+  nameField: () => FakeElement | null
+  type: (value: string, wait?: number) => Promise<void>
+  press: (key: string, extra?: Record<string, unknown>) => Promise<{ prevented: boolean; stopped: boolean }>
+  click: (element: FakeElement | null | undefined) => Promise<void>
+  openCard: (key: string) => Promise<void>
+  select: (text: string) => Promise<void>
+  touched: () => Promise<void>
+}
+
+export interface WithPanelOptions {
+  scopeId: string
+  width?: number
+  storage?: Storage
+}
+
 /** Mount the panel, and hand out what the tests act on. */
-export async function withPanel(host, options, run) {
+export async function withPanel(
+  host: ReturnType<typeof fakeHost>,
+  options: WithPanelOptions,
+  run: (panel: FileLayerPanel) => Promise<void> | void,
+): Promise<void> {
   const { scopeId, width = 1000, storage = fakeStorage() } = options
   await withHarness({ width }, async harness => {
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage })
-    const sources = []
+    const sources: EventTarget[] = []
     globalThis.EventSource = class extends EventTarget {
       constructor() {
         super()
         sources.push(this)
       }
       close() {}
-    }
+    } as unknown as typeof EventSource
     globalThis.fetch = host.fetchImpl
     const editors = fakeEditors(harness)
     try {
-      harness.react.Component = class {}
+      ;(harness.react as Record<string, unknown>).Component = class {}
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
       harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', focusRequest: 1 }))
       const arrive = async () => {
@@ -232,12 +300,12 @@ export async function withPanel(host, options, run) {
         active: () => harness.document.activeElement,
         head: key => body.querySelectorAll('.vcs-tree-row').find(row => row.dataset?.rowKey === key),
         card: key => body.querySelector(`[data-file-key="${key}"]`),
-        treeRow: path => pane().querySelector(`[data-tree-path="${path}"]`),
-        button: name => pane().querySelectorAll('.vcs-button').find(element => textOf(element).startsWith(name)),
-        notice: () => pane().querySelector('.vcs-file-notice'),
+        treeRow: path => pane()!.querySelector(`[data-tree-path="${path}"]`),
+        button: name => pane()!.querySelectorAll('.vcs-button').find(element => textOf(element).startsWith(name)),
+        notice: () => pane()!.querySelector('.vcs-file-notice'),
         /** The line under the tree. */
-        step: () => pane().querySelector('.vcs-finder-step'),
-        nameField: () => pane().querySelector('.vcs-finder-input'),
+        step: () => pane()!.querySelector('.vcs-finder-step'),
+        nameField: () => pane()!.querySelector('.vcs-finder-input'),
         /** Type into the field with the keyboard, and let a search settle. */
         async type(value, wait = 0) {
           harness.document.activeElement.props.onChange({ currentTarget: { value } })
@@ -251,27 +319,27 @@ export async function withPanel(host, options, run) {
           return result
         },
         async click(element) {
-          harness.mouseClick(element)
+          harness.mouseClick(element!)
           await arrive()
         },
         /** Expand one card and press its button to open the file. */
         async openCard(key) {
           const card = () => body.querySelector(`[data-file-key="${key}"]`)
-          if (!card().querySelector('.vcs-card-open')) {
-            harness.mouseClick(body.querySelectorAll('.vcs-tree-row').find(row => row.dataset?.rowKey === key))
+          if (!card()?.querySelector('.vcs-card-open')) {
+            harness.mouseClick(body.querySelectorAll('.vcs-tree-row').find(row => row.dataset?.rowKey === key)!)
             await arrive()
           }
-          harness.mouseClick(card().querySelector('.vcs-card-open'))
+          harness.mouseClick(card()!.querySelector('.vcs-card-open')!)
           await arrive()
         },
         /** The timeline moves to its row for a node. */
         async select(text) {
-          harness.mouseClick(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(text)))
+          harness.mouseClick(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(text))!)
           await arrive()
         },
         /** The Host reports that the working tree changed. */
         async touched() {
-          sources.at(-1).dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'] }) }))
+          sources.at(-1)!.dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains: ['working'] }) }))
           await new Promise(resolve => { setTimeout(resolve, 180) })
           await arrive()
         },

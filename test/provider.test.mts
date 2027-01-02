@@ -3,11 +3,13 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
+import type { AtelierPrimitives } from '../dist/react/primitives.js'
 import { withHarness } from './.helpers/keyboard-harness.mts'
+import type { FakeElement, Harness } from './.helpers/keyboard-harness.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-async function loadProviderSuite(harness) {
+async function loadProviderSuite(harness: Harness): Promise<Record<string, any>> {
   const built = await build({
     stdin: {
       contents: `
@@ -27,8 +29,8 @@ async function loadProviderSuite(harness) {
     jsx: 'automatic',
     external: ['react', 'react/jsx-runtime', 'react-dom'],
   })
-  const mod = { exports: {} }
-  const req = id => {
+  const mod: { exports: Record<string, any> } = { exports: {} }
+  const req = (id: string) => {
     if (id === 'react') return harness.react
     if (id === 'react/jsx-runtime') return harness.jsxRuntime
     throw new Error(`Unexpected external import: ${id}`)
@@ -60,7 +62,7 @@ test('AtelierProvider isolates sibling theme prefixes and primitives, inherits o
       dots: [{ center: { x: 10, y: 0.5 }, color: 0, neutral: false, type: 'head' }],
     }
 
-    function Probe({ id }) {
+    function Probe({ id }: { id: string }) {
       const prefix = useAtelierTokenPrefix()
       const tv = useTokenVar()
       const hasTip = useHasHostTooltip()
@@ -82,10 +84,10 @@ test('AtelierProvider isolates sibling theme prefixes and primitives, inherits o
       )
     }
 
-    const HostTipA = ({ label, children }) => react.cloneElement(children, { 'data-tip-host': `A:${label}` })
-    const HostTipB = ({ label, children }) => react.cloneElement(children, { 'data-tip-host': `B:${label}` })
-    const primitivesA = { Tooltip: HostTipA, languageForPath: path => (path.endsWith('.ts') ? 'ts-a' : undefined) }
-    const primitivesB = { Tooltip: HostTipB, languageForPath: path => (path.endsWith('.ts') ? 'ts-b' : undefined) }
+    const HostTipA = ({ label, children }: { label: string; children: any }) => react.cloneElement(children, { 'data-tip-host': `A:${label}` })
+    const HostTipB = ({ label, children }: { label: string; children: any }) => react.cloneElement(children, { 'data-tip-host': `B:${label}` })
+    const primitivesA: AtelierPrimitives = { Tooltip: HostTipA, languageForPath: (path: string) => (path.endsWith('.ts') ? 'ts-a' : undefined) }
+    const primitivesB: AtelierPrimitives = { Tooltip: HostTipB, languageForPath: (path: string) => (path.endsWith('.ts') ? 'ts-b' : undefined) }
 
     harness.mount(h(
       'div',
@@ -105,21 +107,23 @@ test('AtelierProvider isolates sibling theme prefixes and primitives, inherits o
       ),
     ))
 
-    const read = id => document.body.querySelector(`[id="${id}"]`)
-    const readBtn = id => document.body.querySelector(`[id="${id}-btn"]`)
-    const elementsByTag = (root, tag) => {
-      const found = []
-      const visit = node => {
+    const read = (id: string) => document.body.querySelector(`[id="${id}"]`)!
+    const readBtn = (id: string) => document.body.querySelector(`[id="${id}-btn"]`)!
+    const elementsByTag = (root: FakeElement, tag: string): FakeElement[] => {
+      const found: FakeElement[] = []
+      const visit = (node: FakeElement) => {
         for (const child of node.children ?? []) {
-          if (child.tagName === tag.toUpperCase()) found.push(child)
-          visit(child)
+          if (typeof child === 'object' && child !== null && 'tagName' in child) {
+            if (child.tagName === tag.toUpperCase()) found.push(child)
+            visit(child)
+          }
         }
       }
       visit(root)
       return found
     }
-    const iconRectFill = id => elementsByTag(read(id), 'rect').at(-1).props.fill
-    const graphDotFill = id => read(id).querySelector('.vcs-graph-dot').props.fill
+    const iconRectFill = (id: string) => elementsByTag(read(id), 'rect').at(-1)!.props.fill
+    const graphDotFill = (id: string) => read(id).querySelector('.vcs-graph-dot')!.props.fill
 
     // Default outside any provider.
     assert.equal(read('default').attributes.get('data-prefix'), '--atelier-')
@@ -160,8 +164,9 @@ test('AtelierProvider isolates sibling theme prefixes and primitives, inherits o
     assert.equal(readBtn('a-reset-primitives').attributes.get('title'), 'Tip')
 
     // __ATELIER_TEST_PRIMITIVES__ keeps priority over context.
-    const previous = globalThis.__ATELIER_TEST_PRIMITIVES__
-    globalThis.__ATELIER_TEST_PRIMITIVES__ = primitivesB
+    const testGlobals = globalThis as Record<string, unknown>
+    const previous = testGlobals.__ATELIER_TEST_PRIMITIVES__
+    testGlobals.__ATELIER_TEST_PRIMITIVES__ = primitivesB
     try {
       harness.mount(h(
         AtelierProvider,
@@ -171,8 +176,8 @@ test('AtelierProvider isolates sibling theme prefixes and primitives, inherits o
       assert.equal(read('override').attributes.get('data-lang'), 'ts-b')
       assert.equal(readBtn('override').attributes.get('data-tip-host'), 'B:Tip')
     } finally {
-      if (previous === undefined) delete globalThis.__ATELIER_TEST_PRIMITIVES__
-      else globalThis.__ATELIER_TEST_PRIMITIVES__ = previous
+      if (previous === undefined) delete testGlobals.__ATELIER_TEST_PRIMITIVES__
+      else testGlobals.__ATELIER_TEST_PRIMITIVES__ = previous
     }
   })
 })

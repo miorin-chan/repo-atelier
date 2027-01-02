@@ -15,7 +15,7 @@ function fixture(...args: Parameters<typeof jujutsuFixture>) {
   const change = routes.find(entry => entry.path === path)
   const query = (head: string) => ({ scopeId: 'session', repo, selected: repo, head })
   const impact = (params: Record<string, string | string[]>) => {
-    assert.ok(change?.methods.includes('GET'), `GET ${path} is registered`)
+    assert.ok(change && change.methods.includes('GET'), `GET ${path} is registered`)
     return callJson(change.fetch, route(path, params))
   }
   const request = (head = field('commit_id')) => ({ ...query(head), selected: [repo], workspace: 'default', action: 'new' })
@@ -28,12 +28,12 @@ function fixture(...args: Parameters<typeof jujutsuFixture>) {
     return { info: body, form }
   }
   const post = (body: object) => {
-    assert.ok(change?.methods.includes('POST'), `POST ${path} is registered`)
+    assert.ok(change && change.methods.includes('POST'), `POST ${path} is registered`)
     return postJson(change.fetch, path, body)
   }
   const browse = async (endpoint: 'commit' | 'file', params: Record<string, string>) => {
     const entry = routes.find(item => item.path === `/api/vcs.${endpoint}`)
-    assert.ok(entry?.methods.includes('GET'))
+    assert.ok(entry && entry.methods.includes('GET'))
     const { status, body } = await callJson(entry.fetch, route(entry.path, { scopeId: 'session', repo, ...params }))
     assert.equal(status, 200, JSON.stringify(body))
     return body

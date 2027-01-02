@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mergeDiffs } from '../dist/react/diff/merge.js'
+import type { DiffHunk } from '../dist/core/diff.js'
 
-function diff(...hunks) {
-  return { kind: 'text', path: 'example.txt', before: true, after: true, hunks }
+function diff(...hunks: DiffHunk[]) {
+  return { kind: 'text' as const, path: 'example.txt', before: true, after: true, hunks }
 }
 
-function hunk(oldStart, newStart, lines) {
+function hunk(oldStart: number, newStart: number, lines: string[]): DiffHunk {
   return {
     oldStart, newStart, lines,
     oldLines: lines.filter(line => line[0] !== '+').length,
@@ -31,7 +32,7 @@ test('merged patches preserve intermediate edits and original numbering on overl
     { side: 'staged', lines: ['-original', '+index'] },
     { side: 'unstaged', lines: ['-index', '+original'] },
   ])
-  assert.deepEqual(merged[1].origins[0], { side: 'unstaged', hunk: 0, line: 0 })
+  assert.deepEqual(merged[1].origins![0], { side: 'unstaged', hunk: 0, line: 0 })
   assert.equal(merged[1].oldStart, 8)
 })
 

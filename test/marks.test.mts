@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createRowPointer, createRowSet } from '../dist/react/detail/marks.js'
-import { loadClientModule, withHarness } from './.helpers/keyboard-harness.mts'
+import { loadClientModule, withHarness, type FakeElement } from './.helpers/keyboard-harness.mts'
 
 test('a row set tells only the followers of a row whose answer changed, until they stop', () => {
   const near = createRowSet(['a'])
@@ -52,6 +52,6 @@ test('a row shows a mark that moved after the row was drawn and before it began 
       return createElement('i', { 'data-cursor': useRowMark(cursor, name) })
     }
     harness.mount(['a', 'b'].map(name => createElement(Row, { key: name, name })))
-    assert.deepEqual(harness.document.body.children.map((row: { dataset: { cursor: string } }) => row.dataset.cursor), ['false', 'true'])
+    assert.deepEqual(harness.document.body.children.map(row => (row as FakeElement).dataset.cursor), ['false', 'true'])
   })
 })

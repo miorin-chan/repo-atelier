@@ -49,7 +49,7 @@ export function serve(t: TestContext, setup: (cwd: string) => void, { below = ''
   const routes = createHandlers({
     fs: {
       ...base,
-      async stat(target: { targetKey: string }) {
+      async stat(target: { targetKey: string; displayPath: string }) {
         const info = await base.stat(target)
         return info === undefined ? undefined : { ...info, version: versionOf(target.targetKey) }
       },

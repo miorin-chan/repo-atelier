@@ -1,36 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { loadClientModule, t, withHarness } from './.helpers/keyboard-harness.mts'
+import { loadClientModule, t, withHarness, type FakeElement } from './.helpers/keyboard-harness.mts'
 
 const OPTION_IDS = ['staging', 'whole', 'split', 'wrap', 'cursor']
 
 /** The DSH icon each option draws through the host, when the host provides it. */
-const HOST_ICON = {
+const HOST_ICON: Record<string, string> = {
   staging: 'IconLayersOutlineRegular',
   split: 'IconCompareSplitOutlineRegular',
   wrap: 'IconWrapLinesOutlineRegular',
 }
 
+const globals = globalThis as { __ATELIER_TEST_PRIMITIVES__?: Record<string, unknown> }
+
 /** Install `primitives` on `globalThis.__ATELIER_TEST_PRIMITIVES__` for the duration of `run`. */
-async function withPrimitives(primitives, run) {
-  const previous = globalThis.__ATELIER_TEST_PRIMITIVES__
-  globalThis.__ATELIER_TEST_PRIMITIVES__ = primitives
+async function withPrimitives(primitives: Record<string, unknown>, run: () => Promise<void>) {
+  const previous = globals.__ATELIER_TEST_PRIMITIVES__
+  globals.__ATELIER_TEST_PRIMITIVES__ = primitives
   try {
     await run()
   } finally {
-    if (previous === undefined) delete globalThis.__ATELIER_TEST_PRIMITIVES__
-    else globalThis.__ATELIER_TEST_PRIMITIVES__ = previous
+    if (previous === undefined) delete globals.__ATELIER_TEST_PRIMITIVES__
+    else globals.__ATELIER_TEST_PRIMITIVES__ = previous
   }
 }
 
 /** A host icon component that records its name, size and class on the SVG it draws. */
-function hostIcon(react, name) {
-  return ({ size, className }) => react.createElement('svg', { 'data-host-icon': name, 'data-size': size, className })
+function hostIcon(react: { createElement: (...args: any[]) => unknown }, name: string) {
+  return ({ size, className }: { size?: number; className?: string }) =>
+    react.createElement('svg', { 'data-host-icon': name, 'data-size': size, className })
 }
 
 /** Mount the Render menu with every option, `wrap` checked, and open it. */
-async function openMenu(harness, rewritten = {}) {
+async function openMenu(harness: any, rewritten: Record<string, unknown> | null = {}) {
   const { RenderMenu } = await loadClientModule('src/react/detail/RenderMenu.tsx', harness)
   harness.mount(harness.react.createElement(RenderMenu, {
     t,
@@ -39,12 +42,12 @@ async function openMenu(harness, rewritten = {}) {
   }))
   harness.document.body.querySelector('.vcs-render-menu').querySelector('[type="button"]').props.onClick()
   await harness.settle()
-  return id => harness.document.body.querySelector(`[data-render-option="${id}"]`)
+  return (id: string) => harness.document.body.querySelector(`[data-render-option="${id}"]`)
 }
 
 /** The SVG children of one menu item, in order. */
-function icons(item) {
-  return item.children.filter(child => child?.tagName === 'SVG')
+function icons(item: FakeElement) {
+  return item.children.filter((child): child is FakeElement => typeof child === 'object' && child !== null && child.tagName === 'SVG')
 }
 
 test('every Render option leads with a panel icon when the host draws none', async () => {
@@ -64,7 +67,7 @@ test('every Render option leads with a panel icon when the host draws none', asy
 
 test('Render options draw DSH product icons from the host and keep the panel icons for the rest', async () => {
   await withHarness(async harness => {
-    const primitives = Object.fromEntries(Object.values(HOST_ICON).map(name => [name, hostIcon(harness.react, name)]))
+    const primitives = Object.fromEntries(Object.values(HOST_ICON).map(name => [name, hostIcon(harness.react as { createElement: (...args: any[]) => unknown }, name)]))
     await withPrimitives(primitives, async () => {
       const option = await openMenu(harness)
       for (const id of OPTION_IDS) {
@@ -98,12 +101,12 @@ test('a host icon member that is not a component falls back to the panel copy', 
 
 test('the Render menu offers the style of rewritten lines as one choice of three', async () => {
   await withHarness(async harness => {
-    const chosen = []
-    const open = async props => {
-      await openMenu(harness, { onDiffStyle: style => { chosen.push(style) }, ...props })
+    const chosen: string[] = []
+    const open = async (props: Record<string, unknown>) => {
+      await openMenu(harness, { onDiffStyle: (style: string) => { chosen.push(style) }, ...props })
       return harness.document.body.querySelectorAll('[role="menuitemradio"]')
     }
-    const read = (items, name) => items.map(item => item.attributes.get(name))
+    const read = (items: FakeElement[], name: string) => items.map(item => item.attributes.get(name))
     const items = await open({ diffStyle: 'lines' })
     assert.deepEqual(read(items, 'data-diff-style'), ['auto', 'lines', 'inline'])
     assert.deepEqual(read(items, 'aria-checked'), ['false', 'true', 'false'])

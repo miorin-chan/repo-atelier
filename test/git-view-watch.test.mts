@@ -118,7 +118,8 @@ test('an old colocated subscription never snapshots after its Git marker disappe
     subprocess: createFakeSubprocess({ env }),
     activity: { subscribe(listener: typeof emit) { emit = listener; return () => {} } },
   } as never
-  const backend = createBackends(host).get('jujutsu')!
+  const rawBackend = createBackends(host).get('jujutsu')!
+  const backend = rawBackend as typeof rawBackend & { snapshot: NonNullable<typeof rawBackend['snapshot']> }
   const snapshots = t.mock.method(backend, 'snapshot', async () => {})
   const files = { directory: () => null, tree: async () => () => {} }
   const hub = createWatchHub(host, { files })

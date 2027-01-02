@@ -25,7 +25,7 @@ test('a maintenance release starts at the selected tag and publishes only the ch
   run('add', 'draft.txt')
   const index = run('write-tree')
   const tags = await get('refs', { kind: 'tag', search: 'v1.2.0' })
-  assert.deepEqual(tags.body.entries.map(entry => entry.name), ['v1.2.0', 'v1.2.0-rc'])
+  assert.deepEqual(tags.body.entries.map((entry: { name: string }) => entry.name), ['v1.2.0', 'v1.2.0-rc'])
   const { ref, oid, sha } = tags.body.entries[0]
   assert.equal(sha, released)
   assert.notEqual(oid, sha)

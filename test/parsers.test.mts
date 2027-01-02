@@ -45,7 +45,7 @@ const NUL = '\u0000'
 const SHA = 'a'.repeat(40)
 
 /** Join records the way git does, with a trailing terminator. */
-function z(parts) {
+function z(parts: string[]) {
   return `${parts.join(NUL)}${NUL}`
 }
 
@@ -316,11 +316,11 @@ test('annotateRemoteRefs splits remote refs with the longest configured remote a
   const commits = [{
     sha: SHA,
     refs: [
-      { name: 'main', kind: 'branch', current: true },
-      { name: 'origin/main', kind: 'remote' },
-      { name: 'upstream/feature/x', kind: 'remote' },
-      { name: 'origin/HEAD', kind: 'remote' },
-      { name: 'v1', kind: 'tag' },
+      { name: 'main', kind: 'branch' as const, current: true as const },
+      { name: 'origin/main', kind: 'remote' as const },
+      { name: 'upstream/feature/x', kind: 'remote' as const },
+      { name: 'origin/HEAD', kind: 'remote' as const },
+      { name: 'v1', kind: 'tag' as const },
     ],
   }]
   const annotated = annotateRemoteRefs(commits, ['origin', 'upstream'])
@@ -330,7 +330,7 @@ test('annotateRemoteRefs splits remote refs with the longest configured remote a
     { name: 'upstream/feature/x', kind: 'remote', remote: 'upstream', branch: 'feature/x' },
     { name: 'v1', kind: 'tag' },
   ])
-  assert.equal(commits[0].refs[1].remote, undefined, 'the parsed commits are not mutated')
+  assert.equal((commits[0].refs[1] as { remote?: string }).remote, undefined, 'the parsed commits are not mutated')
 
   const nested = annotateRemoteRefs(
     [{ refs: [{ name: 'foo/bar/topic', kind: 'remote' }] }],
@@ -344,7 +344,7 @@ test('annotateRemoteRefs splits remote refs with the longest configured remote a
   })
 
   // Without its remote's configuration a ref cannot be split, so nothing tells a symbolic HEAD from a branch.
-  const unknown = [{ name: 'other/topic', kind: 'remote' }, { name: 'other/HEAD', kind: 'remote' }]
+  const unknown = [{ name: 'other/topic', kind: 'remote' as const }, { name: 'other/HEAD', kind: 'remote' as const }]
   assert.deepEqual(annotateRemoteRefs([{ refs: unknown }], ['origin'])[0].refs, unknown)
 })
 
@@ -546,6 +546,7 @@ test('parseJjCommit reads parents, refs, times, and descriptions', () => {
     tags: [JSON.stringify({ name: 'v1', remote: null })],
   }
   const commit = parseJjCommit(record)
+  assert.ok(commit !== undefined)
   assert.equal(commit.sha, record.sha)
   assert.equal(commit.changeId, 'abcdefghijkl')
   assert.deepEqual(commit.parents, ['b'.repeat(40)])
@@ -587,9 +588,9 @@ test('mergeJjFiles pairs counts and keeps rename sources only for renames and co
     JSON.stringify({ path: 'renamed.txt', added: 0, removed: 0, status: 'R' }),
   ])
   const files = mergeJjFiles([
-    parseJjEntry({ path: 'a.txt', source: 'a.txt', status: 'M', fileType: 'file' }),
-    parseJjEntry({ path: 'renamed.txt', source: 'old.txt', status: 'R', fileType: 'file' }),
-    parseJjEntry({ path: 'conflict.txt', source: 'conflict.txt', status: 'M', fileType: 'conflict', conflict: true }),
+    parseJjEntry({ path: 'a.txt', source: 'a.txt', status: 'M', fileType: 'file' })!,
+    parseJjEntry({ path: 'renamed.txt', source: 'old.txt', status: 'R', fileType: 'file' })!,
+    parseJjEntry({ path: 'conflict.txt', source: 'conflict.txt', status: 'M', fileType: 'conflict', conflict: true })!,
   ], stats)
   assert.deepEqual(files[0], { path: 'a.txt', status: 'M', added: 2, deleted: 1, binary: false })
   assert.deepEqual(files[1], {

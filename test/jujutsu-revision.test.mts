@@ -27,7 +27,7 @@ function fixture(...args: Parameters<typeof jujutsuFixture>) {
     action, target, head: id(), ...options,
   })
   const get = (params: Record<string, string | string[] | boolean>) => {
-    assert.ok(revision?.methods.includes('GET'), `GET ${path} is registered`)
+    assert.ok(revision && revision.methods.includes('GET'), `GET ${path} is registered`)
     const fields = Object.entries(params).map(([key, value]) => [key, typeof value === 'boolean' ? String(value) : value])
     return callJson(revision.fetch, route(path, { scopeId: 'session', repo, selected: repo, ...Object.fromEntries(fields) }))
   }
@@ -44,7 +44,7 @@ function fixture(...args: Parameters<typeof jujutsuFixture>) {
     return { info, form }
   }
   const post = (body: object) => {
-    assert.ok(revision?.methods.includes('POST'), `POST ${path} is registered`)
+    assert.ok(revision && revision.methods.includes('POST'), `POST ${path} is registered`)
     return postJson(revision.fetch, path, { scopeId: 'session', repo, selected: [repo], ...body })
   }
   async function apply<T extends RevisionQuery>(form: T): Promise<RevisionResult> {
@@ -612,7 +612,7 @@ test('revision requests reject malformed ids, selection, scope and action fields
     { action: 'delete' }, { target: '@' }, { target: `${target} | @` }, { target: target.slice(0, 12) },
     { head: '@' }, { selected: [] }, { selected: [repo, review] }, { selected: [repo, repo] },
   ]) {
-    refused(await get({ ...params, ...invalid }), 400, 'bad-request')
+    refused(await get({ ...params, ...invalid } as Record<string, string | string[] | boolean>), 400, 'bad-request')
     refused(await post({ ...form, ...invalid }), 400, 'bad-request')
   }
   for (const invalid of [
@@ -626,7 +626,7 @@ test('revision requests reject malformed ids, selection, scope and action fields
     { action: 'split', files: ['file'] }, { action: 'split', files: ['file'], description: 'invalid\0message' },
   ]) refused(await post({ ...form, ...invalid }), 400, 'bad-request')
   for (const invalid of [{ selected: [review] }, { scopeId: 'unknown' }, { scopeId: 'legacy' }]) {
-    refused(await get({ ...params, ...invalid }), 403, 'forbidden')
+    refused(await get({ ...params, ...invalid } as unknown as Record<string, string | string[] | boolean>), 403, 'forbidden')
     refused(await post({ ...form, ...invalid }), 403, 'forbidden')
   }
   assert.equal(op(), before)

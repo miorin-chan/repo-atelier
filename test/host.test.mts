@@ -21,9 +21,11 @@ import {
 import { mkdir, readFile, readdir, realpath, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, basename } from 'node:path'
 import { tmpdir } from 'node:os'
+import type { FSWatcher, watch as fsWatch } from 'node:fs'
 
 import { applyTestHost as apply, createHandlers } from './.helpers/fake-host.mts'
 import { createHandlers as createEngineHandlers, createWatchHub } from '../dist/node/index.js'
+import type { AtelierActivityEvent, AtelierFsTarget, AtelierHost, RouteHandler, VcsRouteHandlers } from '../dist/node/index.js'
 import { OVERVIEW_GRAPH_MAX } from '../dist/node/git/overview.js'
 import {
   BATCH_CONCURRENCY_DEFAULT, BATCH_CONCURRENCY_MAX, BATCH_CONCURRENCY_MIN,
@@ -44,6 +46,7 @@ import {
   postJson,
   route,
 } from './.helpers/host-harness.mts'
+import type { FakeSpawnSpec } from './.helpers/host-harness.mts'
 
 // Keep the fixtures independent of the user's global git configuration.
 const GIT_ENV = applyGitTestEnv()
@@ -75,7 +78,7 @@ const JJ_ENV = { ...process.env }
  * @param {string[]} args - jj arguments.
  * @returns {string} trimmed stdout.
  */
-function jj(cwd, args) {
+function jj(cwd: string, args: string[]): string {
   return execFileSync('jj', args, { cwd, env: JJ_ENV, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 }
 
@@ -229,7 +232,7 @@ const mergePath = realpathSync(fixture.merge)
 const jjPath = fixture.jj === null ? null : realpathSync(fixture.jj)
 const HAS_JJ_WORKSPACE_ROOTS = HAS_JJ && (() => {
   try {
-    return jj(jjPath, ['--ignore-working-copy', 'workspace', 'list', '-T', 'if(current_workspace, root)']) === jjPath
+    return jj(jjPath!, ['--ignore-working-copy', 'workspace', 'list', '-T', 'if(current_workspace, root)']) === jjPath
   } catch {
     return false
   }
@@ -252,9 +255,9 @@ const sessions = new Map([
 if (fixture.jj !== null) sessions.set('s-jj', { header: { cwd: fixture.jj } })
 
 /** A host context the handlers accept. */
-function createHost(overrides = {}) {
+function createHost(overrides: Record<string, any> = {}): any {
   return {
-    sessions: { get: id => sessions.get(id), list: () => [...sessions.values()] },
+    sessions: { get: (id: string) => sessions.get(id), list: () => [...sessions.values()] },
     fs: fakeFs,
     subprocess: fakeSubprocess,
     ...overrides,
@@ -272,7 +275,7 @@ test('repositories lists the enclosing repository and one-level children only', 
   assert.equal(body.cwd, mainPath)
   assert.equal(body.truncation, null)
   assert.deepEqual(
-    body.repositories.map(repo => [basename(repo.path), repo.enclosing]),
+    body.repositories.map((repo: any) => [basename(repo.path), repo.enclosing]),
     [['main', true], ['nested', false]],
   )
   assert.equal(body.repositories[0].path, mainPath)
@@ -283,7 +286,7 @@ test('repositories lists the enclosing repository and one-level children only', 
   assert.equal(body.repositories[0].capabilities.tagOps, true)
   assert.equal(body.repositories[0].capabilities.commitOps, true)
   assert.equal(body.repositories[0].capabilities.stashOps, true)
-  assert.deepEqual(body.repositories[0].capabilities.ranges.map(range => range.value), ['all', 'HEAD'])
+  assert.deepEqual(body.repositories[0].capabilities.ranges.map((range: any) => range.value), ['all', 'HEAD'])
   assert.equal(body.repositories[0].capabilities.defaultRange, 'all')
 })
 
@@ -303,24 +306,26 @@ const REPOSITORY_PREVIEW_ROUTE = '/api/vcs.repository-preview'
 const WATCH_ROUTE = '/api/vcs.watch'
 
 /** Consume frames from the registered watch route while retaining a pending read across assertions. */
-async function watchStream(t, handler, params) {
+async function watchStream(t: TestContext, handler: RouteHandler, params: Record<string, unknown> = {}) {
   const controller = new AbortController()
   t.after(() => controller.abort())
   const response = await handler(new Request(`http://127.0.0.1${route(WATCH_ROUTE, params)}`, { signal: controller.signal }))
   assert.equal(response.status, 200)
-  assert.match(response.headers.get('content-type'), /^text\/event-stream/u)
-  const reader = response.body.getReader()
+  assert.match(response.headers.get('content-type') ?? '', /^text\/event-stream/u)
+  const reader = response.body!.getReader()
   const decoder = new TextDecoder()
-  let pending
-  async function next(timeout = 4_000) {
+  let pending: ReturnType<typeof reader.read> | undefined
+  async function next(timeout = 4_000): Promise<{ event: string, data?: any } | null> {
     pending ??= reader.read()
-    let timer
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const result = await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve(null), timeout) })])
+      const result = await Promise.race([pending, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), timeout) })])
       if (result === null) return null
       pending = undefined
       if (result.done) return { event: 'closed' }
-      const [, event, data] = /^event: (\w+)\ndata: (.*)\n\n$/u.exec(decoder.decode(result.value))
+      const match = /^event: (\w+)\ndata: (.*)\n\n$/u.exec(decoder.decode(result.value))
+      assert.ok(match !== null)
+      const [, event, data] = match
       return { event, data: JSON.parse(data) }
     } finally {
       clearTimeout(timer)
@@ -331,8 +336,8 @@ async function watchStream(t, handler, params) {
     next,
     abort: () => controller.abort(),
     cancel: () => reader.cancel(),
-    async domain(domain) {
-      let frame
+    async domain(domain: string) {
+      let frame: { event: string, data?: any } | null
       do {
         frame = await next()
         assert.equal(frame?.event, 'invalidate', `expected an invalidation for ${domain}`)
@@ -342,31 +347,31 @@ async function watchStream(t, handler, params) {
   }
 }
 
-function watchingHost(session, overrides) {
-  const routes = new Map()
-  const listeners = new Map()
-  const cleanups = []
+function watchingHost(session: { id: string, header: { cwd?: string } }, overrides?: Record<string, any>) {
+  const routes = new Map<string, RouteHandler>()
+  const listeners = new Map<string, Set<(...args: any[]) => void>>()
+  const cleanups: (() => void)[] = []
   apply(createHost({
-    sessions: { get: id => id === session.id ? session : undefined },
-    effect(register) { cleanups.push(register()) },
-    on(event, listener) {
+    sessions: { get: (id: string) => id === session.id ? session : undefined },
+    effect(register: () => () => void) { cleanups.push(register()) },
+    on(event: string, listener: (...args: any[]) => void) {
       if (!listeners.has(event)) listeners.set(event, new Set())
-      listeners.get(event).add(listener)
-      return () => listeners.get(event).delete(listener)
+      listeners.get(event)!.add(listener)
+      return () => listeners.get(event)!.delete(listener)
     },
-    connection: { fetch: { register(route) { routes.set(route.path, route.fetch); return () => routes.delete(route.path) } } },
+    connection: { fetch: { register(route: { path: string, fetch: RouteHandler }) { routes.set(route.path, route.fetch); return () => routes.delete(route.path) } } },
     ...overrides,
   }))
   return {
     routes,
     dispose() { for (const off of cleanups.reverse()) off() },
-    event(type, data, seq) {
+    event(type: string, data: unknown, seq: number) {
       for (const listener of listeners.get('session/event') ?? []) listener(session, { type, data, seq })
     },
   }
 }
 
-function watchFixture(t, vcs = 'git', overrides) {
+function watchFixture(t: TestContext, vcs = 'git', overrides?: Record<string, any>) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-watch-')))
   const root = join(scratch, 'root')
   mkdirSync(root)
@@ -386,22 +391,22 @@ function watchFixture(t, vcs = 'git', overrides) {
     host.dispose()
     rmSync(scratch, { recursive: true, force: true })
   })
-  return { ...host, scratch, root, params: { scopeId, repo: root }, handler: host.routes.get(WATCH_ROUTE) }
+  return { ...host, scratch, root, params: { scopeId, repo: root }, handler: host.routes.get(WATCH_ROUTE)! }
 }
 
 test('the watch probe names the failure of a host that refuses file watching, and accepts one that reports events', async () => {
-  const watcher = () => Object.assign(new EventEmitter(), { close() {} })
+  const watcher = () => Object.assign(new EventEmitter(), { close() {} }) as unknown as FSWatcher
   const refused = Object.assign(new Error('too many open files'), { code: 'EMFILE' })
-  assert.match(String(await nativeWatchProblem(() => { throw refused })), /EMFILE/u)
-  assert.match(String(await nativeWatchProblem(() => {
+  assert.match(String(await nativeWatchProblem((() => { throw refused }) as unknown as typeof fsWatch)), /EMFILE/u)
+  assert.match(String(await nativeWatchProblem((() => {
     const handle = watcher()
     setImmediate(() => handle.emit('error', refused))
     return handle
-  })), /EMFILE/u)
-  assert.equal(await nativeWatchProblem((_path, listener) => {
+  }) as unknown as typeof fsWatch)), /EMFILE/u)
+  assert.equal(await nativeWatchProblem(((_path: unknown, listener: (event: string, filename: string) => void) => {
     setImmediate(() => listener('rename', 'probe'))
     return watcher()
-  }), false)
+  }) as unknown as typeof fsWatch), false)
 })
 
 test('watch validates targets and streams selected Git worktree and shared metadata changes', { skip: NO_WATCH, timeout: 16_000 }, async t => {
@@ -417,7 +422,7 @@ test('watch validates targets and streams selected Git worktree and shared metad
     [{ ...params, worktree: [linked, linked] }, 'bad-request'],
     [{ ...params, worktree: scratch }, 'not-a-repo'],
     [{ scopeId: params.scopeId, worktree: [linked] }, 'bad-request'],
-  ]) assert.equal((await call(handler, route(WATCH_ROUTE, input))).body.error.code, code)
+  ] as [Record<string, unknown>, string][]) assert.equal((await call(handler, route(WATCH_ROUTE, input))).body.error.code, code)
 
   const stream = await watchStream(t, handler, { ...params, worktree: [linked] })
   writeFileSync(join(root, 'folder', 'file.txt'), 'unselected\n')
@@ -477,15 +482,15 @@ test('watch refreshes Git status and history when a reftable changes', { skip: N
 })
 
 test('watch holds write notifications behind the route lock and preserves uncovered domains', { skip: NO_WATCH, timeout: 12_000 }, async t => {
-  let release
-  let started
-  const entered = new Promise(resolve => { started = resolve })
-  const gate = new Promise(resolve => { release = resolve })
+  let release!: () => void
+  let started!: () => void
+  const entered = new Promise<void>(resolve => { started = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
   t.after(() => release())
   const { handler, params, root, routes } = watchFixture(t, 'git', {
     subprocess: {
       ...fakeSubprocess,
-      spawn(spec) {
+      spawn(spec: FakeSpawnSpec) {
         const handle = fakeSubprocess.spawn(spec)
         if (!spec.argv.includes('switch')) return handle
         started()
@@ -497,8 +502,8 @@ test('watch holds write notifications behind the route lock and preserves uncove
     watchStream(t, handler, { ...params, client: 'panel-owner' }),
     watchStream(t, handler, { ...params, client: 'panel-other' }),
   ])
-  function switchTo(branch) {
-    return routes.get('/api/vcs.switch')(new Request('http://127.0.0.1/api/vcs.switch', {
+  function switchTo(branch: string) {
+    return routes.get('/api/vcs.switch')!(new Request('http://127.0.0.1/api/vcs.switch', {
       method: 'POST', body: JSON.stringify({ ...params, branch }),
       headers: { 'content-type': 'application/json', 'X-VCS-Client': 'panel-owner' },
     }))
@@ -526,17 +531,17 @@ test('watch holds write notifications behind the route lock and preserves uncove
 })
 
 test('Git status shares one subprocess across requests and lets a caller abort independently', { timeout: 8_000 }, async t => {
-  let release
-  let entered
+  let release!: () => void
+  let entered!: () => void
   let started = 0
   let aborted = 0
-  const firstStart = new Promise(resolve => { entered = resolve })
-  const gate = new Promise(resolve => { release = resolve })
+  const firstStart = new Promise<void>(resolve => { entered = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
   t.after(() => release())
   const { params, routes } = watchFixture(t, 'git', {
     subprocess: {
       ...fakeSubprocess,
-      spawn(spec) {
+      spawn(spec: FakeSpawnSpec) {
         const handle = fakeSubprocess.spawn(spec)
         if (!spec.argv.includes('status')) return handle
         started += 1
@@ -546,8 +551,8 @@ test('Git status shares one subprocess across requests and lets a caller abort i
       },
     },
   })
-  const handler = routes.get('/api/vcs.status')
-  const status = signal => handler(new Request(`http://127.0.0.1${route('/api/vcs.status', params)}`, { signal }))
+  const handler = routes.get('/api/vcs.status')!
+  const status = (signal?: AbortSignal) => handler(new Request(`http://127.0.0.1${route('/api/vcs.status', params)}`, { signal }))
   const first = new AbortController()
   const original = status(first.signal)
   await firstStart
@@ -564,16 +569,16 @@ test('Git status shares one subprocess across requests and lets a caller abort i
 })
 
 for (const change of ['file save', 'index replacement']) test(`${change} queues fresh Git status behind the older read`, { skip: NO_WATCH, timeout: 8_000 }, async t => {
-  let release
-  let firstStatus
+  let release!: () => void
+  let firstStatus!: () => void
   let statusReads = 0
-  const scanned = new Promise(resolve => { firstStatus = resolve })
-  const gate = new Promise(resolve => { release = resolve })
+  const scanned = new Promise<void>(resolve => { firstStatus = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
   t.after(() => release())
   const { handler: watch, params, root, routes } = watchFixture(t, 'git', {
     subprocess: {
       ...fakeSubprocess,
-      spawn(spec) {
+      spawn(spec: FakeSpawnSpec) {
         const handle = fakeSubprocess.spawn(spec)
         if (!spec.argv.includes('status') || ++statusReads > 1) return handle
         return {
@@ -586,7 +591,7 @@ for (const change of ['file save', 'index replacement']) test(`${change} queues 
   const file = join(root, 'folder', 'file.txt')
   if (change === 'index replacement') writeFileSync(file, 'to stage\n')
   const stream = await watchStream(t, watch, params)
-  const status = () => call(routes.get('/api/vcs.status'), route('/api/vcs.status', params))
+  const status = () => call(routes.get('/api/vcs.status')!, route('/api/vcs.status', params))
   const original = status()
   await scanned
   if (change === 'index replacement') git(root, ['add', 'folder/file.txt'])
@@ -612,10 +617,10 @@ test('watch with no repository streams repository discovery and handles reader c
   initRepo(root)
   assert.deepEqual(await stream.domain('repositories'), { domains: ['repositories'] })
   await stream.cancel()
-  assert.equal((await stream.next()).event, 'closed')
+  assert.equal((await stream.next())!.event, 'closed')
 })
 
-function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
+function repositoryDiscoveryFixture(t: TestContext, { jujutsu = false } = {}) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-discovery-')))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const workspace = join(scratch, 'workspace')
@@ -639,32 +644,32 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
   git(gitRepo, ['add', 'tracked.txt'])
   git(gitRepo, ['commit', '-qm', 'nested repository commit'])
 
-  const routes = new Map()
-  const disposers = []
-  const directoriesListed = []
-  let beforeConfigWrite
+  const routes = new Map<string, { path: string, methods: string[], fetch: RouteHandler }>()
+  const disposers: (() => unknown)[] = []
+  const directoriesListed: string[] = []
+  let beforeConfigWrite: (() => void) | undefined
   const sessionDirectories = new Map([['root', workspace], ['child', plain]])
-  async function statVersion(file) {
+  async function statVersion(file: string) {
     const info = await stat(file, { bigint: true })
     return `${info.ino}:${info.mtimeNs}:${info.size}`
   }
   apply(createHost({
     sessions: {
-      get(id) {
+      get(id: string) {
         const cwd = sessionDirectories.get(id)
         return cwd === undefined ? undefined : { header: { cwd } }
       },
     },
     fs: {
       ...fakeFs,
-      async stat(target) {
+      async stat(target: AtelierFsTarget) {
         const info = await fakeFs.stat(target)
         if (info === undefined) return undefined
         return { ...info, version: await statVersion(target.displayPath) }
       },
-      async writeText(target, text, guard, signal, callerPolicy) {
+      async writeText(target: AtelierFsTarget, text: string, guard: any, signal: AbortSignal | undefined, callerPolicy: any) {
         signal?.throwIfAborted()
-        const cwd = sessionDirectories.get(callerPolicy.scope)
+        const cwd = sessionDirectories.get(callerPolicy.scope)!
         assert.deepEqual(callerPolicy, { mode: 'workspace-write', workspaceRoot: cwd, scope: callerPolicy.scope })
         assert.ok(
           target.displayPath === join(cwd, '.kanon', 'repositories.json')
@@ -678,7 +683,7 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
           try {
             await writeFile(target.displayPath, text, { flag: 'wx' })
           } catch (error) {
-            if (error.code === 'EEXIST') throw Object.assign(error, { code: 'FS_ALREADY_EXISTS' })
+            if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw Object.assign(error as Error, { code: 'FS_ALREADY_EXISTS' })
             throw error
           }
         } else {
@@ -689,17 +694,17 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
           await writeFile(target.displayPath, text)
         }
       },
-      listDir(target, signal) {
+      listDir(target: AtelierFsTarget, signal?: AbortSignal) {
         directoriesListed.push(target.displayPath)
         return fakeFs.listDir(target, signal)
       },
     },
-    effect(register) {
+    effect(register: () => () => unknown) {
       disposers.push(register())
     },
     connection: {
       fetch: {
-        register(registered) {
+        register(registered: { path: string, methods: string[], fetch: RouteHandler }) {
           assert.ok(!routes.has(registered.path), `Duplicate exact route: ${registered.path}`)
           routes.set(registered.path, registered)
           return () => {}
@@ -711,12 +716,12 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
     for (const dispose of disposers.reverse()) await dispose()
   })
 
-  async function request(method, path, params = {}, headers = {}) {
+  async function request(method: string, path: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) {
     const registered = routes.get(path)
     assert.ok(registered?.methods.includes(method), `Host registered ${method} ${path}`)
     const input = { scopeId: 'root', ...params }
     const url = method === 'GET' ? route(path, input) : path
-    const response = await registered.fetch(new Request(`http://127.0.0.1${url}`, {
+    const response = await registered!.fetch(new Request(`http://127.0.0.1${url}`, {
       method,
       headers: method === 'GET' ? headers : { 'content-type': 'application/json', ...headers },
       body: method === 'GET' ? undefined : JSON.stringify(input),
@@ -726,23 +731,23 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
 
   return {
     workspace, configPath, panelConfigPath, gitRepo, deeperRepo, outside, plain, directoriesListed,
-    get: (path, params) => request('GET', path, params),
-    post: (path, params, headers) => request('POST', path, params, headers),
-    onConfigWrite(callback) { beforeConfigWrite = callback },
-    writeConfig(config) {
+    get: (path: string, params: Record<string, unknown> = {}) => request('GET', path, params),
+    post: (path: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) => request('POST', path, params, headers),
+    onConfigWrite(callback: () => void) { beforeConfigWrite = callback },
+    writeConfig(config: unknown) {
       mkdirSync(dirname(configPath), { recursive: true })
       writeFileSync(configPath, typeof config === 'string' ? config : JSON.stringify(config))
     },
-    writePanelConfig(config) {
+    writePanelConfig(config: unknown) {
       mkdirSync(dirname(panelConfigPath), { recursive: true })
       writeFileSync(panelConfigPath, typeof config === 'string' ? config : JSON.stringify(config))
     },
   }
 }
 
-function repositoryPaths(answer) {
+function repositoryPaths(answer: { status: number, body: any }) {
   assert.equal(answer.status, 200)
-  return answer.body.repositories.map(repo => repo.path).sort()
+  return answer.body.repositories.map((repo: any) => repo.path).sort()
 }
 
 test('registered repository scan respects discovery rules and does not write configuration', async t => {
@@ -788,10 +793,10 @@ test('configured directory discovery is shallow, merges sources, and authorizes 
   assert.deepEqual(repositoryPaths(listing), [f.workspace, f.gitRepo, f.deeperRepo].sort())
   assert.equal(listing.body.truncation, null)
   assert.deepEqual(listing.body.unlistedHint, [])
-  const discovered = listing.body.repositories.find(repo => repo.path === f.gitRepo)
+  const discovered = listing.body.repositories.find((repo: any) => repo.path === f.gitRepo)
   assert.equal(discovered.vcs, 'git')
-  assert.ok(discovered.sources.some(source => source.kind === 'directory' && source.path === 'plugins'))
-  assert.ok(discovered.sources.some(source => source.kind === 'repository' && source.path === 'plugins/one'))
+  assert.ok(discovered.sources.some((source: any) => source.kind === 'directory' && source.path === 'plugins'))
+  assert.ok(discovered.sources.some((source: any) => source.kind === 'repository' && source.path === 'plugins/one'))
 
   const before = await f.get(REPOSITORY_CONFIG_ROUTE)
   assert.equal(before.status, 200)
@@ -851,7 +856,7 @@ test('the configured repository limit bounds discovery, round-trips through a sa
   f.writeConfig({ scanDirectories: ['many'], repositoryLimit: 3 })
   const limited = await f.get('/api/vcs.repositories')
   assert.equal(limited.body.repositories.length, 3)
-  assert.ok(limited.body.repositories.some(repo => repo.path === f.workspace))
+  assert.ok(limited.body.repositories.some((repo: any) => repo.path === f.workspace))
   assert.equal(limited.body.truncation, 'repository-limit')
   assert.equal((await f.get(REPOSITORY_CONFIG_ROUTE)).body.repositoryLimit, 3)
 
@@ -943,7 +948,7 @@ test('a real configured Jujutsu workspace remains independently browsable', { sk
 
   const listing = await f.get('/api/vcs.repositories')
   assert.deepEqual(repositoryPaths(listing), [f.workspace, jjRepo].sort())
-  assert.equal(listing.body.repositories.find(repo => repo.path === jjRepo).vcs, 'jujutsu')
+  assert.equal(listing.body.repositories.find((repo: any) => repo.path === jjRepo).vcs, 'jujutsu')
   const preview = await f.get(REPOSITORY_PREVIEW_ROUTE, { path: 'projects/deep/jujutsu', kind: 'repository' })
   assert.deepEqual(repositoryPaths(preview), ['projects/deep/jujutsu'])
   assert.equal(preview.body.repositories[0].vcs, 'jujutsu')
@@ -979,7 +984,7 @@ test('a colocated child uses JJ across listing, preview, and status while backen
   assert.equal(valid.status, 200)
   assert.equal(valid.body.error, undefined)
 
-  const save = extra => f.post(REPOSITORY_CONFIG_ROUTE, { revision: valid.body.revision, ...rules, batchConcurrency: 2, ...extra })
+  const save = (extra: Record<string, unknown>) => f.post(REPOSITORY_CONFIG_ROUTE, { revision: valid.body.revision, ...rules, batchConcurrency: 2, ...extra })
   for (const input of [{ backends: [] }, { migrate: true }]) {
     const denied = await save(input)
     assert.equal(denied.status, 400)
@@ -988,7 +993,7 @@ test('a colocated child uses JJ across listing, preview, and status while backen
   }
 
   const listing = await f.get('/api/vcs.repositories')
-  const entry = listing.body.repositories.find(row => row.path === repo)
+  const entry = listing.body.repositories.find((row: any) => row.path === repo)
   assert.equal(entry.vcs, 'jujutsu')
   assert.deepEqual(entry.availableVcs, ['jujutsu', 'git'])
   const preview = await f.get(REPOSITORY_PREVIEW_ROUTE, { path: 'plugins/two', kind: 'repository' })
@@ -1330,7 +1335,7 @@ test('repositories distinguishes unknown sessions from sessions without a cwd', 
   assert.equal(noSessionId.body.error.code, 'bad-request')
 })
 
-function linkedWorktreeFixture(t) {
+function linkedWorktreeFixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-worktrees-')))
   t.after(() => { rmSync(root, { recursive: true, force: true }) })
   const source = join(root, 'source')
@@ -1344,29 +1349,29 @@ function linkedWorktreeFixture(t) {
     ['source', { header: { cwd: source } }],
     ['linked', { header: { cwd: linked } }],
   ])
-  const host = createHost({ sessions: { get: id => worktreeSessions.get(id), list: () => [...worktreeSessions.values()] } })
+  const host = createHost({ sessions: { get: (id: string) => worktreeSessions.get(id), list: () => [...worktreeSessions.values()] } })
   return { root, source, linked, repo: { scopeId: 'source', repo: source }, handlers: createHandlers(host) }
 }
 
-function lifecycleRequest(handlers, scope, body, headers = {}) {
+function lifecycleRequest(handlers: VcsRouteHandlers, scope: Record<string, unknown>, body: Record<string, unknown>, headers: Record<string, string> = {}) {
   return handlers.worktreeOp(new Request('http://127.0.0.1/api/vcs.worktree', {
     method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...scope, ...body }),
-  })).then(async response => ({ status: response.status, ...await response.json() }))
+  })).then(async (response: Response) => ({ status: response.status, ...await response.json() }))
 }
 
-function lifecycleFixture(t, kind) {
+function lifecycleFixture(t: TestContext, kind: string) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-lifecycle-')))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const source = join(scratch, 'source')
   const active = new Map([['source', { header: { cwd: source } }]])
-  let effective
+  let effective: string | undefined
   const ctx = createHost({
-    sessions: { get: id => active.get(id), list: () => [...active.values()] },
-    workingDirectory: { get: session => session === active.get('source') ? effective : undefined },
+    sessions: { get: (id: string) => active.get(id), list: () => [...active.values()] },
+    workingDirectory: { get: (session: unknown) => session === active.get('source') ? effective : undefined },
   })
   if (kind === 'git') initRepo(source)
   else jj(scratch, ['git', 'init', kind === 'colocated' ? '--colocate' : '--no-colocate', source])
-  return { scratch, source, active, setEffective: path => { effective = path }, ctx }
+  return { scratch, source, active, setEffective: (path: string | undefined) => { effective = path }, ctx }
 }
 
 test('Git lifecycle uses explicit bases, checks out only free local branches, and rechecks a clean preview before removal', async t => {
@@ -1383,7 +1388,7 @@ test('Git lifecycle uses explicit bases, checks out only free local branches, an
   const tip = git(source, ['rev-parse', 'HEAD'])
   const handlers = createHandlers(ctx)
   const scope = { scopeId: 'source', repo: source }
-  const run = (body, headers) => lifecycleRequest(handlers, scope, body, headers)
+  const run = (body: Record<string, unknown>, headers?: Record<string, string>) => lifecycleRequest(handlers, scope, body, headers)
   const left = join(scratch, 'with space')
   assert.deepEqual(await run({ action: 'create', path: '../with space', name: 'topic/one', revision: base }), { status: 200, path: left })
   assert.equal(git(left, ['symbolic-ref', 'HEAD']), 'refs/heads/topic/one')
@@ -1397,7 +1402,7 @@ test('Git lifecycle uses explicit bases, checks out only free local branches, an
   assert.equal(git(existing, ['symbolic-ref', 'HEAD']), 'refs/heads/available')
   assert.equal(git(existing, ['rev-parse', 'HEAD']), base)
   const branches = await call(handlers.branches, route('/api/vcs.branches', scope))
-  assert.equal(branches.body.branches.find(branch => branch.name === 'available').occupied, true)
+  assert.equal(branches.body.branches.find((branch: any) => branch.name === 'available').occupied, true)
   for (const [body, code] of [
     [{ action: 'create', path: '../busy', mode: 'existing', name: 'available' }, 'branch-in-use'],
     [{ action: 'create', path: '../missing-branch', mode: 'existing', name: 'missing' }, 'branch-invalid'],
@@ -1406,7 +1411,7 @@ test('Git lifecycle uses explicit bases, checks out only free local branches, an
     [{ action: 'create', path: '../../outside' }, 'worktree-path-invalid'],
     [{ action: 'create', path: '.git/checkout' }, 'worktree-path-invalid'],
     [{ action: 'create', path: existing, name: 'untouched' }, 'worktree-exists'],
-  ]) assert.equal((await run(body)).error?.code, code)
+  ] as [Record<string, unknown>, string][]) assert.equal((await run(body)).error?.code, code)
   symlinkSync(scratch, join(source, 'alias'))
   assert.equal((await run({ action: 'create', path: 'alias/escape' })).error?.code, 'worktree-path-invalid')
   assert.equal((await run({ action: 'create', path: '../denied' }, { 'sec-fetch-site': 'cross-site' })).error?.code, 'forbidden')
@@ -1440,12 +1445,12 @@ test('Git lifecycle serializes writes through different checkouts of the same st
   active.set('independent', { header: { cwd: independent } })
   const { createBackends } = await import('../dist/node/vcs/index.js')
   const backends = createBackends(ctx)
-  const backend = backends.get('git')
-  const originalCreate = backend.createWorktree.bind(backend)
-  let reportStarted
-  let release
-  const started = new Promise(resolve => { reportStarted = resolve })
-  const hold = new Promise(resolve => { release = resolve })
+  const backend = backends.get('git')!
+  const originalCreate = backend.createWorktree!.bind(backend)
+  let reportStarted!: () => void
+  let release!: () => void
+  const started = new Promise<void>(resolve => { reportStarted = resolve })
+  const hold = new Promise<void>(resolve => { release = resolve })
   backend.createWorktree = async (...args) => {
     if (args[0] === source) {
       reportStarted()
@@ -1456,7 +1461,7 @@ test('Git lifecycle serializes writes through different checkouts of the same st
   const handlers = createHandlers(ctx, { backends })
   const created = lifecycleRequest(handlers, { scopeId: 'source', repo: source }, { action: 'create', path: '../first' })
   try {
-    await Promise.race([started, created.then(answer => assert.fail(JSON.stringify(answer)))])
+    await Promise.race([started, created.then((answer: any) => assert.fail(JSON.stringify(answer)))])
     const busy = await lifecycleRequest(handlers, { scopeId: 'sibling', repo: sibling }, { action: 'create', path: '../second' })
     assert.equal(busy.error?.code, 'busy')
     const other = { scopeId: 'independent', repo: independent }
@@ -1481,7 +1486,7 @@ test('Git lifecycle reports a retained checkout after a post-checkout hook fails
   const failed = await lifecycleRequest(handlers, scope, { action: 'create', path, name: 'partial' })
   assert.equal(failed.error?.code, 'worktree-partial')
   const catalog = await call(handlers.repositories, route('/api/vcs.repositories', scope))
-  assert.ok(catalog.body.repositories[0].worktrees.some(tree => tree.path === path && tree.branch === 'partial'))
+  assert.ok(catalog.body.repositories[0].worktrees.some((tree: any) => tree.path === path && tree.branch === 'partial'))
 })
 
 test('Git lifecycle protects the primary tree, sessions, and work that would be lost', async t => {
@@ -1545,7 +1550,7 @@ for (const kind of ['jujutsu', 'colocated']) {
     const head = jj(source, ['--ignore-working-copy', 'log', '--no-graph', '-r', '@-', '-T', 'commit_id'])
     const handlers = createHandlers(ctx)
     const scope = { scopeId: 'source', repo: source }
-    const run = body => lifecycleRequest(handlers, scope, body)
+    const run = (body: Record<string, unknown>) => lifecycleRequest(handlers, scope, body)
     const forgotten = join(source, 'forgotten')
     const defaultWorkspace = join(scratch, 'default-parent')
     const removed = join(scratch, 'removed')
@@ -1563,7 +1568,7 @@ for (const kind of ['jujutsu', 'colocated']) {
     const listing = await call(handlers.repositories, route('/api/vcs.repositories', scope))
     const repository = listing.body.repositories[0]
     assert.equal(repository.capabilities.worktreeRemove, true)
-    assert.equal(repository.worktrees.find(tree => tree.path === forgotten).canForget, true)
+    assert.equal(repository.worktrees.find((tree: any) => tree.path === forgotten).canForget, true)
     assert.equal((await run({ action: 'forget', worktree: source })).error?.code, 'worktree-protected')
     assert.equal((await run({ action: 'forget', worktree: forgotten, expectedName: 'old' })).error?.code, 'worktree-stale')
     writeFileSync(join(forgotten, 'keep.ignored'), 'keep\n')
@@ -1571,7 +1576,7 @@ for (const kind of ['jujutsu', 'colocated']) {
     assert.equal(await readFile(join(forgotten, 'keep.ignored'), 'utf8'), 'keep\n')
     assert.doesNotMatch(jj(source, ['--ignore-working-copy', 'workspace', 'list']), /review/u)
     const refreshed = await call(handlers.repositories, route('/api/vcs.repositories', scope))
-    assert.ok(!refreshed.body.repositories.some(repo => repo.path === forgotten || repo.worktrees.some(tree => tree.path === forgotten)))
+    assert.ok(!refreshed.body.repositories.some((repo: any) => repo.path === forgotten || repo.worktrees.some((tree: any) => tree.path === forgotten)))
     writeFileSync(join(removed, 'keep.ignored'), 'ignore\n')
     writeFileSync(join(removed, 'unseen'), 'new\n')
     const op = jj(source, ['--ignore-working-copy', 'op', 'log', '--no-graph', '-n1', '-T', 'id'])
@@ -1627,7 +1632,7 @@ test('registered Git worktrees outside the session show their own read-only stat
   writeFileSync(join(linked, 'drafts', 'note.txt'), 'preview note\n')
   writeFileSync(join(source, 'tracked.txt'), 'base\nsource only\n')
 
-  const snapshot = cwd => [
+  const snapshot = (cwd: string) => [
     gitRaw(cwd, ['status', '--porcelain=v2', '-z', '--branch']),
     git(cwd, ['ls-files', '-s']),
     git(cwd, ['rev-parse', 'HEAD']),
@@ -1636,19 +1641,19 @@ test('registered Git worktrees outside the session show their own read-only stat
   const listing = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: 'source' }))
   assert.equal(listing.status, 200)
   assert.equal(listing.body.cwd, source)
-  assert.deepEqual(listing.body.repositories.map(entry => entry.path), [source], 'one option for checkouts sharing a common directory')
+  assert.deepEqual(listing.body.repositories.map((entry: any) => entry.path), [source], 'one option for checkouts sharing a common directory')
   assert.equal(listing.body.worktreesTruncated, false)
   const offered = listing.body.repositories[0].worktrees
-  assert.deepEqual(new Set(offered.map(tree => tree.path)), new Set([source, directlyDiscovered, linked, detached]))
+  assert.deepEqual(new Set(offered.map((tree: any) => tree.path)), new Set([source, directlyDiscovered, linked, detached]))
   assert.equal(offered[0].path, source, 'the session checkout is first')
-  assert.deepEqual(offered.find(entry => entry.path === linked), { path: linked, name: 'branch checkout', branch: 'topic/preview',
+  assert.deepEqual(offered.find((entry: any) => entry.path === linked), { path: linked, name: 'branch checkout', branch: 'topic/preview',
     head: linkedHead, primary: false, locked: false, inUse: true, canRemove: false, canForget: false })
-  assert.equal(offered.find(entry => entry.path === detached)?.branch, null)
+  assert.equal(offered.find((entry: any) => entry.path === detached)?.branch, null)
 
   const reverse = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: 'linked' }))
   const reverseWorktrees = reverse.body.repositories[0].worktrees
   assert.equal(reverseWorktrees[0].path, linked, 'a session may start on a linked checkout')
-  assert.equal(reverseWorktrees.find(entry => entry.path === source)?.branch, 'main')
+  assert.equal(reverseWorktrees.find((entry: any) => entry.path === source)?.branch, 'main')
   const base = await call(handlers.status, route('/api/vcs.status', repo))
   assert.equal(base.body.branch.name, 'main')
   assert.deepEqual(base.body.groups.staged, [])
@@ -1667,7 +1672,7 @@ test('registered Git worktrees outside the session show their own read-only stat
     assert.equal(listing.body.repositories[0].capabilities[capability], true, capability)
   }
   assert.equal(status.body.capabilities.untracked, true)
-  assert.deepEqual(Object.fromEntries(Object.entries(status.body.groups).map(([group, files]) => [group, files.map(file => file.path)])), {
+  assert.deepEqual(Object.fromEntries(Object.entries(status.body.groups).map(([group, files]) => [group, (files as any[]).map((file: any) => file.path)])), {
     staged: ['tracked.txt'], unstaged: ['tracked.txt'], untracked: ['drafts/'],
   })
   const drafts = await call(handlers.untracked, route('/api/vcs.untracked', { ...target, path: 'drafts/' }))
@@ -1680,7 +1685,7 @@ test('registered Git worktrees outside the session show their own read-only stat
     const diff = await call(handlers.diff, route('/api/vcs.diff', { ...target, scope, path }))
     assert.equal(diff.status, 200)
     assert.equal(diff.body.path, path)
-    assert.deepEqual(diff.body.hunks.flatMap(hunk => hunk.lines.filter(line => line.startsWith('+'))), [line])
+    assert.deepEqual(diff.body.hunks.flatMap((hunk: any) => hunk.lines.filter((line: string) => line.startsWith('+'))), [line])
   }
   const { body: log } = await call(handlers.log, route('/api/vcs.log', target))
   assert.equal(log.commits[0].sha, linkedHead, 'HEAD is the sibling tree’s HEAD')
@@ -1704,7 +1709,7 @@ test('worktree selection refuses stale and foreign roots, escapes, and every wri
   symlinkSync(join(unrelated, 'outside.txt'), join(linked, 'escape.txt'))
 
   const listed = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: 'source' }))
-  assert.deepEqual(listed.body.repositories[0].worktrees.map(entry => entry.path), [source, linked])
+  assert.deepEqual(listed.body.repositories[0].worktrees.map((entry: any) => entry.path), [source, linked])
   for (const query of [
     { ...repo, worktree: unrelated }, { ...repo, worktree: missing }, { ...repo, worktree: replaced },
     { ...repo, worktree: source }, { ...repo, worktree: 'relative' }, { ...repo, worktree: '' },
@@ -1726,12 +1731,12 @@ test('worktree selection refuses stale and foreign roots, escapes, and every wri
     [handlers.branchOp, '/api/vcs.branch', { action: 'rename', branch: 'main', name: 'renamed' }],
     [handlers.tagOp, '/api/vcs.tag', { action: 'delete', tag: 'v1' }],
     [handlers.commitOp, '/api/vcs.commit-op', { action: 'checkout', sha: git(source, ['rev-parse', 'HEAD']) }],
-  ]) {
+  ] as [RouteHandler, string, Record<string, unknown>][]) {
     for (const [url, target, expected] of [
       [path, { ...repo, worktree: linked }, 'forbidden'],
       [route(path, { worktree: linked }), repo, 'forbidden'],
       [path, { ...repo, repo: linked }, 'not-a-repo'],
-    ]) {
+    ] as [string, Record<string, unknown>, string][]) {
       const answer = await handler(new Request(`http://127.0.0.1${url}`, {
         method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...target, ...body }),
       }))
@@ -1746,7 +1751,7 @@ test('worktree selection refuses stale and foreign roots, escapes, and every wri
 test('selected history walks divergent HEADs once and all history includes unselected refs', async t => {
   const { root, source, linked, repo, handlers } = linkedWorktreeFixture(t)
   const common = git(source, ['rev-parse', 'HEAD'])
-  const commit = (cwd, name) => {
+  const commit = (cwd: string, name: string) => {
     git(cwd, ['commit', '--allow-empty', '-qm', name])
     return git(cwd, ['rev-parse', 'HEAD'])
   }
@@ -1764,17 +1769,17 @@ test('selected history walks divergent HEADs once and all history includes unsel
   const selected = await read(selection)
   assert.equal(selected.status, 200)
   assert.equal(selected.body.commits.length, 3)
-  assert.deepEqual(new Set(selected.body.commits.map(entry => entry.sha)), new Set([mainHead, linkedHead, common]))
-  assert.deepEqual(Object.fromEntries(selected.body.worktreeHeads.map(tree => [tree.path, tree.head])), {
+  assert.deepEqual(new Set(selected.body.commits.map((entry: any) => entry.sha)), new Set([mainHead, linkedHead, common]))
+  assert.deepEqual(Object.fromEntries(selected.body.worktreeHeads.map((tree: any) => [tree.path, tree.head])), {
     [source]: mainHead, [linked]: linkedHead, [duplicate]: linkedHead,
   })
   assert.equal(selected.body.commits.at(-1).sha, common)
   const page = await read({ ...selection, limit: 2, skip: 1 })
-  assert.deepEqual(page.body.commits.map(entry => entry.sha), selected.body.commits.slice(1).map(entry => entry.sha))
+  assert.deepEqual(page.body.commits.map((entry: any) => entry.sha), selected.body.commits.slice(1).map((entry: any) => entry.sha))
   const single = await read({ ref: 'HEAD', worktree: [linked] })
-  assert.deepEqual(single.body.commits.map(entry => entry.sha), [linkedHead, common])
+  assert.deepEqual(single.body.commits.map((entry: any) => entry.sha), [linkedHead, common])
   const all = await read()
-  assert.deepEqual(new Set(all.body.commits.map(entry => entry.sha)), new Set([mainHead, linkedHead, common, unselectedHead]))
+  assert.deepEqual(new Set(all.body.commits.map((entry: any) => entry.sha)), new Set([mainHead, linkedHead, common, unselectedHead]))
 
   const denied = await read({ worktree: [source, unrelated] })
   assert.equal(denied.status, 400)
@@ -1841,7 +1846,7 @@ test('untracked additions come from new-file diffs before staging, including a f
 
   const initial = await readStatus()
   assert.equal(initial.status, 200)
-  assert.deepEqual(initial.body.groups.untracked.map(entry => entry.path), ['draft.txt', 'notes/'])
+  assert.deepEqual(initial.body.groups.untracked.map((entry: any) => entry.path), ['draft.txt', 'notes/'])
   assert.equal(initial.body.untrackedAdded, 7)
   assert.equal(initial.body.groups.unstaged[0].added, 1)
 
@@ -1857,7 +1862,7 @@ test('untracked additions come from new-file diffs before staging, including a f
   const after = await readStatus()
   assert.equal(after.body.untrackedTotal, 1)
   assert.equal(after.body.untrackedAdded, 4)
-  assert.deepEqual(after.body.groups.staged.map(entry => [entry.path, entry.added]), [['draft.txt', 3]])
+  assert.deepEqual(after.body.groups.staged.map((entry: any) => [entry.path, entry.added]), [['draft.txt', 3]])
   assert.equal(after.body.groups.unstaged[0].added, 1)
 })
 
@@ -1870,7 +1875,7 @@ test('status reports an unavailable untracked line count without losing file ent
   assert.equal(status, 200)
   assert.equal(body.untrackedAdded, null)
   assert.equal(body.untrackedTotal, 1)
-  assert.deepEqual(body.groups.untracked.map(entry => entry.path), ['first.txt'])
+  assert.deepEqual(body.groups.untracked.map((entry: any) => entry.path), ['first.txt'])
 })
 
 test('status reports an unborn branch and stays an empty history', async () => {
@@ -2130,8 +2135,8 @@ test('staged diff preserves a deletion when the worktree replaces the file with 
 
 test('file reads the working tree, the index, and commits as the exact text a diff compared', async () => {
   const base = { scopeId: 's-main', repo: mainPath }
-  const read = params => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
-  const diff = params => call(handlers.diff, route('/api/vcs.diff', { ...base, ...params }))
+  const read = (params: Record<string, unknown>) => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
+  const diff = (params: Record<string, unknown>) => call(handlers.diff, route('/api/vcs.diff', { ...base, ...params }))
   const indexBefore = await stat(join(mainPath, '.git', 'index'), { bigint: true })
   const statusBefore = gitRaw(mainPath, ['--no-optional-locks', 'status', '--porcelain=v2', '-z'])
 
@@ -2177,8 +2182,8 @@ test('file reads the working tree, the index, and commits as the exact text a di
 
 test('file refuses paths, scopes, and revisions it cannot read as one file', async () => {
   const base = { scopeId: 's-main', repo: mainPath }
-  const read = params => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
-  const rejected = [
+  const read = (params: Record<string, unknown>) => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
+  const rejected: [Record<string, unknown>, number][] = [
     [{ scope: 'worktree', path: '../secret/secret.txt' }, 400],
     [{ scope: 'worktree', path: '/etc/passwd' }, 400],
     [{ scope: 'worktree', path: '-n' }, 400],
@@ -2218,8 +2223,8 @@ test('file tells directories, links, submodules, and non-UTF-8 text apart in his
   git(repo, ['commit', '-qm', 'shapes'])
   const sha = git(repo, ['rev-parse', 'HEAD'])
   const scopeId = 'file-shapes'
-  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined } }))
-  const read = params => call(routes.file, route('/api/vcs.file', { scopeId, repo, ...params }))
+  const routes = createHandlers(createHost({ sessions: { get: (id: string) => id === scopeId ? { header: { cwd: repo } } : undefined } }))
+  const read = (params: Record<string, unknown>) => call(routes.file, route('/api/vcs.file', { scopeId, repo, ...params }))
 
   for (const scope of ['index', 'commit']) {
     const at = scope === 'commit' ? { scope, rev: sha } : { scope }
@@ -2243,7 +2248,7 @@ test('file tells directories, links, submodules, and non-UTF-8 text apart in his
 })
 
 /** A repository with chains, links, a submodule, and glob characters in names, for the tree routes. */
-function treeFixture(t) {
+function treeFixture(t: TestContext) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-tree-')))
   const outside = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-tree-outside-')))
   t.after(() => {
@@ -2271,9 +2276,9 @@ function treeFixture(t) {
   git(repo, ['commit', '-qm', 'tree'])
   const sha = git(repo, ['rev-parse', 'HEAD'])
   const scopeId = 'tree-shapes'
-  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined } }))
-  const tree = params => call(routes.tree, route('/api/vcs.tree', { scopeId, repo, ...params }))
-  const search = params => call(routes.treeSearch, route('/api/vcs.tree-search', { scopeId, repo, ...params }))
+  const routes = createHandlers(createHost({ sessions: { get: (id: string) => id === scopeId ? { header: { cwd: repo } } : undefined } }))
+  const tree = (params: Record<string, unknown>) => call(routes.tree, route('/api/vcs.tree', { scopeId, repo, ...params }))
+  const search = (params: Record<string, unknown>) => call(routes.treeSearch, route('/api/vcs.tree-search', { scopeId, repo, ...params }))
   return { repo, outside, sha, tree, search }
 }
 
@@ -2327,7 +2332,7 @@ test('tree lists the working tree as the editor sees it without following links 
 
   const root = await f.tree({ scope: 'worktree', path: '' })
   assert.equal(root.status, 200)
-  assert.deepEqual(root.body.entries.map(entry => [entry.path, entry.type]), [
+  assert.deepEqual(root.body.entries.map((entry: any) => [entry.path, entry.type]), [
     ['a*b/', 'dir'],
     ['aXb/', 'dir'],
     // An ignored directory still shows when the index tracks files in it.
@@ -2352,11 +2357,11 @@ test('tree lists the working tree as the editor sees it without following links 
   mkdirSync(join(f.repo, 'notes', 'cache'))
   writeFileSync(join(f.repo, 'notes', 'cache', 'x.log'), 'log\n')
   const all = await f.tree({ scope: 'worktree', path: '', ignored: '1' })
-  assert.deepEqual(all.body.entries.filter(entry => entry.ignored).map(entry => entry.path), ['build/', 'debug.log'])
+  assert.deepEqual(all.body.entries.filter((entry: any) => entry.ignored).map((entry: any) => entry.path), ['build/', 'debug.log'])
   assert.equal(all.body.total, root.body.total + 2)
   assert.deepEqual((await f.tree({ scope: 'worktree', path: 'build/', ignored: '1' })).body.entries,
     [{ name: 'out.js', path: 'build/out.js', type: 'file', size: 6, ignored: true }])
-  assert.deepEqual((await f.tree({ scope: 'worktree', path: 'notes/', ignored: '1' })).body.entries.map(entry => entry.path), ['notes/cache/', 'notes/todo.md'])
+  assert.deepEqual((await f.tree({ scope: 'worktree', path: 'notes/', ignored: '1' })).body.entries.map((entry: any) => entry.path), ['notes/cache/', 'notes/todo.md'])
   assert.equal((await f.tree({ scope: 'commit', rev: f.sha, path: '', ignored: '1' })).body.total, 9)
 
   assert.equal((await stat(join(f.repo, '.git', 'index'), { bigint: true })).mtimeNs, indexBefore.mtimeNs)
@@ -2400,7 +2405,7 @@ test('tree and tree-search refuse paths, scopes, revisions, and queries they can
     [f.search, { scope: 'commit', rev: f.sha, query: 'x'.repeat(201) }, 400],
     [f.search, { scope: 'commit', rev: 'HEAD', query: 'x' }, 400],
   ]
-  for (const [read, params, expected] of rejected) {
+  for (const [read, params, expected] of rejected as [(params: Record<string, unknown>) => ReturnType<typeof call>, Record<string, unknown>, number][]) {
     assert.equal((await read(params)).status, expected, JSON.stringify(params))
   }
   assert.equal((await f.search({ scope: 'commit', rev: f.sha, query: 'x'.repeat(200) })).status, 200)
@@ -2410,10 +2415,10 @@ test('compare carries one file across commits, a stash, and the working tree wit
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-compare-')))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   initRepo(repo)
-  const put = (path, text) => writeFileSync(join(repo, path), text)
-  const text = lines => `${lines.join('\n')}\n`
+  const put = (path: string, text: string) => writeFileSync(join(repo, path), text)
+  const text = (lines: string[]) => `${lines.join('\n')}\n`
   const base = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`)
-  const commit = message => {
+  const commit = (message: string) => {
     git(repo, ['add', '-A'])
     git(repo, ['commit', '-qm', message])
     return git(repo, ['rev-parse', 'HEAD'])
@@ -2439,13 +2444,13 @@ test('compare carries one file across commits, a stash, and the working tree wit
   put('u.txt', 'one\nTWO\n')
 
   const scopeId = 'compare-versions'
-  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined } }))
-  const compare = params => call(routes.compare, route('/api/vcs.compare', { scopeId, repo, ...params }))
+  const routes = createHandlers(createHost({ sessions: { get: (id: string) => id === scopeId ? { header: { cwd: repo } } : undefined } }))
+  const compare = (params: Record<string, unknown>) => call(routes.compare, route('/api/vcs.compare', { scopeId, repo, ...params }))
   const state = () => [
     git(repo, ['ls-files', '-s']), git(repo, ['for-each-ref']), git(repo, ['count-objects']), git(repo, ['status', '--porcelain']),
   ]
   const before = state()
-  const commits = (from, to, path = 'a.txt') => compare({ baseScope: 'commit', baseRev: from, scope: 'commit', rev: to, path })
+  const commits = (from: string, to: string, path = 'a.txt') => compare({ baseScope: 'commit', baseRev: from, scope: 'commit', rev: to, path })
 
   // Two commits apart: one answer carries both changes, with no context lines.
   const across = await commits(first, third)
@@ -2480,7 +2485,7 @@ test('compare carries one file across commits, a stash, and the working tree wit
   assert.deepEqual((await commits(first, third, 'bin.dat')).body, { kind: 'binary', path: 'bin.dat' })
   assert.deepEqual(state(), before)
 
-  const rejected = [
+  const rejected: [Record<string, unknown>, number][] = [
     [{ baseScope: 'worktree', scope: 'worktree', path: 'a.txt' }, 400],
     [{ scope: 'commit', rev: third, path: 'a.txt' }, 400],
     [{ baseScope: 'index', scope: 'commit', rev: third, path: 'a.txt' }, 400],
@@ -2503,8 +2508,8 @@ test('tree joins a stash with the untracked files it saved', async t => {
   const before = await stashState(f.repo)
   const root = await f.read('tree', 'tree', { scope: 'stash', rev: sha, path: '' })
   assert.equal(root.status, 200)
-  assert.ok(root.body.entries.some(entry => entry.path === 'draft/'), JSON.stringify(root.body))
-  assert.ok(root.body.entries.some(entry => entry.path === 'tracked.txt'))
+  assert.ok(root.body.entries.some((entry: any) => entry.path === 'draft/'), JSON.stringify(root.body))
+  assert.ok(root.body.entries.some((entry: any) => entry.path === 'tracked.txt'))
   assert.deepEqual((await f.read('tree', 'tree', { scope: 'stash', rev: sha, path: 'draft/' })).body.entries,
     [{ name: 'note.txt', path: 'draft/note.txt', type: 'file', size: 10 }])
   assert.deepEqual((await f.read('treeSearch', 'tree-search', { scope: 'stash', rev: sha, query: 'note' })).body.matches, ['draft/note.txt'])
@@ -2679,7 +2684,7 @@ test('diff rejects escapes, invalid scopes, bad revisions, and missing files', a
     [{ ...base, scope: 'commit', path: 'tracked.txt', rev: 'f'.repeat(40) }, 404],
     [{ ...base, scope: 'commit', path: 'nope.txt', rev: fixture.headSha }, 404],
   ]
-  for (const [params, expected] of cases) {
+  for (const [params, expected] of cases as [Record<string, unknown>, number][]) {
     const { status } = await call(handlers.diff, route('/api/vcs.diff', params))
     assert.equal(status, expected, `expected ${expected} for ${JSON.stringify(params)}`)
   }
@@ -2785,7 +2790,7 @@ test('commit returns metadata, refs, and a stat-ed file list', async () => {
   assert.equal(body.commit.subject, 'second commit')
   assert.equal(body.commit.message, 'second commit')
 
-  const files = new Map(body.commit.files.map(file => [file.path, file]))
+  const files = new Map<string, any>(body.commit.files.map((file: any) => [file.path, file]))
   assert.deepEqual(files.get('added.txt'), { path: 'added.txt', status: 'A', added: 1, deleted: 0, binary: false })
   assert.deepEqual(files.get('both.txt'), { path: 'both.txt', status: 'A', added: 1, deleted: 0, binary: false })
   assert.deepEqual(files.get('renamed.txt'), {
@@ -2829,7 +2834,7 @@ test('commit reads a root commit and its binary file', async () => {
     route('/api/vcs.commit', { scopeId: 's-main', repo: mainPath, sha: fixture.rootSha }),
   )
   assert.deepEqual(body.commit.parents, [])
-  const files = new Map(body.commit.files.map(file => [file.path, file]))
+  const files = new Map<string, any>(body.commit.files.map((file: any) => [file.path, file]))
   assert.equal(files.get('.gitignore').status, 'A')
   assert.deepEqual(files.get('image.bin'), {
     path: 'image.bin',
@@ -2873,11 +2878,11 @@ test('commit compares a merge commit against its first parent', async () => {
 })
 
 test('diff and commit detail run git comparisons with --no-ext-diff', async () => {
-  const argvSeen = []
+  const argvSeen: string[][] = []
   const recording = createHandlers(createHost({
     subprocess: {
-      resolveExecutable: command => fakeSubprocess.resolveExecutable(command),
-      spawn(spec) {
+      resolveExecutable: (command: string) => fakeSubprocess.resolveExecutable(command),
+      spawn(spec: FakeSpawnSpec) {
         argvSeen.push(spec.argv)
         return fakeSubprocess.spawn(spec)
       },
@@ -2906,7 +2911,7 @@ test('diff and commit detail run git comparisons with --no-ext-diff', async () =
   )
   const diff = argvSeen.find(argv => argv.includes('diff'))
   assert.notEqual(diff, undefined)
-  assert.ok(diff.includes('--no-ext-diff'), `diff without --no-ext-diff: ${diff.join(' ')}`)
+  assert.ok(diff!.includes('--no-ext-diff'), `diff without --no-ext-diff: ${diff!.join(' ')}`)
 })
 
 test('commit rejects malformed and unknown ids', async () => {
@@ -2971,8 +2976,8 @@ test('a capped git stdout becomes output-too-large', async () => {
   }
   const capped = createHandlers(createHost({
     subprocess: {
-      resolveExecutable: command => fakeSubprocess.resolveExecutable(command),
-      spawn(spec) {
+      resolveExecutable: (command: string) => fakeSubprocess.resolveExecutable(command),
+      spawn(spec: FakeSpawnSpec) {
         if (spec.argv.includes('status')) return lossyHandle
         return fakeSubprocess.spawn(spec)
       },
@@ -2993,7 +2998,7 @@ test('repositories identifies a Jujutsu workspace and exposes its capabilities',
     route('/api/vcs.repositories', { scopeId: 's-jj' }),
   )
   assert.equal(status, 200)
-  const repo = body.repositories.find(candidate => candidate.path === jjPath)
+  const repo = body.repositories.find((candidate: any) => candidate.path === jjPath)
   assert.ok(repo)
   assert.equal(repo.vcs, 'jujutsu')
   assert.equal(repo.capabilities.workingCopy, 'commit')
@@ -3001,7 +3006,7 @@ test('repositories identifies a Jujutsu workspace and exposes its capabilities',
   assert.equal(repo.capabilities.branchOps, false)
   assert.equal(repo.capabilities.tagOps, false)
   assert.equal(repo.capabilities.commitOps, false)
-  assert.deepEqual(repo.capabilities.ranges.map(range => range.value), ['all', '@'])
+  assert.deepEqual(repo.capabilities.ranges.map((range: any) => range.value), ['all', '@'])
   assert.equal(repo.capabilities.defaultRange, 'all')
 })
 
@@ -3021,7 +3026,7 @@ test('Jujutsu status reports the working-copy commit and its summary', { skip: !
   assert.equal(body.workingCopy.changeId.length, 32)
   assert.equal(body.workingCopy.subject, 'second commit')
   assert.deepEqual(body.workingCopy.parents, [fixture.jjParentSha])
-  assert.ok(body.workingCopy.refs.some(reference => reference.kind === 'bookmark' && reference.name === 'feature'))
+  assert.ok(body.workingCopy.refs.some((reference: any) => reference.kind === 'bookmark' && reference.name === 'feature'))
   assert.equal(body.workingCopy.summary.changed, 5)
   assert.ok(body.workingCopy.summary.added > 0)
   assert.ok(body.workingCopy.summary.deleted > 0)
@@ -3038,10 +3043,10 @@ test('Jujutsu log pages the working copy and all visible history', { skip: !HAS_
   assert.equal(first.body.commits[0].workingCopy, true)
   assert.equal(first.body.commits[0].subject, 'second commit')
   assert.equal(first.body.commits[0].changeId.length, 32)
-  assert.ok(first.body.commits[0].refs.some(reference => reference.kind === 'bookmark' && reference.name === 'feature'))
+  assert.ok(first.body.commits[0].refs.some((reference: any) => reference.kind === 'bookmark' && reference.name === 'feature'))
   assert.equal(first.body.commits[1].sha, fixture.jjParentSha)
   assert.equal(first.body.commits[1].workingCopy, false)
-  assert.ok(first.body.commits[1].refs.some(reference => reference.kind === 'bookmark' && reference.name === 'main'))
+  assert.ok(first.body.commits[1].refs.some((reference: any) => reference.kind === 'bookmark' && reference.name === 'main'))
   assert.deepEqual(first.body.commits[1].parents, [])
   assert.equal(first.body.nextSkip, 2)
 
@@ -3066,7 +3071,7 @@ test('Jujutsu log pages the working copy and all visible history', { skip: !HAS_
   assert.equal(wrongRange.body.error.code, 'bad-request')
 })
 
-function jjWorkspaceFixture(t) {
+function jjWorkspaceFixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-jj-workspaces-')))
   t.after(() => { rmSync(root, { recursive: true, force: true }) })
   const source = join(root, 'source')
@@ -3076,17 +3081,17 @@ function jjWorkspaceFixture(t) {
   writeFileSync(join(source, 'tracked.txt'), 'base\n')
   jj(source, ['describe', '-m', 'parent'])
   jj(source, ['new', '-m', 'source work'])
-  const add = (path, name) => jj(source, ['workspace', 'add', '--name', name, '-r', '@-', '-m', name, path])
+  const add = (path: string, name: string) => jj(source, ['workspace', 'add', '--name', name, '-r', '@-', '-m', name, path])
   add(linked, 'review preview')
   const worktreeSessions = new Map([
     ['source', { header: { cwd: source } }],
     ['linked', { header: { cwd: linked } }],
   ])
-  const host = createHost({ sessions: { get: id => worktreeSessions.get(id), list: () => [...worktreeSessions.values()] } })
+  const host = createHost({ sessions: { get: (id: string) => worktreeSessions.get(id), list: () => [...worktreeSessions.values()] } })
   return { root, source, linked, add, repo: { scopeId: 'source', repo: source }, handlers: createHandlers(host) }
 }
 
-const recordedJjHead = cwd => jj(cwd, ['--ignore-working-copy', 'log', '-r', '@', '--no-graph', '-T', 'commit_id'])
+const recordedJjHead = (cwd: string) => jj(cwd, ['--ignore-working-copy', 'log', '-r', '@', '--no-graph', '-T', 'commit_id'])
 
 test('registered Jujutsu workspaces share one history and keep their own snapshots and diffs', { skip: !HAS_JJ_WORKSPACE_ROOTS }, async t => {
   const { source, linked, add, repo, handlers } = jjWorkspaceFixture(t)
@@ -3098,23 +3103,23 @@ test('registered Jujutsu workspaces share one history and keep their own snapsho
   writeFileSync(join(source, 'tracked.txt'), 'base\nsource only\n')
   writeFileSync(join(linked, 'tracked.txt'), 'base\npreview only\n')
 
-  const list = scopeId => call(handlers.repositories, route('/api/vcs.repositories', { scopeId }))
+  const list = (scopeId: string) => call(handlers.repositories, route('/api/vcs.repositories', { scopeId }))
   const listing = await list('source')
   assert.equal(listing.status, 200)
-  assert.deepEqual(listing.body.repositories.map(entry => entry.path), [source], 'same store collapses the directly discovered workspace')
+  assert.deepEqual(listing.body.repositories.map((entry: any) => entry.path), [source], 'same store collapses the directly discovered workspace')
   const worktrees = listing.body.repositories[0].worktrees
   assert.equal(worktrees[0].path, source)
-  assert.deepEqual(worktrees.find(tree => tree.path === linked), { path: linked, name: 'review preview', head: oldLinked,
+  assert.deepEqual(worktrees.find((tree: any) => tree.path === linked), { path: linked, name: 'review preview', head: oldLinked,
     primary: false, inUse: true, canRemove: false, canForget: false })
-  assert.ok(worktrees.some(tree => tree.path === direct && tree.head === nested))
+  assert.ok(worktrees.some((tree: any) => tree.path === direct && tree.head === nested))
   const reverse = await list('linked')
   assert.equal(reverse.body.repositories[0].path, linked)
   assert.equal(reverse.body.repositories[0].worktrees[0].path, linked)
-  assert.ok(reverse.body.repositories[0].worktrees.some(tree => tree.path === source))
+  assert.ok(reverse.body.repositories[0].worktrees.some((tree: any) => tree.path === source))
   assert.deepEqual([recordedJjHead(source), recordedJjHead(linked)], [oldSource, oldLinked], 'discovery never snapshots')
 
-  const status = options => call(handlers.status, route('/api/vcs.status', { ...repo, ...options }))
-  const log = options => call(handlers.log, route('/api/vcs.log', { ...repo, ...options }))
+  const status = (options: Record<string, unknown> = {}) => call(handlers.status, route('/api/vcs.status', { ...repo, ...options }))
+  const log = (options: Record<string, unknown> = {}) => call(handlers.log, route('/api/vcs.log', { ...repo, ...options }))
   const preview = await status({ worktree: linked })
   assert.equal(preview.status, 200)
   assert.deepEqual(preview.body.repo, { name: 'review preview', path: linked })
@@ -3125,19 +3130,19 @@ test('registered Jujutsu workspaces share one history and keep their own snapsho
   const siblingOnly = await log({ ref: '@', worktree: [linked] })
   assert.equal(siblingOnly.status, 200)
   assert.deepEqual(siblingOnly.body.worktreeHeads, [{ path: linked, head: linkedHead }])
-  assert.deepEqual(siblingOnly.body.commits.map(commit => commit.subject), ['review preview', 'parent'])
+  assert.deepEqual(siblingOnly.body.commits.map((commit: any) => commit.subject), ['review preview', 'parent'])
   const allWhilePreviewing = await log({ worktree: [linked] })
   assert.equal(allWhilePreviewing.status, 200)
-  assert.ok(allWhilePreviewing.body.commits.some(commit => commit.sha === nested))
+  assert.ok(allWhilePreviewing.body.commits.some((commit: any) => commit.sha === nested))
   const detail = await call(handlers.commit, route('/api/vcs.commit', { ...repo, sha: linkedHead }))
   assert.equal(detail.status, 200)
-  assert.deepEqual(detail.body.commit.files.map(file => file.path), ['tracked.txt'])
-  const compare = (rev, options = {}) => call(handlers.diff, route('/api/vcs.diff', {
+  assert.deepEqual(detail.body.commit.files.map((file: any) => file.path), ['tracked.txt'])
+  const compare = (rev: string, options: Record<string, unknown> = {}) => call(handlers.diff, route('/api/vcs.diff', {
     ...repo, scope: 'commit', rev, path: 'tracked.txt', ...options,
   }))
   const previewDiff = await compare(linkedHead)
   assert.equal(previewDiff.status, 200)
-  assert.deepEqual(previewDiff.body.hunks.flatMap(hunk => hunk.lines), [' base', '+preview only'])
+  assert.deepEqual(previewDiff.body.hunks.flatMap((hunk: any) => hunk.lines), [' base', '+preview only'])
   assert.equal(recordedJjHead(source), oldSource, 'selected history and SHA-based reads do not snapshot an unchecked anchor')
 
   const base = await status()
@@ -3147,14 +3152,14 @@ test('registered Jujutsu workspaces share one history and keep their own snapsho
   const both = await log(selection)
   assert.equal(both.status, 200)
   assert.equal(both.body.commits.length, 3, 'the shared parent is not duplicated')
-  assert.deepEqual(new Set(both.body.commits.map(commit => commit.subject)), new Set(['source work', 'review preview', 'parent']))
-  assert.deepEqual(Object.fromEntries(both.body.worktreeHeads.map(tree => [tree.path, tree.head])), {
+  assert.deepEqual(new Set(both.body.commits.map((commit: any) => commit.subject)), new Set(['source work', 'review preview', 'parent']))
+  assert.deepEqual(Object.fromEntries(both.body.worktreeHeads.map((tree: any) => [tree.path, tree.head])), {
     [source]: sourceHead, [linked]: linkedHead,
   })
   const page = await log({ ...selection, limit: 2, skip: 1 })
   assert.deepEqual(page.body.commits, both.body.commits.slice(1))
   assert.deepEqual(page.body.worktreeHeads, both.body.worktreeHeads)
-  assert.deepEqual((await compare(sourceHead)).body.hunks.flatMap(hunk => hunk.lines), [' base', '+source only'])
+  assert.deepEqual((await compare(sourceHead)).body.hunks.flatMap((hunk: any) => hunk.lines), [' base', '+source only'])
   assert.deepEqual((await compare('@', { worktree: linked })).body.hunks, previewDiff.body.hunks)
 })
 
@@ -3177,7 +3182,7 @@ test('Jujutsu previews refuse missing and unrelated workspace roots, and stay re
   renameSync(moved, wrongWorkspace)
 
   const listing = await call(handlers.repositories, route('/api/vcs.repositories', { scopeId: repo.scopeId }))
-  assert.deepEqual(listing.body.repositories[0].worktrees.map(tree => tree.path), [source, linked])
+  assert.deepEqual(listing.body.repositories[0].worktrees.map((tree: any) => tree.path), [source, linked])
   for (const path of [missing, replaced, wrongWorkspace, moved, source, 'relative']) {
     const denied = await call(handlers.status, route('/api/vcs.status', { ...repo, worktree: path }))
     assert.equal(denied.status, 400)
@@ -3201,10 +3206,10 @@ test('without the Jujutsu workspace template, the session still sees independent
   const direct = join(source, 'nested')
   add(direct, 'nested')
   const older = createHandlers(createHost({
-    sessions: { get: id => id === repo.scopeId ? { header: { cwd: source } } : undefined },
+    sessions: { get: (id: string) => id === repo.scopeId ? { header: { cwd: source } } : undefined },
     subprocess: {
       ...fakeSubprocess,
-      spawn(spec) {
+      spawn(spec: FakeSpawnSpec) {
         if (spec.argv.includes('workspace') && spec.argv.includes('list')) {
           return { done: Promise.resolve({ exitCode: 1 }), collected: {}, terminate() {}, waitForExit: async () => true }
         }
@@ -3214,12 +3219,12 @@ test('without the Jujutsu workspace template, the session still sees independent
   }))
   const listing = await call(older.repositories, route('/api/vcs.repositories', { scopeId: repo.scopeId }))
   assert.equal(listing.status, 200)
-  assert.deepEqual(listing.body.repositories.map(entry => [entry.path, entry.worktrees.map(tree => tree.path)]), [
+  assert.deepEqual(listing.body.repositories.map((entry: any) => [entry.path, entry.worktrees.map((tree: any) => tree.path)]), [
     [source, [source]], [direct, [direct]],
   ])
   const history = await call(older.log, route('/api/vcs.log', repo))
   assert.equal(history.status, 200)
-  assert.ok(history.body.commits.some(commit => commit.subject === 'source work' && commit.workingCopy === true))
+  assert.ok(history.body.commits.some((commit: any) => commit.subject === 'source work' && commit.workingCopy === true))
   const selected = await call(older.log, route('/api/vcs.log', { ...repo, ref: '@' }))
   assert.equal(selected.status, 200)
   assert.equal(selected.body.commits[0].subject, 'source work')
@@ -3239,7 +3244,7 @@ test('Jujutsu commit detail carries change id, refs, and file stats', { skip: !H
   assert.equal(workingCopy.body.commit.message, 'second commit')
   assert.deepEqual(workingCopy.body.commit.parents, [fixture.jjParentSha])
 
-  const files = new Map(workingCopy.body.commit.files.map(file => [file.path, file]))
+  const files = new Map<string, any>(workingCopy.body.commit.files.map((file: any) => [file.path, file]))
   assert.deepEqual(files.get('tracked.txt'), {
     path: 'tracked.txt', status: 'M', added: 1, deleted: 0, binary: false,
   })
@@ -3260,13 +3265,13 @@ test('Jujutsu commit detail carries change id, refs, and file stats', { skip: !H
   )
   assert.equal(parent.body.commit.workingCopy, false)
   assert.equal(parent.body.commit.subject, 'initial commit')
-  assert.ok(parent.body.commit.refs.some(reference => reference.kind === 'bookmark' && reference.name === 'main'))
-  assert.ok(parent.body.commit.files.some(file => file.path === 'tracked.txt' && file.status === 'A'))
+  assert.ok(parent.body.commit.refs.some((reference: any) => reference.kind === 'bookmark' && reference.name === 'main'))
+  assert.ok(parent.body.commit.files.some((file: any) => file.path === 'tracked.txt' && file.status === 'A'))
 })
 
 test('Jujutsu file reads the text of one commit by full id or @', { skip: !HAS_JJ }, async () => {
   const base = { scopeId: 's-jj', repo: jjPath, scope: 'commit' }
-  const read = params => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
+  const read = (params: Record<string, unknown>) => call(handlers.file, route('/api/vcs.file', { ...base, ...params }))
   const text = await read({ rev: '@', path: 'tracked.txt' })
   assert.equal(text.status, 200)
   assert.equal(text.body.kind, 'text')
@@ -3287,10 +3292,10 @@ test('Jujutsu file reads the text of one commit by full id or @', { skip: !HAS_J
 
 test('Jujutsu tree lists and searches one commit by id or @', { skip: !HAS_JJ }, async () => {
   const base = { scopeId: 's-jj', repo: jjPath, scope: 'commit' }
-  const tree = params => call(handlers.tree, route('/api/vcs.tree', { ...base, ...params }))
-  const search = params => call(handlers.treeSearch, route('/api/vcs.tree-search', { ...base, ...params }))
-  const names = answer => answer.body.entries.map(entry => entry.path)
-  const operation = () => jj(jjPath, ['--ignore-working-copy', 'op', 'log', '--no-graph', '-n', '1', '-T', 'id'])
+  const tree = (params: Record<string, unknown>) => call(handlers.tree, route('/api/vcs.tree', { ...base, ...params }))
+  const search = (params: Record<string, unknown>) => call(handlers.treeSearch, route('/api/vcs.tree-search', { ...base, ...params }))
+  const names = (answer: any) => answer.body.entries.map((entry: any) => entry.path)
+  const operation = () => jj(jjPath!, ['--ignore-working-copy', 'op', 'log', '--no-graph', '-n', '1', '-T', 'id'])
   const before = operation()
   assert.deepEqual(names(await tree({ rev: '@', path: '' })), ['added.txt', 'image.bin', 'renamed.txt', 'tracked.txt'])
   assert.deepEqual(names(await tree({ rev: fixture.jjParentSha, path: '' })), ['image.bin', 'to-delete.txt', 'to-rename.txt', 'tracked.txt'])
@@ -3304,7 +3309,7 @@ test('Jujutsu tree lists and searches one commit by id or @', { skip: !HAS_JJ },
   assert.equal((await tree({ rev: '@', path: 'tracked.txt' })).status, 400)
   assert.equal((await search({ rev: '@', query: '' })).status, 400)
 
-  const compare = params => call(handlers.compare, route('/api/vcs.compare', { scopeId: 's-jj', repo: jjPath, path: 'tracked.txt', ...params }))
+  const compare = (params: Record<string, unknown>) => call(handlers.compare, route('/api/vcs.compare', { scopeId: 's-jj', repo: jjPath, path: 'tracked.txt', ...params }))
   const across = { baseScope: 'commit', baseRev: fixture.jjParentSha, scope: 'commit', rev: '@' }
   assert.deepEqual((await compare(across)).body, {
     kind: 'text',
@@ -3384,7 +3389,7 @@ test('Jujutsu diff reads text, renames, binaries, and missing files', { skip: !H
 test('a host without jj answers vcs-missing only when reading', { skip: !HAS_JJ }, async () => {
   const missing = createHandlers(createHost({
     subprocess: {
-      resolveExecutable: async (command, _options, _signal) => {
+      resolveExecutable: async (command: string, _options?: unknown, _signal?: AbortSignal) => {
         if (command === 'jj') throw new Error('jj is not installed')
         return fakeSubprocess.resolveExecutable(command)
       },
@@ -3395,7 +3400,7 @@ test('a host without jj answers vcs-missing only when reading', { skip: !HAS_JJ 
     route('/api/vcs.repositories', { scopeId: 's-jj' }),
   )
   assert.equal(repositories.status, 200)
-  assert.ok(repositories.body.repositories.some(repository => repository.vcs === 'jujutsu'))
+  assert.ok(repositories.body.repositories.some((repository: any) => repository.vcs === 'jujutsu'))
 
   const status = await call(
     missing.status,
@@ -3406,25 +3411,25 @@ test('a host without jj answers vcs-missing only when reading', { skip: !HAS_JJ 
 })
 
 test('Jujutsu reads keep the working-copy commit unchanged', { skip: !HAS_JJ }, async () => {
-  jj(jjPath, ['status'])
-  const before = jj(jjPath, ['log', '-r', '@', '--no-graph', '-T', 'commit_id'])
-  const beforeFile = (await readFile(join(jjPath, 'tracked.txt'), 'utf8'))
+  jj(jjPath!, ['status'])
+  const before = jj(jjPath!, ['log', '-r', '@', '--no-graph', '-T', 'commit_id'])
+  const beforeFile = (await readFile(join(jjPath!, 'tracked.txt'), 'utf8'))
   const repository = { scopeId: 's-jj', repo: jjPath }
   await call(handlers.status, route('/api/vcs.status', repository))
   await call(handlers.log, route('/api/vcs.log', repository))
   await call(handlers.commit, route('/api/vcs.commit', { ...repository, sha: '@' }))
   await call(handlers.diff, route('/api/vcs.diff', { ...repository, scope: 'commit', rev: '@', path: 'tracked.txt' }))
-  const after = jj(jjPath, ['log', '-r', '@', '--no-graph', '-T', 'commit_id'])
-  const afterFile = (await readFile(join(jjPath, 'tracked.txt'), 'utf8'))
+  const after = jj(jjPath!, ['log', '-r', '@', '--no-graph', '-T', 'commit_id'])
+  const afterFile = (await readFile(join(jjPath!, 'tracked.txt'), 'utf8'))
   assert.equal(after, before)
   assert.equal(afterFile, beforeFile)
 })
 
 test('Jujutsu status snapshots on manual refresh and leaves operation heads untouched on a readonly refresh', { skip: !HAS_JJ }, async () => {
-  const before = recordedJjHead(jjPath)
-  const recordedOperation = () => jj(jjPath, ['--ignore-working-copy', 'op', 'log', '--no-graph', '-n', '1', '-T', 'id'])
+  const before = recordedJjHead(jjPath!)
+  const recordedOperation = () => jj(jjPath!, ['--ignore-working-copy', 'op', 'log', '--no-graph', '-n', '1', '-T', 'id'])
   const operation = recordedOperation()
-  writeFileSync(join(jjPath, 'late.txt'), 'late\n')
+  writeFileSync(join(jjPath!, 'late.txt'), 'late\n')
   try {
     const readonly = await call(
       handlers.status,
@@ -3448,25 +3453,25 @@ test('Jujutsu status snapshots on manual refresh and leaves operation heads unto
     assert.equal(again.body.workingCopy.summary.changed, 6)
     assert.equal(again.body.workingCopy.commitId, first)
   } finally {
-    rmSync(join(jjPath, 'late.txt'), { force: true })
-    jj(jjPath, ['status'])
+    rmSync(join(jjPath!, 'late.txt'), { force: true })
+    jj(jjPath!, ['status'])
   }
 })
 
 test('Jujutsu shared snapshot survives one caller aborting and cancels when all callers abort', { skip: !HAS_JJ }, async () => {
   let snapshots = 0
   let snapshotAborted = 0
-  let releaseSnapshot = null
+  const releaseState: { fn: (() => void) | null } = { fn: null }
   const delayedHandlers = createHandlers(createHost({
     subprocess: {
       resolveExecutable: fakeSubprocess.resolveExecutable,
-      spawn(spec) {
+      spawn(spec: FakeSpawnSpec) {
         const isSnapshot = spec.argv.includes('commit_id') && !spec.argv.includes('--ignore-working-copy')
         const handle = fakeSubprocess.spawn(spec)
         if (!isSnapshot) return handle
         snapshots += 1
         spec.signal?.addEventListener('abort', () => { snapshotAborted += 1 }, { once: true })
-        const gate = new Promise(resolve => { releaseSnapshot = resolve })
+        const gate = new Promise<void>(resolve => { releaseState.fn = resolve })
         return {
           ...handle,
           done: Promise.all([handle.done, gate]).then(([outcome]) => outcome),
@@ -3483,7 +3488,7 @@ test('Jujutsu shared snapshot survives one caller aborting and cancels when all 
     `http://127.0.0.1${route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath })}`,
     { signal: firstAbort.signal },
   ))
-  while (releaseSnapshot === null) await new Promise(resolve => { setTimeout(resolve, 5) })
+  while (releaseState.fn === null) await new Promise(resolve => { setTimeout(resolve, 5) })
   const secondPromise = delayedHandlers.log(new Request(
     `http://127.0.0.1${route('/api/vcs.log', { scopeId: 's-jj', repo: jjPath })}`,
     { signal: secondAbort.signal },
@@ -3491,10 +3496,10 @@ test('Jujutsu shared snapshot survives one caller aborting and cancels when all 
   await new Promise(resolve => { setTimeout(resolve, 15) })
 
   firstAbort.abort()
-  await assert.rejects(firstPromise, error => error?.name === 'AbortError')
+  await assert.rejects(firstPromise, error => (error as { name?: string })?.name === 'AbortError')
   assert.equal(snapshotAborted, 0, 'the shared snapshot continues for the remaining caller')
 
-  releaseSnapshot()
+  releaseState.fn()
   const secondResponse = await secondPromise
   assert.equal(secondResponse.status, 200)
   const secondBody = await secondResponse.json()
@@ -3502,16 +3507,17 @@ test('Jujutsu shared snapshot survives one caller aborting and cancels when all 
   assert.equal(snapshots, 1)
 
   // When the only waiting caller aborts, the snapshot subprocess is aborted and evicted.
-  releaseSnapshot = null
+  releaseState.fn = null
   const loneAbort = new AbortController()
   const lonePromise = delayedHandlers.status(new Request(
     `http://127.0.0.1${route('/api/vcs.status', { scopeId: 's-jj', repo: jjPath })}`,
     { signal: loneAbort.signal },
   ))
-  while (releaseSnapshot === null) await new Promise(resolve => { setTimeout(resolve, 5) })
+  while (releaseState.fn === null) await new Promise(resolve => { setTimeout(resolve, 5) })
   loneAbort.abort()
-  releaseSnapshot()
-  await assert.rejects(lonePromise, error => error?.name === 'AbortError')
+  const releaseLone = (): (() => void) | null => releaseState.fn
+  releaseLone()!()
+  await assert.rejects(lonePromise, error => (error as { name?: string })?.name === 'AbortError')
   assert.equal(snapshotAborted, 1)
 })
 
@@ -3536,11 +3542,11 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
   const summary = { turn: 2, cwd, files: entries.map(path => ({ path })), total: 12, added: 6, deleted: 5 }
   const host = {
     fs: fakeFs, subprocess: fakeSubprocess,
-    sessions: { get: id => ({ id, header: { cwd: id === 'right' ? cwd : foreign } }) },
-    get: key => key === 'workspaceChanges' ? { summary: id => id === 'right' ? summary : undefined } : undefined,
+    sessions: { get: (id: string) => ({ id, header: { cwd: id === 'right' ? cwd : foreign } }) },
+    get: (key: string) => key === 'workspaceChanges' ? { summary: (id: string) => id === 'right' ? summary : undefined } : undefined,
   }
   const handlers = createHandlers(host, { turnTracker: { read: async () => ({ root: cwd, head: { kind: 'branch', name: 'main' } }) } })
-  const request = (scopeId, turn = 2) => call(handlers.turn, route('/api/vcs.turn', { scopeId, turn, seq: 7 }))
+  const request = (scopeId: string, turn = 2) => call(handlers.turn, route('/api/vcs.turn', { scopeId, turn, seq: 7 }))
   const answer = await request('right')
   assert.equal(answer.status, 200)
   assert.deepEqual(answer.body.graphs, [
@@ -3572,17 +3578,17 @@ test('vcs.turn separates Git-ignored edits per owning checkout before ranking gr
   const files = paths.map((path, index) => ({ path, added: index + 1, deleted: 1 }))
   const handlers = createHandlers({
     fs: fakeFs, subprocess: fakeSubprocess,
-    sessions: { get: id => ({ id, header: { cwd } }) },
-    get: key => key === 'workspaceChanges' ? { summary: (_id, turn) => turn === 1
+    sessions: { get: (id: string) => ({ id, header: { cwd } }) },
+    get: (key: string) => key === 'workspaceChanges' ? { summary: (_id: string, turn: number) => turn === 1
       ? { turn, cwd, files, total: 6, added: 21, deleted: 6 }
       : { turn, cwd, files: [files[0], files[2]], total: 2, added: 4, deleted: 2 } } : undefined,
   })
-  const read = async turn => (await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn, seq: turn }))).body
+  const read = async (turn: number) => (await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn, seq: turn }))).body
   const mixed = await read(1)
   assert.deepEqual(mixed.ignored, { files: [0, 2, 4], added: 9, deleted: 3 })
   assert.deepEqual(mixed.outside, { files: [5], added: 6, deleted: 1 })
   assert.equal(mixed.changed, 6)
-  assert.deepEqual(mixed.graphs.map(({ path, files }) => [path, files]).sort(), [[cwd, 1], [nested, 1]].sort())
+  assert.deepEqual(mixed.graphs.map(({ path, files }: { path: string, files: number }) => [path, files]).sort(), [[cwd, 1], [nested, 1]].sort())
   assert.doesNotMatch(JSON.stringify(mixed), /only-here|notes[.]local|cache/u)
   const only = await read(2)
   assert.deepEqual(only.ignored, { files: [0, 1], added: 4, deleted: 2 })
@@ -3596,18 +3602,18 @@ test('vcs.turn isolates a failed ignore batch from other worktrees and outside f
   const nested = join(cwd, 'nested')
   for (const root of [cwd, nested]) initRepo(root)
   writeFileSync(join(cwd, '.gitignore'), '*.local\n')
-  const warnings = []
-  const batches = []
+  const warnings: string[] = []
+  const batches: string[] = []
   const files = ['a.local', 'b.local', 'nested/c', join(dirname(cwd), 'out')].map(path => ({ path }))
   const handlers = createHandlers({
-    fs: fakeFs, logger: { warn: text => warnings.push(text) },
+    fs: fakeFs, logger: { warn: (text: string) => warnings.push(text) },
     subprocess: createFakeSubprocess({ beforeSpawn({ argv, cwd: root }) {
       if (!argv.includes('check-ignore')) return
       batches.push(root)
       if (root === nested) throw new Error('unavailable')
     } }),
-    sessions: { get: id => ({ id, header: { cwd } }) },
-    get: key => key === 'workspaceChanges' ? { summary: () => ({ turn: 1, cwd, files, total: 4, added: 0, deleted: 0 }) } : undefined,
+    sessions: { get: (id: string) => ({ id, header: { cwd } }) },
+    get: (key: string) => key === 'workspaceChanges' ? { summary: () => ({ turn: 1, cwd, files, total: 4, added: 0, deleted: 0 }) } : undefined,
   })
   const { body } = await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn: 1, seq: 1 }))
   assert.deepEqual(batches.sort(), [cwd, nested].sort())
@@ -3630,7 +3636,7 @@ test('vcs.turn separates recorded files outside the scope and its listed graphs'
   git(beta, ['commit', '--allow-empty', '-qm', 'base'])
   git(beta, ['worktree', 'add', '-qb', 'sibling', betaTree])
 
-  const file = (path, added = 1, deleted = 0) => ({ path, added, deleted })
+  const file = (path: string, added = 1, deleted = 0) => ({ path, added, deleted })
   const inside = [file('plain/notes.md'), file('beta/a'), file(join(root, 'README.md')), file(join(betaTree, 'b'))]
   const outside = [file(join(foreign, 'c'), 7, 2), file(`${root}-sibling/d`, 3, 1)]
   const summaries = new Map([
@@ -3642,10 +3648,10 @@ test('vcs.turn separates recorded files outside the scope and its listed graphs'
   ])
   const handlers = createHandlers({
     fs: fakeFs, subprocess: fakeSubprocess,
-    sessions: { get: id => ({ id, header: { cwd } }) },
-    get: key => key === 'workspaceChanges' ? { summary: (_id, seq) => summaries.get(seq) } : undefined,
+    sessions: { get: (id: string) => ({ id, header: { cwd } }) },
+    get: (key: string) => key === 'workspaceChanges' ? { summary: (_id: string, seq: number) => summaries.get(seq) } : undefined,
   })
-  const read = async turn => (await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn, seq: turn }))).body
+  const read = async (turn: number) => (await call(handlers.turn, route('/api/vcs.turn', { scopeId: 's', turn, seq: turn }))).body
 
   const mixed = await read(1)
   assert.deepEqual(mixed.outside, { files: [0, 5], added: 10, deleted: 3 })
@@ -3679,7 +3685,7 @@ test('every route is read-only: repository state is identical after all requests
     [handlers.diff, route('/api/vcs.diff', { ...repo, scope: 'commit', path: 'tracked.txt', rev: fixture.headSha })],
     [handlers.log, route('/api/vcs.log', repo)],
     [handlers.commit, route('/api/vcs.commit', { ...repo, sha: fixture.headSha })],
-  ]) {
+  ] as [RouteHandler, string][]) {
     const { status } = await call(handler, url)
     assert.equal(status, 200)
   }
@@ -3702,7 +3708,7 @@ test('every route is read-only: repository state is identical after all requests
   try {
     await stat(join(fixture.main, '.git', 'index.lock'))
   } catch (error) {
-    if (error.code === 'ENOENT') lockExists = false
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') lockExists = false
     else throw error
   }
   assert.equal(lockExists, false)
@@ -3716,7 +3722,7 @@ test('every route is read-only: repository state is identical after all requests
  * @param {string} name - scratch subdirectory.
  * @returns {object} the fixture paths, the session, and its handlers.
  */
-function buildSwitchFixture(name) {
+function buildSwitchFixture(name: string) {
   const base = join(fixture.scratch, name)
   const repo = join(base, 'repo')
   mkdirSync(base, { recursive: true })
@@ -3740,11 +3746,11 @@ function buildSwitchFixture(name) {
 
   const scopeId = `s-switch-${name}`
   const switchSessions = new Map([[scopeId, { header: { cwd: repo } }]])
-  const switchHandlers = createHandlers(createHost({ sessions: { get: id => switchSessions.get(id) } }))
+  const switchHandlers = createHandlers(createHost({ sessions: { get: (id: string) => switchSessions.get(id) } }))
   return { repo, scopeId, handlers: switchHandlers, topicSha }
 }
 
-const postSwitch = (handler, body, headers, method) => postJson(handler, '/api/vcs.switch', body, headers, method)
+const postSwitch = (handler: RouteHandler, body: unknown, headers?: Record<string, string>, method?: string) => postJson(handler, '/api/vcs.switch', body, headers, method)
 
 test('branches lists local branches with the checked-out one marked', async () => {
   const fixtureSwitch = buildSwitchFixture('branches')
@@ -3754,7 +3760,7 @@ test('branches lists local branches with the checked-out one marked', async () =
   assert.equal(listed.status, 200)
   assert.equal(listed.body.truncated, false)
   assert.deepEqual(
-    listed.body.branches.map(entry => [entry.name, entry.current]),
+    listed.body.branches.map((entry: any) => [entry.name, entry.current]),
     [['main', true], ['topic', false]],
   )
 
@@ -3762,7 +3768,7 @@ test('branches lists local branches with the checked-out one marked', async () =
   git(fixtureSwitch.repo, ['update-ref', 'refs/remotes/origin/topic', fixtureSwitch.topicSha])
   const localOnly = await call(fixtureSwitch.handlers.branches, route('/api/vcs.branches', body))
   assert.deepEqual(
-    localOnly.body.branches.map(entry => entry.name),
+    localOnly.body.branches.map((entry: any) => entry.name),
     ['main', 'topic'],
   )
 })
@@ -3847,7 +3853,7 @@ test('switch accepts only same-origin JSON POSTs for a switchable repository', a
   const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
   const head = git(fixtureSwitch.repo, ['rev-parse', 'HEAD'])
 
-  const cases = [
+  const cases: [{ status: number, body: any }, number, string][] = [
     [await postSwitch(fixtureSwitch.handlers.switchBranch, body, { 'content-type': 'application/json' }, 'GET'), 400, 'bad-request'],
     [await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic' }, { 'content-type': 'text/plain' }), 400, 'bad-request'],
     [await postSwitch(fixtureSwitch.handlers.switchBranch, { ...body, branch: 'topic' }, { 'content-type': 'application/x-www-form-urlencoded' }), 400, 'bad-request'],
@@ -3868,7 +3874,7 @@ test('switch accepts only same-origin JSON POSTs for a switchable repository', a
 })
 
 test('switch is refused for Jujutsu, which has no branch to check out', { skip: !HAS_JJ }, async () => {
-  const before = jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1'])
+  const before = jj(fixture.jj!, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1'])
   const branches = await call(handlers.branches, route('/api/vcs.branches', { scopeId: 's-jj', repo: jjPath }))
   assert.equal(branches.status, 400)
   assert.equal(branches.body.error.code, 'bad-request')
@@ -3887,7 +3893,7 @@ test('switch is refused for Jujutsu, which has no branch to check out', { skip: 
   const commit = await postCommitOp(handlers.commitOp, { scopeId: 's-jj', repo: jjPath, action: 'tag', sha: fixture.jjHeadSha, name: 'v1' })
   assert.equal(commit.status, 400)
   assert.equal(commit.body.error.code, 'bad-request')
-  assert.equal(jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1']), before)
+  assert.equal(jj(fixture.jj!, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1']), before)
 })
 
 test('a write in flight blocks both a second switch and a sync', async () => {
@@ -3895,21 +3901,21 @@ test('a write in flight blocks both a second switch and a sync', async () => {
   const fixtureSwitch = buildSwitchFixture('switch-lock')
   const host = createHost({
     sessions: {
-      get: id => (id === fixtureSwitch.scopeId ? { header: { cwd: fixtureSwitch.repo } } : undefined),
+      get: (id: string) => (id === fixtureSwitch.scopeId ? { header: { cwd: fixtureSwitch.repo } } : undefined),
     },
   })
   const real = createBackends(host)
-  let release
+  let release!: () => void
   let started = 0
-  const gate = new Promise(resolve => { release = resolve })
-  const gated = Object.create(real.get('git'))
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const gated = Object.create(real.get('git')!)
   gated.switchBranch = async () => {
     started += 1
     await gate
     return { branch: 'topic' }
   }
   const gatedHandlers = createHandlers(host, {
-    backends: { get: id => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
+    backends: { get: (id: string) => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
   })
   const body = { scopeId: fixtureSwitch.scopeId, repo: realpathSync(fixtureSwitch.repo) }
 
@@ -3944,7 +3950,7 @@ test('a write in flight blocks both a second switch and a sync', async () => {
  * @param {string} name - scratch subdirectory.
  * @returns {object} the fixture paths, commits, repository, session, and handlers.
  */
-function buildActionFixture(name) {
+function buildActionFixture(name: string) {
   const base = join(fixture.scratch, name)
   const repo = join(base, 'repo')
   const bare = join(base, 'remote.git')
@@ -4023,20 +4029,20 @@ function buildActionFixture(name) {
     mainSha,
     trackingSha,
     scopeId,
-    handlers: createHandlers(createHost({ sessions: { get: id => branchSessions.get(id) } })),
+    handlers: createHandlers(createHost({ sessions: { get: (id: string) => branchSessions.get(id) } })),
   }
 }
 
 /** Capture the checkout when an action fixture opens a fresh confirmation. */
-function confirmed(body) {
+function confirmed(body: any) {
   const { repo } = body
   const ref = git(repo, ['symbolic-ref', 'HEAD'])
   return { ...body, expected: { worktree: repo, ref, head: git(repo, ['rev-parse', 'HEAD']) } }
 }
 
-const postBranchOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.branch', body, headers, method)
-const postTagOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.tag', body, headers, method)
-const postCommitOp = (handler, body, headers, method) => postJson(handler, '/api/vcs.commit-op', body, headers, method)
+const postBranchOp = (handler: RouteHandler, body: unknown, headers?: Record<string, string>, method?: string) => postJson(handler, '/api/vcs.branch', body, headers, method)
+const postTagOp = (handler: RouteHandler, body: unknown, headers?: Record<string, string>, method?: string) => postJson(handler, '/api/vcs.tag', body, headers, method)
+const postCommitOp = (handler: RouteHandler, body: unknown, headers?: Record<string, string>, method?: string) => postJson(handler, '/api/vcs.commit-op', body, headers, method)
 
 test('branch actions rename a branch and refuse invalid or existing names', async () => {
   const action = buildActionFixture('branch-rename')
@@ -4220,7 +4226,7 @@ test('branch actions accept only valid actions and trusted same-origin JSON POST
   const headsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'])
   const remotesBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/remotes'])
 
-  const cases = [
+  const cases: [{ status: number, body: any }, number, string][] = [
     [await postBranchOp(action.handlers.branchOp, body, { 'content-type': 'application/json' }, 'GET'), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: 'tracking' }, { 'content-type': 'text/plain' }), 400, 'bad-request'],
     [await postBranchOp(action.handlers.branchOp, { ...body, action: 'push', branch: 'tracking' }, { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }), 403, 'forbidden'],
@@ -4296,7 +4302,7 @@ test('branch actions leave an in-progress merge or rebase untouched', async () =
  * @param {string} name - scratch subdirectory.
  * @returns {object} the fixture paths, commits, repository, session, and handlers.
  */
-function buildCommitFixture(name) {
+function buildCommitFixture(name: string) {
   const base = join(fixture.scratch, name)
   const repo = join(base, 'repo')
   mkdirSync(base, { recursive: true })
@@ -4349,7 +4355,7 @@ function buildCommitFixture(name) {
     chainBSha,
     conflictSha,
     scopeId,
-    handlers: createHandlers(createHost({ sessions: { get: id => commitSessions.get(id) } })),
+    handlers: createHandlers(createHost({ sessions: { get: (id: string) => commitSessions.get(id) } })),
   }
 }
 
@@ -4564,28 +4570,28 @@ test('the log attaches remote and branch names to remote-tracking refs', async (
 
   const page = await call(action.handlers.log, route('/api/vcs.log', { ...body, ref: 'all' }))
   assert.equal(page.status, 200)
-  const topic = page.body.commits.find(commit => commit.sha === action.topicSha)
+  const topic = page.body.commits.find((commit: any) => commit.sha === action.topicSha)
   assert.notEqual(topic, undefined)
-  const remote = topic.refs.find(ref => ref.name === 'origin/remote-topic')
+  const remote = topic.refs.find((ref: any) => ref.name === 'origin/remote-topic')
   assert.deepEqual(remote, {
     name: 'origin/remote-topic',
     kind: 'remote',
     remote: 'origin',
     branch: 'remote-topic',
   })
-  const branch = topic.refs.find(ref => ref.name === 'topic')
+  const branch = topic.refs.find((ref: any) => ref.name === 'topic')
   assert.equal(branch.remote, undefined)
 
   const commitDetail = await call(action.handlers.commit, route('/api/vcs.commit', { ...body, sha: action.topicSha }))
   assert.equal(commitDetail.status, 200)
   assert.deepEqual(
-    commitDetail.body.commit.refs.find(ref => ref.name === 'origin/remote-topic'),
+    commitDetail.body.commit.refs.find((ref: any) => ref.name === 'origin/remote-topic'),
     { name: 'origin/remote-topic', kind: 'remote', remote: 'origin', branch: 'remote-topic' },
   )
   const mainDetail = await call(action.handlers.commit, route('/api/vcs.commit', { ...body, sha: action.mainSha }))
   assert.equal(mainDetail.status, 200)
   assert.deepEqual(
-    mainDetail.body.commit.refs.find(ref => ref.name === 'main'),
+    mainDetail.body.commit.refs.find((ref: any) => ref.name === 'main'),
     { name: 'main', kind: 'branch', current: true },
   )
 })
@@ -4629,8 +4635,8 @@ test('remote branch merge fast-forwards or stops without touching the branch', a
 test('commit merge and targeted pull validate the same strategy before writing and forward the choice', async () => {
   const { repo, handlers, scopeId, mainSha, trackingSha, topicSha } = buildActionFixture('merge-options')
   const body = confirmed({ repo: realpathSync(repo), scopeId })
-  const merge = (strategy, sha = trackingSha) => postCommitOp(handlers.commitOp, { ...body, action: 'merge', sha, strategy })
-  const pull = strategy => postBranchOp(handlers.branchOp, {
+  const merge = (strategy: string, sha = trackingSha) => postCommitOp(handlers.commitOp, { ...body, action: 'merge', sha, strategy })
+  const pull = (strategy: string) => postBranchOp(handlers.branchOp, {
     ...body, action: 'pull-remote', branch: 'origin/remote-tracking', expectedTip: mainSha, strategy,
   })
   git(repo, ['update-ref', 'refs/remotes/origin/remote-tracking', mainSha])
@@ -4819,7 +4825,7 @@ test('tag actions accept only valid actions and trusted same-origin JSON POSTs',
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo), expectedTip: git(action.repo, ['rev-parse', 'refs/tags/v1']) }
   const tagsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/tags'])
 
-  const cases = [
+  const cases: [{ status: number, body: any }, number, string][] = [
     [await postTagOp(action.handlers.tagOp, body, { 'content-type': 'application/json' }, 'GET'), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'push', tag: 'v1', remote: 'origin' }, { 'content-type': 'text/plain' }), 400, 'bad-request'],
     [await postTagOp(action.handlers.tagOp, { ...body, action: 'delete', tag: 'v1' }, { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }), 403, 'forbidden'],
@@ -4848,21 +4854,21 @@ test('a tag write blocks other writes and releases the lock with its answer', as
   const action = buildActionFixture('tag-lock')
   const host = createHost({
     sessions: {
-      get: id => (id === action.scopeId ? { header: { cwd: action.repo } } : undefined),
+      get: (id: string) => (id === action.scopeId ? { header: { cwd: action.repo } } : undefined),
     },
   })
   const real = createBackends(host)
-  let release
+  let release!: () => void
   let started = 0
-  const gate = new Promise(resolve => { release = resolve })
-  const gated = Object.create(real.get('git'))
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const gated = Object.create(real.get('git')!)
   gated.tagOp = async () => {
     started += 1
     await gate
     return { tag: 'v1' }
   }
   const gatedHandlers = createHandlers(host, {
-    backends: { get: id => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
+    backends: { get: (id: string) => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
   })
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
 
@@ -5178,7 +5184,7 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
   const body = { scopeId: action.scopeId, repo: realpathSync(action.repo) }
   const refsBefore = git(action.repo, ['for-each-ref', '--format=%(refname) %(objectname)'])
 
-  const cases = [
+  const cases: [{ status: number, body: any }, number, string][] = [
     [await postCommitOp(action.handlers.commitOp, body, { 'content-type': 'application/json' }, 'GET'), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x' }, { 'content-type': 'text/plain' }), 400, 'bad-request'],
     [await postCommitOp(action.handlers.commitOp, { ...body, action: 'tag', sha: action.mainSha, name: 'x' }, { 'content-type': 'application/json', 'sec-fetch-site': 'cross-site' }), 403, 'forbidden'],
@@ -5212,7 +5218,7 @@ test('commit actions accept only valid actions, commits, names, and modes', asyn
  * @param {string} name - scratch subdirectory.
  * @returns {{ remote: string, local: string, peer: string, scopeId: string, handlers: object }} the fixture.
  */
-function buildSyncFixture(name, overrides = {}) {
+function buildSyncFixture(name: string, overrides: Record<string, any> = {}) {
   const base = join(fixture.scratch, name)
   const remote = join(base, 'remote.git')
   const seed = join(base, 'seed')
@@ -5224,7 +5230,7 @@ function buildSyncFixture(name, overrides = {}) {
   git(seed, ['commit', '-qm', 'base'])
   git(seed, ['push', '-q', remote, 'main'])
 
-  const clone = target => {
+  const clone = (target: string) => {
     git(base, ['clone', '-q', remote, target])
     git(target, ['config', 'user.email', 'test@example.com'])
     git(target, ['config', 'user.name', 'Test User'])
@@ -5235,19 +5241,19 @@ function buildSyncFixture(name, overrides = {}) {
   const peer = clone(join(base, 'peer'))
   const scopeId = `s-sync-${name}`
   const syncSessions = new Map([[scopeId, { header: { cwd: local } }]])
-  const syncHandlers = createHandlers(createHost({ sessions: { get: id => syncSessions.get(id) }, ...overrides }))
+  const syncHandlers = createHandlers(createHost({ sessions: { get: (id: string) => syncSessions.get(id) }, ...overrides }))
   return { remote, local, peer, scopeId, syncSessions, handlers: syncHandlers }
 }
 
 /** Commit one line to `file` in a clone. */
-function commitLine(repo, file, text) {
+function commitLine(repo: string, file: string, text: string) {
   writeFileSync(join(repo, file), text)
   git(repo, ['add', '-A'])
   git(repo, ['commit', '-qm', `edit ${file}`])
 }
 
-const postSync = (handler, body, headers, method) => postJson(handler, '/api/vcs.sync', body, headers, method)
-const postFetch = (handler, body, headers) => postJson(handler, '/api/vcs.fetch', body, headers)
+const postSync = (handler: RouteHandler, body: unknown, headers?: Record<string, string>, method?: string) => postJson(handler, '/api/vcs.sync', body, headers, method)
+const postFetch = (handler: RouteHandler, body: unknown, headers?: Record<string, string>) => postJson(handler, '/api/vcs.fetch', body, headers)
 
 test('manual fetch updates only tracking refs, never prunes, and does not throttle explicit sync', async () => {
   const fixture = buildSyncFixture('fetch-only')
@@ -5301,10 +5307,10 @@ test('manual fetch updates only tracking refs, never prunes, and does not thrott
 })
 
 test('auto selects configured HEAD upstream, shares freshness across worktrees, and never fetches JJ', async () => {
-  const called = []
+  const called: FakeSpawnSpec[] = []
   const fixture = buildSyncFixture('fetch-target', { subprocess: {
     ...fakeSubprocess,
-    spawn(spec) {
+    spawn(spec: FakeSpawnSpec) {
       if (!spec.argv.includes('fetch')) return fakeSubprocess.spawn(spec)
       called.push(spec)
       return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: {}, terminate() {}, waitForExit: async () => true }
@@ -5330,8 +5336,8 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
   assert.deepEqual([first.status, first.body.outcome, first.body.remote], [200, 'fetched', 'other'])
   assert.equal(called.length, 1)
   assert.deepEqual(called[0].argv.slice(-4), ['--', 'other', '+refs/heads/never-fetched:refs/remotes/other/never-fetched', '^refs/heads/HEAD'])
-  assert.match(called[0].env.GIT_SSH_COMMAND, /BatchMode=yes/u)
-  assert.equal(called[0].env.GIT_ALLOW_PROTOCOL, 'https:ssh')
+  assert.match(called[0].env!.GIT_SSH_COMMAND, /BatchMode=yes/u)
+  assert.equal(called[0].env!.GIT_ALLOW_PROTOCOL, 'https:ssh')
   assert.deepEqual(await postFetch(handlers.fetch, { ...body, repo: realpathSync(sibling), scopeId: 's-fetch-sibling' }),
     { status: 200, body: { ...first.body, outcome: 'skipped' } })
 
@@ -5579,7 +5585,7 @@ test('sync accepts only same-origin JSON POSTs for a discovered repository it ca
   commitLine(sync.local, 'local.txt', 'local\n')
   const remoteHead = git(sync.remote, ['rev-parse', 'main'])
 
-  const cases = [
+  const cases: [{ status: number, body: any }, number, string][] = [
     [await postSync(sync.handlers.sync, body, { 'content-type': 'application/json' }, 'GET'), 400, 'bad-request'],
     [await postSync(sync.handlers.sync, body, { 'content-type': 'text/plain' }), 400, 'bad-request'],
     [await postSync(sync.handlers.sync, body, { 'content-type': 'application/x-www-form-urlencoded' }), 400, 'bad-request'],
@@ -5759,28 +5765,28 @@ test('sync push pushes without fetching and publishes unpublished branches when 
 })
 
 test('sync is refused for a backend without the capability', { skip: !HAS_JJ }, async () => {
-  const before = jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1'])
+  const before = jj(fixture.jj!, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1'])
   const answer = await postSync(handlers.sync, { scopeId: 's-jj', repo: jjPath })
   assert.equal(answer.status, 400)
   assert.equal(answer.body.error.code, 'bad-request')
-  assert.equal(jj(fixture.jj, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1']), before)
+  assert.equal(jj(fixture.jj!, ['op', 'log', '--no-graph', '-T', 'id', '--limit', '1']), before)
 })
 
 test('a second sync of the same repository is refused while the first runs', async () => {
   const { createBackends } = await import('../dist/node/vcs/index.js')
   const host = createHost()
   const real = createBackends(host)
-  let release
+  let release!: () => void
   let started = 0
-  const gate = new Promise(resolve => { release = resolve })
-  const gated = Object.create(real.get('git'))
+  const gate = new Promise<void>(resolve => { release = resolve })
+  const gated = Object.create(real.get('git')!)
   gated.sync = async () => {
     started += 1
     await gate
     return { upstream: 'origin/main', pulled: 0, pushed: 0 }
   }
   const gatedHandlers = createHandlers(host, {
-    backends: { get: id => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
+    backends: { get: (id: string) => (id === 'git' ? gated : real.get(id)), list: () => real.list() },
   })
   const body = { scopeId: 's-main', repo: mainPath }
 
@@ -5808,13 +5814,13 @@ test('sync diagnostics keep the last stderr lines and drop URL credentials', asy
 })
 
 /** Decode the overview route's streamed answer, or its single-repository preflight error. */
-async function jjOverview(ctx, params) {
+async function jjOverview(ctx: any, params: Record<string, unknown>) {
   const response = await createHandlers(ctx).overview(new Request(`http://127.0.0.1${route('/api/vcs.overview', { scopeId: 'source', ...params })}`))
   if (response.status !== 200) return { status: response.status, error: (await response.json()).error }
-  return { status: response.status, lines: (await response.text()).trimEnd().split('\n').map(line => JSON.parse(line)) }
+  return { status: response.status, lines: (await response.text()).trimEnd().split('\n').map((line: string) => JSON.parse(line)) }
 }
 
-const jjOperationHead = cwd => jj(cwd, ['--ignore-working-copy', '--at-op=@', 'op', 'log', '--no-graph', '-n', '1', '-T', 'id'])
+const jjOperationHead = (cwd: string) => jj(cwd, ['--ignore-working-copy', '--at-op=@', 'op', 'log', '--no-graph', '-n', '1', '-T', 'id'])
 
 test('Jujutsu overview reads bookmarks, tracked distances, workspaces, and anonymous heads without snapshotting', { skip: !HAS_JJ }, async t => {
   const { source, scratch, ctx } = lifecycleFixture(t, 'colocated')
@@ -5881,8 +5887,8 @@ test('Jujutsu overview reads bookmarks, tracked distances, workspaces, and anony
   writeFileSync(fetchHeadFile, '')
   utimesSync(fetchHeadFile, fetchTime - 100, fetchTime - 100)
   const answer = await jjOverview(ctx, { repo: source })
-  assert.deepEqual(answer.lines?.map(line => line.type), ['scope', 'repository', 'done'], JSON.stringify(answer))
-  const { repository } = answer.lines[1]
+  assert.deepEqual(answer.lines?.map((line: any) => line.type), ['scope', 'repository', 'done'], JSON.stringify(answer))
+  const { repository } = answer.lines![1]
   assert.equal(repository.path, source)
   assert.equal(repository.registered, true)
   assert.equal(repository.vcs, 'jujutsu')
@@ -5897,7 +5903,7 @@ test('Jujutsu overview reads bookmarks, tracked distances, workspaces, and anony
     { path: linked, branch: null, head: foreign, workingCopy: linkedHead, primary: false, locked: false, dirty: 0, operation: null },
   ])
   const counts = ['kind', 'sha', 'ahead', 'behind', 'unique']
-  assert.deepEqual(Object.fromEntries(repository.pointers.map(p => [p.name, counts.map(field => p[field])])), {
+  assert.deepEqual(Object.fromEntries(repository.pointers.map((p: any) => [p.name, counts.map(field => p[field])])), {
     main: ['branch', trunk, 0, 0, 0],
     'main@origin': ['remote', trunk, 0, 0, 0],
     ahead: ['branch', localAhead, 2, 0, 1],
@@ -5911,9 +5917,9 @@ test('Jujutsu overview reads bookmarks, tracked distances, workspaces, and anony
     [linked]: ['detached', foreign, 1, 0, 0],
     [changeId]: ['detached', anonymous, 1, 0, 1],
   })
-  const pointers = new Map(repository.pointers.map(p => [p.name, p]))
-  assert.ok(repository.pointers.every(p => p.base === 'main@origin'))
-  assert.deepEqual(repository.pointers.filter(p => p.isBase).map(p => p.name), ['main@origin'])
+  const pointers = new Map<string, any>(repository.pointers.map((p: any) => [p.name, p]))
+  assert.ok(repository.pointers.every((p: any) => p.base === 'main@origin'))
+  assert.deepEqual(repository.pointers.filter((p: any) => p.isBase).map((p: any) => p.name), ['main@origin'])
   assert.deepEqual(pointers.get('ahead').track, { ahead: 1, behind: 0 })
   assert.equal(pointers.get('ahead').upstream, 'ahead@origin')
   assert.deepEqual(pointers.get('behind').track, { ahead: 0, behind: 1 })
@@ -5933,8 +5939,8 @@ test('Jujutsu overview reads bookmarks, tracked distances, workspaces, and anony
 
   utimesSync(fetchHeadFile, fetchTime + 100, fetchTime + 100)
   const newer = await jjOverview(ctx, {})
-  assert.deepEqual(newer.lines?.map(line => line.type), ['scope', 'repository', 'done'], JSON.stringify(newer))
-  assert.equal(newer.lines[1].repository.fetchedAt, fetchTime + 100, 'newer colocated FETCH_HEAD wins')
+  assert.deepEqual(newer.lines?.map((line: any) => line.type), ['scope', 'repository', 'done'], JSON.stringify(newer))
+  assert.equal(newer.lines![1].repository.fetchedAt, fetchTime + 100, 'newer colocated FETCH_HEAD wins')
   assert.equal(jjOperationHead(source), before)
   assert.equal(recordedJjHead(source), dirtyHead, 'the new file was not snapshotted')
   assert.equal(recordedJjHead(linked), linkedHead)
@@ -5961,8 +5967,8 @@ test('Jujutsu overview handles a conflicted merge workspace as its own position'
   assert.deepEqual(repository.checkouts, [
     { path: source, branch: null, head: merge, workingCopy: merge, primary: true, locked: false, dirty: 0, operation: 'conflict' },
   ])
-  assert.deepEqual(repository.pointers.filter(p => p.kind === 'detached'), [{
-    kind: 'detached', name: source, sha: merge, subject: '', time: repository.pointers.find(p => p.kind === 'detached').time,
+  assert.deepEqual(repository.pointers.filter((p: any) => p.kind === 'detached'), [{
+    kind: 'detached', name: source, sha: merge, subject: '', time: repository.pointers.find((p: any) => p.kind === 'detached').time,
     base: 'main', isBase: false, ahead: 3, behind: 0, unique: 3, checkout: source,
   }])
   assert.equal(repository.fetchedAt, null)
@@ -5992,7 +5998,7 @@ test('Jujutsu overview falls back from root to the local main, or leaves distanc
   assert.deepEqual(local.remotes, [])
   assert.equal(local.fetchedAt, null)
   assert.deepEqual(local.baselines, [{ name: 'main', ahead: 0, behind: 0 }])
-  assert.deepEqual(local.pointers.map(p => [p.name, p.sha, p.ahead, p.behind, p.unique, p.isBase]), [
+  assert.deepEqual(local.pointers.map((p: any) => [p.name, p.sha, p.ahead, p.behind, p.unique, p.isBase]), [
     [main, topic, 1, 0, 1, false], ['main', main, 0, 0, 0, true], ['master', topic, 1, 0, 1, false],
     ['topic', topic, 1, 0, 1, false], ['trunk', topic, 1, 0, 1, false],
   ])
@@ -6000,17 +6006,17 @@ test('Jujutsu overview falls back from root to the local main, or leaves distanc
   jj(source, ['new', 'root()']) // workspace is behind no bookmark, and root isn't a base by itself
   const noBase = await read()
   assert.deepEqual(noBase.baselines, [])
-  assert.deepEqual(noBase.pointers.map(p => [p.kind, p.name, p.base, p.isBase, p.ahead, p.behind, p.unique]), [
+  assert.deepEqual(noBase.pointers.map((p: any) => [p.kind, p.name, p.base, p.isBase, p.ahead, p.behind, p.unique]), [
     ['branch', main, null, false, null, null, 0], ['branch', 'topic', null, false, null, null, 0],
     ['detached', source, null, false, null, null, 0],
   ])
 
   // A user-configured trunk can also name a commit without a bookmark.
-  const unnamed = await read({ ...ctx, subprocess: { ...ctx.subprocess, spawn: spec => ctx.subprocess.spawn({
+  const unnamed = await read({ ...ctx, subprocess: { ...ctx.subprocess, spawn: (spec: FakeSpawnSpec) => ctx.subprocess.spawn({
     ...spec, argv: [spec.argv[0], '--config', `revset-aliases."trunk()"="commit_id(${main})"`, ...spec.argv.slice(1)],
   }) } })
   assert.deepEqual(unnamed.baselines, [{ name: 'trunk()', ahead: 0, behind: 0 }])
-  assert.deepEqual(unnamed.pointers.map(p => [p.name, p.ahead, p.behind, p.unique, p.isBase]), [
+  assert.deepEqual(unnamed.pointers.map((p: any) => [p.name, p.ahead, p.behind, p.unique, p.isBase]), [
     [main, 1, 0, 1, false], ['topic', 1, 0, 1, false], [source, 0, 1, 0, false],
   ])
 
@@ -6022,7 +6028,7 @@ test('Jujutsu overview falls back from root to the local main, or leaves distanc
   const remoteNoBase = await read()
   assert.deepEqual(remoteNoBase.remotes, ['origin'])
   assert.deepEqual(remoteNoBase.baselines, [])
-  assert.deepEqual(remoteNoBase.pointers.map(p => [p.name, p.ahead, p.unique]), [
+  assert.deepEqual(remoteNoBase.pointers.map((p: any) => [p.name, p.ahead, p.unique]), [
     [main, null, 2], ['topic', null, 2], [source, null, 0],
   ])
 })
@@ -6037,11 +6043,11 @@ test('manual scan finds a nested colocated Jujutsu root without Git or summaries
   const spawn = ctx.subprocess.spawn
   const seen: string[][] = []
   const onlyJj = { ...ctx, subprocess: {
-    resolveExecutable: async name => {
+    resolveExecutable: async (name: string) => {
       if (name === 'git') throw new Error('git is not installed')
       return ctx.subprocess.resolveExecutable(name)
     },
-    spawn: spec => { seen.push(spec.argv); return spawn(spec) },
+    spawn: (spec: FakeSpawnSpec) => { seen.push(spec.argv); return spawn(spec) },
   } }
   const all = await jjOverview(onlyJj, {})
   assert.deepEqual(all.lines?.map(line => line.type), ['scope', 'repository', 'done'], JSON.stringify(all))
@@ -6062,7 +6068,7 @@ test('overview without jj answers vcs-missing for one repository and per line fo
   const { source, ctx } = lifecycleFixture(t, 'git')
   const jjRoot = join(source, 'jujutsu')
   mkdirSync(join(jjRoot, '.jj', 'repo'), { recursive: true })
-  const notInstalled = { ...ctx, subprocess: { ...ctx.subprocess, resolveExecutable: async name => {
+  const notInstalled = { ...ctx, subprocess: { ...ctx.subprocess, resolveExecutable: async (name: string) => {
     if (name === 'jj') throw new Error('jj is not installed')
     return ctx.subprocess.resolveExecutable(name)
   } } }
@@ -6071,12 +6077,13 @@ test('overview without jj answers vcs-missing for one repository and per line fo
   assert.equal(one.error.code, 'vcs-missing')
   const all = await jjOverview(notInstalled, {})
   assert.equal(all.status, 200)
-  const error = all.lines.find(line => line.type === 'error')
+  assert.ok(all.lines)
+  const error = all.lines.find((line: any) => line.type === 'error')
   assert.deepEqual(error, {
     type: 'error', path: jjRoot, vcs: 'jujutsu', registered: true,
     error: { code: 'vcs-missing', message: 'jj is not available on this host.' },
   })
-  assert.deepEqual(all.lines.filter(line => line.type === 'repository').map(line => [line.repository.path, line.repository.vcs]), [[source, 'git']])
+  assert.deepEqual(all.lines.filter((line: any) => line.type === 'repository').map((line: any) => [line.repository.path, line.repository.vcs]), [[source, 'git']])
   assert.equal(all.lines.at(-1).type, 'done')
 })
 
@@ -6093,7 +6100,7 @@ test('Jujutsu overview bounds count output and skips a bookmark with an invalid 
   const injectedTarget = 'root() | all()'
   const begins = `(commit_id(${main})..commit_id(${topic}))`
   const seenRevsets: string[] = []
-  const host = { ...ctx, subprocess: { ...ctx.subprocess, spawn: spec => {
+  const host = { ...ctx, subprocess: { ...ctx.subprocess, spawn: (spec: FakeSpawnSpec) => {
     const handle = ctx.subprocess.spawn(spec)
     const revisionIndex = spec.argv.indexOf('-r')
     const revset = revisionIndex < 0 ? '' : spec.argv[revisionIndex + 1]
@@ -6107,7 +6114,7 @@ test('Jujutsu overview bounds count output and skips a bookmark with an invalid 
       assert.equal(spec.stdio.stdout.maxBytes, OVERVIEW_GRAPH_MAX + 1)
     }
     const { stdout } = handle.collected
-    return { ...handle, collected: { ...handle.collected, stdout: { ...stdout, readFrom(offset) {
+    return { ...handle, collected: { ...handle.collected, stdout: { ...stdout, readFrom(offset: number) {
       const received = stdout.readFrom(offset)
       if (isOversizedDag) return { ...received, text: '', lossy: true }
       const text = bigCount ? oversized : received.text + JSON.stringify({
@@ -6118,10 +6125,10 @@ test('Jujutsu overview bounds count output and skips a bookmark with an invalid 
   } } }
 
   const { lines } = await jjOverview(host, { repo: source })
-  assert.deepEqual(lines?.map(line => line.type), ['scope', 'repository', 'done'], JSON.stringify(lines))
-  const { repository } = lines[1]
+  assert.deepEqual(lines?.map((line: any) => line.type), ['scope', 'repository', 'done'], JSON.stringify(lines))
+  const { repository } = lines![1]
   assert.equal(repository.truncated, true)
-  assert.deepEqual(repository.pointers.map(p => [p.name, p.ahead, p.behind, p.unique]), [
+  assert.deepEqual(repository.pointers.map((p: any) => [p.name, p.ahead, p.behind, p.unique]), [
     ['main', 0, 0, 0], ['topic', OVERVIEW_GRAPH_MAX, 0, OVERVIEW_GRAPH_MAX],
   ])
   assert.ok(seenRevsets.some(revset => revset.startsWith(begins)))
@@ -6145,11 +6152,11 @@ test('Jujutsu overview does not reconcile divergent operation heads', { skip: !H
 })
 
 /** A checkout whose stash has different W and I trees, plus an optional U tree. */
-function stashFixture(t, subprocess = fakeSubprocess) {
+function stashFixture(t: TestContext, subprocess = fakeSubprocess) {
   const repo = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-stash-')))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
   initRepo(repo)
-  const put = (path, text) => writeFileSync(join(repo, path), text)
+  const put = (path: string, text: string) => writeFileSync(join(repo, path), text)
   put('tracked.txt', 'base\n')
   put('other.txt', 'other\n')
   put('.gitignore', '*.ignored\n')
@@ -6159,8 +6166,8 @@ function stashFixture(t, subprocess = fakeSubprocess) {
   const base = git(repo, ['rev-parse', 'HEAD'])
   const scopeId = 'stash-fixture'
   const target = { scopeId, repo }
-  const routes = createHandlers(createHost({ sessions: { get: id => id === scopeId ? { header: { cwd: repo } } : undefined }, subprocess }))
-  const write = async (body, headers = {}) => {
+  const routes = createHandlers(createHost({ sessions: { get: (id: string) => id === scopeId ? { header: { cwd: repo } } : undefined }, subprocess }))
+  const write = async (body: Record<string, unknown>, headers: Record<string, string> = {}) => {
     const result = await routes.stashOp(new Request('http://127.0.0.1/api/vcs.stash', {
       method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ ...target, ...body }),
     }))
@@ -6170,8 +6177,8 @@ function stashFixture(t, subprocess = fakeSubprocess) {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...target, scope: 'unstaged', path: 'other.txt' }),
   }))
-  const read = (key, path, params) => call(routes[key], route('/api/vcs.' + path, { ...target, ...params }))
-  const check = (sha, mode = 'apply', index = 0) => read('stashCheck', 'stash-check', { sha, mode, index })
+  const read = (key: keyof VcsRouteHandlers, path: string, params: Record<string, unknown> = {}) => call(routes[key], route('/api/vcs.' + path, { ...target, ...params }))
+  const check = (sha: string, mode = 'apply', index = 0) => read('stashCheck', 'stash-check', { sha, mode, index })
   const prepare = () => {
     put('tracked.txt', 'staged\n')
     git(repo, ['add', 'tracked.txt'])
@@ -6179,7 +6186,7 @@ function stashFixture(t, subprocess = fakeSubprocess) {
     mkdirSync(join(repo, 'draft'))
     put('draft/note.txt', 'untracked\n')
   }
-  const push = async (opts = { untracked: true, message: 'Keep: parser' }) => {
+  const push = async (opts: { untracked: boolean, message?: string } = { untracked: true, message: 'Keep: parser' }) => {
     const { status, body } = await write({ action: 'push', ...opts })
     assert.equal(status, 200, JSON.stringify(body))
     assert.equal(body.selector, 'stash@{0}')
@@ -6190,10 +6197,10 @@ function stashFixture(t, subprocess = fakeSubprocess) {
 }
 
 /** Inspect the state that a blocked stash must never leave partially changed. */
-async function stashState(repo) {
-  async function snapshot(directory) {
+async function stashState(repo: string) {
+  async function snapshot(directory: string): Promise<unknown> {
     const entries = await readdir(join(repo, directory), { withFileTypes: true })
-    return Promise.all(entries.filter(entry => entry.name !== '.git').sort((a, b) => a.name.localeCompare(b.name)).map(async entry => {
+    return Promise.all(entries.filter(entry => entry.name !== '.git').sort((a, b) => a.name.localeCompare(b.name)).map(async (entry): Promise<unknown> => {
       const path = join(directory, entry.name)
       return [path, entry.isDirectory() ? await snapshot(path) : entry.isSymbolicLink()
         ? ['symlink', await realpath(join(repo, path))] : await readFile(join(repo, path))]
@@ -6231,13 +6238,13 @@ test('stash push serves a first-page entry and reads tracked, staged, and untrac
     branch: 'main', message: 'Keep: parser',
   }
   assert.equal(base, f.base)
-  assert.deepEqual(page.body.commits.map(commit => commit.sha), [f.base])
+  assert.deepEqual(page.body.commits.map((commit: any) => commit.sha), [f.base])
   assert.deepEqual(page.body.stashes, [entry])
   assert.equal(page.body.stashesTruncated, false)
   const next = await f.read('log', 'log', { ref: 'all', skip: 1 })
   assert.equal(next.status, 200)
   assert.equal(next.body.commits.length, 1)
-  assert.ok(!next.body.commits.some(commit => [sha, index, untracked].includes(commit.sha)))
+  assert.ok(!next.body.commits.some((commit: any) => [sha, index, untracked].includes(commit.sha)))
   assert.ok(!Object.hasOwn(next.body, 'stashes') && !Object.hasOwn(next.body, 'stashesTruncated'))
   assert.deepEqual((await f.read('log', 'log', { ref: 'HEAD' })).body.stashes, [entry])
 
@@ -6247,7 +6254,7 @@ test('stash push serves a first-page entry and reads tracked, staged, and untrac
   const { files, staged: stagedCount, ...header } = detail.body.stash
   assert.deepEqual(header, entry)
   assert.equal(stagedCount, 2)
-  assert.deepEqual(files.map(file => [file.path, file.status, file.untracked === true, file.added, file.deleted]), [
+  assert.deepEqual(files.map((file: any) => [file.path, file.status, file.untracked === true, file.added, file.deleted]), [
     ['draft/note.txt', 'U', true, 1, 0], ['other.txt', 'M', false, 1, 1], ['tracked.txt', 'M', false, 2, 1],
   ])
   const trackedDiff = await f.read('diff', 'diff', { scope: 'stash', rev: sha, path: 'tracked.txt' })
@@ -6327,7 +6334,7 @@ test('stash branch recovers on the original base and selectors can move without 
 })
 
 test('stash check reasons block the corresponding write without changing files, index, or refs', async t => {
-  const cases = [
+  const cases: readonly (readonly [string, 'apply' | 'branch', boolean, string[], (f: ReturnType<typeof stashFixture>) => void])[] = [
     ['operation', 'apply', false, ['tracked.txt'], f => {
       git(f.repo, ['switch', '-qc', 'side'])
       f.put('tracked.txt', 'side\n')
@@ -6355,7 +6362,7 @@ test('stash check reasons block the corresponding write without changing files, 
       f.put('tracked.txt', 'other HEAD\n')
       git(f.repo, ['commit', '-qam', 'conflicting head'])
     }],
-  ] as const
+  ]
   for (const [reason, mode, index, paths, prepare] of cases) await t.test(reason, async t => {
     const f = stashFixture(t)
     f.prepare()
@@ -6459,7 +6466,7 @@ test('a non-top stash drop refreshes history even when refs/stash does not move'
 })
 
 test('Jujutsu has no stash routes or history entries', { skip: !HAS_JJ }, async () => {
-  const target = { scopeId: 's-jj', repo: realpathSync(fixture.jj) }
+  const target = { scopeId: 's-jj', repo: realpathSync(fixture.jj!) }
   assert.equal((await call(handlers.status, route('/api/vcs.status', { ...target, readOnly: 1 }))).body.capabilities.stashOps, false)
   assert.ok(!Object.hasOwn((await call(handlers.log, route('/api/vcs.log', target))).body, 'stashes'))
   const sha = 'a'.repeat(40)
@@ -6467,7 +6474,7 @@ test('Jujutsu has no stash routes or history entries', { skip: !HAS_JJ }, async 
     [handlers.stash, 'stash', { sha }],
     [handlers.stashCheck, 'stash-check', { sha, mode: 'apply', index: 1 }],
     [handlers.diff, 'diff', { scope: 'stash', rev: sha, path: 'file.txt' }],
-  ]) {
+  ] as [RouteHandler, string, Record<string, unknown>][]) {
     assert.equal((await call(handler, route('/api/vcs.' + path, { ...target, ...args }))).body.error.code, 'bad-request')
   }
 })
@@ -6616,8 +6623,8 @@ test('activity merges local histories in discovery order at ties and never split
   assert.equal(full.body.entries[0].commit.sha, newest)
   assert.equal(full.body.entries[0].commit.authorTime, (epoch + 607) * 1000)
   assert.equal(full.body.entries[0].commit.committerTime, (epoch + 7) * 1000)
-  assert.deepEqual(full.body.entries.map(entry => entry.time - epoch), [7, 5, 5, 5, 2, 1, 0])
-  assert.deepEqual(full.body.entries.slice(1, 4).map(entry => entry.repo), catalog.map(entry => entry.path))
+  assert.deepEqual(full.body.entries.map((entry: any) => entry.time - epoch), [7, 5, 5, 5, 2, 1, 0])
+  assert.deepEqual(full.body.entries.slice(1, 4).map((entry: any) => entry.repo), catalog.map((entry: any) => entry.path))
   assert.deepEqual(full.body.failures, [])
   assert.equal(full.body.next, null)
   assert.deepEqual((await read()).body, full.body, 'omitting limit reads a default-sized first page')
@@ -6676,20 +6683,20 @@ test('Git activity reads local branches, detached registered heads and bounded s
   const unborn = join(cwd, 'unborn')
   initRepo(unborn)
   const catalog = (await call(routes.repositories, route('/api/vcs.repositories', { scopeId: 'activity' }))).body.repositories
-  assert.deepEqual(catalog.map(repo => repo.path), [cwd, unborn], 'linked checkouts are grouped')
-  assert.ok(catalog[0].worktrees.some(tree => tree.path === detached && tree.head === head))
+  assert.deepEqual(catalog.map((repo: any) => repo.path), [cwd, unborn], 'linked checkouts are grouped')
+  assert.ok(catalog[0].worktrees.some((tree: any) => tree.path === detached && tree.head === head))
 
   const { status, body } = await read()
   assert.equal(status, 200)
   assert.deepEqual(body.failures, [], 'a repository without commits is not a failure')
   assert.equal(body.next, null)
-  assert.deepEqual(body.entries.map(entry => [entry.kind, entry.repo, entry.time, (entry.commit ?? entry.stash).sha]), [
+  assert.deepEqual(body.entries.map((entry: any) => [entry.kind, entry.repo, entry.time, (entry.commit ?? entry.stash).sha]), [
     ['commit', cwd, 10, head], ['stash', cwd, 5, stash], ['commit', cwd, 0, base],
   ])
   const baseRow = body.entries.at(-1)
-  assert.ok(baseRow.commit.refs.some(ref => ref.kind === 'remote' && ref.remote === 'origin' && ref.branch === 'main'))
+  assert.ok(baseRow.commit.refs.some((ref: any) => ref.kind === 'remote' && ref.remote === 'origin' && ref.branch === 'main'))
   assert.deepEqual([body.entries[1].stash.index, body.entries[1].stash.untracked], [index, untracked])
-  for (const sha of [remote, stash, index, untracked]) assert.ok(!body.entries.some(entry => entry.commit?.sha === sha))
+  for (const sha of [remote, stash, index, untracked]) assert.ok(!body.entries.some((entry: any) => entry.commit?.sha === sha))
   assert.deepEqual((await read({ until: 5 })).body.entries, body.entries.slice(1))
   assert.deepEqual((await read({ until: 0 })).body.entries, [baseRow], 'Git raw UTC epoch dates are exact even at zero')
 
@@ -6718,7 +6725,7 @@ test('activity isolates a missing Jujutsu executable from successful Git reads',
   mkdirSync(join(missing, '.jj'), { recursive: true })
   const { status, body } = await read()
   assert.equal(status, 200)
-  assert.deepEqual(body.entries.map(entry => entry.repo), [gitRepo])
+  assert.deepEqual(body.entries.map((entry: any) => entry.repo), [gitRepo])
   assert.deepEqual(body.failures, [{ repo: missing, error: { code: 'vcs-missing' } }])
   assert.equal(body.next, null)
 })
@@ -6754,9 +6761,9 @@ test('Jujutsu activity keeps described local history, bounds by committer second
   const { cwd, scratch, read } = activityFixture(t, {
     subprocess: {
       ...fakeSubprocess,
-      spawn(spec) {
+      spawn(spec: FakeSpawnSpec) {
         commands.push(spec.argv)
-        return fakeSubprocess.spawn({ ...spec, env: { ...spec.env, HOME: env.HOME, JJ_CONFIG: env.JJ_CONFIG } })
+        return fakeSubprocess.spawn({ ...spec, env: { ...spec.env, HOME: env.HOME!, JJ_CONFIG: env.JJ_CONFIG! } })
       },
     },
   })
@@ -6775,7 +6782,7 @@ test('Jujutsu activity keeps described local history, bounds by committer second
   run(['new', '-m', 'described workspace'], epoch + 2)
   const described = head()
   const shown = (await read()).body.entries
-  assert.deepEqual(shown.map(entry => [entry.commit.sha, entry.time]), [[described, epoch + 2], [parent, epoch]])
+  assert.deepEqual(shown.map((entry: any) => [entry.commit.sha, entry.time]), [[described, epoch + 2], [parent, epoch]])
   assert.equal(shown[0].commit.workingCopy, true)
   assert.equal(shown[0].commit.empty, true)
   assert.ok(shown[0].commit.changeId)
@@ -6792,12 +6799,12 @@ test('Jujutsu activity keeps described local history, bounds by committer second
   const all = await read()
   assert.equal(all.status, 200)
   assert.deepEqual(all.body.failures, [])
-  assert.deepEqual(all.body.entries.map(entry => entry.commit.sha), [described, parent])
+  assert.deepEqual(all.body.entries.map((entry: any) => entry.commit.sha), [described, parent])
   for (const excluded of [placeholder, undescribed, '0'.repeat(40)]) {
-    assert.ok(all.body.entries.every(entry => entry.commit.sha !== excluded))
+    assert.ok(all.body.entries.every((entry: any) => entry.commit.sha !== excluded))
   }
   assert.equal((await read({ until: epoch + 2 })).body.entries[0].commit.sha, described)
-  assert.deepEqual((await read({ until: epoch + 1 })).body.entries.map(entry => entry.commit.sha), [parent])
+  assert.deepEqual((await read({ until: epoch + 1 })).body.entries.map((entry: any) => entry.commit.sha), [parent])
   assert.deepEqual((await read({ until: Number.MAX_SAFE_INTEGER })).body, all.body)
   assert.equal(head(), undescribed)
   assert.equal(op(), before)
@@ -6827,11 +6834,11 @@ test('concurrent repositories, overview, and activity coalesce discovery and inv
   const baseFs = createFakeFs()
   const fs = {
     ...baseFs,
-    async listDir(target: { targetKey: string }, signal?: AbortSignal) {
+    async listDir(target: AtelierFsTarget, signal?: AbortSignal) {
       if (target.targetKey === cwd) cwdListCalls += 1
       return baseFs.listDir(target, signal)
     },
-    async writeText(target: { displayPath: string }, text: string) {
+    async writeText(target: AtelierFsTarget, text: string) {
       await mkdir(dirname(target.displayPath), { recursive: true })
       await writeFile(target.displayPath, text)
     },
@@ -6848,7 +6855,7 @@ test('concurrent repositories, overview, and activity coalesce discovery and inv
       get: (id: string) => sessions.get(id),
       directories: () => [cwd, otherCwd],
     },
-  }
+  } as unknown as AtelierHost
   const lifetime = new AbortController()
   const watchHub = createWatchHub(host, { signal: lifetime.signal })
   const stopWatch = watchHub.attach()
@@ -6913,7 +6920,7 @@ test('watch routes session activity to sibling and workspace streams sharing can
     ['ws:main', { cwd }],
     ['s-other', { cwd: otherCwd }],
   ])
-  const listeners = new Set<(event: Record<string, unknown>) => void>()
+  const listeners = new Set<(event: AtelierActivityEvent) => void>()
   const host = {
     fs: createFakeFs(),
     subprocess: createFakeSubprocess(),
@@ -6922,13 +6929,13 @@ test('watch routes session activity to sibling and workspace streams sharing can
       directories: () => [cwd, otherCwd],
     },
     activity: {
-      subscribe(listener: (event: Record<string, unknown>) => void) {
+      subscribe(listener: (event: AtelierActivityEvent) => void) {
         listeners.add(listener)
         return () => listeners.delete(listener)
       },
     },
-  }
-  const emit = (event: Record<string, unknown>) => { for (const listener of listeners) listener(event) }
+  } as unknown as AtelierHost
+  const emit = (event: AtelierActivityEvent) => { for (const listener of listeners) listener(event) }
   const lifetime = new AbortController()
   const watchHub = createWatchHub(host, { signal: lifetime.signal })
   const stopWatch = watchHub.attach()

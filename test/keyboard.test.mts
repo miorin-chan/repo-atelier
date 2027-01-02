@@ -24,6 +24,7 @@ import {
   t,
   textOf,
   withHarness,
+  type Harness,
 } from './.helpers/keyboard-harness.mts'
 
 test('keyboard navigation past in-flight diffs that abort mid-body never crashes or poisons the cache', async () => {
@@ -37,14 +38,15 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
     const cache = new Map()
-    const control = { current: null }
+    const control: { current: any } = { current: null }
 
     // First attempt on `a.js`: 200 OK headers arrived, body stream is still
     // waiting when the user navigates away and IntersectionObserver aborts it.
     let aAttempts = 0
     let pendingBodyAbort = null
     const api = createApi('s-1', {
-      fetchImpl: async (url, options) => {
+      fetchImpl: (async (input: RequestInfo | URL, options?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const parsed = new URL(url, 'http://127.0.0.1')
         const path = parsed.searchParams.get('path')
         if (path === 'a.js' && aAttempts++ === 0) {
@@ -53,7 +55,7 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
             status: 200,
             json: () => new Promise((_resolve, reject) => {
               pendingBodyAbort = () => reject(new DOMException('Aborted', 'AbortError'))
-              options.signal.addEventListener('abort', () => { pendingBodyAbort() }, { once: true })
+              options!.signal!.addEventListener('abort', () => { pendingBodyAbort!() }, { once: true })
             }),
           }
         }
@@ -70,7 +72,7 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
             }
           },
         }
-      },
+      }) as typeof fetch,
     })
 
     harness.mountTree(harness.react.createElement(ChangeTree, {
@@ -102,7 +104,7 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
 
     // Focus the tree via keyboard and step down to b.js while a.js scrolls out
     // of the preload margin before its diff finishes loading.
-    assert.equal(control.current.focusReading(), true)
+    assert.equal(control.current!.focusReading(), true)
     harness.keyDown(harness.document.activeElement, '}')
     harness.keyDown(harness.document.activeElement, '}')
     harness.intersections[0].trigger(el => el.dataset.fileKey !== 'unstaged|a.js')
@@ -122,7 +124,7 @@ test('keyboard navigation past in-flight diffs that abort mid-body never crashes
     assert.equal(aAttempts, 2)
     assert.equal([...cache.values()].some(({ diff }) => diff?.path === 'a.js'), true)
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    assert.equal(treeEl.querySelectorAll('[data-diff-hunk-header]').length, 2)
+    assert.equal(treeEl!.querySelectorAll('[data-diff-hunk-header]').length, 2)
   })
 })
 
@@ -131,8 +133,8 @@ test('an open diff restores its offset after a short loading placeholder unless 
     await withHarness(async harness => {
       const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
       const anchor = { key: 'unstaged|notes.txt', offset: 1276 }
-      const control = { current: null }
-      const positions = []
+      const control: { current: any } = { current: null }
+      const positions: any[] = []
       const api = {
         async diff() {
           const lines = Array.from({ length: 100 }, (_, i) => `+Line ${i}`)
@@ -142,27 +144,27 @@ test('an open diff restores its offset after a short loading placeholder unless 
       }
       const props = {
         api, repo: '/repo', rev: null, budget: new Map(), cache: new Map(), revision: 0,
-        folds: { [anchor.key]: false }, initialAnchor: anchor, onReading: value => positions.push(value),
+        folds: { [anchor.key]: false }, initialAnchor: anchor, onReading: (value: any) => positions.push(value),
         onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
       }
-      const render = rows => harness.mountTree(harness.react.createElement(ChangeTree, { ...props, rows }))
+      const render = (rows: any) => harness.mountTree(harness.react.createElement(ChangeTree, { ...props, rows }))
       render([])
       const tree = harness.document.body.querySelector('.vcs-tree')
       // A browser clamps scrollTop until the file body gives the tree enough height.
       let scroll = 0
       Object.defineProperty(scrollerOf(tree), 'scrollTop', {
         get: () => scroll,
-        set: value => { scroll = tree.querySelector('.vcs-tree-placeholder') === null ? value : 0 },
+        set: value => { scroll = tree!.querySelector('.vcs-tree-placeholder') === null ? value : 0 },
       })
       render(buildNodeRows([{ id: 'unstaged', entries: [{ path: 'notes.txt', status: 'A' }] }]))
-      assert.ok(tree.querySelector('.vcs-tree-placeholder'))
+      assert.ok(tree!.querySelector('.vcs-tree-placeholder'))
       assert.equal(scrollerOf(tree).scrollTop, 0)
-      assert.deepEqual(control.current.readingAnchor(), anchor, 'the placeholder cannot replace the saved position')
-      assert.equal(tree.querySelector('.vcs-tree-file-head').props['aria-current'], 'location', 'the saved row is the one being read')
-      if (moveOn) tree.props.onWheelCapture()
+      assert.deepEqual(control.current!.readingAnchor(), anchor, 'the placeholder cannot replace the saved position')
+      assert.equal(tree!.querySelector('.vcs-tree-file-head')!.props['aria-current'], 'location', 'the saved row is the one being read')
+      if (moveOn) tree!.props.onWheelCapture()
       harness.intersections[0].trigger(() => true)
       await harness.settle()
-      assert.ok(tree.querySelector('[data-diff-line]'))
+      assert.ok(tree!.querySelector('[data-diff-line]'))
       assert.equal(scrollerOf(tree).scrollTop, moveOn ? 0 : anchor.offset)
       assert.equal(positions.at(-1)?.offset, moveOn ? 0 : anchor.offset)
     })
@@ -175,9 +177,9 @@ test('background Diff preserves an active gutter selection and sends its origina
     const groups = [{ id: 'unstaged', header: true, entries: [{ path: 'notes.txt', status: 'M', added: 2 }] }]
     const rows = buildNodeRows(groups)
     const cache = new Map()
-    const changes = []
-    const writes = []
-    const mount = (backgroundDiffRevision, nextRows = rows, revision = 0) => {
+    const changes: any[] = []
+    const writes: any[] = []
+    const mount = (backgroundDiffRevision: any, nextRows = rows, revision = 0) => {
       harness.mountTree(harness.react.createElement(ChangeTree, {
         api, repo: '/repo', rev: null, rows: nextRows, budget: new Map(),
         before: nextRows.length === 0 ? harness.react.createElement('p', { 'data-clean': '' }) : null,
@@ -186,10 +188,10 @@ test('background Diff preserves an active gutter selection and sends its origina
         onInteractionChange, onStage, control, t, locale: 'en-US',
       }))
     }
-    const control = { current: null }
-    const onInteractionChange = active => changes.push(active)
+    const control: { current: any } = { current: null }
+    const onInteractionChange = (active: any) => changes.push(active)
     let finishStage
-    const onStage = target => {
+    const onStage = (target: any) => {
       writes.push(target)
       return new Promise(resolve => { finishStage = resolve })
     }
@@ -206,8 +208,8 @@ test('background Diff preserves an active gutter selection and sends its origina
     harness.intersections[0].trigger(() => true)
     await harness.settle()
     const tree = harness.document.body.querySelector('.vcs-tree')
-    const line = tree.querySelector('[data-diff-line]')
-    const gutter = tree.querySelectorAll('[data-line-stageable]')
+    const line = tree!.querySelector('[data-diff-line]')
+    const gutter = tree!.querySelectorAll('[data-line-stageable]')
     scrollerOf(tree).scrollTop = 21
     gutter[0].props.onPointerDown({ button: 0, pointerId: 1, preventDefault() {}, stopPropagation() {} })
     gutter[1].props.onPointerEnter()
@@ -215,29 +217,29 @@ test('background Diff preserves an active gutter selection and sends its origina
 
     mount(1)
     await harness.settle()
-    assert.equal(tree.querySelector('[data-diff-line]') === line, true)
+    assert.equal(tree!.querySelector('[data-diff-line]') === line, true)
     assert.equal(scrollerOf(tree).scrollTop, 21)
-    assert.equal(tree.querySelectorAll('[data-line-selected]').length, 2)
+    assert.equal(tree!.querySelectorAll('[data-line-selected]').length, 2)
 
     fingerprint = 'after'
     mount(2)
     await harness.settle()
     harness.dispatchWindow('pointerup', { type: 'pointerup', pointerId: 1 })
     await harness.settle()
-    const stage = tree.querySelector('[data-stage-selection="stage"]')
+    const stage = tree!.querySelector('[data-stage-selection="stage"]')
     assert.ok(stage)
-    harness.mouseClick(stage)
+    harness.mouseClick(stage!)
     assert.equal(writes[0].fingerprint, 'before')
     assert.deepEqual(writes[0].lines, [{ hunk: 0, line: 0 }, { hunk: 0, line: 1 }])
 
     mount(3, [])
-    assert.equal(tree.querySelector('[data-diff-line]') === line, true, 'a clean status preserves the pending staging row')
-    assert.ok(tree.querySelector('[data-clean]') == null)
+    assert.equal(tree!.querySelector('[data-diff-line]') === line, true, 'a clean status preserves the pending staging row')
+    assert.ok(tree!.querySelector('[data-clean]') == null)
     assert.equal(changes.at(-1), true)
-    finishStage(false)
+    finishStage!(false)
     await harness.settle()
-    assert.ok(tree.querySelector('[data-diff-line]') == null)
-    assert.ok(tree.querySelector('[data-clean]'))
+    assert.ok(tree!.querySelector('[data-diff-line]') == null)
+    assert.ok(tree!.querySelector('[data-clean]'))
     assert.equal(changes.at(-1), false)
   })
 })
@@ -247,7 +249,7 @@ test('background Diff keeps native text selected and manual refresh discards the
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const rows = buildNodeRows([{ id: 'unstaged', entries: [{ path: 'notes.txt', status: 'M', added: 1 }] }])
     const cache = new Map()
-    const control = { current: null }
+    const control: { current: any } = { current: null }
     let requests = 0
     let content = '+before'
     let resolveDiff
@@ -262,7 +264,7 @@ test('background Diff keeps native text selected and manual refresh discards the
         })
       },
     }
-    const mount = (backgroundDiffRevision, revision) => harness.mountTree(harness.react.createElement(ChangeTree, {
+    const mount = (backgroundDiffRevision: any, revision: any) => harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/repo', rev: null, rows, budget: new Map(), folds: { 'unstaged|notes.txt': false },
       revision, backgroundDiffRevision, cache, initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
@@ -270,22 +272,22 @@ test('background Diff keeps native text selected and manual refresh discards the
     mount(0, 0)
     harness.intersections[0].trigger(() => true)
     await harness.settle()
-    resolveDiff()
+    resolveDiff!()
     await harness.settle()
     const body = harness.document.body.querySelector('.vcs-diff-body')
-    const row = () => body.querySelector('[data-diff-line]')
+    const row = () => body!.querySelector('[data-diff-line]')
     let removed = false
     harness.window.getSelection = () => ({
       isCollapsed: removed,
       rangeCount: 1,
-      getRangeAt: () => ({ intersectsNode: element => element === body }),
+      getRangeAt: () => ({ intersectsNode: (element: any) => element === body }),
       removeAllRanges() { removed = true },
     })
     harness.dispatchDocument('selectionchange')
     mount(1, 0)
     await harness.settle()
     content = '+buffered'
-    resolveDiff()
+    resolveDiff!()
     await harness.settle()
     assert.equal(requests, 2)
     assert.equal(textOf(row()).includes('before'), true)
@@ -296,7 +298,7 @@ test('background Diff keeps native text selected and manual refresh discards the
     assert.equal(removed, true)
     assert.equal(textOf(row()).includes('before'), true, 'the manual read did not adopt the old buffered answer')
     content = '+manual'
-    resolveDiff()
+    resolveDiff!()
     await harness.settle()
     assert.equal(requests, 3)
     assert.equal(textOf(row()).includes('manual'), true)
@@ -316,11 +318,11 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
     }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
-    const readings = []
+    const control: { current: any } = { current: null }
+    const readings: any[] = []
 
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text',
           path: target.path,
@@ -343,7 +345,7 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
       revision: 0,
       cache: new Map(),
       initialAnchor: null,
-      onReading: value => { readings.push(value) },
+      onReading: (value: any) => { readings.push(value) },
       onToggleRow() {},
       onBulkFold() {},
       onLeave() {},
@@ -355,27 +357,27 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const groupHead = treeEl.querySelector('.vcs-tree-group-head')
-    const dirWrap = treeEl.querySelector('.vcs-tree-dir')
-    const [fileASection, fileBSection] = treeEl.querySelectorAll('.vcs-tree-file')
-    const [fileAHead] = treeEl.querySelectorAll('.vcs-tree-file-head')
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const groupHead = treeEl!.querySelector('.vcs-tree-group-head')
+    const dirWrap = treeEl!.querySelector('.vcs-tree-dir')
+    const [fileASection, fileBSection] = treeEl!.querySelectorAll('.vcs-tree-file')
+    const [fileAHead] = treeEl!.querySelectorAll('.vcs-tree-file-head')
 
     // Simulate scrolled layout (`scrollTop = 300`) where sticky headers report
     // stuck `offsetTop` values (300 and 328) while static containers hold true flow positions.
     scrollerOf(treeEl).scrollTop = 300
-    groupWrap.offsetTop = 0
-    groupWrap.offsetParent = treeEl
-    groupHead.offsetTop = 300
-    groupHead.offsetParent = treeEl
+    groupWrap!.offsetTop = 0
+    groupWrap!.offsetParent = treeEl
+    groupHead!.offsetTop = 300
+    groupHead!.offsetParent = treeEl
 
-    dirWrap.offsetTop = 28
-    dirWrap.offsetParent = treeEl
+    dirWrap!.offsetTop = 28
+    dirWrap!.offsetParent = treeEl
 
     fileASection.offsetTop = 56
     fileASection.offsetParent = treeEl
-    fileAHead.parentElement.offsetTop = 328
-    fileAHead.parentElement.offsetParent = treeEl
+    fileAHead.parentElement!.offsetTop = 328
+    fileAHead.parentElement!.offsetParent = treeEl
 
     fileBSection.offsetTop = 600
     fileBSection.offsetParent = treeEl
@@ -388,7 +390,7 @@ test('ChangeTree measures static row containers rather than sticky-displaced hea
     harness.flushFrames()
     assert.deepEqual(readings.at(-1), { key: 'unstaged|src/a.js', offset: 244 })
 
-    control.current.focusReading()
+    control.current!.focusReading()
     harness.keyDown(harness.document.activeElement, '}')
     scrollerOf(treeEl).scrollTop = 300
     harness.keyDown(harness.document.activeElement, '{')
@@ -418,7 +420,7 @@ test('added and untracked rows carry distinct letters and labels', async () => {
     ]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
+    const control: { current: any } = { current: null }
     const api = {
       async diff() {
         throw new Error('a folded file requests no diff')
@@ -447,16 +449,16 @@ test('added and untracked rows carry distinct letters and labels', async () => {
     }))
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const [addedHead, newHead] = treeEl.querySelectorAll('.vcs-tree-file-head')
-    const [stagedHead, unstagedHead] = treeEl.querySelectorAll('.vcs-tree-group-head')
+    const [addedHead, newHead] = treeEl!.querySelectorAll('.vcs-tree-file-head')
+    const [stagedHead, unstagedHead] = treeEl!.querySelectorAll('.vcs-tree-group-head')
     assert.ok(stagedHead.querySelector('.vcs-untracked-stat') == null)
     const untrackedStat = unstagedHead.querySelector('.vcs-untracked-stat')
     const untrackedLabel = t('changes.untrackedLines', { count: '27' })
-    assert.equal(untrackedStat.props.title, untrackedLabel)
-    assert.equal(textOf(untrackedStat.querySelector('[aria-hidden="true"]')), '+27')
-    assert.equal(textOf(untrackedStat.querySelector('.vcs-sr-only')), untrackedLabel)
+    assert.equal(untrackedStat!.props.title, untrackedLabel)
+    assert.equal(textOf(untrackedStat!.querySelector('[aria-hidden="true"]')), '+27')
+    assert.equal(textOf(untrackedStat!.querySelector('.vcs-sr-only')), untrackedLabel)
     assert.deepEqual(
-      [...untrackedStat.parentElement.children],
+      [...untrackedStat!.parentElement!.children],
       [untrackedStat, unstagedHead.querySelector('.vcs-add'), unstagedHead.querySelector('.vcs-del')],
     )
 
@@ -473,11 +475,11 @@ test('added and untracked rows carry distinct letters and labels', async () => {
     assert.equal(newHead.querySelector('.vcs-sr-only')?.props?.children, 'status.untracked')
     assert.equal(textOf(newHead), 'Ustatus.untrackednew.txt', 'the row states no line counts')
 
-    const dirHead = treeEl.querySelector('.vcs-tree-dir-head')
-    const [dirStatus] = dirHead.querySelectorAll('.vcs-status')
+    const dirHead = treeEl!.querySelector('.vcs-tree-dir-head')
+    const [dirStatus] = dirHead!.querySelectorAll('.vcs-status')
     assert.equal(textOf(dirStatus), 'U')
     assert.equal(dirStatus.classList.contains('vcs-status-untracked'), true)
-    assert.equal(dirHead.querySelector('.vcs-sr-only')?.props?.children, 'status.untracked')
+    assert.equal(dirHead!.querySelector('.vcs-sr-only')?.props?.children, 'status.untracked')
   })
 })
 
@@ -494,10 +496,10 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
-    const hunk = line => ({ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [line] })
+    const control: { current: any } = { current: null }
+    const hunk = (line: any) => ({ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [line] })
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text',
           path: target.path,
@@ -532,18 +534,18 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const [fileASection, fileBSection] = treeEl.querySelectorAll('.vcs-tree-file')
-    const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
-    const lines = treeEl.querySelectorAll('[data-diff-stop="line"]')
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const [fileASection, fileBSection] = treeEl!.querySelectorAll('.vcs-tree-file')
+    const headers = treeEl!.querySelectorAll('[data-diff-hunk-header]')
+    const lines = treeEl!.querySelectorAll('[data-diff-stop="line"]')
     assert.equal(headers.length, 3)
     assert.equal(lines.length, 3)
 
     // Lay out one group row and two file rows in a 500px view under 56px of
     // sticky heads: a.js holds hunks at 100 and 600 with a line under each,
     // b.js one hunk at 944 with its line.
-    groupWrap.offsetTop = 0
-    groupWrap.offsetParent = treeEl
+    groupWrap!.offsetTop = 0
+    groupWrap!.offsetParent = treeEl
     fileASection.offsetTop = 56
     fileASection.offsetParent = treeEl
     fileBSection.offsetTop = 900
@@ -555,12 +557,12 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
     headers[2].offsetTop = 44
     lines[2].offsetTop = 72
 
-    const fileHeads = treeEl.querySelectorAll('.vcs-tree-file-head')
-    const press = (key, extra = {}) => harness.keyDown(harness.document.activeElement, key, extra)
+    const fileHeads = treeEl!.querySelectorAll('.vcs-tree-file-head')
+    const press = (key: any, extra = {}) => harness.keyDown(harness.document.activeElement, key, extra)
 
     // `}` reaches the first file row. `j` / `↓` walk the row, its hunk header,
     // and each line, scrolling only when the next stop would leave the view.
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
     assert.equal(scrollerOf(treeEl).scrollTop, 0)
     press('j')
@@ -637,11 +639,11 @@ test('ChangeTree moves by line, jumps between hunk headers with brackets, and st
 
     // Clicking a hunk header or a line adopts it as the same stop; the next
     // key continues from there rather than from the previous file.
-    treeEl.props.onClick({ target: headers[0], currentTarget: treeEl })
+    treeEl!.props.onClick({ target: headers[0], currentTarget: treeEl })
     assert.ok(harness.document.activeElement === headers[0])
     press('j')
     assert.ok(harness.document.activeElement === lines[0])
-    treeEl.props.onClick({ target: lines[1], currentTarget: treeEl })
+    treeEl!.props.onClick({ target: lines[1], currentTarget: treeEl })
     assert.ok(harness.document.activeElement === lines[1])
     press('k')
     assert.ok(harness.document.activeElement === headers[1])
@@ -658,7 +660,7 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     }]
     const long = Array.from({ length: 40 }, (_, at) => `+l${at + 1}`)
     harness.mountTree(harness.react.createElement(ChangeTree, {
-      api: { async diff(_repo, target) {
+      api: { async diff(_repo: any, target: any) {
         return {
           kind: 'text', path: target.path, before: true, after: true,
           hunks: [target.path === 'a.js'
@@ -677,12 +679,12 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     // A 500px view under 56px of sticky heads, so one page is 500 - 2 × 28 = 444px.
     // a.js draws its header at 100 and forty 28px lines from 128; b.js starts at 1300.
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const [fileA, fileB] = treeEl.querySelectorAll('.vcs-tree-file')
-    const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
-    const lines = treeEl.querySelectorAll('[data-diff-stop="line"]')
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const [fileA, fileB] = treeEl!.querySelectorAll('.vcs-tree-file')
+    const headers = treeEl!.querySelectorAll('[data-diff-hunk-header]')
+    const lines = treeEl!.querySelectorAll('[data-diff-stop="line"]')
     assert.equal(lines.length, 41)
-    groupWrap.offsetParent = treeEl
+    groupWrap!.offsetParent = treeEl
     fileA.offsetTop = 56
     fileA.offsetParent = treeEl
     fileB.offsetTop = 1300
@@ -691,11 +693,11 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     lines.slice(0, 40).forEach((line, at) => { line.offsetTop = 72 + 28 * at })
     headers[1].offsetTop = 44
     lines[40].offsetTop = 72
-    treeEl.offsetHeight = 1500
+    treeEl!.offsetHeight = 1500
     const active = () => harness.document.activeElement
-    const press = (key, extra = {}) => harness.keyDown(active(), key, extra)
+    const press = (key: any, extra = {}) => harness.keyDown(active(), key, extra)
 
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     press('j')
     press('j')
     assert.ok(active() === lines[0])
@@ -728,7 +730,7 @@ test('ChangeTree pages with J, K, Shift with the arrows, and the paging keys, ke
     assert.ok(active() === headers[0])
     assert.equal(scrollerOf(treeEl).scrollTop, 0)
     press('K', { shiftKey: true })
-    assert.ok(active() === treeEl.querySelector('.vcs-tree-group-head'), 'the top page reaches the first row')
+    assert.ok(active() === treeEl!.querySelector('.vcs-tree-group-head'), 'the top page reaches the first row')
     assert.equal(scrollerOf(treeEl).scrollTop, 0)
   })
 })
@@ -740,7 +742,7 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     const long = Array.from({ length: 40 }, (_, at) => `+l${at + 1}`)
     let cursorInView = true
     const render = () => harness.mountTree(harness.react.createElement(ChangeTree, {
-      api: { async diff(_repo, target) {
+      api: { async diff(_repo: any, target: any) {
         return {
           kind: 'text', path: target.path, before: true, after: true,
           hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 40, lines: long }],
@@ -758,23 +760,23 @@ test('ChangeTree leaves the cursor in place while a wheel scroll keeps it in vie
     // A 500px view under 56px of sticky heads; a.js draws its header at 100
     // and forty 28px lines from 128.
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const fileA = treeEl.querySelector('.vcs-tree-file')
-    const lines = treeEl.querySelectorAll('[data-diff-stop="line"]')
-    groupWrap.offsetParent = treeEl
-    fileA.offsetTop = 56
-    fileA.offsetParent = treeEl
-    treeEl.querySelector('[data-diff-hunk-header]').offsetTop = 44
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const fileA = treeEl!.querySelector('.vcs-tree-file')
+    const lines = treeEl!.querySelectorAll('[data-diff-stop="line"]')
+    groupWrap!.offsetParent = treeEl
+    fileA!.offsetTop = 56
+    fileA!.offsetParent = treeEl
+    treeEl!.querySelector('[data-diff-hunk-header]')!.offsetTop = 44
     lines.forEach((line, at) => { line.offsetTop = 72 + 28 * at })
-    treeEl.offsetHeight = 1300
+    treeEl!.offsetHeight = 1300
     const active = () => harness.document.activeElement
-    const press = key => harness.keyDown(active(), key)
-    const wheel = scrollTop => {
+    const press = (key: any) => harness.keyDown(active(), key)
+    const wheel = (scrollTop: any) => {
       scrollerOf(treeEl).scrollByUser(scrollTop)
       harness.flushFrames()
     }
 
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     press('j')
     press('j')
     assert.ok(active() === lines[0])
@@ -814,24 +816,24 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
     const groups = [{ id: 'unstaged', header: true, entries: [{ path: 'a.js', status: 'M', added: 1, deleted: 1 }] }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
+    const control: { current: any } = { current: null }
     const oid = 'a'.repeat(40)
     const text = Array.from({ length: 60 }, (_, at) => (at === 29 ? 'new' : `l${at + 1}`)).join('\n') + '\n'
-    const reads = []
+    const reads: any[] = []
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text', path: target.path, before: true, after: true, newOid: oid, lineStaging: true, fingerprint: 'fp',
           hunks: [{ oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }],
         }
       },
-      async file(_repo, target) {
+      async file(_repo: any, target: any) {
         reads.push(target)
         return { kind: 'text', path: target.path, text, lines: 60, oid }
       },
     }
-    const staged = []
-    const expanded = []
+    const staged: any[] = []
+    const expanded: any[] = []
     let context = {}
     const render = () => harness.mountTree(harness.react.createElement(ChangeTree, {
       api,
@@ -842,7 +844,7 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
       folds: { 'unstaged|a.js': false },
       context,
       canReadContent: true,
-      onSetContext(key, ranges) {
+      onSetContext(key: any, ranges: any) {
         expanded.push([key, ranges])
         context = { ...context, [key]: ranges }
       },
@@ -855,7 +857,7 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
       onToggleRow() {},
       onBulkFold() {},
       onLeave() {},
-      onStage: async target => { staged.push({ target }); return true },
+      onStage: async (target: any) => { staged.push({ target }); return true },
       stageDisabled: false,
       control,
       t,
@@ -867,34 +869,34 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
     assert.deepEqual(reads, [{ scope: 'worktree', path: 'a.js' }], 'an unstaged change is filled from the working tree')
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const [firstGap, lastGap] = treeEl.querySelectorAll('[data-diff-gap]')
-    const header = treeEl.querySelector('[data-diff-hunk-header]')
+    const [firstGap, lastGap] = treeEl!.querySelectorAll('[data-diff-gap]')
+    const header = treeEl!.querySelector('[data-diff-hunk-header]')
     assert.notEqual(lastGap, undefined, 'the full text proves the gap after the last hunk')
-    treeEl.querySelector('.vcs-tree-group').offsetTop = 0
-    treeEl.querySelector('.vcs-tree-file').offsetTop = 28
+    treeEl!.querySelector('.vcs-tree-group')!.offsetTop = 0
+    treeEl!.querySelector('.vcs-tree-file')!.offsetTop = 28
     firstGap.offsetTop = 44
-    header.offsetTop = 100
+    header!.offsetTop = 100
     lastGap.offsetTop = 300
 
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
     harness.keyDown(harness.document.activeElement, 'j')
     assert.ok(harness.document.activeElement === firstGap)
     assert.equal(harness.keyDown(firstGap, 's').prevented, false, 'a gap row stages nothing')
     harness.keyDown(harness.document.activeElement, 'j')
     assert.ok(harness.document.activeElement === header)
-    assert.equal(harness.keyDown(header, ']').prevented, true)
+    assert.equal(harness.keyDown(header!, ']').prevented, true)
     assert.ok(harness.document.activeElement === header, 'J skips the gap after the only hunk')
 
     // A hunk write names the hunk, not the stop: the header is the second stop
     // but the first hunk, and the cursor stays on it after the write.
-    harness.keyDown(header, 's')
+    harness.keyDown(header!, 's')
     await harness.settle()
     assert.equal(staged.length, 1)
-    assert.deepEqual(staged[0].target.lines.map(line => line.hunk), [0, 0])
+    assert.deepEqual(staged[0].target.lines.map((line: any) => line.hunk), [0, 0])
     // Each of the hunk's eight lines is a stop, context lines included; `]`
     // skips gap rows, so the gap after the last hunk is reached line by line.
-    const press = key => harness.keyDown(harness.document.activeElement, key)
+    const press = (key: any) => harness.keyDown(harness.document.activeElement, key)
     for (let line = 0; line < 8; line += 1) {
       press('j')
       assert.equal(harness.document.activeElement?.attributes?.get('data-diff-stop'), 'line')
@@ -908,8 +910,8 @@ test('ChangeTree reads gap rows as stops beside hunk headers and expands one wit
     assert.deepEqual(expanded, [['unstaged|a.js', [[34, 60]]]])
     render()
     await harness.settle()
-    assert.equal(treeEl.querySelectorAll('[data-diff-gap]').length, 1)
-    assert.equal(treeEl.querySelectorAll('[data-diff-context]').length, 27)
+    assert.equal(treeEl!.querySelectorAll('[data-diff-gap]').length, 1)
+    assert.equal(treeEl!.querySelectorAll('[data-diff-context]').length, 27)
     assert.equal(harness.document.activeElement?.attributes?.get('data-diff-new'), '34')
   })
 })
@@ -922,15 +924,15 @@ test('ChangeTree reads a comparison again once when its full text disagrees, the
     const budget = budgetFolds(streamSections(groups, {}, null))
     const hunk = { oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }
     const text = Array.from({ length: 60 }, (_, at) => `l${at + 1}`).join('\n') + '\n'
-    const mount = async (diffOids, fileOid) => {
-      const diffs = []
+    const mount = async (diffOids: any, fileOid: any) => {
+      const diffs: any[] = []
       const api = {
-        async diff(_repo, target) {
+        async diff(_repo: any, target: any) {
           diffs.push(target.path)
           const newOid = diffOids[Math.min(diffs.length, diffOids.length) - 1]
           return { kind: 'text', path: target.path, before: true, after: true, newOid, hunks: [hunk] }
         },
-        async file(_repo, target) {
+        async file(_repo: any, target: any) {
           return { kind: 'text', path: target.path, text, lines: 60, oid: fileOid }
         },
       }
@@ -940,19 +942,19 @@ test('ChangeTree reads a comparison again once when its full text disagrees, the
         split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
         onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
       }))
-      harness.intersections.at(-1).trigger(() => true)
+      harness.intersections.at(-1)!.trigger(() => true)
       await harness.settle()
       await harness.settle()
       return diffs
     }
     const tree = () => harness.document.body.querySelector('.vcs-tree')
-    const blocked = () => [...tree().querySelectorAll('[data-gap-blocked]')].map(node => node.attributes.get('data-gap-blocked'))
+    const blocked = () => [...tree()!.querySelectorAll('[data-gap-blocked]')].map(node => node.attributes.get('data-gap-blocked'))
 
     // The working tree changed between the two reads; the second comparison agrees with it.
     const settled = await mount(['a'.repeat(40), 'b'.repeat(40)], 'b'.repeat(40))
     assert.deepEqual(settled, ['a.js', 'a.js'], 'the comparison is read again, past its cache')
     assert.deepEqual(blocked(), [])
-    assert.equal(tree().querySelectorAll('[data-gap-action]').length > 0, true)
+    assert.equal(tree()!.querySelectorAll('[data-gap-action]').length > 0, true)
     harness.unmount()
 
     // A second disagreement stops there.
@@ -974,13 +976,13 @@ test('ChangeTree explains why separate staged and unstaged comparisons of one ro
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
     const hunk = { oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }
-    const reads = []
+    const reads: any[] = []
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         // Different index versions keep the two comparisons apart.
         return { kind: 'text', path: target.path, before: true, after: true, newOid: 'a'.repeat(40), indexOid: target.scope, hunks: [hunk] }
       },
-      async file(_repo, target) { reads.push(target); return { kind: 'missing', path: target.path } },
+      async file(_repo: any, target: any) { reads.push(target); return { kind: 'missing', path: target.path } },
     }
     harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/repo', rev: null, rows, budget, folds: { 'merged|a.js': false },
@@ -991,10 +993,10 @@ test('ChangeTree explains why separate staged and unstaged comparisons of one ro
     harness.intersections[0].trigger(() => true)
     await harness.settle()
     const tree = harness.document.body.querySelector('.vcs-tree')
-    assert.equal(tree.querySelectorAll('.vcs-diff-source').length, 2)
-    const reasons = [...tree.querySelectorAll('[data-gap-blocked]')].map(node => node.attributes.get('data-gap-blocked'))
+    assert.equal(tree!.querySelectorAll('.vcs-diff-source').length, 2)
+    const reasons = [...tree!.querySelectorAll('[data-gap-blocked]')].map(node => node.attributes.get('data-gap-blocked'))
     assert.deepEqual(reasons, ['separate', 'separate'])
-    assert.equal(tree.querySelectorAll('[data-gap-action]').length, 0)
+    assert.equal(tree!.querySelectorAll('[data-gap-action]').length, 0)
     assert.deepEqual(reads, [], 'no full text is read for comparisons it could not fill')
   })
 })
@@ -1014,22 +1016,22 @@ test('ChangeTree reads files whole on request, within the node budget', async ()
     const text = Array.from({ length: 60 }, (_, at) => (at === 29 ? 'new' : `l${at + 1}`)).join('\n') + '\n'
     const hunk = { oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return { kind: 'text', path: target.path, before: true, after: true, newOid: oid, hunks: [hunk] }
       },
-      async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
+      async file(_repo: any, target: any) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
     }
-    const render = (wholeFile, folds = { 'unstaged|a.js': false, 'unstaged|b.js': false }) => harness.mountTree(harness.react.createElement(ChangeTree, {
+    const render = (wholeFile: any, folds = { 'unstaged|a.js': false, 'unstaged|b.js': false }) => harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/whole', rev: null, rows, budget, folds,
       context: {}, canReadContent: true, onSetContext() {}, wholeFile,
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control: { current: null }, t, locale: 'en-US',
     }))
-    const file = key => harness.document.body.querySelectorAll('.vcs-tree-file').find(section => section.attributes.get('data-file-key') === key)
-    const count = (key, selector) => file(key).querySelectorAll(selector).length
+    const file = (key: any) => harness.document.body.querySelectorAll('.vcs-tree-file').find(section => section.attributes.get('data-file-key') === key)
+    const count = (key: any, selector: any) => file(key)!.querySelectorAll(selector).length
 
     render(false)
-    harness.intersections.at(-1).trigger(() => true)
+    harness.intersections.at(-1)!.trigger(() => true)
     await harness.settle()
     await harness.settle()
     assert.equal(count('unstaged|a.js', '[data-diff-gap]'), 2, 'files show only their changes by default')
@@ -1060,11 +1062,11 @@ test('ChangeTree keeps the line being read in place when files turn whole', asyn
     const text = Array.from({ length: 60 }, (_, at) => (at === 29 ? 'new' : `l${at + 1}`)).join('\n') + '\n'
     const hunk = { oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }
     const api = {
-      async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, newOid: oid, hunks: [hunk] } },
-      async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
+      async diff(_repo: any, target: any) { return { kind: 'text', path: target.path, before: true, after: true, newOid: oid, hunks: [hunk] } },
+      async file(_repo: any, target: any) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
     }
     let wholeFile = false
-    const control = { current: null }
+    const control: { current: any } = { current: null }
     const render = () => harness.mountTree(harness.react.createElement(ChangeTree, {
       api, repo: '/anchor', rev: null, rows, budget, folds: { 'unstaged|a.js': false },
       context: {}, canReadContent: true, onSetContext() {},
@@ -1073,7 +1075,7 @@ test('ChangeTree keeps the line being read in place when files turn whole', asyn
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
     }))
     render()
-    harness.intersections.at(-1).trigger(() => true)
+    harness.intersections.at(-1)!.trigger(() => true)
     await harness.settle()
     await harness.settle()
 
@@ -1082,25 +1084,25 @@ test('ChangeTree keeps the line being read in place when files turn whole', asyn
     const tree = harness.document.body.querySelector('.vcs-tree')
     scrollerOf(tree).scrollTop = 1000
     scrollerOf(tree).getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
-    tree.offsetHeight = 4000
+    tree!.offsetHeight = 4000
     const body = harness.document.body.querySelector('.vcs-tree-file-body')
-    body.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
-    const added = body.querySelector('[data-diff-line="add"]')
+    body!.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
+    const added = body!.querySelector('[data-diff-line="add"]')
     let grown = 0
-    added.getBoundingClientRect = () => {
+    added!.getBoundingClientRect = () => {
       const top = 300 + grown - (scrollerOf(tree).scrollTop - 1000)
       return { top, bottom: top + 22, height: 22, left: 0, width: 1000 }
     }
-    control.current.preserveLine(() => {
+    control.current!.preserveLine(() => {
       wholeFile = true
       grown = 26 * 22
       render()
     })
     await harness.settle()
-    assert.equal(body.querySelectorAll('[data-diff-context]').length, 53)
-    assert.ok(body.querySelector('[data-diff-line="add"]') === added, 'the added line keeps its element')
+    assert.equal(body!.querySelectorAll('[data-diff-context]').length, 53)
+    assert.ok(body!.querySelector('[data-diff-line="add"]') === added, 'the added line keeps its element')
     assert.equal(scrollerOf(tree).scrollTop, 1000 + 26 * 22, 'the tree scrolls by what appeared above the line')
-    assert.equal(added.getBoundingClientRect().top, 300)
+    assert.equal(added!.getBoundingClientRect().top, 300)
 
     // Rejected: a render that keeps the choice moves nothing.
     scrollerOf(tree).scrollTop = 1200
@@ -1117,26 +1119,26 @@ function openCards({ added = [1, 1, 1] } = {}) {
   const oid = 'f'.repeat(40)
   const text = Array.from({ length: 60 }, (_, at) => (at === 29 ? 'new' : `l${at + 1}`)).join('\n') + '\n'
   const hunk = { oldStart: 27, oldLines: 7, newStart: 27, newLines: 7, lines: [' l27', ' l28', ' l29', '-old', '+new', ' l31', ' l32', ' l33'] }
-  const reads = []
+  const reads: string[] = []
   return {
     reads,
     props: {
       api: {
-        async diff(_repo, target) {
+        async diff(_repo: any, target: any) {
           reads.push(target.path)
           return {
             kind: 'text', path: target.path, before: true, after: true, newOid: oid,
             lineStaging: true, fingerprint: 'e'.repeat(64), hunks: [hunk],
           }
         },
-        async file(_repo, target) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
+        async file(_repo: any, target: any) { return { kind: 'text', path: target.path, text, lines: 60, oid } },
       },
       repo: '/cards', rev: null, rows: buildNodeRows(groups), budget: budgetFolds(streamSections(groups, {}, null)),
       folds: Object.fromEntries(entries.map(entry => [`unstaged|${entry.path}`, false])),
       context: {}, canReadContent: true, onSetContext() {}, wholeFile: false,
       split: false, wrap: true, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
-      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, onStage: async () => true,
-      partiallyStaged: new Set(), stageDisabled: false, control: { current: null }, t, locale: 'en-US',
+      onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, onStage: async (_target?: any) => true,
+      partiallyStaged: new Set<string>(), stageDisabled: false, control: { current: null as any }, t, locale: 'en-US',
     },
   }
 }
@@ -1148,13 +1150,13 @@ test('ChangeTree renders only the cards and rows concerned as files load and the
     harness.mountTree(harness.react.createElement(ChangeTree, props))
     await harness.settle()
     const tree = harness.document.body.querySelector('.vcs-tree')
-    const card = key => tree.querySelector(`[data-file-key="${key}"]`)
-    const count = selector => ['a', 'b', 'c'].map(name => card(`unstaged|${name}.js`).querySelectorAll(selector).length)
+    const card = (key: any) => tree!.querySelector(`[data-file-key="${key}"]`)
+    const count = (selector: any) => ['a', 'b', 'c'].map(name => card(`unstaged|${name}.js`)!.querySelectorAll(selector).length)
     const takeRuns = harness.recordRuns()
     /** The rows whose part of the tree ran, by component. */
     const ran = () => {
       const runs = takeRuns()
-      const keys = component => [...new Set(runs.filter(run => run.component === component).map(run => run.props.fileKey ?? run.props.rowKey))]
+      const keys = (component: any) => [...new Set(runs.filter(run => run.component === component).map(run => run.props.fileKey ?? run.props.rowKey))]
       return { tree: runs.filter(run => run.component === 'ChangeTree').length, cards: keys('FileBody'), rows: keys('RowButton') }
     }
 
@@ -1169,11 +1171,11 @@ test('ChangeTree renders only the cards and rows concerned as files load and the
     assert.deepEqual(ran(), { tree: 0, cards: ['unstaged|b.js'], rows: [] })
 
     // The cursor steps onto a row, which also becomes the row being read. Without a layout that was the last row.
-    const marks = () => tree.querySelectorAll('.vcs-tree-row').map(row => [row.dataset.rowKey, row.props.tabIndex, row.props['aria-current']])
+    const marks = () => tree!.querySelectorAll('.vcs-tree-row').map(row => [row.dataset.rowKey, row.props.tabIndex, row.props['aria-current']])
     assert.deepEqual(marks(), [
       ['unstaged|', 0, undefined], ['unstaged|a.js', -1, undefined], ['unstaged|b.js', -1, undefined], ['unstaged|c.js', -1, 'location'],
     ])
-    harness.keyDown(tree.querySelector('[data-row-key="unstaged|"]'), '}')
+    harness.keyDown(tree!.querySelector('[data-row-key="unstaged|"]')!, '}')
     assert.deepEqual(marks(), [
       ['unstaged|', -1, undefined], ['unstaged|a.js', 0, 'location'], ['unstaged|b.js', -1, undefined], ['unstaged|c.js', -1, undefined],
     ])
@@ -1207,13 +1209,13 @@ test('ChangeTree keeps its Tab stop on the same row as rows arrive above it, and
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { props } = openCards()
-    const show = (...paths) => harness.mountTree(harness.react.createElement(ChangeTree, {
+    const show = (...paths: string[]) => harness.mountTree(harness.react.createElement(ChangeTree, {
       ...props, rows: buildNodeRows([{ id: 'unstaged', header: true, entries: paths.map(path => ({ path, status: 'M' })) }]),
     }))
     const tabStops = () => harness.document.body.querySelectorAll('.vcs-tree-row')
       .filter(row => row.props.tabIndex === 0).map(row => row.dataset.rowKey)
     show('a.js', 'b.js', 'c.js')
-    harness.mouseClick(harness.document.body.querySelector('[data-row-key="unstaged|b.js"]'))
+    harness.mouseClick(harness.document.body.querySelector('[data-row-key="unstaged|b.js"]')!)
     assert.deepEqual(tabStops(), ['unstaged|b.js'])
     show('0.js', 'a.js', 'b.js', 'c.js')
     assert.deepEqual(tabStops(), ['unstaged|b.js'])
@@ -1231,15 +1233,15 @@ test('clicking a directory puts the cursor on it although the same click changes
       const [collapsed, setCollapsed] = harness.react.useState({})
       return harness.react.createElement(ChangeTree, {
         ...props, folds: {}, rows: buildNodeRows(groups, { collapsed }),
-        onToggleRow(row, expanded) { setCollapsed({ [row.key]: !expanded }) },
+        onToggleRow(row: any, expanded: any) { setCollapsed({ [row.key]: !expanded }) },
       })
     }
     harness.mountTree(harness.react.createElement(Panel, {}))
-    const head = key => harness.document.body.querySelector(`[data-row-key="${key}"]`)
-    harness.mouseClick(head('unstaged|src/c.js'))
-    harness.mouseClick(head('unstaged|docs'))
+    const head = (key: any) => harness.document.body.querySelector(`[data-row-key="${key}"]`)
+    harness.mouseClick(head('unstaged|src/c.js')!)
+    harness.mouseClick(head('unstaged|docs')!)
     assert.ok((head('unstaged|docs/a.md')) == null, 'the click folds the directory')
-    assert.equal(head('unstaged|docs').props.tabIndex, 0)
+    assert.equal(head('unstaged|docs')!.props.tabIndex, 0)
     harness.keyDown(harness.document.activeElement, '}')
     assert.ok(harness.document.activeElement === (head('unstaged|src')), 'the next row is the one below the directory')
   })
@@ -1250,8 +1252,8 @@ test('a write from inside a card uses the rows drawn last and follows its file i
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { props } = openCards()
     const body = harness.document.body
-    const show = (revision, onStage, { staged = [], unstaged }) => {
-      const side = (id, paths) => (paths.length === 0 ? [] : [{ id, header: true, entries: paths.map(path => ({ path, status: 'M' })) }])
+    const show = (revision: number, onStage: any, { staged = [], unstaged }: { staged?: string[]; unstaged: string[] }) => {
+      const side = (id: any, paths: any) => (paths.length === 0 ? [] : [{ id, header: true, entries: paths.map((path: any) => ({ path, status: 'M' })) }])
       const rows = buildNodeRows([...side('staged', staged), ...side('unstaged', unstaged)])
       harness.mountTree(harness.react.createElement(ChangeTree, { ...props, revision, onStage, rows }))
     }
@@ -1259,13 +1261,13 @@ test('a write from inside a card uses the rows drawn last and follows its file i
     harness.intersections[0].trigger(() => true)
     await harness.settle()
 
-    const writes = []
-    const write = async target => { writes.push(target); return true }
+    const writes: any[] = []
+    const write = async (target: any) => { writes.push(target); return true }
     show(0, write, { unstaged: ['0.js', 'a.js', 'b.js', 'c.js'] })
-    harness.mouseClick(body.querySelector('[data-file-key="unstaged|b.js"]').querySelector('[data-stage-hunk]'))
+    harness.mouseClick(body.querySelector('[data-file-key="unstaged|b.js"]')!.querySelector('[data-stage-hunk]')!)
     await harness.settle()
     assert.deepEqual(writes.map(({ scope, path }) => [scope, path]), [['unstaged', 'b.js']])
-    assert.equal(body.querySelector('[data-row-key="unstaged|b.js"]').props.tabIndex, 0, 'the cursor is on the row written from')
+    assert.equal(body.querySelector('[data-row-key="unstaged|b.js"]')!.props.tabIndex, 0, 'the cursor is on the row written from')
 
     show(1, write, { unstaged: ['0.js', 'a.js', 'b.js', 'c.js'] })
     show(1, write, { staged: ['b.js'], unstaged: ['0.js', 'a.js', 'c.js'] })
@@ -1276,7 +1278,7 @@ test('a write from inside a card uses the rows drawn last and follows its file i
 
 test('ChangeTree loads every open file where the browser cannot observe the viewport', async () => {
   await withHarness(async harness => {
-    delete globalThis.IntersectionObserver
+    delete (globalThis as any).IntersectionObserver
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
     const { reads, props } = openCards()
     harness.mountTree(harness.react.createElement(ChangeTree, { ...props, folds: { ...props.folds, 'unstaged|b.js': true } }))
@@ -1298,9 +1300,9 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
     }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
+    const control: { current: any } = { current: null }
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text',
           path: target.path,
@@ -1335,20 +1337,20 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const [fileASection, fileBSection] = treeEl.querySelectorAll('.vcs-tree-file')
-    const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const [fileASection, fileBSection] = treeEl!.querySelectorAll('.vcs-tree-file')
+    const headers = treeEl!.querySelectorAll('[data-diff-hunk-header]')
     assert.equal(headers.length, 1)
-    groupWrap.offsetTop = 0
-    groupWrap.offsetParent = treeEl
+    groupWrap!.offsetTop = 0
+    groupWrap!.offsetParent = treeEl
     fileASection.offsetTop = 56
     fileASection.offsetParent = treeEl
     fileBSection.offsetTop = 600
     fileBSection.offsetParent = treeEl
     headers[0].offsetTop = 44
-    treeEl.querySelector('[data-diff-stop="line"]').offsetTop = 72
+    treeEl!.querySelector('[data-diff-stop="line"]')!.offsetTop = 72
 
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     harness.keyDown(harness.document.activeElement, 'j')
     assert.ok(harness.document.activeElement === headers[0])
     assert.equal(scrollerOf(treeEl).scrollTop, 0)
@@ -1358,7 +1360,7 @@ test('ChangeTree focuses a closed next file at the end of a diff', async () => {
 
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
     assert.equal(scrollerOf(treeEl).scrollTop, 572)
-    assert.equal(treeEl.querySelectorAll('.vcs-tree-file-head')[1].attributes.get('aria-expanded'), 'false')
+    assert.equal(treeEl!.querySelectorAll('.vcs-tree-file-head')[1].attributes.get('aria-expanded'), 'false')
   })
 })
 
@@ -1375,10 +1377,10 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
     }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
-    const hunk = line => ({ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [line] })
+    const control: { current: any } = { current: null }
+    const hunk = (line: any) => ({ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: [line] })
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text',
           path: target.path,
@@ -1413,27 +1415,27 @@ test('ChangeTree moves from a closed file row into the previous open diff', asyn
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const [fileASection, fileBSection] = treeEl.querySelectorAll('.vcs-tree-file')
-    const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const [fileASection, fileBSection] = treeEl!.querySelectorAll('.vcs-tree-file')
+    const headers = treeEl!.querySelectorAll('[data-diff-hunk-header]')
     assert.equal(headers.length, 2)
-    groupWrap.offsetTop = 0
-    groupWrap.offsetParent = treeEl
+    groupWrap!.offsetTop = 0
+    groupWrap!.offsetParent = treeEl
     fileASection.offsetTop = 56
     fileASection.offsetParent = treeEl
     fileBSection.offsetTop = 600
     fileBSection.offsetParent = treeEl
     headers[0].offsetTop = 44
     headers[1].offsetTop = 244
-    const lines = treeEl.querySelectorAll('[data-diff-stop="line"]')
+    const lines = treeEl!.querySelectorAll('[data-diff-stop="line"]')
     lines[0].offsetTop = 72
     lines[1].offsetTop = 272
 
-    const fileHeads = treeEl.querySelectorAll('.vcs-tree-file-head')
+    const fileHeads = treeEl!.querySelectorAll('.vcs-tree-file-head')
 
     // Reach the closed b.js row, then move up through either key onto the
     // open diff's last line, which scrolls to just below the sticky heads.
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     harness.keyDown(harness.document.activeElement, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|b.js')
     assert.equal(scrollerOf(treeEl).scrollTop, 572)
@@ -1463,11 +1465,11 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
     }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
-    const toggles = []
+    const control: { current: any } = { current: null }
+    const toggles: any[] = []
     let leaves = 0
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text',
           path: target.path,
@@ -1493,9 +1495,9 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
         cache: new Map(),
         initialAnchor: null,
         onReading() {},
-        onToggleRow(row, expanded) {
+        onToggleRow(row: any, expanded: any) {
           toggles.push([row.key, expanded])
-          setFolds(previous => ({ ...previous, [row.key]: !expanded }))
+          setFolds((previous: any) => ({ ...previous, [row.key]: !expanded }))
         },
         onBulkFold() {},
         onLeave() { leaves += 1 },
@@ -1510,16 +1512,16 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    const fileHead = () => treeEl.querySelector('.vcs-tree-file-head')
-    harness.keyDown(treeEl.querySelector('.vcs-tree-group-head'), '}')
+    const fileHead = () => treeEl!.querySelector('.vcs-tree-file-head')
+    harness.keyDown(treeEl!.querySelector('.vcs-tree-group-head')!, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
-    assert.equal(fileHead().attributes.get('aria-expanded'), 'true')
+    assert.equal(fileHead()!.attributes.get('aria-expanded'), 'true')
 
     // The first left closes the diff level instead of leaving the tree.
     harness.keyDown(harness.document.activeElement, 'ArrowLeft')
     assert.deepEqual(toggles, [['unstaged|a.js', false]])
     assert.equal(leaves, 0)
-    assert.equal(fileHead().attributes.get('aria-expanded'), 'false')
+    assert.equal(fileHead()!.attributes.get('aria-expanded'), 'false')
 
     // With the file already closed, the same key leaves the tree.
     harness.keyDown(harness.document.activeElement, 'ArrowLeft')
@@ -1528,7 +1530,7 @@ test('ChangeTree closes an open file on left before leaving the tree', async () 
 
     // Escape remains the immediate way out, even while a file is open.
     harness.keyDown(harness.document.activeElement, 'l')
-    assert.equal(fileHead().attributes.get('aria-expanded'), 'true')
+    assert.equal(fileHead()!.attributes.get('aria-expanded'), 'true')
     harness.keyDown(harness.document.activeElement, 'Escape')
     assert.equal(leaves, 2)
     assert.deepEqual(toggles, [['unstaged|a.js', false], ['unstaged|a.js', true]])
@@ -1543,7 +1545,8 @@ test('RepoAtelier lands keyboard focus on the timeline and completes deferred de
       const sha2 = 'b'.repeat(40)
       let resolveCommit2 = null
 
-      const fetchImpl = async url => {
+      const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         const parsed = new URL(url, 'http://127.0.0.1')
         if (parsed.pathname === '/api/vcs.repositories') {
           return {
@@ -1626,7 +1629,7 @@ test('RepoAtelier lands keyboard focus on the timeline and completes deferred de
             return { kind: 'text', path: 'src/app.js', before: true, after: true, hunks: [] }
           },
         }
-      }
+      }) as typeof fetch
 
       const savedFetch = globalThis.fetch
       globalThis.fetch = fetchImpl
@@ -1655,16 +1658,16 @@ test('RepoAtelier lands keyboard focus on the timeline and completes deferred de
         assert.ok(harness.document.body.querySelector('.vcs-node-facts') != null)
         const files = harness.document.body.querySelector('.vcs-tree-skeleton')
         assert.ok(files != null, 'the commit files draw tree rows while loading')
-        assert.equal(files.attributes.get('role'), 'status')
-        assert.equal(files.attributes.get('aria-busy'), 'true')
+        assert.equal(files!.attributes.get('role'), 'status')
+        assert.equal(files!.attributes.get('aria-busy'), 'true')
         assert.ok(harness.document.body.querySelector('.vcs-spinner') == null)
         if (width < 760) {
           const root = harness.document.body.querySelector('.vcs-root')
-          assert.equal(root.contains(harness.document.activeElement), true, 'narrow view keeps focus inside the panel while loading')
+          assert.equal(root!.contains(harness.document.activeElement), true, 'narrow view keeps focus inside the panel while loading')
         }
 
         // Once sha2's commit detail finishes, focus lands inside ChangeTree.
-        resolveCommit2()
+        resolveCommit2!()
         await harness.settle()
         assert.match(harness.document.activeElement?.dataset?.rowKey ?? '', /^commit\|src/u)
         assert.ok(harness.document.body.querySelector('.vcs-meta-skeleton') == null, 'the outline gives way to the facts')
@@ -1683,7 +1686,8 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
     const sha2 = '2'.repeat(40)
     const sha3 = '3'.repeat(40)
 
-    const fetchImpl = async (url, options) => {
+    const fetchImpl = (async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const parsed = new URL(url, 'http://127.0.0.1')
       if (parsed.pathname === '/api/vcs.repositories') {
         return {
@@ -1749,7 +1753,7 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
                 authorTime: 2000,
                 committer: 'Ada',
                 committerTime: 2000,
-                subject: sha.slice(0, 4),
+                subject: sha!.slice(0, 4),
                 message: '',
                 files: [
                   { path: 'slow.js', status: 'M', added: 5, deleted: 1 },
@@ -1772,7 +1776,7 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
             const timer = setTimeout(() => {
               resolveBody({ kind: 'text', path, before: true, after: true, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['+ok'] }] })
             }, 25)
-            options.signal.addEventListener('abort', () => {
+            options.signal!.addEventListener('abort', () => {
               clearTimeout(timer)
               rejectBody(new DOMException('Aborted', 'AbortError'))
             }, { once: true })
@@ -1786,7 +1790,7 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
           return { kind: 'text', path, before: true, after: true, hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['+ok'] }] }
         },
       }
-    }
+    }) as typeof fetch
 
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
@@ -1815,8 +1819,8 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
 
       // Files start collapsed; open both of sha2's files before loading them.
       const treeEl = harness.document.body.querySelector('.vcs-tree')
-      assert.equal(treeEl.querySelectorAll('[data-diff-hunk-header]').length, 0)
-      const fileHeads = treeEl.querySelectorAll('.vcs-tree-file-head')
+      assert.equal(treeEl!.querySelectorAll('[data-diff-hunk-header]').length, 0)
+      const fileHeads = treeEl!.querySelectorAll('.vcs-tree-file-head')
       assert.equal(fileHeads.length, 2)
       for (const head of fileHeads) {
         head.props.onClick()
@@ -1826,7 +1830,7 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
       await new Promise(resolve => { setTimeout(resolve, 40) })
       await harness.settle()
 
-      assert.equal(treeEl.querySelectorAll('[data-diff-hunk-header]').length, 2)
+      assert.equal(treeEl!.querySelectorAll('[data-diff-hunk-header]').length, 2)
     } finally {
       globalThis.fetch = savedFetch
     }
@@ -1836,21 +1840,22 @@ test('rapid keyboard commit switching while commit and diff bodies abort never t
 test('RepoAtelier keeps one icon turning from a sync click until its refresh returns, with both buttons focusable', async () => {
   await withHarness(async harness => {
   // Record the rotations `Turning` plays; the fake DOM has no compositor.
-  const played = []
-  FakeElement.prototype.animate = function animate(keyframes, options) {
+  const played: any[] = []
+  FakeElement.prototype.animate = function animate(keyframes: any, options: any) {
     const animation = { element: this, keyframes, options, startTime: null, cancelled: false, cancel() { this.cancelled = true } }
     played.push(animation)
     return animation
   }
-  const playedOn = element => played.filter(animation => animation.element === element)
+  const playedOn = (element: any) => played.filter(animation => animation.element === element)
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const sha = 'c'.repeat(40)
     let statusCalls = 0
     let releaseStatus = null
     let releaseSync = null
-    const json = body => ({ ok: true, status: 200, async json() { return body } })
-    const fetchImpl = async (url, init) => {
+    const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const parsed = new URL(url, 'http://127.0.0.1')
       if (parsed.pathname === '/api/vcs.repositories') {
         return json({
@@ -1875,7 +1880,7 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
         })
       }
       if (parsed.pathname === '/api/vcs.sync') {
-        assert.equal(init.method, 'POST')
+        assert.equal(init!.method, 'POST')
         await new Promise(resolve => { releaseSync = resolve })
         return json({ upstream: 'origin/main', pulled: 0, pushed: 2 })
       }
@@ -1893,7 +1898,7 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
         })
       }
       return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
-    }
+    }) as typeof fetch
 
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
@@ -1907,47 +1912,47 @@ test('RepoAtelier keeps one icon turning from a sync click until its refresh ret
       const progress = body.querySelector('.vcs-progress')
       assert.ok(syncButton != null, 'a branch with an upstream shows the sync button')
       assert.ok(moreButton != null, 'History header exposes its overflow menu')
-      const [syncIcon] = syncButton.querySelectorAll('.vcs-turning')
+      const [syncIcon] = syncButton!.querySelectorAll('.vcs-turning')
       assert.equal(played.length, 0, 'icons at rest play nothing')
-      assert.equal(progress.attributes.get('data-sweeping'), undefined)
+      assert.equal(progress!.attributes.get('data-sweeping'), undefined)
 
-      syncButton.props.onClick()
+      syncButton!.props.onClick()
       await harness.settle()
       assert.notEqual(releaseSync, null, 'the sync request is on its way')
-      assert.equal(syncButton.attributes.get('aria-busy'), 'true')
-      assert.equal(syncButton.attributes.get('title'), 'top.syncing')
-      assert.equal(syncButton.attributes.get('disabled'), undefined, 'a busy sync button keeps focus')
-      assert.equal(progress.attributes.get('data-busy'), 'true')
+      assert.equal(syncButton!.attributes.get('aria-busy'), 'true')
+      assert.equal(syncButton!.attributes.get('title'), 'top.syncing')
+      assert.equal(syncButton!.attributes.get('disabled'), undefined, 'a busy sync button keeps focus')
+      assert.equal(progress!.attributes.get('data-busy'), 'true')
       const turning = playedOn(syncIcon)
       assert.equal(turning.length, 2, 'the sync icon spins up, then cruises')
-      assert.deepEqual(turning[0].keyframes.map(frame => frame.transform), ['rotate(0deg)', 'rotate(90deg)'])
+      assert.deepEqual(turning[0].keyframes.map((frame: any) => frame.transform), ['rotate(0deg)', 'rotate(90deg)'])
       assert.equal(turning[1].options.iterations, Infinity)
 
-      releaseSync()
+      releaseSync!()
       await harness.settle()
       assert.notEqual(releaseStatus, null, 'the sync refreshes afterwards')
-      assert.equal(syncButton.attributes.get('aria-busy'), 'true', 'the sync icon keeps turning through its refresh')
-      assert.equal(moreButton.attributes.get('aria-busy'), undefined, 'the history menu does not take over during sync')
-      assert.equal(moreButton.attributes.get('disabled'), undefined)
+      assert.equal(syncButton!.attributes.get('aria-busy'), 'true', 'the sync icon keeps turning through its refresh')
+      assert.equal(moreButton!.attributes.get('aria-busy'), undefined, 'the history menu does not take over during sync')
+      assert.equal(moreButton!.attributes.get('disabled'), undefined)
       assert.equal(playedOn(syncIcon).length, 2, 'the spin is not restarted between the sync and its refresh')
       assert.equal(turning.some(animation => animation.cancelled), false)
-      assert.equal(progress.attributes.get('data-busy'), 'true')
+      assert.equal(progress!.attributes.get('data-busy'), 'true')
 
-      releaseStatus()
+      releaseStatus!()
       await harness.settle()
-      assert.equal(syncButton.attributes.get('aria-busy'), undefined)
+      assert.equal(syncButton!.attributes.get('aria-busy'), undefined)
       assert.equal(turning.every(animation => animation.cancelled), true, 'the spin hands over to a glide')
       const glide = playedOn(syncIcon)[2]
       assert.notEqual(glide, undefined, 'the sync icon glides to rest instead of snapping back')
       const target = Number.parseFloat(glide.keyframes[1].transform.slice('rotate('.length))
       assert.equal(target % 180, 0, 'the glide ends where the two arrows look as at rest')
       assert.equal(glide.options.iterations, undefined)
-      assert.equal(progress.attributes.get('data-busy'), undefined)
-      assert.equal(progress.attributes.get('data-sweeping'), 'true', 'the progress line fades out with its sweep running')
+      assert.equal(progress!.attributes.get('data-busy'), undefined)
+      assert.equal(progress!.attributes.get('data-sweeping'), 'true', 'the progress line fades out with its sweep running')
       assert.ok(body.querySelector('.vcs-progress') === progress, 'the progress line stays mounted while it fades')
       await new Promise(resolve => { setTimeout(resolve, 300) })
       await harness.settle()
-      assert.equal(progress.attributes.get('data-sweeping'), undefined, 'the sweep stops once the fade is over')
+      assert.equal(progress!.attributes.get('data-sweeping'), undefined, 'the sweep stops once the fade is over')
       assert.match(body.querySelector('.vcs-notice')?.props?.children ?? '', /^sync\.pushed\.other/u)
     } finally {
       globalThis.fetch = savedFetch
@@ -1962,21 +1967,21 @@ test('a step says only what its open row leaves out or cuts off', async () => {
   await withHarness({}, async harness => {
     const { UnlessInRow } = await loadClientModule('src/react/detail/UnlessInRow.tsx', harness)
     const h = harness.react.createElement
-    const row = (open, title, refs) => h('div', { className: 'vcs-timeline-entry', ...open && { 'data-open': '' } },
+    const row = (open: any, title: any, refs: any) => h('div', { className: 'vcs-timeline-entry', ...open && { 'data-open': '' } },
       h('span', { className: 'vcs-timeline-line' }, h('span', { className: 'vcs-timeline-title' }, title)),
-      h('span', { className: 'vcs-timeline-meta' }, ...refs.map(name => h('span', { key: name, className: 'vcs-ref' }, name)),
+      h('span', { className: 'vcs-timeline-meta' }, ...refs.map((name: any) => h('span', { key: name, className: 'vcs-ref' }, name)),
         h('span', { className: 'vcs-timeline-author' }, 'main')))
     const body = harness.document.body
-    const mount = title => {
+    const mount = (title: any) => {
       harness.mount(h('div', { className: 'vcs-timeline-rows' }, row(false, 'Another commit', ['v3']), row(true, title, ['v1', 'v2']),
         h('div', { className: 'vcs-timeline-step' },
           h(UnlessInRow, { as: 'h2', part: 'title' }, 'Tune the parser'),
           ...['v1', 'v2', 'v3'].map(name => h(UnlessInRow, { key: name, part: 'ref' }, name)),
           h(UnlessInRow, { part: 'author', text: 'main' }, 'Stashed on main'))))
     }
-    const shown = () => body.querySelector('.vcs-timeline-step').children.filter(item => item.props.hidden !== true).map(textOf)
-    const inRow = selector => body.querySelector('.vcs-timeline-entry[data-open]').querySelectorAll(selector)
-    const resize = async (element, scrollWidth, clientWidth) => {
+    const shown = () => body.querySelector('.vcs-timeline-step')!.children.filter(item => (item as FakeElement)!.props.hidden !== true).map(textOf)
+    const inRow = (selector: any) => body.querySelector('.vcs-timeline-entry[data-open]')!.querySelectorAll(selector)
+    const resize = async (element: any, scrollWidth: any, clientWidth: any) => {
       Object.assign(element, { scrollWidth, clientWidth })
       for (const observer of harness.resizes) if (observer.observed.size > 0) observer.callback([])
       await harness.settle()
@@ -2008,7 +2013,7 @@ test('a step says only what its open row leaves out or cuts off', async () => {
 
 test('useElementWidth measures on mount even without ResizeObserver', async () => {
   await withHarness({ width: 620 }, async harness => {
-    globalThis.ResizeObserver = undefined
+    globalThis.ResizeObserver = undefined as any
     const { useElementWidth } = await loadClientModule('src/react/useElementWidth.ts', harness)
     function Pane() {
       const ref = harness.react.useRef(null)
@@ -2021,8 +2026,9 @@ test('useElementWidth measures on mount even without ResizeObserver', async () =
 
 test('RepoAtelier shows one frame, folds Repositories through the layout menu, and shows one column when narrow', async () => {
   const sha = 'd'.repeat(40)
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const fetchImpl = async url => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
       return json({
@@ -2057,28 +2063,28 @@ test('RepoAtelier shows one frame, folds Repositories through the layout menu, a
       })
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
-  }
+  }) as typeof fetch
   // The panel remembers the layout per Session; keep it in a store the test can read.
   const stored = new Map()
   const storage = {
-    getItem: key => stored.get(key) ?? null,
-    setItem: (key, value) => { stored.set(key, String(value)) },
+    getItem: (key: any) => stored.get(key) ?? null,
+    setItem: (key: any, value: any) => { stored.set(key, String(value)) },
   }
   const savedFetch = globalThis.fetch
   const savedStorage = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   globalThis.fetch = fetchImpl
   Object.defineProperty(globalThis, 'sessionStorage', { value: storage, configurable: true, writable: true })
   /** The columns the layout shows, and what History's header names of a folded one. */
-  const columns = body => ({
+  const columns = (body: any) => ({
     root: body.querySelector('.vcs-root'),
     shown: shownColumns(body),
     layout: body.querySelector('.vcs-layout-button')?.dataset.layout,
     folded: foldedNames(body, 'history'),
   })
-  const persisted = scope => JSON.parse(stored.get(`vcs:${scope}`)).layout
-  const resize = async (harness, body, width) => {
+  const persisted = (scope: any) => JSON.parse(stored.get(`vcs:${scope}`)).layout
+  const resize = async (harness: any, body: any, width: any) => {
     body.querySelector('.vcs-root').clientWidth = width
-    for (const observer of harness.resizes) observer.callback()
+    for (const observer of harness.resizes) (observer.callback as any)()
     await harness.settle()
   }
   try {
@@ -2094,8 +2100,8 @@ test('RepoAtelier shows one frame, folds Repositories through the layout menu, a
       assert.equal(view.shown, 'history')
       assert.equal(view.layout, 'history')
       assert.deepEqual(view.folded, [], 'the scope and the repository share one name, said once')
-      assert.equal(textOf(body.querySelector('.vcs-sidebar').querySelector('.vcs-repo-title')), 'repo')
-      assert.ok(body.querySelector('.vcs-timeline').querySelector('.vcs-detail') != null, 'the changes open under their row')
+      assert.equal(textOf(body.querySelector('.vcs-sidebar')!.querySelector('.vcs-repo-title')), 'repo')
+      assert.ok(body.querySelector('.vcs-timeline')!.querySelector('.vcs-detail') != null, 'the changes open under their row')
       assert.equal(body.querySelectorAll('.vcs-column-head').length, 1, 'the frame has one header')
       assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1)
       for (const retired of ['.vcs-content', '.vcs-resizer', '.vcs-crumb', '.vcs-column-fold', '.vcs-tile-button', '.vcs-title-jump']) {
@@ -2103,16 +2109,16 @@ test('RepoAtelier shows one frame, folds Repositories through the layout menu, a
       }
 
       // The menu marks the chosen layout.
-      harness.mouseClick(body.querySelector('.vcs-layout-button'))
+      harness.mouseClick(body.querySelector('.vcs-layout-button')!)
       await harness.settle()
-      const item = layout => body.querySelector(`.vcs-layout-item[data-layout="${layout}"]`)
-      assert.equal(item('history').attributes.get('aria-checked'), 'true')
-      assert.equal(item('repos').attributes.get('aria-checked'), 'false')
-      assert.equal(item('repos').attributes.get('aria-description'), undefined, 'both columns fit in 1000px')
+      const item = (layout: any) => body.querySelector(`.vcs-layout-item[data-layout="${layout}"]`)
+      assert.equal(item('history')!.attributes.get('aria-checked'), 'true')
+      assert.equal(item('repos')!.attributes.get('aria-checked'), 'false')
+      assert.equal(item('repos')!.attributes.get('aria-description'), undefined, 'both columns fit in 1000px')
       assert.ok(body.querySelector('.vcs-layout-reading') == null, 'every column of the layout shows, so nothing takes turns')
       assert.ok(body.querySelector('.vcs-view-jump') == null, 'no host jump, no jump item')
-      assert.equal(body.querySelector('.vcs-layout-button').attributes.get('aria-description'), 'layout.history')
-      harness.mouseClick(body.querySelector('.vcs-layout-button'))
+      assert.equal(body.querySelector('.vcs-layout-button')!.attributes.get('aria-description'), 'layout.history')
+      harness.mouseClick(body.querySelector('.vcs-layout-button')!)
       await harness.settle()
 
       await chooseLayout(harness, body, 'repos')
@@ -2156,56 +2162,56 @@ test('RepoAtelier shows one frame, folds Repositories through the layout menu, a
     })
   } finally {
     globalThis.fetch = savedFetch
-    if (savedStorage === undefined) delete globalThis.sessionStorage
+    if (savedStorage === undefined) delete (globalThis as any).sessionStorage
     else Object.defineProperty(globalThis, 'sessionStorage', savedStorage)
   }
 })
 
 /** The folded columns a header names before its subject. */
-const foldedNames = (body, column) => (body.querySelector(`.vcs-column-head[data-column="${column}"]`)
+const foldedNames = (body: FakeElement, column: string) => (body.querySelector(`.vcs-column-head[data-column="${column}"]`)
   ?.querySelectorAll('.vcs-column-context-name') ?? []).map(name => name.dataset.column)
 /** Open the layout menu, run a step inside it, and leave it closed. */
-async function inLayoutMenu(harness, body, step) {
+async function inLayoutMenu<T>(harness: Harness, body: FakeElement, step: () => T): Promise<T> {
   const trigger = body.querySelector('.vcs-layout-button')
   assert.ok(trigger != null, 'expected the layout button')
-  harness.mouseClick(trigger)
+  harness.mouseClick(trigger!)
   await harness.settle()
   const result = step()
-  if (body.querySelector('.vcs-layout-menu') !== null) harness.mouseClick(body.querySelector('.vcs-layout-button'))
+  if (body.querySelector('.vcs-layout-menu') !== null) harness.mouseClick(body.querySelector('.vcs-layout-button')!)
   await harness.settle()
   return result
 }
 /** Choose a layout in the layout menu. */
-function chooseLayout(harness, body, layout) {
+function chooseLayout(harness: Harness, body: FakeElement, layout: string) {
   return inLayoutMenu(harness, body, () => {
     const item = body.querySelector(`.vcs-layout-item[data-layout="${layout}"]`)
     assert.ok(item != null, `expected the ${layout} layout`)
-    harness.mouseClick(item)
+    harness.mouseClick(item!)
   })
 }
 /** Read one column of a layout the panel shows one column at a time. */
-function readColumn(harness, body, column) {
+function readColumn(harness: Harness, body: FakeElement, column: string) {
   return inLayoutMenu(harness, body, () => {
     const item = body.querySelector(`.vcs-layout-reading[data-column="${column}"]`)
     assert.ok(item != null, `expected ${column} among the columns in turn`)
-    harness.mouseClick(item)
+    harness.mouseClick(item!)
   })
 }
 /** The columns the layout menu offers in turn, with whether each is on show. */
-function readingChoices(harness, body) {
+function readingChoices(harness: Harness, body: FakeElement) {
   return inLayoutMenu(harness, body, () => body.querySelectorAll('.vcs-layout-reading')
     .map(item => [item.dataset.column, String(item.attributes.get('aria-checked'))]))
 }
 /** The columns on show, left to right. */
-const shownColumns = body => body.querySelector('.vcs-root').attributes.get('data-columns')
+const shownColumns = (body: FakeElement) => body.querySelector('.vcs-root')!.attributes.get('data-columns')
 /** Open the History overflow menu and click its refresh item. */
-function clickHistoryRefresh(harness, body = harness.document.body, label = 'top.refresh') {
+function clickHistoryRefresh(harness: Harness, body: FakeElement = harness.document.body, label = 'top.refresh') {
   const trigger = body.querySelector('.vcs-history-more')
   assert.ok(trigger != null, 'expected history overflow trigger')
-  harness.mouseClick(trigger)
+  harness.mouseClick(trigger!)
   const item = body.querySelector(`[aria-label="${label}"]`)
   assert.ok(item != null, `expected ${label} inside history actions menu`)
-  harness.mouseClick(item)
+  harness.mouseClick(item!)
 }
 
 const tileAlpha = '/fixture/alpha'
@@ -2214,21 +2220,21 @@ const tileMain = '1'.repeat(40)
 const tileTopic = '2'.repeat(40)
 const tileLoose = '3'.repeat(40)
 
-function tileTree(path, options = {}) {
+function tileTree(path: string, options: Record<string, any> = {}) {
   return {
     path, branch: 'main', head: tileMain, primary: true, dirty: 0, operation: null, locked: false,
     ...options,
   }
 }
 
-function tilePointer(name, sha, options = {}) {
+function tilePointer(name: string, sha: string, options: Record<string, any> = {}) {
   return {
     kind: 'branch', name, sha, checkout: null, subject: name, time: null, isBase: false, base: 'origin/main',
     ahead: 0, behind: 0, unique: 0, upstream: null, ...options,
   }
 }
 
-function tileRepo(path, pointers, checkouts = [tileTree(path)], track = { ahead: 0, behind: 0 }) {
+function tileRepo(path: string, pointers: any[], checkouts: any[] = [tileTree(path)], track: Record<string, any> | null = { ahead: 0, behind: 0 }): any {
   return {
     path, name: path.split('/').at(-1), vcs: 'git', registered: true, supported: true, remotes: ['origin'],
     fetchedAt: null, tags: 0, truncated: false, baselines: [], checkouts,
@@ -2236,7 +2242,7 @@ function tileRepo(path, pointers, checkouts = [tileTree(path)], track = { ahead:
   }
 }
 
-function overviewResponse(repositories, cwd = '/fixture') {
+function overviewResponse(repositories: any[], cwd = '/fixture') {
   return new Response([
     { type: 'scope', cwd, repositories: repositories.length },
     ...repositories.map(repository => ({ type: 'repository', repository })),
@@ -2244,47 +2250,91 @@ function overviewResponse(repositories, cwd = '/fixture') {
   ].map(line => JSON.stringify(line)).join('\n'))
 }
 
+interface GitPanelDiscovery {
+  repositories: any[]
+  batchScope: string
+  batchConcurrency: number
+  configRevision: string
+  missingWorktrees?: Set<string>
+}
+
+interface GitPanelOptions {
+  width?: number
+  panelState?: Record<string, any>
+  initialWorktrees?: any[]
+  expanded?: string[]
+  commits?: string[]
+  batchScope?: string
+  batchConcurrency?: number
+  activity?: (params: URLSearchParams) => any
+  read?: (query: URL) => any
+  stashes?: Map<string | null, any[]>
+  write?: (pathname: string, body: any, json: (answer: any, status?: number) => Response, discovery: GitPanelDiscovery) => Response | Promise<Response>
+}
+
+interface GitPanelContext {
+  harness: Harness
+  body: FakeElement
+  columns: () => Array<string | undefined>
+  chip: (repo: string, name: string) => FakeElement | undefined
+  bar: () => FakeElement | null
+  note: (repo: string) => FakeElement | null
+  action: (kind: string) => FakeElement | null | undefined
+  dialog: () => FakeElement | null
+  submit: () => any
+  escape: () => Promise<void>
+  reads: { overview: Array<string | null>; log: Array<string | null>; status: Array<[string | null, string | null]>; activity: URLSearchParams[] }
+  writes: Array<[string, any]>
+  waits: { status: Map<string | null, Promise<unknown>>; overview: Promise<unknown> | null; repositories: Promise<unknown> | null }
+  discovery: GitPanelDiscovery
+  mountPanel: (props?: Record<string, any>) => any
+  scopeId: string
+  current: () => string | undefined
+  persisted: () => any
+}
+
 /** Exercise the real panel and route payloads with controllable discovery, status, writes, and rereads. */
-async function withGitPanel(repositories, {
+async function withGitPanel(repositories: any[], {
   width = 1000, panelState = {}, initialWorktrees = [], expanded = [], commits = [tileTopic, tileMain, tileLoose],
   batchScope = 'all', batchConcurrency = 4,
   activity = () => ({ entries: [], next: null, failures: [] }),
-  read = () => ({}), stashes = new Map(),
+  read = () => ({}), stashes = new Map<string | null, any[]>(),
   write = () => assert.fail('unexpected write'),
-}, run) {
+}: GitPanelOptions, run: (ctx: GitPanelContext) => Promise<void>) {
   return withHarness({ width }, async harness => {
   const scopeId = 'tiled-git'
   const store = new Map([[storageKey(scopeId), JSON.stringify({
     repo: repositories[0].path, layout: 'tiles', tileExpanded: expanded, worktrees: initialWorktrees, ...panelState,
   })]])
   Object.defineProperty(globalThis, 'sessionStorage', {
-    value: { getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value) } },
+    value: { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => { store.set(key, value) } },
     configurable: true,
   })
-  const json = (answer, status = 200) => Response.json(answer, { status })
-  const reads = { overview: [], log: [], status: [], activity: [] }
-  const writes = []
-  const waits = { status: new Map(), overview: null, repositories: null }
-  const discovery = { repositories, batchScope, batchConcurrency, configRevision: 'rev-1' }
+  const json = (answer: any, status = 200) => Response.json(answer, { status })
+  const reads: GitPanelContext['reads'] = { overview: [], log: [], status: [], activity: [] }
+  const writes: Array<[string, any]> = []
+  const waits: GitPanelContext['waits'] = { status: new Map(), overview: null, repositories: null }
+  const discovery: GitPanelDiscovery = { repositories, batchScope, batchConcurrency, configRevision: 'rev-1' }
 
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const query = new URL(url, 'http://127.0.0.1')
     const path = query.searchParams.get('repo')
     const worktree = query.searchParams.get('worktree')
     const current = repositories.find(repo => repo.path === path)
     if (init?.method === 'POST') {
-      const body = JSON.parse(init.body)
+      const body = JSON.parse(init.body as string)
       writes.push([query.pathname, body])
       return write(query.pathname, body, json, discovery)
     }
     switch (query.pathname) {
       case '/api/vcs.repositories':
         await waits.repositories
-        return json({ cwd: '/fixture', repositories: discovery.repositories.map(repo => ({
+        return json({ cwd: '/fixture', repositories: discovery.repositories.map((repo: any) => ({
           path: repo.path, name: repo.name, vcs: repo.vcs, capabilities: repo.capabilities ?? GIT_CAPABILITIES,
           enclosing: repo.enclosing,
-          worktrees: repo.checkouts.filter(tree => tree.path === repo.path || !discovery.missingWorktrees?.has(tree.path))
-            .map(tree => ({ ...tree, name: tree.path.split('/').at(-1), canRemove: !tree.primary })),
+          worktrees: repo.checkouts.filter((tree: any) => tree.path === repo.path || !discovery.missingWorktrees?.has(tree.path))
+            .map((tree: any) => ({ ...tree, name: tree.path.split('/').at(-1), canRemove: !tree.primary })),
         })), batchScope: discovery.batchScope, batchConcurrency: discovery.batchConcurrency, configRevision: discovery.configRevision })
       case '/api/vcs.repository-config':
         return json({
@@ -2303,8 +2353,8 @@ async function withGitPanel(repositories, {
       case '/api/vcs.status': {
         reads.status.push([path, worktree])
         await waits.status.get(worktree ?? path)
-        const tree = current.checkouts.find(item => item.path === (worktree ?? path))
-        const pointer = current.pointers.find(item => item.kind === 'branch' && item.name === tree?.branch)
+        const tree = current.checkouts.find((item: any) => item.path === (worktree ?? path))
+        const pointer = current.pointers.find((item: any) => item.kind === 'branch' && item.name === tree?.branch)
         return json({
           repo: { path: tree.path, name: current.name }, vcs: current.vcs, capabilities: current.capabilities ?? GIT_CAPABILITIES,
           defaultNode: tree.head, groups: { staged: [], unstaged: [], untracked: [] }, total: 0,
@@ -2326,22 +2376,22 @@ async function withGitPanel(repositories, {
       default:
         return json(await read(query))
     }
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
-    const mountPanel = (props = {}) => harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', ...props }))
+    const mountPanel = (props: Record<string, any> = {}) => harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US', ...props }))
     mountPanel()
     await harness.settle()
     const body = harness.document.body
     const columns = () => body.querySelectorAll('.vcs-tile-column').map(column => column.dataset.repository)
-    const chip = (repo, name) => body.querySelectorAll('[data-pointer-id]').find(element => element.dataset.pointerId.startsWith(`${repo}\0`)
+    const chip = (repo: string, name: string) => body.querySelectorAll('[data-pointer-id]').find(element => element.dataset.pointerId.startsWith(`${repo}\0`)
       && element.dataset.pointerId.endsWith(`\0${name}`))
     const bar = () => body.querySelector('.vcs-tile-selected')
     // A repository's outcome shows in its own column head.
-    const note = repo => body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === repo)
+    const note = (repo: string) => body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === repo)
       ?.querySelector('.vcs-tile-sync-note') ?? null
-    const action = kind => bar()?.querySelector(`[data-tile-action="${kind}"]`)
+    const action = (kind: string) => bar()?.querySelector(`[data-tile-action="${kind}"]`)
     const dialog = () => body.querySelector('[role="dialog"]')
-    const submit = () => dialog().props.onSubmit({ preventDefault() {} })
+    const submit = () => dialog()!.props.onSubmit({ preventDefault() {} })
     const escape = async () => {
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
@@ -2350,14 +2400,14 @@ async function withGitPanel(repositories, {
     await run({
       harness, body, columns, chip, bar, note, action, dialog, submit, escape, reads, writes, waits, discovery, mountPanel, scopeId,
       current: () => body.querySelector('.vcs-tile-column[data-current]')?.dataset.repository,
-      persisted: () => JSON.parse(store.get(storageKey(scopeId))),
+      persisted: () => JSON.parse(store.get(storageKey(scopeId))!),
     })
   })
 }
 
 const topicRef = { kind: 'branch', name: 'topic', ref: 'refs/heads/topic', oid: tileTopic, sha: tileTopic,
   upstream: null, current: false, checkout: null }
-const refPage = query => query.pathname === '/api/vcs.refs' ? {
+const refPage = (query: URL) => query.pathname === '/api/vcs.refs' ? {
   entries: query.searchParams.get('kind') === 'branch' ? [topicRef] : [],
   head: tileMain, current: 'main', remotes: ['origin'], more: false,
 } : {}
@@ -2367,16 +2417,16 @@ test('locating a branch by name in a different tile opens its history without ch
     read: refPage, expanded: [tileAlpha, tileBeta],
   }, async ({ harness, body, dialog, persisted, writes }) => {
     const column = body.querySelector(`[data-repository="${tileBeta}"]`)
-    harness.mouseClick(column.querySelector('.vcs-open-refs'))
+    harness.mouseClick(column!.querySelector('.vcs-open-refs')!)
     await harness.settle()
-    harness.keyClick(dialog().querySelector('.vcs-ref-name'))
+    harness.keyClick(dialog()!.querySelector('.vcs-ref-name')!)
     await harness.settle()
     assert.ok(!dialog())
     assert.equal(persisted().repo, tileBeta)
     assert.equal(persisted().node, tileTopic)
     assert.equal(persisted().ref, 'all')
     assert.equal(persisted().layout, 'repos')
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   })
 })
 
@@ -2387,17 +2437,17 @@ test('opening a worktree from a tag keeps its object and commit distinct and nev
     read: query => query.searchParams.get('kind') === 'tag' ? { ...refPage(query), entries: [tag] } : refPage(query),
     expanded: [tileAlpha], write: (_route, _request, json) => json({ error: { code: 'worktree-partial' } }, 409),
   }, async ({ harness, body, dialog, submit, writes, scopeId }) => {
-    harness.mouseClick(body.querySelector('.vcs-tile-head').querySelector('.vcs-open-refs'))
+    harness.mouseClick(body.querySelector('.vcs-tile-head')!.querySelector('.vcs-open-refs')!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[role="tab"]').find(item => textOf(item) === 'refs.tags'))
+    harness.mouseClick(body.querySelectorAll('[role="tab"]').find(item => textOf(item) === 'refs.tags')!)
     await harness.settle()
-    harness.mouseClick(body.querySelector('.vcs-ref-more'))
+    harness.mouseClick(body.querySelector('.vcs-ref-more')!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.checkoutWorktree'))
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.checkoutWorktree')!)
     await harness.settle()
-    const field = name => body.querySelector(`[id="vcs-worktree-${name}"]`)
-    const change = (name, value) => field(name).props.onChange({ currentTarget: { value } })
-    assert.equal(field('revision').props.value, tileTopic)
+    const field = (name: any) => body.querySelector(`[id="vcs-worktree-${name}"]`)
+    const change = (name: any, value: any) => field(name)!.props.onChange({ currentTarget: { value } })
+    assert.equal(field('revision')!.props.value, tileTopic)
     change('mode', 'new')
     await harness.settle()
     change('name', 'fix/1')
@@ -2423,26 +2473,26 @@ test('a narrow repository browser returns to the filtered row and reports a part
   }, async ({ harness, body, writes, dialog, submit, scopeId }) => {
     if (!body.querySelector('[aria-label="overview.searchLabel"]')) await readColumn(harness, body, 'repos')
     const row = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
-    harness.mouseClick(row.querySelector('.vcs-open-refs'))
+    harness.mouseClick(row!.querySelector('.vcs-open-refs')!)
     await harness.settle()
     const search = () => body.querySelector('[aria-label="refs.search"]')
-    search().props.onChange({ currentTarget: { value: 'topic' } })
+    search()!.props.onChange({ currentTarget: { value: 'topic' } })
     await harness.settle()
     const openPush = async () => {
-      harness.keyDown(body.querySelector('.vcs-ref-name'), 'F10', { shiftKey: true })
+      harness.keyDown(body.querySelector('.vcs-ref-name')!, 'F10', { shiftKey: true })
       await harness.settle()
-      harness.keyClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'refs.pushTo'))
+      harness.keyClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'refs.pushTo')!)
       await harness.settle()
       assert.match(textOf(dialog()), /refForm.pushTo/u)
     }
     await openPush()
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
-    assert.equal(search().props.value, 'topic')
+    assert.equal(search()!.props.value, 'topic')
     assert.ok(harness.document.activeElement === body.querySelector('.vcs-ref-name'))
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
     await openPush()
-    dialog().querySelector('[type="checkbox"]').props.onChange({ currentTarget: { checked: true } })
+    dialog()!.querySelector('[type="checkbox"]')!.props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
     submit()
     await harness.settle()
@@ -2451,7 +2501,7 @@ test('a narrow repository browser returns to the filtered row and reports a part
     assert.ok(dialog() == null)
     const notice = body.querySelector('.vcs-panel-result')
     assert.ok(notice, textOf(body))
-    assert.equal(notice.getAttribute('role'), 'alert')
+    assert.equal(notice!.getAttribute('role'), 'alert')
     assert.match(textOf(notice), /refs.pushPartial.*origin\/topic/u)
   })
 })
@@ -2467,23 +2517,23 @@ test('a tiled repository with no tags can create the first and retry just its fa
       return json({ error: { code: 'tag-push-failed', message: 'offline' } }, 502)
     },
   }, async ({ harness, body, dialog, writes, submit, scopeId }) => {
-    harness.mouseClick(body.querySelector('.vcs-tile-head').querySelector('.vcs-open-refs'))
+    harness.mouseClick(body.querySelector('.vcs-tile-head')!.querySelector('.vcs-open-refs')!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[role="tab"]').find(item => textOf(item) === 'refs.tags'))
+    harness.mouseClick(body.querySelectorAll('[role="tab"]').find(item => textOf(item) === 'refs.tags')!)
     await harness.settle()
-    harness.mouseClick(body.querySelector('[aria-label="refs.createTag"]'))
+    harness.mouseClick(body.querySelector('[aria-label="refs.createTag"]')!)
     await harness.settle()
-    const change = (id, value) => dialog().querySelector(`[id="${id}"]`).props.onChange({ currentTarget: { value } })
+    const change = (id: any, value: any) => dialog()!.querySelector(`[id="${id}"]`)!.props.onChange({ currentTarget: { value } })
     change('vcs-tag-name', 'v1')
     change('vcs-tag-type', 'annotated')
     await harness.settle()
     change('vcs-tag-message', 'release')
-    dialog().querySelector('[type="checkbox"]').props.onChange({ currentTarget: { checked: true } })
+    dialog()!.querySelector('[type="checkbox"]')!.props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
     submit()
     await harness.settle()
     assert.match(textOf(dialog()), /refForm.created/u)
-    assert.ok(!dialog().querySelector('[id="vcs-tag-name"]'))
+    assert.ok(!dialog()!.querySelector('[id="vcs-tag-name"]'))
     submit()
     await harness.settle()
     const push = ['/api/vcs.tag', { scopeId, repo: tileAlpha, action: 'push', tag: 'v1', remote: 'origin', expectedTip: tileLoose }]
@@ -2501,18 +2551,18 @@ test('browsing in a combined history preserves the checked trees and limits the 
   await withGitPanel([alpha, tileRepo(tileBeta, [])], { panelState: { layout: 'repos' }, initialWorktrees: trees, read: refPage },
     async ({ harness, body, persisted, dialog, writes }) => {
       if (!body.querySelector('[aria-label="overview.searchLabel"]')) await readColumn(harness, body, 'repos')
-      harness.mouseClick(body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`).querySelector('.vcs-open-refs'))
+      harness.mouseClick(body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`)!.querySelector('.vcs-open-refs')!)
       await harness.settle()
       assert.match(textOf(dialog()), /refs.readOnly/u)
-      harness.mouseClick(body.querySelector('.vcs-ref-more'))
+      harness.mouseClick(body.querySelector('.vcs-ref-more')!)
       await harness.settle()
-      const menu = label => body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === label)
-      assert.equal(menu('refs.pushTo').getAttribute('aria-disabled'), 'true')
-      assert.notEqual(menu('refs.copyBranch').getAttribute('aria-disabled'), 'true')
-      harness.mouseClick(menu('refs.pushTo'))
+      const menu = (label: any) => body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === label)
+      assert.equal(menu('refs.pushTo')!.getAttribute('aria-disabled'), 'true')
+      assert.notEqual(menu('refs.copyBranch')!.getAttribute('aria-disabled'), 'true')
+      harness.mouseClick(menu('refs.pushTo')!)
       assert.ok(!body.querySelector('[id="vcs-ref-destination"]'))
       assert.deepEqual(persisted().worktrees, trees)
-      assert.deepEqual(writes, [])
+      assert.deepEqual<any>(writes, [])
     })
 })
 
@@ -2522,17 +2572,17 @@ test('a merge paused by Git settings shows the next steps in the affected tile',
     read: refPage, expanded: [tileAlpha, tileBeta], width: 320,
     write: (_route, _request, json) => json({ branch: 'topic', current: 'main', result: 'merge-pending' }),
   }, async ({ harness, body, chip, action, submit, writes }) => {
-    harness.mouseClick(chip(tileAlpha, 'topic'))
+    harness.mouseClick(chip(tileAlpha, 'topic')!)
     await harness.settle()
-    harness.keyClick(action('merge'))
+    harness.keyClick(action('merge')!)
     await harness.settle()
     submit()
     await harness.settle()
     assert.equal(writes[0][1].strategy, 'default')
     const column = body.querySelector(`.vcs-tile-column[data-repository="${tileAlpha}"]`)
-    const pending = column.querySelector('.vcs-panel-result')
+    const pending = column!.querySelector('.vcs-panel-result')
     assert.ok(pending)
-    assert.equal(pending.getAttribute('role'), 'status')
+    assert.equal(pending!.getAttribute('role'), 'status')
     assert.match(textOf(pending), /refs\.mergePending.*main.*topic/u)
     assert.equal(body.querySelectorAll('.vcs-notice').length, 1)
   })
@@ -2551,23 +2601,23 @@ test('tiled direct actions wait for another repository’s status and share the 
   }, async ({ harness, body, columns, bar, chip, action, dialog, escape, reads, waits, writes, current }) => {
     assert.equal(current(), tileAlpha)
     const order = columns()
-    const betaStatus = Promise.withResolvers()
+    const betaStatus = Promise.withResolvers<void>()
     waits.status.set(tileBeta, betaStatus.promise)
-    harness.keyDown(body.querySelector('.vcs-root'), '2', { code: 'Digit2' })
+    harness.keyDown(body.querySelector('.vcs-root')!, '2', { code: 'Digit2' })
     await harness.settle()
     const selected = chip(tileBeta, 'topic')
     assert.ok(harness.document.activeElement === selected)
-    assert.equal(selected.props.tabIndex, 0)
+    assert.equal(selected!.props.tabIndex, 0)
     // The selected pointer's card closes the row that holds its chip, in that column only.
     const card = bar()
-    assert.ok(selected.parentElement.parentElement.classList.contains('vcs-tile-row'))
-    assert.ok(card.parentElement === selected.parentElement)
-    assert.ok(selected.parentElement.children.at(-1) === card)
+    assert.ok(selected!.parentElement!.parentElement!.classList.contains('vcs-tile-row'))
+    assert.ok(card!.parentElement === selected!.parentElement)
+    assert.ok(selected!.parentElement!.children.at(-1) === card)
     assert.equal(body.querySelectorAll('.vcs-tile-selected').length, 1)
     assert.ok(body.querySelector('.vcs-tile-actionbar') == null)
-    assert.equal(harness.keyDown(selected, 'Tab').prevented, false)
+    assert.equal(harness.keyDown(selected!, 'Tab').prevented, false)
     const merge = action('merge')
-    const buttons = bar().querySelectorAll('.vcs-button')
+    const buttons = bar()!.querySelectorAll('.vcs-button')
     assert.deepEqual(buttons.map(button => textOf(button) || button.attributes.get('aria-label')),
       ['branch.push', 'tile.mergeInto:{"name":"main"}', 'tile.actions', 'tile.openTimeline ↵'])
     const actions = buttons[2]
@@ -2576,8 +2626,8 @@ test('tiled direct actions wait for another repository’s status and share the 
     assert.equal(actions.attributes.get('title'), 'tile.actions')
     assert.equal(textOf(body.querySelector('.vcs-state-position')), '1/1')
 
-    merge.focus()
-    harness.keyClick(merge)
+    merge!.focus()
+    harness.keyClick(merge!)
     await harness.settle()
     assert.equal(current(), tileBeta)
     assert.deepEqual(columns(), order)
@@ -2591,7 +2641,7 @@ test('tiled direct actions wait for another repository’s status and share the 
     assert.ok(textOf(dialog()).includes(tileBeta), 'the receiving checkout is visible across repositories')
     const assertMerge = () => {
       assert.match(textOf(dialog()), /refForm\.source.*refs\/heads\/topic.*refForm\.receiver.*refs\/heads\/main/u)
-      assert.equal(dialog().querySelector('[id="vcs-ref-strategy"]').props.value, 'default')
+      assert.equal(dialog()!.querySelector('[id="vcs-ref-strategy"]')!.props.value, 'default')
     }
     assertMerge()
     await escape()
@@ -2599,22 +2649,22 @@ test('tiled direct actions wait for another repository’s status and share the 
 
     harness.mouseClick(buttons[2])
     await harness.settle()
-    const items = body.querySelector('.vcs-ref-ops').querySelectorAll('[data-ops-item]')
+    const items = body.querySelector('.vcs-ref-ops')!.querySelectorAll('[data-ops-item]')
     assert.ok(items.some(item => textOf(item) === 'branch.rename'))
-    harness.mouseClick(items.find(item => textOf(item).startsWith('branch.merge:')))
+    harness.mouseClick(items.find(item => textOf(item).startsWith('branch.merge:'))!)
     await harness.settle()
     assertMerge()
     await escape()
 
-    harness.mouseClick(chip(tileBeta, 'origin/next'))
+    harness.mouseClick(chip(tileBeta, 'origin/next')!)
     const checkout = action('checkout-remote')
-    harness.mouseClick(checkout)
+    harness.mouseClick(checkout!)
     await harness.settle()
-    assert.equal(dialog().querySelector('[id="vcs-branch-name"]').props.value, 'next')
+    assert.equal(dialog()!.querySelector('[id="vcs-branch-name"]')!.props.value, 'next')
     assert.match(textOf(dialog()), /branch\.checkoutRemoteText:\{"branch":"origin\/next","remote":"origin"\}/u)
     await escape()
     assert.ok(harness.document.activeElement === checkout)
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   })
 })
 
@@ -2624,11 +2674,11 @@ async function checkRemoteDeletion(code: string, message: string) {
     expanded: [tileAlpha],
     write: (_route, _request, json) => json({ error: { code } }, 409),
   }, async ({ harness, body, chip, bar, submit, dialog, writes }) => {
-    harness.mouseClick(chip(tileAlpha, pointer.name))
+    harness.mouseClick(chip(tileAlpha, pointer.name)!)
     await harness.settle()
-    harness.mouseClick(bar().querySelectorAll('.vcs-button').find(item => item.attributes.get('aria-label') === 'tile.actions'))
+    harness.mouseClick(bar()!.querySelectorAll('.vcs-button').find(item => item.attributes.get('aria-label') === 'tile.actions')!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.deleteRemote')))
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.deleteRemote'))!)
     await harness.settle()
     assert.ok(textOf(dialog()).includes(tileAlpha))
     assert.ok(textOf(dialog()).includes('team/fork · refs/heads/topic'))
@@ -2683,20 +2733,20 @@ test('checkout-remote in BranchDialog offers fast-forward when the local branch 
       return json({ branch: 'origin/next', local: 'next', result: 'fast-forward', switched: true })
     },
   }, async ({ harness, note, chip, action, dialog, submit, writes }) => {
-    harness.mouseClick(chip(tileBeta, 'origin/next'))
+    harness.mouseClick(chip(tileBeta, 'origin/next')!)
     await harness.settle()
-    harness.mouseClick(action('checkout-remote'))
+    harness.mouseClick(action('checkout-remote')!)
     await harness.settle()
 
-    const checkbox = dialog().querySelector('[id="vcs-branch-fast-forward"]')
+    const checkbox = dialog()!.querySelector('[id="vcs-branch-fast-forward"]')
     assert.ok(checkbox != null)
-    assert.equal(checkbox.props.checked, false)
-    assert.equal(dialog().querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
+    assert.equal(checkbox!.props.checked, false)
+    assert.equal(dialog()!.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
 
-    checkbox.props.onChange({ currentTarget: { checked: true } })
+    checkbox!.props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
-    assert.equal(dialog().querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
-    assert.equal(textOf(dialog().querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
+    assert.equal(dialog()!.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
+    assert.equal(textOf(dialog()!.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
 
     submit()
     await harness.settle()
@@ -2715,7 +2765,7 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     [tileTree(tileAlpha), tileTree(alphaSibling, { primary: false, branch: null, head: tileLoose })], { ahead: 1, behind: 0 })
   const publish = tilePointer('publish', tileTopic, { ahead: 2, unique: 2, upstream: 'origin/publish' })
   const beta = tileRepo(tileBeta, [publish])
-  const pushing = Promise.withResolvers()
+  const pushing = Promise.withResolvers<void>()
   await withGitPanel([alpha, beta], {
     initialWorktrees: [alphaSibling],
     write: async (route, request, json) => {
@@ -2725,33 +2775,33 @@ test('direct writes preserve the worktree filter, lock only their repository, an
         return json({ upstream: 'origin/publish', pushed: true })
       }
       if (route === '/api/vcs.sync') {
-        alpha.pointers.find(item => item.name === 'main').track.ahead = 0
+        alpha.pointers.find((item: any) => item.name === 'main').track.ahead = 0
         return json({ upstream: 'origin/main', pushed: 1 })
       }
       assert.equal(route, '/api/vcs.switch')
       return json({ branch: request.branch })
     },
   }, async ({ harness, body, bar, note, chip, action, dialog, reads, writes, current, persisted }) => {
-    harness.mouseClick(chip(tileAlpha, 'unpublished'))
-    assert.equal(action('push').attributes.get('title'), 'top.syncNoUpstream')
-    assert.equal(action('push').attributes.get('aria-disabled'), 'true')
-    harness.keyClick(action('push'))
-    assert.deepEqual(writes, [])
+    harness.mouseClick(chip(tileAlpha, 'unpublished')!)
+    assert.equal(action('push')!.attributes.get('title'), 'top.syncNoUpstream')
+    assert.equal(action('push')!.attributes.get('aria-disabled'), 'true')
+    harness.keyClick(action('push')!)
+    assert.deepEqual<any>(writes, [])
 
-    harness.mouseClick(chip(tileBeta, 'publish'))
-    harness.mouseClick(action('push'))
+    harness.mouseClick(chip(tileBeta, 'publish')!)
+    harness.mouseClick(action('push')!)
     await harness.settle()
     assert.deepEqual(writes, [['/api/vcs.branch', { scopeId: 'tiled-git', repo: tileBeta, action: 'push', branch: 'publish',
       expectedTip: tileTopic, expectedUpstream: 'origin/publish' }]])
     assert.ok(dialog() == null)
-    assert.equal(action('merge').attributes.get('title'), 'branch.pushing')
-    assert.equal(action('push').attributes.get('aria-disabled'), 'true')
-    harness.mouseClick(action('push'))
+    assert.equal(action('merge')!.attributes.get('title'), 'branch.pushing')
+    assert.equal(action('push')!.attributes.get('aria-disabled'), 'true')
+    harness.mouseClick(action('push')!)
     assert.equal(writes.length, 1)
 
-    harness.mouseClick(chip(tileAlpha, 'main'))
-    assert.equal(action('sync').attributes.get('aria-disabled'), undefined)
-    harness.mouseClick(action('sync'))
+    harness.mouseClick(chip(tileAlpha, 'main')!)
+    assert.equal(action('sync')!.attributes.get('aria-disabled'), undefined)
+    harness.mouseClick(action('sync')!)
     await harness.settle()
     assert.equal(writes.length, 2)
     assert.deepEqual(writes[1], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileAlpha }])
@@ -2771,11 +2821,11 @@ test('direct writes preserve the worktree filter, lock only their repository, an
     assert.match(textOf(note(tileAlpha)), /^sync\.pushed\.one/u, 'background result does not replace Alpha’s')
     assert.match(textOf(note(tileBeta)), /^branch\.pushed:/u, 'the background result shows in its own column')
     const published = chip(tileBeta, 'publish')
-    assert.equal(published.dataset.state, 'synced')
-    harness.mouseClick(published)
+    assert.equal(published!.dataset.state, 'synced')
+    harness.mouseClick(published!)
     assert.ok(bar() != null)
 
-    harness.mouseClick(action('checkout'))
+    harness.mouseClick(action('checkout')!)
     await harness.settle()
     assert.deepEqual(writes[2], ['/api/vcs.switch', { scopeId: 'tiled-git', repo: tileBeta, branch: 'publish', expectedTip: tileTopic }])
     assert.ok(dialog() == null)
@@ -2800,7 +2850,7 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     commits: [uniqueHead, tileTopic, tileMain, tileLoose],
     read: query => {
       if (query.pathname !== '/api/vcs.refs') return {}
-      const entry = (name, sha) => ({ kind: 'branch', name, ref: `refs/heads/${name}`, oid: sha, sha,
+      const entry = (name: any, sha: any) => ({ kind: 'branch', name, ref: `refs/heads/${name}`, oid: sha, sha,
         current: name === 'main', checkout: name === 'main' ? tileAlpha : null, upstream: null })
       const entries = query.searchParams.get('kind') === 'remote' ? [] : [entry('main', tileMain), entry('retired', tileTopic)]
       const { ref, oid } = entry('main', tileMain)
@@ -2811,30 +2861,30 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
       if (route === '/api/vcs.commit-op') return json({ branch: request.name, sha: request.sha })
       if (route === '/api/vcs.branch') {
         if (!request.force) return json({ error: { code: 'branch-unmerged', message: 'Not fully merged' } }, 409)
-        alpha.pointers = alpha.pointers.filter(item => item !== retired)
+        alpha.pointers = alpha.pointers.filter((item: any) => item !== retired)
         return json({ branch: 'retired' })
       }
       assert.equal(route, '/api/vcs.worktree')
-      alpha.pointers = alpha.pointers.filter(item => item !== loose)
-      alpha.checkouts = alpha.checkouts.filter(tree => tree.path !== loosePath)
+      alpha.pointers = alpha.pointers.filter((item: any) => item !== loose)
+      alpha.checkouts = alpha.checkouts.filter((tree: any) => tree.path !== loosePath)
       return json({ path: loosePath })
     },
-  }, async ({ harness, body, bar, chip, action, dialog, submit, reads, waits, writes }) => {
-    harness.mouseClick(chip(tileAlpha, uniquePath))
+  }, async ({ harness, body, chip, action, dialog, submit, reads, waits, writes }) => {
+    harness.mouseClick(chip(tileAlpha, uniquePath)!)
     const create = action('create-branch')
-    harness.mouseClick(create)
+    harness.mouseClick(create!)
     await harness.settle()
     assert.match(textOf(dialog()), /commit\.createBranchTitle/u)
-    dialog().querySelector('[id="vcs-new-branch-name"]').props.onChange({ currentTarget: { value: 'keep' } })
+    dialog()!.querySelector('[id="vcs-new-branch-name"]')!.props.onChange({ currentTarget: { value: 'keep' } })
     submit()
     await harness.settle()
     assert.deepEqual(writes[0], ['/api/vcs.commit-op', { scopeId: 'tiled-git', repo: tileAlpha, action: 'branch', sha: uniqueHead, name: 'keep' }])
     assert.ok(harness.document.activeElement === create, 'the still-present opener gets focus after a successful dialog')
 
-    harness.mouseClick(chip(tileAlpha, 'retired'))
-    harness.mouseClick(action('delete'))
+    harness.mouseClick(chip(tileAlpha, 'retired')!)
+    harness.mouseClick(action('delete')!)
     await harness.settle()
-    dialog().querySelector('[id="vcs-ref-branch"]').props.onChange({ currentTarget: { value: 'refs/heads/main' } })
+    dialog()!.querySelector('[id="vcs-ref-branch"]')!.props.onChange({ currentTarget: { value: 'refs/heads/main' } })
     await harness.settle()
     submit()
     await harness.settle()
@@ -2852,15 +2902,15 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     assert.ok(harness.document.activeElement === (chip(tileAlpha, 'main')))
     // The outcome shows in the repository's own column head, not in a bar under the columns.
     const alphaHead = body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === tileAlpha)
-    assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^branch\.deleted:/u)
-    assert.equal(alphaHead.querySelector('.vcs-tile-sync-note').attributes.get('role'), 'status')
+    assert.match(textOf(alphaHead!.querySelector('.vcs-tile-sync-note')), /^branch\.deleted:/u)
+    assert.equal(alphaHead!.querySelector('.vcs-tile-sync-note')!.attributes.get('role'), 'status')
 
-    harness.mouseClick(chip(tileAlpha, loosePath))
+    harness.mouseClick(chip(tileAlpha, loosePath)!)
     const remove = action('remove')
-    harness.mouseClick(remove)
+    harness.mouseClick(remove!)
     await harness.settle()
-    assert.equal(textOf(dialog().querySelector('.vcs-dialog-title')), 'worktree.removeWorktree')
-    const reread = Promise.withResolvers()
+    assert.equal(textOf(dialog()!.querySelector('.vcs-dialog-title')), 'worktree.removeWorktree')
+    const reread = Promise.withResolvers<void>()
     waits.overview = reread.promise
     const logCount = reads.log.length
     submit()
@@ -2875,7 +2925,7 @@ test('a vanished tiled pointer hands focus to the next chip or the column header
     assert.ok(reads.log.length > logCount)
     assert.equal(chip(tileAlpha, loosePath), undefined)
     assert.ok(harness.document.activeElement === body.querySelector('.vcs-tile-head'))
-    assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^worktree\.removed:/u)
+    assert.match(textOf(alphaHead!.querySelector('.vcs-tile-sync-note')), /^worktree\.removed:/u)
   })
 })
 
@@ -2887,13 +2937,13 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
   }) => {
     const graph = { path: beta.path, name: beta.name, files: 2 }
     const consumed: number[] = []
-    const navigate = (revision, session = scopeId) => mountPanel({
+    const navigate = (revision: any, session = scopeId) => mountPanel({
       focusRequest: revision, turnGraph: { scopeId: session, revision, graphs: [graph], onConsumed: () => consumed.push(revision) },
     })
     navigate(1, 'another-session')
     await harness.settle()
     assert.equal(persisted().repo, alpha.path)
-    const gate = Promise.withResolvers()
+    const gate = Promise.withResolvers<void>()
     waits.repositories = gate.promise
     navigate(2)
     await harness.settle()
@@ -2915,14 +2965,14 @@ test('turn graph navigation waits for fresh discovery, opens once, and ignores a
     await harness.settle()
     assert.equal(persisted().repo, alpha.path, 'refresh does not replay a consumed recommendation')
     assert.deepEqual(consumed, [2, 3])
-    const secondGate = Promise.withResolvers()
+    const secondGate = Promise.withResolvers<void>()
     waits.repositories = secondGate.promise
     navigate(4)
     await harness.settle()
     if (body.querySelector(`[data-overview-key="repo:${alpha.path}"]`) === null) {
       await chooseLayout(harness, body, 'repos')
     }
-    harness.mouseClick(body.querySelector(`[data-overview-key="repo:${alpha.path}"]`))
+    harness.mouseClick(body.querySelector(`[data-overview-key="repo:${alpha.path}"]`)!)
     assert.deepEqual(consumed, [2, 3, 4], 'an explicit choice consumes pending navigation immediately')
     secondGate.resolve()
     await harness.settle()
@@ -2940,22 +2990,22 @@ test('turn graph candidates reuse the overview and can be opened with the keyboa
     mountPanel({ focusRequest: 1, turnGraph: { scopeId, revision: 1, graphs } })
     await harness.settle()
     const chip = () => body.querySelectorAll('.vcs-state-chip').find(el => textOf(el).startsWith('turn.graphFilter'))
-    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
-    assert.equal(chip().attributes.get('aria-pressed'), 'true')
+    const row = (path: any) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    assert.equal(chip()!.attributes.get('aria-pressed'), 'true')
     assert.ok(row(other.path) == null)
     assert.deepEqual(body.querySelectorAll('[data-repository]').map(el => el.dataset.repository), [beta.path, alpha.path])
     assert.equal(persisted().repo, alpha.path, 'presenting candidates does not choose a repository for the user')
-    harness.keyClick(chip())
-    assert.equal(chip().attributes.get('aria-pressed'), 'false')
-    harness.keyClick(chip())
+    harness.keyClick(chip()!)
+    assert.equal(chip()!.attributes.get('aria-pressed'), 'false')
+    harness.keyClick(chip()!)
     const search = body.querySelector('[aria-label="turn.graphSearch"]')
-    search.props.onChange({ target: { value: 'no match' } })
+    search!.props.onChange({ target: { value: 'no match' } })
     assert.ok(row(beta.path) == null)
     mountPanel({ focusRequest: 2, turnGraph: { scopeId, revision: 2, graphs } })
     await harness.settle()
     const choice = row(beta.path)
     assert.ok(harness.document.activeElement === choice, 'a new revision resets the search and focuses the top suggestion')
-    assert.ok(harness.keyDown(choice, 'Enter').prevented)
+    assert.ok(harness.keyDown(choice!, 'Enter').prevented)
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
     assert.ok(body.querySelector('.vcs-timeline'))
@@ -2976,22 +3026,22 @@ test('choosing a repository keeps the turn filter and hands focus to its timelin
     mountPanel({ focusRequest: 1, turnGraph: { scopeId, revision: 1, graphs } })
     await harness.settle()
     const chip = () => body.querySelectorAll('.vcs-state-chip').find(el => textOf(el).startsWith('turn.graphFilter'))
-    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const row = (path: any) => body.querySelector(`[data-overview-key="repo:${path}"]`)
     const assertFiltered = () => {
-      assert.equal(chip().attributes.get('aria-pressed'), 'true')
+      assert.equal(chip()!.attributes.get('aria-pressed'), 'true')
       assert.deepEqual(body.querySelectorAll('[data-repository]').map(el => el.dataset.repository), [beta.path, alpha.path])
     }
-    harness.keyDown(row(beta.path), 'Enter')
+    harness.keyDown(row(beta.path)!, 'Enter')
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
     assert.equal(persisted().timelineScope, 'repository')
     assertFiltered()
-    assert.ok(body.querySelector('.vcs-timeline').contains(harness.document.activeElement), 'the kept filter does not hold focus back')
+    assert.ok(body.querySelector('.vcs-timeline')!.contains(harness.document.activeElement), 'the kept filter does not hold focus back')
 
-    harness.mouseClick(row(alpha.path))
+    harness.mouseClick(row(alpha.path)!)
     await harness.settle()
     assert.equal(persisted().repo, alpha.path)
-    assert.equal(row(alpha.path).attributes.get('aria-current'), 'true')
+    assert.equal(row(alpha.path)!.attributes.get('aria-current'), 'true')
     assertFiltered()
 
     await chooseLayout(harness, body, 'history')
@@ -3008,8 +3058,8 @@ test('a narrow panel returns from the chosen repository to the same filtered lis
   await withGitPanel([alpha, beta, gamma], {
     width: 500, panelState: { layout: 'repos', expanded: false },
   }, async ({ harness, body, persisted }) => {
-    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
-    const chip = state => body.querySelector(`.vcs-state-chip[data-state="${state}"]`)
+    const row = (path: any) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const chip = (state: any) => body.querySelector(`.vcs-state-chip[data-state="${state}"]`)
     const search = () => body.querySelector('[aria-label="overview.searchLabel"]')
     const listed = () => body.querySelectorAll('[data-repository]').map(el => el.dataset.repository)
     const back = async () => {
@@ -3017,27 +3067,27 @@ test('a narrow panel returns from the chosen repository to the same filtered lis
       await harness.settle()
     }
     if (search() === null) await readColumn(harness, body, 'repos')
-    harness.mouseClick(chip('behind'))
-    search().props.onChange({ target: { value: 'beta' } })
+    harness.mouseClick(chip('behind')!)
+    search()!.props.onChange({ target: { value: 'beta' } })
     await harness.settle()
     assert.deepEqual(listed(), [beta.path])
-    harness.keyDown(row(beta.path), 'Enter')
+    harness.keyDown(row(beta.path)!, 'Enter')
     await harness.settle()
     assert.equal(persisted().repo, beta.path)
     assert.ok(search() == null, 'the timeline replaces the list')
 
     await back()
-    assert.equal(chip('behind').attributes.get('aria-pressed'), 'true')
-    assert.equal(search().props.value, 'beta')
+    assert.equal(chip('behind')!.attributes.get('aria-pressed'), 'true')
+    assert.equal(search()!.props.value, 'beta')
     assert.deepEqual(listed(), [beta.path])
     assert.ok(harness.document.activeElement === row(beta.path))
 
     // A filter the current repository no longer passes still stays.
-    search().props.onChange({ target: { value: 'gamma' } })
+    search()!.props.onChange({ target: { value: 'gamma' } })
     await harness.settle()
     await readColumn(harness, body, 'history')
     await readColumn(harness, body, 'repos')
-    assert.equal(search().props.value, 'gamma')
+    assert.equal(search()!.props.value, 'gamma')
     assert.deepEqual(listed(), [gamma.path])
     assert.ok(harness.document.activeElement === (body.querySelector('[data-overview-key="all"]')))
   })
@@ -3052,14 +3102,14 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       const attention = [...directory].reverse()
       // The order is a menu in the Repositories header; the tiles' chips sit under the header, all seven.
       const trigger = body.querySelector('.vcs-order-button')
-      assert.equal(trigger.attributes.get('aria-haspopup'), 'menu')
-      assert.ok((body.querySelector('.vcs-column-head[data-column="repos"]').querySelector('.vcs-state-chip')) == null)
-      assert.equal(body.querySelector('.vcs-main-tiled').querySelectorAll('.vcs-state-chip').length, 7)
+      assert.equal(trigger!.attributes.get('aria-haspopup'), 'menu')
+      assert.ok((body.querySelector('.vcs-column-head[data-column="repos"]')!.querySelector('.vcs-state-chip')) == null)
+      assert.equal(body.querySelector('.vcs-main-tiled')!.querySelectorAll('.vcs-state-chip').length, 7)
       assert.deepEqual(columns(), reposOrder === 'directory' ? directory : attention)
       assert.equal(persisted().reposOrder, reposOrder ?? 'attention')
-      harness.mouseClick(trigger)
+      harness.mouseClick(trigger!)
       await harness.settle()
-      const items = body.querySelector('.vcs-order-menu').querySelectorAll('[role="menuitemradio"]')
+      const items = body.querySelector('.vcs-order-menu')!.querySelectorAll('[role="menuitemradio"]')
       assert.deepEqual(items.map(textOf), ['overview.orderAttention', 'overview.orderDirectory'])
       assert.deepEqual(items.map(item => item.attributes.get('aria-checked')), reposOrder === 'directory'
         ? ['false', 'true'] : ['true', 'false'])
@@ -3071,7 +3121,7 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.deepEqual(columns(), reposOrder === 'directory' ? attention : directory)
       assert.equal(persisted().reposOrder, reposOrder === 'directory' ? 'attention' : 'directory')
       // Escape leaves the order as it is and returns to the button.
-      harness.keyDown(trigger, 'ArrowDown')
+      harness.keyDown(trigger!, 'ArrowDown')
       await harness.settle()
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
@@ -3083,15 +3133,15 @@ test('tiling shows all discovered repositories, defaults to attention, and resto
       assert.equal(shownColumns(body), 'repos')
       assert.ok(body.querySelector('.vcs-timeline') == null, 'no history beside the tiles')
       const reposHead = body.querySelector('.vcs-column-head[data-column="repos"]')
-      assert.equal(reposHead.querySelectorAll('.vcs-layout-button').length, 1)
+      assert.equal(reposHead!.querySelectorAll('.vcs-layout-button').length, 1)
       assert.equal(body.querySelectorAll('.vcs-layout-button').length, 1)
-      assert.equal(reposHead.querySelector('.vcs-layout-button').dataset.layout, 'tiles')
+      assert.equal(reposHead!.querySelector('.vcs-layout-button')!.dataset.layout, 'tiles')
       assert.deepEqual(foldedNames(body, 'repos'), [])
       await chooseLayout(harness, body, 'repos')
       assert.ok(body.querySelector('.vcs-tiled') == null)
       assert.equal(persisted().layout, 'repos', 'leaving the tiles keeps Repositories open as a list')
       assert.equal(shownColumns(body), 'repos history')
-      assert.ok(body.querySelector('.vcs-sidebar').contains(harness.document.activeElement), 'unfolding History reads it')
+      assert.ok(body.querySelector('.vcs-sidebar')!.contains(harness.document.activeElement), 'unfolding History reads it')
     })
   }
 })
@@ -3101,9 +3151,9 @@ test('the list orders rows by the same order as the tiles and leaves out states 
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   for (const reposOrder of ['attention', 'directory']) {
     await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'repos', reposOrder } }, async ({ body }) => {
-      const rows = body.querySelector('.vcs-overview-list').querySelectorAll('[data-repository]').map(row => row.dataset.repository)
+      const rows = body.querySelector('.vcs-overview-list')!.querySelectorAll('[data-repository]').map(row => row.dataset.repository)
       assert.deepEqual(rows, reposOrder === 'directory' ? [tileAlpha, tileBeta] : [tileBeta, tileAlpha])
-      const chips = body.querySelector('.vcs-overview').querySelectorAll('.vcs-state-chip')
+      const chips = body.querySelector('.vcs-overview')!.querySelectorAll('.vcs-state-chip')
       assert.ok(chips.length < 7, 'a state with no pointer has no chip in the list')
       assert.ok(chips.every(chip => chip.attributes.get('data-zero') === undefined))
       assert.ok(chips.every(chip => chip.querySelector('kbd') === null), 'number keys belong to the tiles')
@@ -3118,40 +3168,40 @@ test('overview navigation restores each repository’s worktrees, commit, range,
   const beta = tileRepo(tileBeta, [], [tileTree(tileBeta), tileTree(betaTree, { primary: false })])
   const commits = [tileMain, ...Array.from({ length: 330 }, (_, index) => (index + 100).toString(16).padStart(40, '0'))]
   await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'history' }, commits }, async ({ harness, body, persisted, discovery }) => {
-    const q = selector => body.querySelector(selector)
-    const repoRow = path => q(`[data-overview-key="repo:${path}"]`)
-    const timelineRow = index => q(`[data-timeline-index="${index}"]`)
+    const q = (selector: any) => body.querySelector(selector)
+    const repoRow = (path: any) => q(`[data-overview-key="repo:${path}"]`)
+    const timelineRow = (index: any) => q(`[data-timeline-index="${index}"]`)
     const worktreeRows = () => body.querySelectorAll('.vcs-worktree-row').map(row => row.attributes.get('title'))
     const timeline = () => q('.vcs-timeline-scroll')
     /** Open a row a little below the top of the view, and return where the view then is. */
-    async function setReading(tree, ref, index) {
-      harness.mouseClick(q('.vcs-checkout-button'))
+    async function setReading(tree: any, ref: any, index: any) {
+      harness.mouseClick(q('.vcs-checkout-button')!)
       const menu = q('.vcs-checkout-menu')
-      const [primary, sibling] = menu.querySelectorAll('[role="menuitemcheckbox"]')
+      const [primary, sibling] = menu!.querySelectorAll('[role="menuitemcheckbox"]')
       harness.mouseClick(sibling)
       harness.mouseClick(primary)
       assert.deepEqual(worktreeRows(), [tree])
-      if (ref === 'HEAD') harness.mouseClick(menu.querySelectorAll('.vcs-range-option')[1])
+      if (ref === 'HEAD') harness.mouseClick(menu!.querySelectorAll('.vcs-range-option')[1])
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
       if (index > 300) {
-        harness.mouseClick(q('.vcs-load-more'))
+        harness.mouseClick(q('.vcs-load-more')!)
         await harness.settle()
       }
-      timeline().scrollTop = index * DEFAULT_ROW_HEIGHT - 72
-      timeline().props.onScroll({ currentTarget: timeline() })
-      harness.mouseClick(timelineRow(index))
-      return timeline().scrollTop
+      timeline()!.scrollTop = index * DEFAULT_ROW_HEIGHT - 72
+      timeline()!.props.onScroll({ currentTarget: timeline() })
+      harness.mouseClick(timelineRow(index)!)
+      return timeline()!.scrollTop
     }
 
     await chooseLayout(harness, body, 'repos')
     assert.equal(shownColumns(body), 'repos history', 'a wide panel shows both columns')
     assert.ok(harness.document.activeElement === repoRow(tileAlpha))
     const alphaOffset = await setReading(alphaTree, 'HEAD', 5)
-    harness.mouseClick(repoRow(tileBeta))
+    harness.mouseClick(repoRow(tileBeta)!)
     await harness.settle()
     assert.deepEqual(worktreeRows(), [tileBeta], 'a new repository starts with its own entry worktree')
-    assert.equal(timeline().scrollTop, 0)
+    assert.equal(timeline()!.scrollTop, 0)
     const betaOffset = await setReading(betaTree, 'all', 308)
     assert.ok(alphaOffset > 0 && betaOffset > alphaOffset)
 
@@ -3159,20 +3209,20 @@ test('overview navigation restores each repository’s worktrees, commit, range,
       [tileAlpha, alphaTree, 'HEAD', 5, alphaOffset], [tileBeta, betaTree, 'all', 308, betaOffset],
     ]) {
       const row = repoRow(path)
-      row.focus()
-      assert.ok(harness.keyDown(row, 'Enter').prevented)
+      row!.focus()
+      assert.ok(harness.keyDown(row!, 'Enter').prevented)
       await harness.settle()
       assert.equal(persisted().repo, path)
       assert.equal(persisted().ref, ref)
       assert.deepEqual(persisted().worktrees, [tree], 'the selected worktree is restored even when its row is offscreen')
-      assert.equal(timeline().scrollTop, offset)
-      assert.equal(timelineRow(index).attributes.get('aria-current'), 'true')
+      assert.equal(timeline()!.scrollTop, offset)
+      assert.equal(timelineRow(index)!.attributes.get('aria-current'), 'true')
       assert.ok(harness.document.activeElement === timelineRow(index))
       if (body.querySelector('.vcs-timeline-step') !== null) {
-        assert.ok(harness.keyDown(timelineRow(index), 'ArrowLeft').prevented)
+        assert.ok(harness.keyDown(timelineRow(index)!, 'ArrowLeft').prevented)
         assert.ok(harness.document.activeElement === timelineRow(index), 'left closes the open row first')
       }
-      assert.ok(harness.keyDown(timelineRow(index), 'ArrowLeft').prevented)
+      assert.ok(harness.keyDown(timelineRow(index)!, 'ArrowLeft').prevented)
       assert.ok(harness.document.activeElement === row, 'left returns to the overview cursor')
       assert.equal(body.querySelectorAll('.vcs-timeline').length, 1)
     }
@@ -3181,7 +3231,7 @@ test('overview navigation restores each repository’s worktrees, commit, range,
     discovery.missingWorktrees = new Set([alphaTree])
     clickHistoryRefresh(harness, body)
     await harness.settle()
-    harness.mouseClick(repoRow(tileAlpha))
+    harness.mouseClick(repoRow(tileAlpha)!)
     await harness.settle()
     assert.deepEqual(worktreeRows(), [tileAlpha])
     assert.equal(persisted().repo, tileAlpha)
@@ -3196,7 +3246,7 @@ test('the active timeline follows discovery when the current repository disappea
     harness, body, reads, persisted, discovery,
   }) => {
     assert.equal(persisted().repo, chosen.path)
-    const refresh = async repositories => {
+    const refresh = async (repositories: any) => {
       discovery.repositories = repositories
       clickHistoryRefresh(harness, body)
       await harness.settle()
@@ -3224,16 +3274,17 @@ test('the overview switches to pending and failed repositories and follows the f
   const beta = tileRepo(tileBeta, [])
   const failed = tileRepo(failedPath, [])
   const repositories = [alpha, beta, failed]
-  const timelineReads = []
-  let stream
-  const send = line => { stream.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`)) }
+  const timelineReads: any[] = []
+  let stream: any
+  const send = (line: any) => { stream.enqueue(new TextEncoder().encode(`${JSON.stringify(line)}\n`)) }
   const finish = () => {
     if (stream === undefined) return
     send({ type: 'done' })
     stream.close()
     stream = undefined
   }
-  globalThis.fetch = async url => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const query = new URL(url, 'http://127.0.0.1')
     const path = query.searchParams.get('repo')
     switch (query.pathname) {
@@ -3257,37 +3308,37 @@ test('the overview switches to pending and failed repositories and follows the f
       default:
         return Response.json({})
     }
-  }
+  }) as typeof fetch
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'overview-stream', t }))
     await harness.settle()
-    const q = selector => harness.document.body.querySelector(selector)
-    const row = path => q(`[data-overview-key="repo:${path}"]`)
+    const q = (selector: any) => harness.document.body.querySelector(selector)
+    const row = (path: any) => q(`[data-overview-key="repo:${path}"]`)
     const list = () => q('.vcs-overview-list')
     const active = () => harness.document.activeElement
     const title = () => q('.vcs-repo-title')
-    const sections = () => list().querySelectorAll('.vcs-overview-section').map(section => textOf(section).split(':')[0])
+    const sections = () => list()!.querySelectorAll('.vcs-overview-section').map(section => textOf(section).split(':')[0])
 
     assert.equal(shownColumns(harness.document.body), 'repos history')
     assert.ok(row(tileAlpha), 'the default overview lists the current repository before its pointers arrive')
-    row(tileAlpha).focus()
-    assert.equal(textOf(row(tileAlpha).querySelector('[data-current]')), 'overview.current')
+    row(tileAlpha)!.focus()
+    assert.equal(textOf(row(tileAlpha)!.querySelector('[data-current]')), 'overview.current')
     assert.match(textOf(q('.vcs-column-meta')), /"count":"3"/u)
-    assert.deepEqual(list().querySelectorAll('[data-pending]').map(item => item.dataset.repository), repositories.map(repo => repo.path))
+    assert.deepEqual(list()!.querySelectorAll('[data-pending]').map(item => item.dataset.repository), repositories.map(repo => repo.path))
     assert.deepEqual(sections(), ['overview.loading.other'])
-    const activeStatus = () => list().querySelectorAll('[role="status"]').filter(element => textOf(element) !== '')
+    const activeStatus = () => list()!.querySelectorAll('[role="status"]').filter(element => textOf(element) !== '')
     const status = activeStatus()
     assert.equal(status.length, 1, 'only the section heading announces while loading')
     const allSync = () => q('.vcs-batch-sync')
-    assert.ok(q('[data-all-repositories]').querySelector('.vcs-sync') == null, 'the batch sync is the header’s, not the row’s')
-    assert.equal(allSync().attributes.get('aria-disabled'), 'true')
-    assert.equal(allSync().attributes.get('title'), 'loading.repositories')
+    assert.ok(q('[data-all-repositories]')!.querySelector('.vcs-sync') == null, 'the batch sync is the header’s, not the row’s')
+    assert.equal(allSync()!.attributes.get('aria-disabled'), 'true')
+    assert.equal(allSync()!.attributes.get('title'), 'loading.repositories')
     assert.match(textOf(status[0]), /"count":"3"/u)
-    assert.equal(textOf(row(failedPath).querySelector('.vcs-overview-repo-name')), 'failed plugins', 'the name leads its directory')
-    assert.ok(row(failedPath).querySelector('.vcs-repo-name').querySelector('.vcs-icon') != null)
-    assert.equal(row(failedPath).querySelector('.vcs-overview-twist').props.disabled, true)
-    assert.equal(q('.vcs-overview-pending').attributes.get('aria-hidden'), 'true')
+    assert.equal(textOf(row(failedPath)!.querySelector('.vcs-overview-repo-name')), 'failed plugins', 'the name leads its directory')
+    assert.ok(row(failedPath)!.querySelector('.vcs-repo-name')!.querySelector('.vcs-icon') != null)
+    assert.equal(row(failedPath)!.querySelector('.vcs-overview-twist')!.props.disabled, true)
+    assert.equal(q('.vcs-overview-pending')!.attributes.get('aria-hidden'), 'true')
 
     harness.keyDown(active(), 'ArrowDown')
     assert.ok(active() === row(tileBeta))
@@ -3295,10 +3346,10 @@ test('the overview switches to pending and failed repositories and follows the f
     await harness.settle()
     assert.equal(textOf(title()), beta.name)
     assert.deepEqual(timelineReads, [tileAlpha, tileBeta])
-    assert.ok(row(tileBeta).attributes.has('data-pending'), 'the timeline switches before overview data arrives')
-    assert.ok(q('.vcs-sidebar').contains(active()))
+    assert.ok(row(tileBeta)!.attributes.has('data-pending'), 'the timeline switches before overview data arrives')
+    assert.ok(q('.vcs-sidebar')!.contains(active()))
     harness.keyDown(active(), 'ArrowLeft')
-    assert.ok(q('.vcs-sidebar').contains(active()), 'left closes the open row first')
+    assert.ok(q('.vcs-sidebar')!.contains(active()), 'left closes the open row first')
     harness.keyDown(active(), 'ArrowLeft')
     assert.ok(active() === row(tileBeta))
 
@@ -3306,23 +3357,23 @@ test('the overview switches to pending and failed repositories and follows the f
     send({ type: 'repository', repository: beta })
     await harness.settle()
     assert.deepEqual(sections(), ['overview.attention.one', 'overview.loading.one', 'overview.quietTitle.one'])
-    assert.ok(row(tileBeta).classList.contains('vcs-overview-quiet-row'))
-    assert.equal(row(tileBeta).attributes.get('aria-current'), 'true')
+    assert.ok(row(tileBeta)!.classList.contains('vcs-overview-quiet-row'))
+    assert.equal(row(tileBeta)!.attributes.get('aria-current'), 'true')
     assert.ok(active() === row(tileBeta), 'settling into the quiet group preserves focus')
-    assert.equal(row(tileBeta).props.tabIndex, 0)
+    assert.equal(row(tileBeta)!.props.tabIndex, 0)
 
     send({ type: 'error', path: failedPath, registered: true, error: { code: 'not-a-repo' } })
     send({ type: 'error', path: '/fixture/not-discovered', registered: false, error: { code: 'timeout' } })
     finish()
     await harness.settle()
     assert.equal(activeStatus().length, 0)
-    assert.deepEqual(list().querySelectorAll('[data-repository]').map(item => item.dataset.repository), [tileAlpha, failedPath, tileBeta])
-    assert.ok(row(failedPath).attributes.has('data-failed'))
-    assert.equal(textOf(row(failedPath).querySelector('.vcs-overview-error')), 'error.notARepo')
+    assert.deepEqual(list()!.querySelectorAll('[data-repository]').map(item => item.dataset.repository), [tileAlpha, failedPath, tileBeta])
+    assert.ok(row(failedPath)!.attributes.has('data-failed'))
+    assert.equal(textOf(row(failedPath)!.querySelector('.vcs-overview-error')), 'error.notARepo')
     assert.ok(row('/fixture/not-discovered') == null)
     // An unlisted repository's failed read stays silent, as before the overview navigated.
-    assert.deepEqual(list().querySelectorAll('.vcs-note').map(textOf), [])
-    harness.mouseClick(row(failedPath))
+    assert.deepEqual(list()!.querySelectorAll('.vcs-note').map(textOf), [])
+    harness.mouseClick(row(failedPath)!)
     await harness.settle()
     assert.equal(textOf(title()), 'failed plugins')
     assert.equal(timelineReads.at(-1), failedPath)
@@ -3338,9 +3389,9 @@ test('restoring an open overview expands the current quiet group and sets its cu
   const beta = tileRepo(tileBeta, [])
   await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'repos', repo: tileBeta } }, async ({ harness, body }) => {
     const current = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
-    assert.ok(current.classList.contains('vcs-overview-quiet-row'))
-    assert.equal(current.props.tabIndex, 0)
-    assert.equal(textOf(current.querySelector('[data-current]')), 'overview.current')
+    assert.ok(current!.classList.contains('vcs-overview-quiet-row'))
+    assert.equal(current!.props.tabIndex, 0)
+    assert.equal(textOf(current!.querySelector('[data-current]')), 'overview.current')
     assert.ok(harness.document.activeElement === body, 'restoring the layout is not an explicit overview focus request')
   })
 })
@@ -3349,33 +3400,33 @@ test('the in-sync heading folds its group on the same button and holds the fold 
   const alpha = tileRepo(tileAlpha, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   const beta = tileRepo(tileBeta, [])
   await withGitPanel([alpha, beta], { width: 1200, panelState: { layout: 'repos', repo: tileBeta } }, async ({ harness, body }) => {
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const row = () => q(`[data-overview-key="repo:${tileBeta}"]`)
     const heading = q('.vcs-overview-quiet-heading')
     assert.ok(row(), 'the current in-sync repository opens the group')
-    assert.equal(heading.attributes.get('aria-expanded'), 'true')
+    assert.equal(heading!.attributes.get('aria-expanded'), 'true')
     assert.match(textOf(heading), /^overview\.quietTitle\.one/u)
 
-    heading.focus()
-    harness.keyClick(heading)
+    heading!.focus()
+    harness.keyClick(heading!)
     await harness.settle()
     assert.ok(row() == null, 'folding hides the in-sync rows, the current one included')
     const summary = q('.vcs-overview-quiet')
     assert.equal(summary, heading, 'the heading turns into the summary in place')
-    assert.equal(summary.attributes.get('aria-expanded'), 'false')
+    assert.equal(summary!.attributes.get('aria-expanded'), 'false')
     assert.match(textOf(summary), /overview\.quiet\.one/u)
     assert.ok(harness.document.activeElement === summary, 'focus stays on the toggle')
     assert.equal(q('.vcs-overview-quiet-heading'), null)
-    harness.mouseClick(q(`[data-overview-key="repo:${tileAlpha}"]`))
+    harness.mouseClick(q(`[data-overview-key="repo:${tileAlpha}"]`)!)
     await harness.settle()
     assert.equal(shownColumns(body), 'repos history', 'a choice beside History keeps the list on show')
     assert.ok(row() == null, 'switching to a repository that needs attention keeps the fold')
 
-    summary.focus()
-    harness.keyClick(summary)
+    summary!.focus()
+    harness.keyClick(summary!)
     await harness.settle()
     assert.equal(q('.vcs-overview-quiet-heading'), summary)
-    assert.equal(summary.attributes.get('aria-expanded'), 'true')
+    assert.equal(summary!.attributes.get('aria-expanded'), 'true')
     assert.ok(row())
     assert.ok(harness.document.activeElement === summary)
   })
@@ -3385,7 +3436,7 @@ test('a narrow panel reads Repositories alone and moves the reading to History o
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [tilePointer('topic', tileTopic, { ahead: 2, unique: 2 })])
   await withGitPanel([alpha, beta], { width: 700, panelState: { layout: null } }, async ({ harness, body, reads, persisted }) => {
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const open = async () => {
       await chooseLayout(harness, body, 'repos')
       assert.equal(shownColumns(body), 'repos')
@@ -3393,12 +3444,12 @@ test('a narrow panel reads Repositories alone and moves the reading to History o
     assert.equal(shownColumns(body), 'repos', 'a first listing with a choice starts at Repositories')
     assert.ok(harness.document.activeElement === q(`[data-overview-key="repo:${tileAlpha}"]`),
       'keyboard focus lands on the list rather than a folded timeline')
-    harness.mouseClick(q(`[data-overview-key="repo:${tileBeta}"]`))
+    harness.mouseClick(q(`[data-overview-key="repo:${tileBeta}"]`)!)
     await harness.settle()
     assert.equal(persisted().repo, tileBeta)
     assert.equal(shownColumns(body), 'history')
     assert.deepEqual(foldedNames(body, 'history'), ['repos'], 'History names the Repositories column the width hides')
-    assert.ok(q('.vcs-sidebar').querySelector('.vcs-layout-button') != null, 'the lone column ends with the layout button')
+    assert.ok(q('.vcs-sidebar')!.querySelector('.vcs-layout-button') != null, 'the lone column ends with the layout button')
     assert.equal(persisted().layout, 'repos', 'the reading moved right; nothing was folded')
     assert.equal(reads.log.at(-1), tileBeta)
 
@@ -3406,12 +3457,12 @@ test('a narrow panel reads Repositories alone and moves the reading to History o
     const before = reads.log.length
     const current = q(`[data-overview-key="repo:${tileBeta}"]`)
     assert.ok(harness.document.activeElement === current)
-    assert.ok(harness.keyDown(current, 'Enter').prevented)
+    assert.ok(harness.keyDown(current!, 'Enter').prevented)
     await harness.settle()
     assert.equal(persisted().repo, tileBeta)
     assert.equal(shownColumns(body), 'history')
     assert.equal(reads.log.length, before, 'choosing the current row does not switch or reread the timeline')
-    assert.ok(q('.vcs-sidebar').contains(harness.document.activeElement),
+    assert.ok(q('.vcs-sidebar')!.contains(harness.document.activeElement),
       `focus after choosing: ${harness.document.activeElement?.tagName} ${harness.document.activeElement?.props?.className}`)
   })
 })
@@ -3419,8 +3470,9 @@ test('a narrow panel reads Repositories alone and moves the reading to History o
 test('floating menus survive internal scroll, close on outside scroll/blur, and disable push without upstream', async () => {
   await withHarness({ width: 1000, fakeWindow: true }, async harness => {
   const sha = 'd'.repeat(40)
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  globalThis.fetch = async url => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
       return json({
@@ -3458,7 +3510,7 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
       })
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-menu', t, locale: 'en-US' }))
     await harness.settle()
@@ -3468,39 +3520,39 @@ test('floating menus survive internal scroll, close on outside scroll/blur, and 
 
     // Header checkout menu ignores both internal and external scroll (so toggling worktrees
     // or history range does not dismiss it mid-interaction) and closes on Escape.
-    checkoutBtn.props.onClick()
+    checkoutBtn!.props.onClick()
     await harness.settle()
     const checkoutMenu = body.querySelector('.vcs-checkout-menu')
     assert.ok(checkoutMenu != null)
-    const branchItem = checkoutMenu.querySelector('[data-branch-item]')
+    const branchItem = checkoutMenu!.querySelector('[data-branch-item]')
     assert.ok(branchItem != null)
-    harness.fakeWindow.dispatch('scroll', { target: branchItem }, true)
+    harness.fakeWindow!.dispatch('scroll', { target: branchItem }, true)
     await harness.settle()
     assert.ok(body.querySelector('.vcs-checkout-menu') != null, 'internal scroll keeps checkout menu open')
-    harness.fakeWindow.dispatch('scroll', { target: body }, true)
+    harness.fakeWindow!.dispatch('scroll', { target: body }, true)
     await harness.settle()
     assert.ok(body.querySelector('.vcs-checkout-menu') != null, 'external scroll keeps checkout menu open for multi-step toggles')
-    harness.keyDown(checkoutMenu, 'Escape')
+    harness.keyDown(checkoutMenu!, 'Escape')
     await harness.settle()
     assert.ok(body.querySelector('.vcs-checkout-menu') == null)
 
     // RefActionsMenu for current branch without upstream disables Push with reason,
     // stays open on internal scroll, and closes on Tab/blur outside the menu.
-    checkoutBtn.props.onContextMenu({ clientX: 40, clientY: 50, preventDefault() {}, stopPropagation() {} })
+    checkoutBtn!.props.onContextMenu({ clientX: 40, clientY: 50, preventDefault() {}, stopPropagation() {} })
     await harness.settle()
     const opsMenu = body.querySelector('.vcs-ref-ops')
     assert.ok(opsMenu != null)
-    const opsItems = opsMenu.querySelectorAll('[data-ops-item]')
+    const opsItems = opsMenu!.querySelectorAll('[data-ops-item]')
     const pushItem = opsItems.find(item => textOf(item) === 'branch.push')
     assert.ok(pushItem != null)
-    assert.equal(pushItem.attributes.get('aria-disabled'), 'true')
-    assert.equal(pushItem.attributes.get('title'), 'top.syncNoUpstream')
+    assert.equal(pushItem!.attributes.get('aria-disabled'), 'true')
+    assert.equal(pushItem!.attributes.get('title'), 'top.syncNoUpstream')
 
-    harness.fakeWindow.dispatch('scroll', { target: opsItems[0] }, true)
+    harness.fakeWindow!.dispatch('scroll', { target: opsItems[0] }, true)
     await harness.settle()
     assert.ok(body.querySelector('.vcs-ref-ops') != null, 'internal scroll keeps ref ops menu open')
 
-    opsMenu.props.onBlur({ currentTarget: opsMenu, relatedTarget: null })
+    opsMenu!.props.onBlur({ currentTarget: opsMenu, relatedTarget: null })
     await harness.settle()
     assert.ok(body.querySelector('.vcs-ref-ops') == null, 'blur outside ref ops closes the menu')
   })
@@ -3516,8 +3568,9 @@ test('the open row opens the menus of its refs, and its step takes the refs behi
     { name: 'v2.0', kind: 'tag' },
     { name: 'v3.0', kind: 'tag' },
   ]
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  globalThis.fetch = async url => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
       return json({
@@ -3552,7 +3605,7 @@ test('the open row opens the menus of its refs, and its step takes the refs behi
       })
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'session-refs', t, locale: 'en-US' }))
     await harness.settle()
@@ -3564,41 +3617,41 @@ test('the open row opens the menus of its refs, and its step takes the refs behi
     assert.ok(detail != null)
 
     // The badges lie beside the row's button, not inside it, and a pushed branch is one badge of two parts.
-    const row = timeline.querySelector('[data-timeline-index="1"]')
-    assert.equal(row.querySelectorAll('.vcs-ref').length, 0)
-    const meta = timeline.querySelector('.vcs-timeline-meta-open')
-    const badges = meta.querySelectorAll('.vcs-ref-button')
+    const row = timeline!.querySelector('[data-timeline-index="1"]')
+    assert.equal(row!.querySelectorAll('.vcs-ref').length, 0)
+    const meta = timeline!.querySelector('.vcs-timeline-meta-open')
+    const badges = meta!.querySelectorAll('.vcs-ref-button')
     assert.deepEqual(badges.map(textOf), ['main', 'origin', 'v1.0', 'v2.0'])
     assert.equal(badges[1].attributes.get('aria-label'), 'origin/main')
-    const more = meta.querySelector('.vcs-ref-more')
+    const more = meta!.querySelector('.vcs-ref-more')
     assert.equal(textOf(more), '+1')
-    assert.ok(more.attributes.get('title').includes('v3.0'))
-    const below = detail.querySelector('.vcs-node-rest').children.filter(item => item.props.hidden !== true)
+    assert.ok(more!.attributes.get('title')!.includes('v3.0'))
+    const below = detail!.querySelector('.vcs-node-rest')!.children.filter(item => (item as FakeElement)!.props.hidden !== true)
     assert.deepEqual(below.map(textOf), ['v3.0'], 'the step repeats no badge that the row shows')
 
     // A badge opens its own menu without closing the row, and Escape restores focus to it.
-    for (const [badge, kind, name] of [[badges[1], 'remote', 'origin/main'], [below[0].querySelector('.vcs-ref-button'), 'tag', 'v3.0']]) {
-      harness.mouseClick(badge)
+    for (const [badge, kind, name] of [[badges[1], 'remote', 'origin/main'], [(below[0] as FakeElement)!.querySelector('.vcs-ref-button'), 'tag', 'v3.0']]) {
+      harness.mouseClick(badge as FakeElement)
       await harness.settle()
       const menu = body.querySelector('.vcs-ref-ops')
-      assert.deepEqual([menu.attributes.get('data-ref-kind'), textOf(menu.querySelector('.vcs-ref-ops-name'))], [kind, name])
+      assert.deepEqual([menu!.attributes.get('data-ref-kind'), textOf(menu!.querySelector('.vcs-ref-ops-name'))], [kind, name])
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
       assert.ok(body.querySelector('.vcs-ref-ops') == null)
       assert.ok(harness.document.activeElement === badge)
-      assert.equal(row.attributes.get('aria-expanded'), 'true')
+      assert.equal(row!.attributes.get('aria-expanded'), 'true')
     }
 
     // Rejected: Enter on a badge is the badge's, not the timeline's.
     const enter = harness.keyDown(badges[0], 'Enter')
-    assert.notEqual(enter?.defaultPrevented, true)
+    assert.notEqual((enter as any)?.defaultPrevented, true)
   })
 })
 
 test('ReposHeader names the scope in its title row and keeps its actions in the tools row', async () => {
   await withHarness(async harness => {
     const { ReposHeader } = await loadClientModule('src/react/overview/ReposHeader.tsx', harness)
-    const calls = []
+    const calls: any[] = []
     const render = (props = {}) => harness.mount(harness.react.createElement(ReposHeader, {
       cwd: '/work/project',
       repositories: [{ path: '/work/project/a', name: 'a' }, { path: '/work/project/b', name: 'b' }],
@@ -3606,56 +3659,56 @@ test('ReposHeader names the scope in its title row and keeps its actions in the 
       views: [],
       onManageRepositories: () => { calls.push('manage') },
       order: 'attention',
-      onOrder: order => { calls.push(`order:${order}`) },
+      onOrder: (order: any) => { calls.push(`order:${order}`) },
       t,
       ...props,
     }))
     const body = harness.document.body
     const head = () => body.querySelector('.vcs-column-head')
-    const titleRow = () => head().querySelector('.vcs-column-title-row')
+    const titleRow = () => head()!.querySelector('.vcs-column-title-row')
     // The order menu sits in a wrapper with the menu it opens; the other actions are buttons.
-    const labels = part => head().querySelector(`.vcs-column-tools-${part}`).children
-      .map(child => child.classList.contains('vcs-picker-wrap') ? child.querySelector('.vcs-order-button') : child)
-      .map(button => button.attributes.get('aria-label'))
+    const labels = (part: any) => head()!.querySelector(`.vcs-column-tools-${part}`)!.children
+      .map(child => (child as FakeElement)!.classList.contains('vcs-picker-wrap') ? (child as FakeElement)!.querySelector('.vcs-order-button') : child)
+      .map(button => (button as FakeElement)!.attributes.get('aria-label'))
     render()
-    assert.equal(head().dataset.column, 'repos')
-    assert.equal(textOf(titleRow().querySelector('.vcs-column-title')), 'project')
-    assert.equal(titleRow().querySelector('.vcs-column-title').attributes.get('title'), '/work/project')
-    assert.match(textOf(titleRow().querySelector('.vcs-column-meta')), /^all\.count\.other.*"count":"2"/u)
-    assert.equal(titleRow().querySelectorAll('[type="button"]').length, 0, 'the title row names; it holds no control')
+    assert.equal(head()!.dataset.column, 'repos')
+    assert.equal(textOf(titleRow()!.querySelector('.vcs-column-title')), 'project')
+    assert.equal(titleRow()!.querySelector('.vcs-column-title')!.attributes.get('title'), '/work/project')
+    assert.match(textOf(titleRow()!.querySelector('.vcs-column-meta')), /^all\.count\.other.*"count":"2"/u)
+    assert.equal(titleRow()!.querySelectorAll('[type="button"]').length, 0, 'the title row names; it holds no control')
     // The order is used often and starts the row; management is rare and ends it. Tiling and folding live in the layout menu.
     assert.deepEqual(labels('start'), ['overview.order'])
     assert.deepEqual(labels('end'), ['repositoryConfig.manage'])
-    harness.mouseClick(head().querySelector('.vcs-overview-manage'))
+    harness.mouseClick(head()!.querySelector('.vcs-overview-manage')!)
     assert.deepEqual(calls, ['manage'])
     for (const retired of ['.vcs-tile-button', '.vcs-column-fold', '.vcs-title-jump', '.vcs-layout-button']) {
-      assert.ok(head().querySelector(retired) == null, `Repositories carries no ${retired}`)
+      assert.ok(head()!.querySelector(retired) == null, `Repositories carries no ${retired}`)
     }
 
     // A load limit makes the count a floor, and the host's scope control replaces the scope name.
     const leading = harness.react.createElement('span', { className: 'host-scope-crumb' }, 'alpha')
     render({ unlisted: { limit: 2 }, leading })
-    assert.match(textOf(head().querySelector('.vcs-column-meta')), /^overview\.countUnlisted\./u)
-    assert.equal(head().querySelector('.vcs-column-subject').children[0].props.className, 'host-scope-crumb')
-    assert.ok(head().querySelector('.vcs-column-title') == null)
+    assert.match(textOf(head()!.querySelector('.vcs-column-meta')), /^overview\.countUnlisted\./u)
+    assert.equal((head()!.querySelector('.vcs-column-subject')!.children[0] as FakeElement)!.props.className, 'host-scope-crumb')
+    assert.ok(head()!.querySelector('.vcs-column-title') == null)
 
     // Without a scope name the count is the title; without a scope the column takes its own name.
     render({ leading: false })
-    assert.match(textOf(head().querySelector('.vcs-column-title')), /^all\.count\.other.*"count":"2"/u)
-    assert.ok(head().querySelector('.vcs-column-meta') == null)
+    assert.match(textOf(head()!.querySelector('.vcs-column-title')), /^all\.count\.other.*"count":"2"/u)
+    assert.ok(head()!.querySelector('.vcs-column-meta') == null)
     render({ cwd: null })
-    assert.equal(textOf(head().querySelector('.vcs-column-title')), 'overview.title')
+    assert.equal(textOf(head()!.querySelector('.vcs-column-title')), 'overview.title')
   })
 })
 
 test('BatchSyncNote draws only the outcomes a batch had', async () => {
   await withHarness(async harness => {
     const { BatchSyncNote } = await loadClientModule('src/react/overview/BatchSyncButton.tsx', harness)
-    const shown = (result, props = {}) => {
+    const shown = (result: any, props = {}) => {
       harness.mount(harness.react.createElement(BatchSyncNote, { syncing: false, action: 'sync', range: 'all', result, t, ...props }))
       return harness.document.body.querySelectorAll('.vcs-batch-tally').map(tally => [tally.dataset.tone, textOf(tally)])
     }
-    const result = (succeeded, failed, skipped = 0) => ({ succeeded, failed, skipped, pushed: 0, pulled: 0 })
+    const result = (succeeded: any, failed: any, skipped = 0) => ({ succeeded, failed, skipped, pushed: 0, pulled: 0 })
     assert.deepEqual(shown(null), [])
     assert.deepEqual(shown(result(3, [])), [['success', '3']], 'no failure, no warning')
     assert.deepEqual(shown(result(3, ['/a', '/b'])), [['success', '3'], ['error', '2']])
@@ -3668,16 +3721,16 @@ test('BatchSyncNote draws only the outcomes a batch had', async () => {
 test('LayoutMenu opens on the chosen layout, closes back to its button, and offers columns in turn only when asked', async () => {
   await withHarness(async harness => {
     const { LayoutMenu } = await loadClientModule('src/react/LayoutMenu.tsx', harness)
-    const calls = []
+    const calls: any[] = []
     const render = (props = {}) => harness.mount(harness.react.createElement(LayoutMenu, {
-      layout: 'history', width: 0, onLayout: layout => { calls.push(`layout:${layout}`) }, t, ...props,
+      layout: 'history', width: 0, onLayout: (layout: any) => { calls.push(`layout:${layout}`) }, t, ...props,
     }))
     const body = harness.document.body
     const trigger = () => body.querySelector('.vcs-layout-button')
     render()
-    assert.equal(trigger().dataset.layout, 'history', 'the button wears the chosen layout')
-    assert.equal(trigger().attributes.get('aria-haspopup'), 'menu')
-    harness.keyDown(trigger(), 'ArrowDown')
+    assert.equal(trigger()!.dataset.layout, 'history', 'the button wears the chosen layout')
+    assert.equal(trigger()!.attributes.get('aria-haspopup'), 'menu')
+    harness.keyDown(trigger()!, 'ArrowDown')
     await harness.settle()
     const items = body.querySelectorAll('.vcs-layout-item')
     assert.deepEqual(items.map(item => item.dataset.layout), ['repos', 'history', 'tiles'])
@@ -3690,22 +3743,22 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
     await harness.settle()
     assert.ok(body.querySelector('.vcs-layout-menu') == null)
     assert.ok(harness.document.activeElement === trigger(), 'Escape returns to the button')
-    assert.deepEqual(calls, [])
+    assert.deepEqual<any>(calls, [])
 
     // Choosing a layout closes the menu and leaves focus to the column it opens.
-    harness.mouseClick(trigger())
+    harness.mouseClick(trigger()!)
     await harness.settle()
-    harness.mouseClick(body.querySelector('.vcs-layout-item[data-layout="tiles"]'))
+    harness.mouseClick(body.querySelector('.vcs-layout-item[data-layout="tiles"]')!)
     await harness.settle()
     assert.deepEqual(calls, ['layout:tiles'])
     assert.ok(body.querySelector('.vcs-layout-menu') == null)
 
     // A panel narrower than its layout lists the layout's columns, marks the one on show, and reads the chosen one.
-    render({ layout: 'repos', width: 500, reading: { current: 'repos', onRead: column => { calls.push(`read:${column}`) } } })
-    harness.mouseClick(trigger())
+    render({ layout: 'repos', width: 500, reading: { current: 'repos', onRead: (column: any) => { calls.push(`read:${column}`) } } })
+    harness.mouseClick(trigger()!)
     await harness.settle()
-    assert.equal(body.querySelector('.vcs-layout-item[data-layout="history"]').attributes.get('aria-description'), undefined, 'History alone fits')
-    assert.match(body.querySelector('.vcs-layout-item[data-layout="repos"]').attributes.get('aria-description'), /^layout\.narrow/u)
+    assert.equal(body.querySelector('.vcs-layout-item[data-layout="history"]')!.attributes.get('aria-description'), undefined, 'History alone fits')
+    assert.match(body.querySelector('.vcs-layout-item[data-layout="repos"]')!.attributes.get('aria-description')!, /^layout\.narrow/u)
     const reading = body.querySelectorAll('.vcs-layout-reading')
     assert.deepEqual(reading.map(item => [item.dataset.column, item.attributes.get('aria-checked')]),
       [['repos', 'true'], ['history', 'false']])
@@ -3720,68 +3773,68 @@ test('LayoutMenu opens on the chosen layout, closes back to its button, and offe
 test('HistoryHeader names the repository in its title row and the folded columns before it', async () => {
   await withHarness({ width: 300 }, async harness => {
     const { HistoryHeader } = await loadClientModule('src/react/HistoryHeader.tsx', harness)
-    const calls = []
-    const render = (repository, props = {}) => harness.mount(harness.react.createElement(HistoryHeader, {
+    const calls: any[] = []
+    const render = (repository: any, props = {}) => harness.mount(harness.react.createElement(HistoryHeader, {
       repository, cwd: '/project', refreshing: false, onRefresh: () => { calls.push('refresh') }, t, ...props,
     }))
     const body = harness.document.body
     const head = () => body.querySelector('.vcs-column-head')
-    const title = () => head().querySelector('.vcs-repo-title')
+    const title = () => head()!.querySelector('.vcs-repo-title')
     render({ path: '/project/backend/shared', name: 'shared' })
-    assert.equal(head().dataset.column, 'history')
-    const icons = () => title().querySelectorAll('.vcs-icon').length
+    assert.equal(head()!.dataset.column, 'history')
+    const icons = () => title()!.querySelectorAll('.vcs-icon').length
     assert.equal(textOf(title()), 'shared backend', 'the name leads and its directory follows')
-    assert.equal(textOf(title().querySelector('.vcs-repo-dir')), 'backend')
+    assert.equal(textOf(title()!.querySelector('.vcs-repo-dir')), 'backend')
     assert.equal(icons(), 1, 'the repository icon stands before the name')
-    assert.equal(title().attributes.get('title'), 'backend/shared')
-    assert.equal(title().props.onClick, undefined, 'the repository is a name, not a control: Repositories chooses it')
-    assert.equal(head().querySelector('.vcs-column-title-row').querySelectorAll('[type="button"]').length, 0)
-    const end = head().querySelector('.vcs-column-tools-end').children
-      .map(child => child.classList.contains('vcs-picker-wrap') ? child.querySelector('.vcs-history-more') : child)
-    assert.deepEqual(end.map(button => button.attributes.get('aria-label')), ['history.more'])
-    harness.mouseClick(end[0])
+    assert.equal(title()!.attributes.get('title'), 'backend/shared')
+    assert.equal(title()!.props.onClick, undefined, 'the repository is a name, not a control: Repositories chooses it')
+    assert.equal(head()!.querySelector('.vcs-column-title-row')!.querySelectorAll('[type="button"]').length, 0)
+    const end = head()!.querySelector('.vcs-column-tools-end')!.children
+      .map(child => (child as FakeElement)!.classList.contains('vcs-picker-wrap') ? (child as FakeElement)!.querySelector('.vcs-history-more') : child)
+    assert.deepEqual(end.map(button => (button as FakeElement)!.attributes.get('aria-label')), ['history.more'])
+    harness.mouseClick(end[0] as FakeElement)
     assert.ok((body.querySelector('.vcs-history-more-menu')?.querySelector('[aria-label="repositoryConfig.manage"]')) == null)
     assert.ok(body.querySelector('.vcs-menu-item-keys') == null, 'without a host shortcut the item names no key')
-    assert.equal(body.querySelector('[aria-label="top.refresh"]').attributes.get('aria-keyshortcuts'), undefined)
-    harness.mouseClick(body.querySelector('[aria-label="top.refresh"]'))
+    assert.equal(body.querySelector('[aria-label="top.refresh"]')!.attributes.get('aria-keyshortcuts'), undefined)
+    harness.mouseClick(body.querySelector('[aria-label="top.refresh"]')!)
     assert.deepEqual(calls, ['refresh'])
 
     // The host's refresh shortcut is named beside the item, as an application menu does.
     render({ path: '/project/backend/shared', name: 'shared' }, {
       refreshShortcut: { keys: ['Ctrl', '+', 'Alt', '+', 'R'], aria: 'Control+Alt+R' },
     })
-    harness.mouseClick(head().querySelector('.vcs-history-more'))
+    harness.mouseClick(head()!.querySelector('.vcs-history-more')!)
     const refreshItem = body.querySelector('[aria-label="top.refresh"]')
-    assert.equal(refreshItem.attributes.get('aria-keyshortcuts'), 'Control+Alt+R')
-    const keys = refreshItem.querySelector('.vcs-menu-item-keys')
-    assert.equal(keys.attributes.get('aria-hidden'), 'true')
-    assert.deepEqual(keys.children.map(key => key.tagName), ['KBD', 'KBD', 'KBD', 'KBD', 'KBD'])
-    assert.deepEqual(keys.children.map(textOf), ['Ctrl', '+', 'Alt', '+', 'R'])
-    harness.mouseClick(refreshItem)
+    assert.equal(refreshItem!.attributes.get('aria-keyshortcuts'), 'Control+Alt+R')
+    const keys = refreshItem!.querySelector('.vcs-menu-item-keys')
+    assert.equal(keys!.attributes.get('aria-hidden'), 'true')
+    assert.deepEqual(keys!.children.map(key => (key as FakeElement)!.tagName), ['KBD', 'KBD', 'KBD', 'KBD', 'KBD'])
+    assert.deepEqual(keys!.children.map(textOf), ['Ctrl', '+', 'Alt', '+', 'R'])
+    harness.mouseClick(refreshItem!)
     assert.deepEqual(calls, ['refresh', 'refresh'])
 
     // A binding the host cannot present, such as an unbound command, names nothing.
     render({ path: '/project/backend/shared', name: 'shared' }, { refreshShortcut: { keys: [], aria: undefined } })
-    harness.mouseClick(head().querySelector('.vcs-history-more'))
+    harness.mouseClick(head()!.querySelector('.vcs-history-more')!)
     assert.ok(body.querySelector('.vcs-menu-item-keys') == null)
-    assert.equal(body.querySelector('[aria-label="top.refresh"]').attributes.get('aria-keyshortcuts'), undefined)
-    harness.mouseClick(head().querySelector('.vcs-history-more'))
-    assert.ok(head().querySelector('.vcs-column-fold') == null, 'folding belongs to the layout menu')
+    assert.equal(body.querySelector('[aria-label="top.refresh"]')!.attributes.get('aria-keyshortcuts'), undefined)
+    harness.mouseClick(head()!.querySelector('.vcs-history-more')!)
+    assert.ok(head()!.querySelector('.vcs-column-fold') == null, 'folding belongs to the layout menu')
 
     // When Repositories is folded, the history overflow menu also exposes repository management.
     render({ path: '/project/backend/shared', name: 'shared' }, {
       onManageRepositories: () => { calls.push('manage') },
     })
-    harness.mouseClick(head().querySelector('.vcs-history-more'))
-    harness.mouseClick(body.querySelector('[aria-label="repositoryConfig.manage"]'))
+    harness.mouseClick(head()!.querySelector('.vcs-history-more')!)
+    harness.mouseClick(body.querySelector('[aria-label="repositoryConfig.manage"]')!)
     assert.equal(calls.at(-1), 'manage')
 
     render({ path: '/project', name: 'project' })
     assert.equal(textOf(title()), 'project', 'the repository at the workspace root keeps its name')
-    assert.equal(title().attributes.get('title'), undefined, 'the session directory has no path line')
+    assert.equal(title()!.attributes.get('title'), undefined, 'the session directory has no path line')
     render({ path: '/elsewhere/shared', name: 'shared' })
     assert.equal(textOf(title()), 'shared', 'a repository outside the workspace keeps its name')
-    assert.equal(title().attributes.get('title'), '/elsewhere/shared')
+    assert.equal(title()!.attributes.get('title'), '/elsewhere/shared')
     render(null)
     assert.equal(textOf(title()), 'top.noRepository')
     assert.equal(icons(), 0, 'no repository, no repository icon')
@@ -3793,14 +3846,14 @@ test('HistoryHeader names the repository in its title row and the folded columns
     render({ path: '/project/backend/shared', name: 'shared' }, {
       folded: [{ id: 'repos', label: 'project', detail: '/project' }],
     })
-    const row = head().querySelector('.vcs-column-title-row')
-    assert.equal(row.children[0].props.className, 'vcs-column-context')
-    const name = row.querySelector('.vcs-column-context-name')
-    assert.equal(name.tagName, 'SPAN')
-    assert.equal(name.dataset.column, 'repos')
+    const row = head()!.querySelector('.vcs-column-title-row')
+    assert.equal((row!.children[0] as FakeElement)!.props.className, 'vcs-column-context')
+    const name = row!.querySelector('.vcs-column-context-name')
+    assert.equal(name!.tagName, 'SPAN')
+    assert.equal(name!.dataset.column, 'repos')
     assert.equal(textOf(name), 'project')
-    assert.equal(name.attributes.get('title'), '/project')
-    assert.equal(row.querySelectorAll('[type="button"]').length, 0)
+    assert.equal(name!.attributes.get('title'), '/project')
+    assert.equal(row!.querySelectorAll('[type="button"]').length, 0)
   })
 })
 
@@ -3811,17 +3864,17 @@ test('a repository leads with its name in History', async () => {
   }, async ({ body }) => {
     const name = body.querySelector('.vcs-repo-title')
     assert.equal(textOf(name), 'deadbeaf packages')
-    assert.equal(name.querySelectorAll('.vcs-icon').length, 1)
-    assert.equal(name.attributes.get('title'), 'packages/deadbeaf')
+    assert.equal(name!.querySelectorAll('.vcs-icon').length, 1)
+    assert.equal(name!.attributes.get('title'), 'packages/deadbeaf')
   })
 })
 
 test('RepoAtelier offers the host view jump in the layout menu and leaves titles and the SHA as names', async () => {
   const sha = 'a'.repeat(40)
-  const copied = []
+  const copied: any[] = []
   const savedClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard')
   Object.defineProperty(globalThis.navigator, 'clipboard', {
-    value: { writeText: async text => { copied.push(text) } },
+    value: { writeText: async (text: any) => { copied.push(text) } },
     configurable: true,
   })
   const jumps = []
@@ -3840,34 +3893,34 @@ test('RepoAtelier offers the host view jump in the layout menu and leaves titles
       const jumpItem = () => inLayoutMenu(harness, body, () => {
         const item = body.querySelector('.vcs-view-jump')
         assert.ok(item != null, 'the layout menu ends with the host jump')
-        assert.equal(item.dataset.direction, 'up-left')
+        assert.equal(item!.dataset.direction, 'up-left')
         assert.equal(textOf(item), 'jump.workbench')
-        assert.equal(item.attributes.get('title'), 'Open in workbench')
-        harness.mouseClick(item)
+        assert.equal(item!.attributes.get('title'), 'Open in workbench')
+        harness.mouseClick(item!)
       })
 
       // No title carries the jump; the layout menu does.
       assert.equal(shownColumns(body), 'history')
       assert.ok(body.querySelector('.vcs-title-jump') == null)
-      assert.equal(textOf(body.querySelector('.vcs-sidebar').querySelector('.vcs-repo-title')), 'alpha')
+      assert.equal(textOf(body.querySelector('.vcs-sidebar')!.querySelector('.vcs-repo-title')), 'alpha')
       await jumpItem()
       assert.equal(jumps.length, 1)
       assert.ok(body.querySelector('.vcs-layout-menu') == null, 'the jump closes the menu')
 
       // A commit's SHA only copies.
-      harness.mouseClick(body.querySelector('[data-timeline-index="1"]'))
+      harness.mouseClick(body.querySelector('[data-timeline-index="1"]')!)
       await harness.settle()
       assert.ok(body.querySelector('.vcs-sha-jump') == null)
-      const shaButton = body.querySelector('.vcs-timeline-meta-open').querySelector('.vcs-copy-id')
+      const shaButton = body.querySelector('.vcs-timeline-meta-open')!.querySelector('.vcs-copy-id')
       assert.match(textOf(shaButton), new RegExp(sha.slice(0, 7), 'u'))
-      harness.mouseClick(shaButton)
+      harness.mouseClick(shaButton!)
       await harness.settle()
       assert.deepEqual(copied, [sha])
       assert.equal(jumps.length, 1)
-      assert.equal(body.querySelector('[data-timeline-index="1"]').attributes.get('aria-expanded'), 'true', 'nor does it close the row')
+      assert.equal(body.querySelector('[data-timeline-index="1"]')!.attributes.get('aria-expanded'), 'true', 'nor does it close the row')
     })
   } finally {
-    if (savedClipboard === undefined) delete globalThis.navigator.clipboard
+    if (savedClipboard === undefined) delete (globalThis.navigator as any).clipboard
     else Object.defineProperty(globalThis.navigator, 'clipboard', savedClipboard)
   }
 })
@@ -3884,7 +3937,7 @@ test('the worktree menu keeps its icon action in the header and explains only lo
       { value: 'HEAD', label: 'history.selectedWorktrees', title: 'history.selectedWorktreesTitle' },
     ]
     const created = []
-    const render = checkedPaths => harness.mount(harness.react.createElement(HistoryHeader, {
+    const render = (checkedPaths: any) => harness.mount(harness.react.createElement(HistoryHeader, {
       onFold: () => {},
       repository: { path: '/project', name: 'project' },
       cwd: '/project',
@@ -3895,7 +3948,7 @@ test('the worktree menu keeps its icon action in the header and explains only lo
       checkedPaths,
       sessionPath: '/project',
       onToggleWorktree: () => {},
-      onCreateWorktree: restoreFocus => { created.push(restoreFocus) },
+      onCreateWorktree: (restoreFocus: any) => { created.push(restoreFocus) },
       onWorktreeActions: () => {},
       repoBusy: false,
       worktreeBusy: false,
@@ -3904,24 +3957,24 @@ test('the worktree menu keeps its icon action in the header and explains only lo
     const body = harness.document.body
     render(['/project'])
 
-    harness.mouseClick(body.querySelector('.vcs-checkout-button'))
+    harness.mouseClick(body.querySelector('.vcs-checkout-button')!)
     const checkoutMenu = () => body.querySelector('.vcs-checkout-menu')
-    const pickerHeader = checkoutMenu().querySelector('.vcs-picker-header')
-    assert.equal(textOf(pickerHeader.querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
-    const worktreeSection = checkoutMenu().querySelector('.vcs-worktree-section')
-    const create = worktreeSection.querySelector('.vcs-worktree-create')
-    assert.ok(create.classList.contains('vcs-picker-action'))
-    assert.equal(create.attributes.get('aria-label'), 'worktree.createWorktree')
-    assert.equal(create.attributes.get('aria-keyshortcuts'), '+')
+    const pickerHeader = checkoutMenu()!.querySelector('.vcs-picker-header')
+    assert.equal(textOf(pickerHeader!.querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
+    const worktreeSection = checkoutMenu()!.querySelector('.vcs-worktree-section')
+    const create = worktreeSection!.querySelector('.vcs-worktree-create')
+    assert.ok(create!.classList.contains('vcs-picker-action'))
+    assert.equal(create!.attributes.get('aria-label'), 'worktree.createWorktree')
+    assert.equal(create!.attributes.get('aria-keyshortcuts'), '+')
     assert.equal(textOf(create), 'worktree.new')
-    assert.equal(textOf(checkoutMenu().querySelector('.vcs-picker-item-badge')), 'top.sessionWorktree')
-    const notes = () => checkoutMenu().querySelectorAll('.vcs-picker-menu-note').map(textOf)
+    assert.equal(textOf(checkoutMenu()!.querySelector('.vcs-picker-item-badge')), 'top.sessionWorktree')
+    const notes = () => checkoutMenu()!.querySelectorAll('.vcs-picker-menu-note').map(textOf)
     assert.deepEqual(notes(), ['top.keepWorktree'], 'the note explains the one locked row')
 
     render(['/project', '/topic'])
     assert.ok(checkoutMenu() != null)
     assert.deepEqual(notes(), [], 'with no row locked the note stays away')
-    harness.keyClick(create)
+    harness.keyClick(create!)
     assert.equal(created.length, 1)
   })
 })
@@ -3946,9 +3999,9 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
       branchesStatus: 'ready',
       t,
     }
-    const mount = props => harness.mount(harness.react.createElement(HistoryHeader, { ...base, ...props }))
+    const mount = (props: any) => harness.mount(harness.react.createElement(HistoryHeader, { ...base, ...props }))
     const open = () => {
-      harness.mouseClick(body.querySelector('.vcs-checkout-button'))
+      harness.mouseClick(body.querySelector('.vcs-checkout-button')!)
       return body.querySelector('.vcs-checkout-menu')
     }
 
@@ -3963,13 +4016,13 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
     })
     const pairedGroup = body.querySelector('.vcs-checkout-group')
     assert.ok(pairedGroup != null)
-    assert.ok(pairedGroup.querySelector('.vcs-checkout-button') != null)
-    assert.ok(pairedGroup.querySelector('.vcs-checkout-button .vcs-chevron') == null)
-    assert.ok(pairedGroup.querySelector('.vcs-sync') != null)
+    assert.ok(pairedGroup!.querySelector('.vcs-checkout-button') != null)
+    assert.ok(pairedGroup!.querySelector('.vcs-checkout-button .vcs-chevron') == null)
+    assert.ok(pairedGroup!.querySelector('.vcs-sync') != null)
     let menu = open()
-    assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1, 'removable sole worktree stays expanded')
-    assert.equal(menu.querySelectorAll('[data-branch-item]').length, 1)
-    harness.keyDown(menu, 'Escape')
+    assert.equal(menu!.querySelectorAll('[role="menuitemcheckbox"]').length, 1, 'removable sole worktree stays expanded')
+    assert.equal(menu!.querySelectorAll('[data-branch-item]').length, 1)
+    harness.keyDown(menu!, 'Escape')
 
     // 2. Unborn Git repo renders clickable unborn label and keeps its sole worktree row (no branches section or sync).
     mount({
@@ -3982,9 +4035,9 @@ test('HistoryHeader unified checkout menu covers compact, removable, unborn, sib
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), 'top.unborn')
     assert.ok(body.querySelector('.vcs-checkout-group .vcs-sync') == null)
     menu = open()
-    assert.ok(menu.querySelector('.vcs-branch-section') == null)
-    assert.equal(menu.querySelectorAll('[role="menuitemcheckbox"]').length, 1)
-    harness.keyDown(menu, 'Escape')
+    assert.ok(menu!.querySelector('.vcs-branch-section') == null)
+    assert.equal(menu!.querySelectorAll('[role="menuitemcheckbox"]').length, 1)
+    harness.keyDown(menu!, 'Escape')
 
     // 3. Single sibling preview deduplicates when worktree name matches its branch name.
     mount({
@@ -4039,7 +4092,7 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
   const ahead = { ahead: 1, behind: 0 }
   const alpha = tileRepo(tileAlpha, [], undefined, ahead)
   const beta = tileRepo(tileBeta, [], undefined, ahead)
-  const sync = Promise.withResolvers()
+  const sync = Promise.withResolvers<void>()
   try {
     await withGitPanel([alpha, beta], {
       width: 1200,
@@ -4050,45 +4103,45 @@ test('RepoAtelier scopes in-flight writes per repository without locking another
         return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
       },
     }, async ({ harness, body, reads, writes }) => {
-      const q = selector => body.querySelector(selector)
+      const q = (selector: any) => body.querySelector(selector)
       const trigger = () => q('.vcs-repo-title')
       // The History header's sync; the Repositories column on its left has its own.
-      const syncButton = () => q('.vcs-sidebar').querySelector('.vcs-sync')
-      const row = path => q(`[data-overview-key="repo:${path}"]`)
+      const syncButton = () => q('.vcs-sidebar')!.querySelector('.vcs-sync')
+      const row = (path: any) => q(`[data-overview-key="repo:${path}"]`)
       const branchMenu = async () => {
-        q('.vcs-checkout-button').props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {} })
+        q('.vcs-checkout-button')!.props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {} })
         await harness.settle()
         return q('[data-ops-item]')
       }
 
       assert.deepEqual(reads.log, [tileAlpha])
-      harness.mouseClick(syncButton())
+      harness.mouseClick(syncButton()!)
       await harness.settle()
-      assert.equal(syncButton().attributes.get('aria-busy'), 'true')
-      assert.equal((await branchMenu()).attributes.get('aria-disabled'), 'true')
+      assert.equal(syncButton()!.attributes.get('aria-busy'), 'true')
+      assert.equal((await branchMenu())!.attributes.get('aria-disabled'), 'true')
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
 
       await chooseLayout(harness, body, 'repos')
       assert.ok(harness.document.activeElement === row(tileAlpha))
       assert.deepEqual(reads.log, [tileAlpha], 'opening the overview does not mount preview timelines')
-      harness.mouseClick(row(tileBeta))
+      harness.mouseClick(row(tileBeta)!)
       await harness.settle()
       assert.equal(textOf(trigger()), beta.name)
       assert.equal(body.querySelectorAll('.vcs-timeline').length, 1)
-      assert.equal(syncButton().attributes.get('aria-busy'), undefined)
-      assert.equal((await branchMenu()).attributes.get('aria-disabled'), undefined, 'beta stays unlocked while alpha syncs')
+      assert.equal(syncButton()!.attributes.get('aria-busy'), undefined)
+      assert.equal((await branchMenu())!.attributes.get('aria-disabled'), undefined, 'beta stays unlocked while alpha syncs')
       harness.keyDown(harness.document.activeElement, 'Escape')
 
-      harness.mouseClick(row(tileAlpha))
+      harness.mouseClick(row(tileAlpha)!)
       await harness.settle()
       assert.equal(textOf(trigger()), alpha.name)
-      assert.equal(syncButton().attributes.get('aria-busy'), 'true', 'the sync indicator returns with its repository')
+      assert.equal(syncButton()!.attributes.get('aria-busy'), 'true', 'the sync indicator returns with its repository')
       sync.resolve()
       await harness.settle()
-      harness.mouseClick(row(tileBeta))
+      harness.mouseClick(row(tileBeta)!)
       await harness.settle()
-      harness.mouseClick(syncButton())
+      harness.mouseClick(syncButton()!)
       await harness.settle()
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileBeta])
     })
@@ -4101,60 +4154,60 @@ test('overview rows sync their own repository in place and keep turning until th
   const alpha = tileRepo(tileAlpha, [])
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 0 })
   const detached = tileRepo('/fixture/gamma', [], [tileTree('/fixture/gamma', { branch: null })])
-  const answers = new Map([[tileAlpha, Promise.withResolvers()], [tileBeta, Promise.withResolvers()]])
+  const answers = new Map([[tileAlpha, Promise.withResolvers<any>()], [tileBeta, Promise.withResolvers<any>()]])
   try {
     await withGitPanel([alpha, beta, detached], {
       width: 1200, panelState: { layout: 'repos' },
       async write(path, body, json) {
         assert.equal(path, '/api/vcs.sync')
-        return json(await answers.get(body.repo).promise)
+        return json(await answers.get(body.repo)!.promise)
       },
     }, async ({ harness, body, reads, writes, waits }) => {
-      const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
-      const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
-      const note = path => row(path)?.querySelector('.vcs-overview-sync-note') ?? null
-      const headerSync = () => body.querySelector('.vcs-sidebar').querySelector('.vcs-sync')
+      const row = (path: any) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+      const rowSync = (path: any) => row(path)?.querySelector('.vcs-overview-sync') ?? null
+      const note = (path: any) => row(path)?.querySelector('.vcs-overview-sync-note') ?? null
+      const headerSync = () => body.querySelector('.vcs-sidebar')!.querySelector('.vcs-sync')
       const trigger = () => body.querySelector('.vcs-repo-title')
 
       assert.ok(rowSync('/fixture/gamma') == null, 'a detached entry has no branch to sync')
-      assert.match(rowSync(tileBeta).attributes.get('aria-label'), /^top\.syncLabel:.*"ahead":"1"/u)
-      assert.equal(rowSync(tileAlpha).props.tabIndex, 0, 'the cursor row’s control is in Tab order')
-      assert.equal(rowSync(tileBeta).props.tabIndex, -1)
+      assert.match(rowSync(tileBeta)!.attributes.get('aria-label')!, /^top\.syncLabel:.*"ahead":"1"/u)
+      assert.equal(rowSync(tileAlpha)!.props.tabIndex, 0, 'the cursor row’s control is in Tab order')
+      assert.equal(rowSync(tileBeta)!.props.tabIndex, -1)
 
       // Another repository syncs without becoming current; a second click is ignored.
-      harness.mouseClick(rowSync(tileBeta))
+      harness.mouseClick(rowSync(tileBeta)!)
       await harness.settle()
-      harness.mouseClick(rowSync(tileBeta))
+      harness.mouseClick(rowSync(tileBeta)!)
       await harness.settle()
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileBeta])
       assert.equal(textOf(trigger()), alpha.name, 'clicking the control does not select its row')
-      assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), 'true')
-      assert.equal(headerSync().attributes.get('aria-busy'), undefined)
+      assert.equal(rowSync(tileBeta)!.attributes.get('aria-busy'), 'true')
+      assert.equal(headerSync()!.attributes.get('aria-busy'), undefined)
 
       // The reread after the write is part of the sync.
-      const reread = Promise.withResolvers()
+      const reread = Promise.withResolvers<void>()
       waits.overview = reread.promise
       const overviewReads = reads.overview.length
-      answers.get(tileBeta).resolve({ upstream: 'origin/main', pulled: 0, pushed: 1 })
+      answers.get(tileBeta)!.resolve({ upstream: 'origin/main', pulled: 0, pushed: 1 })
       await harness.settle()
       assert.ok(reads.overview.length > overviewReads)
-      assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), 'true', 'still turning while the overview rereads')
+      assert.equal(rowSync(tileBeta)!.attributes.get('aria-busy'), 'true', 'still turning while the overview rereads')
       assert.match(textOf(note(tileBeta)), /^sync\.pushed/u)
-      assert.equal(note(tileBeta).attributes.get('role'), 'status')
+      assert.equal(note(tileBeta)!.attributes.get('role'), 'status')
       waits.overview = null
       reread.resolve()
       await harness.settle()
-      assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), undefined)
+      assert.equal(rowSync(tileBeta)!.attributes.get('aria-busy'), undefined)
 
       // The current repository reports in the header too, so its row note stays silent.
-      harness.mouseClick(rowSync(tileAlpha))
+      harness.mouseClick(rowSync(tileAlpha)!)
       await harness.settle()
-      assert.equal(headerSync().attributes.get('aria-busy'), 'true', 'one lock per repository, shared with the header')
-      answers.get(tileAlpha).resolve({ upstream: 'origin/main', pulled: 2, pushed: 0 })
+      assert.equal(headerSync()!.attributes.get('aria-busy'), 'true', 'one lock per repository, shared with the header')
+      answers.get(tileAlpha)!.resolve({ upstream: 'origin/main', pulled: 2, pushed: 0 })
       await harness.settle()
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileBeta, tileAlpha])
       assert.match(textOf(note(tileAlpha)), /^sync\.pulled/u)
-      assert.equal(note(tileAlpha).attributes.get('role'), undefined)
+      assert.equal(note(tileAlpha)!.attributes.get('role'), undefined)
       assert.match(textOf(body.querySelector('.vcs-notice')), /^sync\.pulled/u)
     })
   } finally {
@@ -4162,7 +4215,7 @@ test('overview rows sync their own repository in place and keep turning until th
   }
 })
 
-const openContextMenu = (element, clientX = 20, clientY = 20) => {
+const openContextMenu = (element: FakeElement, clientX = 20, clientY = 20) => {
   element.props.onContextMenu({ clientX, clientY, preventDefault() {}, stopPropagation() {}, currentTarget: element })
 }
 
@@ -4171,15 +4224,15 @@ test('commit row merge keeps the subject and sends the paused choice with the di
     panelState: { layout: 'repos' },
     write: (_route, _request, json) => json({ sha: tileTopic, current: 'main', result: 'merge-pending' }),
   }, async ({ harness, body, dialog, submit, writes, scopeId }) => {
-    openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(tileTopic.slice(0, 7))))
+    openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(tileTopic.slice(0, 7)))!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('commit.merge')))
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('commit.merge'))!)
     await harness.settle()
-    assert.ok(textOf(dialog().querySelector('.vcs-dialog-commit')).includes(tileTopic))
-    const select = dialog().querySelector('[id="vcs-ref-strategy"]')
-    assert.equal(select.props.value, 'default')
-    select.props.onChange({ currentTarget: { value: 'no-ff' } })
-    dialog().querySelector('[type="checkbox"]').props.onChange({ currentTarget: { checked: true } })
+    assert.ok(textOf(dialog()!.querySelector('.vcs-dialog-commit')).includes(tileTopic))
+    const select = dialog()!.querySelector('[id="vcs-ref-strategy"]')
+    assert.equal(select!.props.value, 'default')
+    select!.props.onChange({ currentTarget: { value: 'no-ff' } })
+    dialog()!.querySelector('[type="checkbox"]')!.props.onChange({ currentTarget: { checked: true } })
     submit()
     await harness.settle()
     assert.deepEqual(writes, [['/api/vcs.commit-op', {
@@ -4189,7 +4242,7 @@ test('commit row merge keeps the subject and sends the paused choice with the di
     assert.ok(!dialog())
     const pending = body.querySelector('.vcs-panel-result')
     assert.ok(pending, 'the next steps must be readable outside the single-line history header')
-    assert.equal(pending.getAttribute('role'), 'status')
+    assert.equal(pending!.getAttribute('role'), 'status')
     assert.match(textOf(pending), /refs\.mergePending.*main.*2222222/u)
     assert.equal(body.querySelectorAll('.vcs-notice').length, 1)
   })
@@ -4205,15 +4258,15 @@ test('targeted pull shows the fetch step, refreshes after a blocked merge and ex
     } : {},
     write: (_route, _request, json) => json({ error: { code: 'merge-blocked', fetched: tileLoose, path: 'keep.txt' } }, 409),
   }, async ({ harness, body, chip, bar, dialog, submit, reads, writes, scopeId, escape }) => {
-    harness.mouseClick(chip(tileAlpha, remote.name))
+    harness.mouseClick(chip(tileAlpha, remote.name)!)
     await harness.settle()
-    harness.mouseClick(bar().querySelectorAll('.vcs-button').find(item => item.attributes.get('aria-label') === 'tile.actions'))
+    harness.mouseClick(bar()!.querySelectorAll('.vcs-button').find(item => item.attributes.get('aria-label') === 'tile.actions')!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.pullRemote')))
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item).startsWith('branch.pullRemote'))!)
     await harness.settle()
-    const strategy = () => dialog().querySelector('[id="vcs-ref-strategy"]')
-    assert.equal(strategy().props.value, 'default')
-    strategy().props.onChange({ currentTarget: { value: 'squash' } })
+    const strategy = () => dialog()!.querySelector('[id="vcs-ref-strategy"]')
+    assert.equal(strategy()!.props.value, 'default')
+    strategy()!.props.onChange({ currentTarget: { value: 'squash' } })
     assert.match(textOf(dialog()), /branch\.pullText.*origin\/topic/u)
     assert.match(textOf(dialog()), /refForm\.squashHint/u)
     const before = reads.status.length
@@ -4225,7 +4278,7 @@ test('targeted pull shows the fetch step, refreshes after a blocked merge and ex
     }]])
     assert.ok(reads.status.length > before)
     assert.match(textOf(dialog()), /error\.pullPartial.*3333333.*error\.mergeObstructed.*keep\.txt/u)
-    strategy().props.onChange({ currentTarget: { value: 'default' } })
+    strategy()!.props.onChange({ currentTarget: { value: 'default' } })
     assert.match(textOf(dialog()), /error\.pullPartial/u)
     submit()
     await harness.settle()
@@ -4245,9 +4298,9 @@ test('reset confirms the displayed checkout and requires a fresh decision on a s
   }, async ({ harness, body, dialog, submit, writes, escape }) => {
     const open = async () => {
       const row = body.querySelectorAll('.vcs-timeline-row').find(item => textOf(item).includes(tileTopic.slice(0, 7)))
-      openContextMenu(row)
+      openContextMenu(row!)
       await harness.settle()
-      harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.reset'))
+      harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.reset')!)
       await harness.settle()
     }
     await open()
@@ -4259,7 +4312,7 @@ test('reset confirms the displayed checkout and requires a fresh decision on a s
     assert.deepEqual(writes[0][1].expected, { worktree: tileAlpha, ref: 'refs/heads/main', head: tileMain })
     assert.equal(writes[0][1].sha, tileTopic)
     assert.match(textOf(dialog()), /error.checkoutStale.*refs\/heads\/other.*3333333/u)
-    dialog().querySelector('[id="vcs-reset-mode"]').props.onChange({ currentTarget: { value: 'mixed' } })
+    dialog()!.querySelector('[id="vcs-reset-mode"]')!.props.onChange({ currentTarget: { value: 'mixed' } })
     await harness.settle()
     assert.match(textOf(dialog()), /error.checkoutStale/u)
     submit()
@@ -4276,10 +4329,10 @@ test('choosing another reset mode clears only the hard reset obstruction', async
     width: 1200, panelState: { layout: 'repos' },
     write: (_route, _request, json) => json({ error: { code: 'checkout-obstructed', path: 'local.data' } }, 409),
   }, async ({ harness, body, dialog, submit, writes }) => {
-    const mode = value => dialog().querySelector('[id="vcs-reset-mode"]').props.onChange({ currentTarget: { value } })
-    openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(item => textOf(item).includes(tileTopic.slice(0, 7))))
+    const mode = (value: any) => dialog()!.querySelector('[id="vcs-reset-mode"]')!.props.onChange({ currentTarget: { value } })
+    openContextMenu(body.querySelectorAll('.vcs-timeline-row').find(item => textOf(item).includes(tileTopic.slice(0, 7)))!)
     await harness.settle()
-    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.reset'))
+    harness.mouseClick(body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'commit.reset')!)
     await harness.settle()
     mode('hard')
     await harness.settle()
@@ -4310,21 +4363,21 @@ test('overview rows open a context menu on Sync without changing panel selection
       return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
     },
   }, async ({ harness, body, dialog, reads, writes, scopeId }) => {
-    const row = path => body.querySelector(`[data-overview-key="repo:${path}"]`)
-    const rowSync = path => row(path)?.querySelector('.vcs-overview-sync') ?? null
+    const row = (path: any) => body.querySelector(`[data-overview-key="repo:${path}"]`)
+    const rowSync = (path: any) => row(path)?.querySelector('.vcs-overview-sync') ?? null
     const selected = () => textOf(body.querySelector('.vcs-repo-title'))
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
     assert.equal(selected(), 'alpha')
     assert.ok(body.querySelector('.vcs-fetch-button') == null, 'no standalone fetch buttons exist')
     assert.ok(rowSync('/fixture/detached') == null, 'detached repository cannot sync')
-    assert.equal(rowSync(tileBeta).attributes.get('aria-haspopup'), undefined)
+    assert.equal(rowSync(tileBeta)!.attributes.get('aria-haspopup'), undefined)
     // Let the initial watch catch-up settle before measuring the fetch's own reads.
     await new Promise(resolve => { setTimeout(resolve, 180) })
     await harness.settle()
     reads.overview.length = 0
 
-    rowSync(tileBeta).focus()
-    harness.keyDown(rowSync(tileBeta), 'F10', { shiftKey: true })
+    rowSync(tileBeta)!.focus()
+    harness.keyDown(rowSync(tileBeta)!, 'F10', { shiftKey: true })
     await harness.settle()
     assert.ok(dialog() == null)
     const items = menuItems()
@@ -4335,22 +4388,22 @@ test('overview rows open a context menu on Sync without changing panel selection
     assert.ok(dialog() == null)
     assert.equal(selected(), 'alpha')
     assert.ok(harness.document.activeElement === rowSync(tileBeta), 'focus returns to row sync button')
-    assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), 'true', 'keeps turning until the debounced overview reread finishes')
-    assert.match(textOf(row(tileBeta).querySelector('[role="status"]')), /fetch\.fetched:.*origin/u)
+    assert.equal(rowSync(tileBeta)!.attributes.get('aria-busy'), 'true', 'keeps turning until the debounced overview reread finishes')
+    assert.match(textOf(row(tileBeta)!.querySelector('[role="status"]')), /fetch\.fetched:.*origin/u)
     await new Promise(resolve => { setTimeout(resolve, 430) })
     await harness.settle()
-    assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), undefined, 'spinner clears once overview rereads')
+    assert.equal(rowSync(tileBeta)!.attributes.get('aria-busy'), undefined, 'spinner clears once overview rereads')
     assert.ok(reads.overview.includes(tileBeta), 'the inactive repository is reread directly')
     assert.deepEqual(reads.overview, [tileBeta], 'fetch does not start another overview scan')
 
     // Failed manual fetch stops turning immediately instead of waiting for a nonexistent reread.
     failBetaFetch = true
-    openContextMenu(rowSync(tileBeta), 24, 32)
+    openContextMenu(rowSync(tileBeta)!, 24, 32)
     await harness.settle()
     harness.mouseClick(menuItems()[0])
     await harness.settle()
-    assert.equal(rowSync(tileBeta).attributes.get('aria-busy'), undefined, 'spinner clears immediately when fetch fails')
-    assert.equal(textOf(row(tileBeta).querySelector('[role="alert"]')), 'error.remoteFailed')
+    assert.equal(rowSync(tileBeta)!.attributes.get('aria-busy'), undefined, 'spinner clears immediately when fetch fails')
+    assert.equal(textOf(row(tileBeta)!.querySelector('[role="alert"]')), 'error.remoteFailed')
   })
 })
 
@@ -4358,7 +4411,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
   const unpub = tileRepo(tileAlpha, [], undefined, null)
   unpub.pointers[0] = { ...unpub.pointers[0], upstream: null, track: null }
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 1, behind: 2 })
-  const holdAlpha = Promise.withResolvers()
+  const holdAlpha = Promise.withResolvers<void>()
   try {
     await withGitPanel([unpub, beta], {
       width: 1200, panelState: { layout: 'repos' },
@@ -4388,18 +4441,18 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
         return json({ upstream: 'origin/main', pulled: 2, pushed: 1 })
       },
     }, async ({ harness, body, dialog, submit, escape, writes }) => {
-      const headerSync = () => body.querySelector('.vcs-sidebar').querySelector('.vcs-sync')
-      const rowSync = path => body.querySelector(`[data-overview-key="repo:${path}"]`)?.querySelector('.vcs-overview-sync')
+      const headerSync = () => body.querySelector('.vcs-sidebar')!.querySelector('.vcs-sync')
+      const rowSync = (path: any) => body.querySelector(`[data-overview-key="repo:${path}"]`)?.querySelector('.vcs-overview-sync')
       const menu = () => body.querySelector('.vcs-ref-ops')
       const menuItems = () => menu()?.querySelectorAll('[data-ops-item]') ?? []
 
       assert.ok(body.querySelector('.vcs-fetch-button') == null)
-      assert.equal(headerSync().attributes.get('aria-haspopup'), undefined)
-      assert.equal(headerSync().attributes.get('aria-disabled'), 'true', 'left-click disabled without upstream')
-      assert.equal(headerSync().attributes.get('aria-description'), 'top.syncMenuHint')
+      assert.equal(headerSync()!.attributes.get('aria-haspopup'), undefined)
+      assert.equal(headerSync()!.attributes.get('aria-disabled'), 'true', 'left-click disabled without upstream')
+      assert.equal(headerSync()!.attributes.get('aria-description'), 'top.syncMenuHint')
 
       // Without an upstream, right-click opens the menu with Fetch and Push enabled, and Pull / Pull (rebase) disabled.
-      openContextMenu(headerSync(), 20, 30)
+      openContextMenu(headerSync()!, 20, 30)
       await harness.settle()
       const noUpstreamItems = menuItems()
       assert.deepEqual(noUpstreamItems.map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
@@ -4416,7 +4469,7 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       await escape()
       assert.equal(writes.length, 0)
       assert.ok(harness.document.activeElement === headerSync())
-      openContextMenu(headerSync())
+      openContextMenu(headerSync()!)
       await harness.settle()
       harness.mouseClick(menuItems()[3])
       await harness.settle()
@@ -4429,13 +4482,13 @@ test('header and tiled Sync buttons expose fetch, pull, pull-rebase, and push vi
       assert.match(textOf(body.querySelector('.vcs-notice')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
 
       // Start an in-flight fetch on Alpha, verify Beta's sync menu is NOT disabled by Alpha's write lock.
-      openContextMenu(headerSync(), 20, 30)
+      openContextMenu(headerSync()!, 20, 30)
       await harness.settle()
       harness.mouseClick(menuItems()[0])
       await harness.settle()
-      assert.equal(headerSync().attributes.get('aria-busy'), 'true')
+      assert.equal(headerSync()!.attributes.get('aria-busy'), 'true')
 
-      openContextMenu(rowSync(tileBeta), 20, 40)
+      openContextMenu(rowSync(tileBeta)!, 20, 40)
       await harness.settle()
       assert.ok(menuItems().every(item => item.attributes.get('aria-disabled') === undefined),
         'repo A write must not lock repo B sync menu')
@@ -4468,39 +4521,39 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
     const summary = () => body.querySelector('.vcs-batch-note')
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
     const chooseFromMenu = async (index: number) => {
-      openContextMenu(allSync(), 20, 20)
+      openContextMenu(allSync()!, 20, 20)
       await harness.settle()
       harness.mouseClick(menuItems()[index])
       await harness.settle()
     }
 
-    assert.equal(allSync().attributes.get('aria-haspopup'), undefined)
-    assert.equal(allSync().dataset.mode, 'sync')
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
-    allSync().focus()
-    harness.keyDown(allSync(), 'F10', { shiftKey: true })
+    assert.equal(allSync()!.attributes.get('aria-haspopup'), undefined)
+    assert.equal(allSync()!.dataset.mode, 'sync')
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
+    allSync()!.focus()
+    harness.keyDown(allSync()!, 'F10', { shiftKey: true })
     await harness.settle()
     const items = menuItems()
     assert.deepEqual(items.map(textOf), ['all.modeSync', 'all.modeFetch', 'all.modePull', 'all.modePush', 'all.menuPullRebaseOnce'])
     assert.deepEqual(items.map(item => item.attributes.get('role')), ['menuitemradio', 'menuitemradio', 'menuitemradio', 'menuitemradio', 'menuitem'])
     assert.deepEqual(items.map(item => item.attributes.get('aria-checked')), ['true', 'false', 'false', 'false', undefined])
     // The modes form a named group with no visible heading of their own, under the menu's title.
-    const group = items[0].parentElement.parentElement
-    assert.equal(group.attributes.get('role'), 'group')
-    assert.equal(group.attributes.get('aria-label'), 'all.modeHeading')
-    assert.ok(group.querySelector('.vcs-picker-section-header') == null)
+    const group = items[0].parentElement!.parentElement
+    assert.equal(group!.attributes.get('role'), 'group')
+    assert.equal(group!.attributes.get('aria-label'), 'all.modeHeading')
+    assert.ok(group!.querySelector('.vcs-picker-section-header') == null)
 
     // Choosing a mode writes nothing: it only becomes the next click.
     harness.mouseClick(items[1])
     await harness.settle()
     assert.ok(body.querySelector('.vcs-ref-ops') == null)
-    assert.deepEqual(writes, [])
-    assert.equal(allSync().dataset.mode, 'fetch')
-    assert.equal(allSync().attributes.get('aria-label'), 'all.fetch:{"ahead":"0","behind":"0"}')
+    assert.deepEqual<any>(writes, [])
+    assert.equal(allSync()!.dataset.mode, 'fetch')
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.fetch:{"ahead":"0","behind":"0"}')
     assert.ok(harness.document.activeElement === allSync(), 'focus returns to the batch sync button')
     assert.equal(persisted().batchMode, 'fetch')
 
-    harness.mouseClick(allSync())
+    harness.mouseClick(allSync()!)
     await harness.settle()
     assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.fetch').map(([, payload]) => payload.repo),
       [tileAlpha, '/fixture/detached'])
@@ -4512,14 +4565,14 @@ test('the batch sync menu picks the remembered click action, and runs rebase onl
       [[tileAlpha, 'pull-rebase']])
     assert.match(textOf(summary()), /all\.pullRebaseResult:\{"succeeded":"1","failed":"0","skipped":"1"\}/u)
     assert.match(textOf(summary()), /all\.pulledCommits\.other:\{"count":"2"\}/u)
-    assert.equal(allSync().dataset.mode, 'fetch')
+    assert.equal(allSync()!.dataset.mode, 'fetch')
 
     // A pull or push mode shows only the side it would move.
     await chooseFromMenu(2)
-    assert.equal(allSync().attributes.get('aria-label'), 'all.pull:{"ahead":"0","behind":"2"}')
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.pull:{"ahead":"0","behind":"2"}')
     await chooseFromMenu(3)
-    assert.equal(allSync().attributes.get('aria-label'), 'all.push:{"ahead":"1","behind":"0"}')
-    harness.mouseClick(allSync())
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.push:{"ahead":"1","behind":"0"}')
+    harness.mouseClick(allSync()!)
     await harness.settle()
     assert.deepEqual(writes.filter(([path]) => path === '/api/vcs.sync').at(-1)?.[1].mode, 'push')
     assert.match(textOf(summary()), /all\.pushResult:\{"succeeded":"1","failed":"0","skipped":"1"\}/u)
@@ -4559,34 +4612,34 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     const chip = (rule: string) => body.querySelector(`.vcs-state-chip[data-state="${rule}"]`)
     const row = (path: string) => body.querySelector(`[data-overview-key="repo:${path}"]`)
     const shown = () => [tileAlpha, tileBeta, tileGamma, tileDelta].filter(path => row(path) !== null)
-    const step = async () => { harness.mouseClick(scope()); await harness.settle() }
+    const step = async () => { harness.mouseClick(scope()!); await harness.settle() }
     const scopeWrites = () => writes.filter(([path]) => path === '/api/vcs.batch-scope').map(([, payload]) => payload.batchScope)
 
     // The scope comes before the action in the header's tools.
-    const tools = [...allSync().parentElement.children]
+    const tools = [...allSync()!.parentElement!.children]
     assert.ok(tools.indexOf(scope()) >= 0 && tools.indexOf(scope()) < tools.indexOf(allSync()))
-    assert.equal(scope().dataset.scope, 'all')
-    assert.equal(scope().attributes.get('aria-label'), 'all.scopeLabel')
-    assert.equal(scope().attributes.get('aria-description'), 'all.scopeAll.other:{"count":"4"}')
+    assert.equal(scope()!.dataset.scope, 'all')
+    assert.equal(scope()!.attributes.get('aria-label'), 'all.scopeLabel')
+    assert.equal(scope()!.attributes.get('aria-description'), 'all.scopeAll.other:{"count":"4"}')
     assert.equal(textOf(scope()), '4')
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"4","behind":"6"}')
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.sync:{"ahead":"4","behind":"6"}')
 
     await step()
-    assert.equal(scope().dataset.scope, 'active')
+    assert.equal(scope()!.dataset.scope, 'active')
     assert.equal(textOf(scope()), '2')
     assert.equal(persisted().batchScope, undefined, 'the batch scope lives in the workspace config, not sessionStorage')
     assert.deepEqual(scopeWrites(), ['active'])
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"2","behind":"1"}')
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.sync:{"ahead":"2","behind":"1"}')
 
     // Clean keeps the repositories whose sync moves one way, dormant or not.
     await step()
-    assert.equal(scope().dataset.scope, 'clean')
-    assert.equal(scope().attributes.get('aria-description'), 'all.scopeClean.other:{"total":"4","count":"2"}')
+    assert.equal(scope()!.dataset.scope, 'clean')
+    assert.equal(scope()!.attributes.get('aria-description'), 'all.scopeClean.other:{"total":"4","count":"2"}')
     assert.equal(textOf(scope()), '2')
     assert.deepEqual(scopeWrites(), ['active', 'clean'])
-    assert.equal(allSync().attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
+    assert.equal(allSync()!.attributes.get('aria-label'), 'all.sync:{"ahead":"1","behind":"2"}')
 
-    harness.mouseClick(allSync())
+    harness.mouseClick(allSync()!)
     await harness.settle()
     assert.deepEqual(
       writes.filter(([path]) => path === '/api/vcs.sync').map(([, payload]) => payload.repo),
@@ -4599,21 +4652,21 @@ test('the batch scope steps from all to active to clean, apart from the rule fil
     // The chips narrow the list with the same rules, one at a time, and leave the scope as it is.
     assert.match(textOf(chip('active')), /overview\.activeFilter\s*2/u)
     assert.match(textOf(chip('clean')), /overview\.cleanFilter\s*2/u)
-    harness.mouseClick(chip('clean'))
+    harness.mouseClick(chip('clean')!)
     await harness.settle()
-    assert.equal(chip('clean').attributes.get('aria-pressed'), 'true')
+    assert.equal(chip('clean')!.attributes.get('aria-pressed'), 'true')
     assert.deepEqual(shown(), [tileAlpha, tileDelta])
-    harness.mouseClick(chip('active'))
+    harness.mouseClick(chip('active')!)
     await harness.settle()
-    assert.deepEqual([chip('active').attributes.get('aria-pressed'), chip('clean').attributes.get('aria-pressed')], ['true', 'false'])
+    assert.deepEqual([chip('active')!.attributes.get('aria-pressed'), chip('clean')!.attributes.get('aria-pressed')], ['true', 'false'])
     assert.deepEqual(shown(), [tileAlpha, tileGamma])
     await step()
-    assert.equal(scope().dataset.scope, 'all')
+    assert.equal(scope()!.dataset.scope, 'all')
     assert.deepEqual(scopeWrites(), ['active', 'clean', 'all'])
-    assert.equal(chip('active').attributes.get('aria-pressed'), 'true')
-    harness.mouseClick(chip('active'))
+    assert.equal(chip('active')!.attributes.get('aria-pressed'), 'true')
+    harness.mouseClick(chip('active')!)
     await harness.settle()
-    assert.equal(chip('active').attributes.get('aria-pressed'), 'false')
+    assert.equal(chip('active')!.attributes.get('aria-pressed'), 'false')
     assert.ok(row(tileBeta) !== null)
   })
 })
@@ -4629,13 +4682,13 @@ test('a narrowed scope with nothing to sync says so and keeps the batch from run
   }, async ({ harness, body, writes }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')
     const allSync = () => body.querySelector('.vcs-batch-sync')
-    assert.equal(scope().dataset.scope, 'clean')
+    assert.equal(scope()!.dataset.scope, 'clean')
     assert.equal(textOf(scope()), '0')
     assert.ok((body.querySelector('.vcs-state-chip[data-state="clean"]')) == null, 'a zero clean chip hides')
-    assert.equal(allSync().attributes.get('aria-description'), 'all.noCleanTargets')
-    harness.mouseClick(allSync())
+    assert.equal(allSync()!.attributes.get('aria-description'), 'all.noCleanTargets')
+    harness.mouseClick(allSync()!)
     await harness.settle()
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   })
 })
 
@@ -4661,11 +4714,11 @@ test('a batch scope save retries after another window edits the workspace config
     },
   }, async ({ harness, body }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')
-    assert.equal(scope().dataset.scope, 'all')
-    harness.mouseClick(scope())
+    assert.equal(scope()!.dataset.scope, 'all')
+    harness.mouseClick(scope()!)
     await harness.settle()
     assert.equal(attempts, 2)
-    assert.equal(scope().dataset.scope, 'active')
+    assert.equal(scope()!.dataset.scope, 'active')
   })
 })
 
@@ -4681,9 +4734,9 @@ test('a failed batch scope save reverts the displayed scope and reports the fail
     },
   }, async ({ harness, body }) => {
     const scope = () => body.querySelector('.vcs-batch-scope')
-    harness.mouseClick(scope())
+    harness.mouseClick(scope()!)
     await harness.settle()
-    assert.equal(scope().dataset.scope, 'all')
+    assert.equal(scope()!.dataset.scope, 'all')
     assert.match(textOf(body), /error\.repositoryConfigWriteFailed/u)
   })
 })
@@ -4692,7 +4745,7 @@ test('tiled column headers and action bar sync button expose sync and context me
   const unpub = tileRepo(tileAlpha, [], undefined, null)
   unpub.pointers[0] = { ...unpub.pointers[0], upstream: null, track: null }
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 0, behind: 2 })
-  const destination = Promise.withResolvers()
+  const destination = Promise.withResolvers<any>()
   await withGitPanel([unpub, beta], {
     expanded: [tileAlpha],
     read: query => query.pathname === '/api/vcs.remotes' ? destination.promise : {},
@@ -4703,24 +4756,24 @@ test('tiled column headers and action bar sync button expose sync and context me
       return json({ upstream: 'origin/main', pulled: 2, pushed: 0 })
     },
   }, async ({ harness, body, chip, action, dialog, submit, writes }) => {
-    const colSync = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync')
-    const colNote = path => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync-note')
+    const colSync = (path: any) => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync')
+    const colNote = (path: any) => body.querySelector(`.vcs-tile-column[data-repository="${path}"]`)?.querySelector('.vcs-tile-sync-note')
     const menuItems = () => body.querySelector('.vcs-ref-ops')?.querySelectorAll('[data-ops-item]') ?? []
 
     assert.ok(body.querySelector('.vcs-fetch-button') == null)
     assert.ok(colSync(tileAlpha))
     assert.ok(colSync(tileBeta))
-    assert.equal(colSync(tileBeta).attributes.get('aria-haspopup'), undefined)
+    assert.equal(colSync(tileBeta)!.attributes.get('aria-haspopup'), undefined)
 
     // Left-click tiled column Sync syncs that repository directly and shows column notice.
-    harness.mouseClick(colSync(tileBeta))
+    harness.mouseClick(colSync(tileBeta)!)
     await harness.settle()
     assert.deepEqual(writes[0], ['/api/vcs.sync', { scopeId: 'tiled-git', repo: tileBeta }])
     assert.match(textOf(colNote(tileBeta)), /^sync\.pulled\.other:/u)
 
     // Right-click tiled column Sync runs Fetch in place and restores focus to column Sync button.
-    colSync(tileBeta).focus()
-    openContextMenu(colSync(tileBeta), 20, 20)
+    colSync(tileBeta)!.focus()
+    openContextMenu(colSync(tileBeta)!, 20, 20)
     await harness.settle()
     assert.deepEqual(menuItems().map(textOf), ['sync.menuFetch', 'sync.menuPull', 'sync.menuPullRebase', 'sync.menuPush'])
     harness.mouseClick(menuItems()[0])
@@ -4730,14 +4783,14 @@ test('tiled column headers and action bar sync button expose sync and context me
     assert.equal(textOf(colNote(tileBeta)), 'fetch.fetched:{"remote":"origin"}')
 
     // ActionBar sync button (even when disabled for left-click due to no upstream) opens menu via Shift+F10 and publishes.
-    harness.mouseClick(chip(tileAlpha, 'main'))
+    harness.mouseClick(chip(tileAlpha, 'main')!)
     await harness.settle()
     const syncBarBtn = action('sync')
-    assert.equal(syncBarBtn.attributes.get('aria-disabled'), 'true')
-    assert.match(syncBarBtn.attributes.get('aria-description'), /top.syncNoUpstream.*\ntop.syncMenuHint/u)
-    assert.equal(syncBarBtn.attributes.get('aria-haspopup'), undefined)
-    syncBarBtn.focus()
-    harness.keyDown(syncBarBtn, 'F10', { shiftKey: true })
+    assert.equal(syncBarBtn!.attributes.get('aria-disabled'), 'true')
+    assert.match(syncBarBtn!.attributes.get('aria-description')!, /top.syncNoUpstream.*\ntop.syncMenuHint/u)
+    assert.equal(syncBarBtn!.attributes.get('aria-haspopup'), undefined)
+    syncBarBtn!.focus()
+    harness.keyDown(syncBarBtn!, 'F10', { shiftKey: true })
     await harness.settle()
     const items = menuItems()
     assert.equal(items[0].attributes.get('aria-disabled'), undefined)
@@ -4758,7 +4811,7 @@ test('tiled column headers and action bar sync button expose sync and context me
       scopeId: 'tiled-git', repo: tileAlpha, mode: 'push', publish: { branch: 'main', remote: 'origin' },
     }])
     const alphaHead = body.querySelectorAll('.vcs-tile-column').find(column => column.dataset.repository === tileAlpha)
-    assert.match(textOf(alphaHead.querySelector('.vcs-tile-sync-note')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
+    assert.match(textOf(alphaHead!.querySelector('.vcs-tile-sync-note')), /^sync\.published:\{"upstream":"origin\/main"\}/u)
   })
 })
 
@@ -4772,7 +4825,7 @@ test('first push from a different repository row keeps the confirmed target visi
     write: (_route, _request, json) => json({ error: { code: 'publish-stale' } }, 409),
   }, async ({ harness, body, dialog, submit, writes, escape }) => {
     const row = body.querySelector(`[data-overview-key="repo:${tileBeta}"]`)
-    openContextMenu(row.querySelector('.vcs-overview-sync'))
+    openContextMenu(row!.querySelector('.vcs-overview-sync')!)
     await harness.settle()
     harness.mouseClick(body.querySelectorAll('[data-ops-item]')[3])
     await harness.settle()
@@ -4789,7 +4842,7 @@ test('first push from a different repository row keeps the confirmed target visi
 })
 
 test('automatic fetch waits for the panel, document and window, then reattempts on return without showing failures', async () => {
-  const answer = Promise.withResolvers()
+  const answer = Promise.withResolvers<void>()
   await withGitPanel([tileRepo(tileAlpha, [])], {
     panelState: { layout: 'history' },
     async write(path, request, json) {
@@ -4800,7 +4853,7 @@ test('automatic fetch waits for the panel, document and window, then reattempts 
     },
   }, async ({ harness, body, mountPanel, writes }) => {
     let focused = false
-    harness.document.hasFocus = () => focused
+    ;(harness.document as any).hasFocus = () => focused
     mountPanel({ visible: false })
     focused = true
     harness.dispatchWindow('focus')
@@ -4844,7 +4897,7 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
   const alpha = tileRepo(tileAlpha, [], undefined, { ahead: 0, behind: 2 })
   const beta = tileRepo(tileBeta, [], undefined, { ahead: 3, behind: 0 })
   const detached = tileRepo('/fixture/detached', [], [tileTree('/fixture/detached', { branch: null })])
-  const first = Promise.withResolvers()
+  const first = Promise.withResolvers<void>()
   try {
     await withGitPanel([alpha, beta, detached], {
       width: 1200, panelState: { layout: 'repos' },
@@ -4857,36 +4910,36 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
         return json({ upstream: 'origin/main', pulled: 0, pushed: 1 })
       },
     }, async ({ harness, body, writes, reads, persisted }) => {
-      const q = selector => body.querySelector(selector)
+      const q = (selector: any) => body.querySelector(selector)
       const button = () => q('.vcs-batch-sync')
       const summary = () => q('.vcs-batch-note')
-      const tallies = () => summary().querySelectorAll('.vcs-batch-tally').map(tally => {
+      const tallies = () => summary()!.querySelectorAll('.vcs-batch-tally').map(tally => {
         assert.equal(tally.attributes.get('aria-hidden'), 'true')
         return [tally.dataset.tone, textOf(tally)]
       })
-      q('[aria-label="overview.searchLabel"]').props.onChange({ target: { value: 'no matching rows' } })
+      q('[aria-label="overview.searchLabel"]')!.props.onChange({ target: { value: 'no matching rows' } })
       await harness.settle()
       assert.equal(q(`[data-repository="${tileBeta}"]`), null)
       // The header's sync sits in the tab order, outside the list's roving cursor.
-      assert.equal(button().props.tabIndex, undefined)
+      assert.equal(button()!.props.tabIndex, undefined)
       assert.equal(textOf(summary()), '')
-      assert.equal(summary().attributes.get('role'), 'status')
+      assert.equal(summary()!.attributes.get('role'), 'status')
       // The result ends the tools row's start, after every button there, and stays out of the title row.
-      const head = q('.vcs-repos-column').querySelector('.vcs-column-head')
-      assert.ok([...head.querySelector('.vcs-column-tools-start').children].at(-1) === summary())
-      assert.ok(head.querySelector('.vcs-column-title-row').querySelector('.vcs-batch-note') == null)
-      assert.equal(button().attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"2"}')
-      assert.equal(textOf(button().querySelector('.vcs-ahead')), '3')
-      assert.equal(textOf(button().querySelector('.vcs-behind')), '2')
-      button().focus()
+      const head = q('.vcs-repos-column')!.querySelector('.vcs-column-head')
+      assert.ok([...head!.querySelector('.vcs-column-tools-start')!.children].at(-1) === summary())
+      assert.ok(head!.querySelector('.vcs-column-title-row')!.querySelector('.vcs-batch-note') == null)
+      assert.equal(button()!.attributes.get('aria-label'), 'all.sync:{"ahead":"3","behind":"2"}')
+      assert.equal(textOf(button()!.querySelector('.vcs-ahead')), '3')
+      assert.equal(textOf(button()!.querySelector('.vcs-behind')), '2')
+      button()!.focus()
       const overviewReads = reads.overview.length
-      harness.keyClick(button())
+      harness.keyClick(button()!)
       await harness.settle()
       assert.equal(textOf(summary()), 'top.syncing')
       assert.deepEqual(tallies(), [], 'a running batch shows no counts yet')
-      assert.equal(button().attributes.get('aria-busy'), 'true')
+      assert.equal(button()!.attributes.get('aria-busy'), 'true')
       assert.ok(harness.document.activeElement === button())
-      harness.mouseClick(button())
+      harness.mouseClick(button()!)
       assert.deepEqual(writes.map(([, payload]) => payload.repo), [tileAlpha, tileBeta])
       first.resolve()
       await harness.settle()
@@ -4894,14 +4947,14 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
       assert.equal(persisted().timelineScope, 'repository')
       assert.equal(persisted().repo, tileAlpha)
       assert.ok(harness.document.activeElement === button())
-      assert.equal(button().attributes.get('aria-busy'), undefined)
+      assert.equal(button()!.attributes.get('aria-busy'), undefined)
       assert.match(textOf(summary()), /all.syncResult:\{"succeeded":"1","failed":"1","skipped":"1"\}/u)
       assert.match(textOf(summary()), /all.syncCommits:\{"pushed":"1","pulled":"0"\}/u)
-      assert.match(summary().attributes.get('title'), /\/fixture\//u)
+      assert.match(summary()!.attributes.get('title')!, /\/fixture\//u)
       // On screen the sentence is two counts; the sentence itself is for assistive technology and the tooltip.
       assert.deepEqual(tallies(), [['success', '1'], ['error', '1']])
-      assert.match(textOf(summary().querySelector('.vcs-sr-only')), /all.syncResult/u)
-      assert.match(summary().attributes.get('title'), /all.syncResult/u)
+      assert.match(textOf(summary()!.querySelector('.vcs-sr-only')), /all.syncResult/u)
+      assert.match(summary()!.attributes.get('title')!, /all.syncResult/u)
       assert.equal(reads.overview.length, overviewReads + 1)
     })
   } finally {
@@ -4912,34 +4965,34 @@ test('All repositories syncs hidden rows, keeps keyboard focus, and summarizes m
 test('an overview row sync is unavailable while another write holds its repository', async () => {
   const topic = tilePointer('topic', tileTopic, { ahead: 2, unique: 2, upstream: 'origin/topic' })
   const alpha = tileRepo(tileAlpha, [topic], undefined, { ahead: 0, behind: 1 })
-  const push = Promise.withResolvers()
+  const push = Promise.withResolvers<void>()
   try {
     await withGitPanel([alpha, tileRepo(tileBeta, [])], {
       width: 1200, panelState: { layout: 'repos' },
-      async write(path, body, json) {
+      async write(path, _body, json) {
         assert.equal(path, '/api/vcs.branch')
         await push.promise
         return json({ action: 'push', branch: 'topic', remote: 'origin' })
       },
     }, async ({ harness, body, writes }) => {
-      const rowSync = () => body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`).querySelector('.vcs-overview-sync')
+      const rowSync = () => body.querySelector(`[data-overview-key="repo:${tileAlpha}"]`)!.querySelector('.vcs-overview-sync')
       const chip = body.querySelectorAll('[data-pointer-id]').find(element => element.dataset.pointerId.endsWith('\0topic'))
-      chip.props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {}, currentTarget: chip })
+      chip!.props.onContextMenu({ clientX: 20, clientY: 20, preventDefault() {}, stopPropagation() {}, currentTarget: chip })
       await harness.settle()
       const pushItem = body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'branch.push → origin/topic')
       assert.ok(pushItem)
-      harness.mouseClick(pushItem)
+      harness.mouseClick(pushItem!)
       await harness.settle()
       assert.deepEqual(writes.map(([path]) => path), ['/api/vcs.branch'])
-      assert.equal(rowSync().attributes.get('aria-disabled'), 'true')
-      assert.equal(rowSync().attributes.get('aria-busy'), undefined)
-      assert.equal(rowSync().props.title, 'branch.pushing')
-      harness.mouseClick(rowSync())
+      assert.equal(rowSync()!.attributes.get('aria-disabled'), 'true')
+      assert.equal(rowSync()!.attributes.get('aria-busy'), undefined)
+      assert.equal(rowSync()!.props.title, 'branch.pushing')
+      harness.mouseClick(rowSync()!)
       await harness.settle()
       assert.deepEqual(writes.map(([path]) => path), ['/api/vcs.branch'], 'the blocked control does not write')
       push.resolve()
       await harness.settle()
-      assert.equal(rowSync().attributes.get('aria-disabled'), undefined)
+      assert.equal(rowSync()!.attributes.get('aria-disabled'), undefined)
     })
   } finally {
     push.resolve()
@@ -4957,10 +5010,11 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
   let blockUndo = false
   const action = { id: 'action-1', scope: 'unstaged', path, lineCount: 1 }
   const history = () => ({ undo: hasHistory && staged ? action : null, redo: hasHistory && !staged ? action : null })
-  const writes = []
+  const writes: any[] = []
   const entry = { path, status: 'M', added: 1, deleted: 1 }
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  globalThis.fetch = async (url, init) => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     switch (parsed.pathname) {
       case '/api/vcs.repositories':
@@ -4979,16 +5033,16 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
             oldLines: staged && parsed.searchParams.get('scope') !== 'staged' ? 3 : 2,
             newLines: staged && parsed.searchParams.get('scope') === 'staged' ? 3 : 2 }] })
       case '/api/vcs.stage': {
-        const write = JSON.parse(init.body)
-        assert.equal(init.method, 'POST')
+        const write = JSON.parse(init!.body as string)
+        assert.equal(init!.method, 'POST')
         writes.push(write)
         staged = write.scope !== 'staged'
         hasHistory = true
         return json({ scope: write.scope, path })
       }
       case '/api/vcs.stage-history': {
-        const write = JSON.parse(init.body)
-        assert.equal(init.method, 'POST')
+        const write = JSON.parse(init!.body as string)
+        assert.equal(init!.method, 'POST')
         writes.push(write)
         if (blockUndo) {
           return { ok: false, status: 409, async json() { return { error: { code: 'stage-history-stale' } } } }
@@ -4998,22 +5052,22 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
       }
       default: throw new Error(`unexpected route: ${parsed.pathname}`)
     }
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'stage-session', t }))
     await harness.settle()
     const body = harness.document.body
     // The staging layout is a Render menu option: each use opens the menu, reads or toggles it, and closes it.
-    const stagingOption = async run => {
-      harness.mouseClick(body.querySelector('[aria-label="detail.render"]'))
+    const stagingOption = async (run: any) => {
+      harness.mouseClick(body.querySelector('[aria-label="detail.render"]')!)
       await harness.settle()
       const result = run(body.querySelector('[data-render-option="staging"]'))
       harness.keyDown(harness.document.activeElement, 'Escape')
       await harness.settle()
       return result
     }
-    const layoutMerged = () => stagingOption(item => item.attributes.get('aria-checked'))
-    const toggleLayout = () => stagingOption(item => { harness.mouseClick(item) })
+    const layoutMerged = () => stagingOption((item: any) => item.attributes.get('aria-checked'))
+    const toggleLayout = () => stagingOption((item: any) => { harness.mouseClick(item) })
     const merged = () => body.querySelector('[data-file-key="merged|example.txt"]')
     const unstaged = () => body.querySelector('[data-file-key="unstaged|example.txt"]')
     const undo = () => body.querySelector('[data-stage-history="undo"]')
@@ -5021,27 +5075,27 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     assert.equal(await layoutMerged(), 'true', 'working tree starts in the merged view by default')
     assert.ok(merged())
     assert.ok(unstaged() == null)
-    assert.equal(undo().attributes.get('aria-disabled'), 'true')
-    assert.equal(redo().attributes.get('aria-disabled'), 'true')
+    assert.equal(undo()!.attributes.get('aria-disabled'), 'true')
+    assert.equal(redo()!.attributes.get('aria-disabled'), 'true')
     await toggleLayout()
     assert.equal(await layoutMerged(), 'false')
-    const foldedFileStyle = unstaged().props.style
+    const foldedFileStyle = unstaged()!.props.style
     assert.deepEqual(foldedFileStyle, { '--vcs-level': 1 }, 'a grouped file at the root of its group sits one level in')
-    assert.equal(unstaged().querySelector('.vcs-tree-file-head').props.style, undefined, 'the stylesheet places a row from its level')
-    unstaged().querySelector('.vcs-tree-file-head').props.onClick()
+    assert.equal(unstaged()!.querySelector('.vcs-tree-file-head')!.props.style, undefined, 'the stylesheet places a row from its level')
+    unstaged()!.querySelector('.vcs-tree-file-head')!.props.onClick()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
-    assert.equal(unstaged().attributes.get('data-open'), 'true', 'an expanded file renders as a card')
-    assert.ok(unstaged().querySelector('.vcs-card-head'))
-    assert.ok(unstaged().querySelector('.vcs-card-body'))
-    assert.deepEqual(unstaged().props.style, foldedFileStyle, 'an open card keeps its row level')
-    assert.equal(unstaged().querySelector('.vcs-tree-file-head').props.style, undefined, 'an open file head keeps its folded geometry')
-    const stagingBox = () => unstaged().querySelector('.vcs-stage-file')
-    assert.equal(stagingBox().attributes.get('role'), undefined, 'separate groups state the index side, so a file has a command')
-    assert.equal(stagingBox().attributes.get('data-stage-direction'), 'stage')
-    assert.equal(stagingBox().attributes.get('data-partial'), undefined)
-    assert.equal(stagingBox().props.tabIndex, -1, 'the tree keeps one Tab stop; s and u reach the command')
-    const lines = unstaged().querySelectorAll('[data-stage-line]')
+    assert.equal(unstaged()!.attributes.get('data-open'), 'true', 'an expanded file renders as a card')
+    assert.ok(unstaged()!.querySelector('.vcs-card-head'))
+    assert.ok(unstaged()!.querySelector('.vcs-card-body'))
+    assert.deepEqual(unstaged()!.props.style, foldedFileStyle, 'an open card keeps its row level')
+    assert.equal(unstaged()!.querySelector('.vcs-tree-file-head')!.props.style, undefined, 'an open file head keeps its folded geometry')
+    const stagingBox = () => unstaged()!.querySelector('.vcs-stage-file')
+    assert.equal(stagingBox()!.attributes.get('role'), undefined, 'separate groups state the index side, so a file has a command')
+    assert.equal(stagingBox()!.attributes.get('data-stage-direction'), 'stage')
+    assert.equal(stagingBox()!.attributes.get('data-partial'), undefined)
+    assert.equal(stagingBox()!.props.tabIndex, -1, 'the tree keeps one Tab stop; s and u reach the command')
+    const lines = unstaged()!.querySelectorAll('[data-stage-line]')
     assert.equal(lines.length, 2, 'each changed line has a hover action and context has none')
     assert.equal(lines[1].attributes.get('role'), undefined, 'changed lines use hover commands instead of permanent checkboxes')
     assert.equal(lines[1].attributes.get('data-stage-direction'), 'stage')
@@ -5049,38 +5103,38 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     harness.mouseClick(lines[1])
     await harness.settle()
     assert.deepEqual(writes, [{ scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint, lines: [{ hunk: 0, line: 2 }] }])
-    const remaining = unstaged().querySelectorAll('[data-stage-line]')
+    const remaining = unstaged()!.querySelectorAll('[data-stage-line]')
     assert.equal(remaining.length, 1)
-    assert.equal(stagingBox().attributes.get('data-partial'), '')
-    assert.match(stagingBox().attributes.get('title'), /stage\.stageRemainingFileChanges/u)
-    assert.match(undo().attributes.get('title'), /stage\.stageLine.*example\.txt/u)
+    assert.equal(stagingBox()!.attributes.get('data-partial'), '')
+    assert.match(stagingBox()!.attributes.get('title')!, /stage\.stageRemainingFileChanges/u)
+    assert.match(undo()!.attributes.get('title')!, /stage\.stageLine.*example\.txt/u)
     blockUndo = true
-    harness.keyClick(undo())
+    harness.keyClick(undo()!)
     await harness.settle()
     assert.match(textOf(body.querySelector('.vcs-notice')), /error\.stageHistoryStale/u)
     assert.ok(body.querySelector('[data-file-key="staged|example.txt"]'))
     assert.ok(harness.document.activeElement === undo())
 
     blockUndo = false
-    harness.keyClick(undo())
+    harness.keyClick(undo()!)
     await harness.settle()
     assert.deepEqual(writes[2], { scopeId: 'stage-session', repo, action: 'undo', id: action.id })
-    assert.equal(undo().attributes.get('aria-disabled'), 'true')
+    assert.equal(undo()!.attributes.get('aria-disabled'), 'true')
     assert.ok((body.querySelector('[data-file-key="staged|example.txt"]')) == null)
-    harness.keyClick(redo())
+    harness.keyClick(redo()!)
     await harness.settle()
     assert.deepEqual(writes[3], { scopeId: 'stage-session', repo, action: 'redo', id: action.id })
-    assert.equal(redo().attributes.get('aria-disabled'), 'true')
+    assert.equal(redo()!.attributes.get('aria-disabled'), 'true')
     const stagedFile = body.querySelector('[data-file-key="staged|example.txt"]')
-    const stagedBox = stagedFile.querySelector('.vcs-stage-file')
-    assert.equal(stagedBox.attributes.get('data-stage-direction'), 'unstage')
-    assert.equal(stagedBox.attributes.get('data-partial'), '')
-    assert.match(stagedBox.attributes.get('title'), /stage\.unstageAllFileChanges/u)
-    harness.mouseClick(stagedFile.querySelector('.vcs-tree-file-head'))
+    const stagedBox = stagedFile!.querySelector('.vcs-stage-file')
+    assert.equal(stagedBox!.attributes.get('data-stage-direction'), 'unstage')
+    assert.equal(stagedBox!.attributes.get('data-partial'), '')
+    assert.match(stagedBox!.attributes.get('title')!, /stage\.unstageAllFileChanges/u)
+    harness.mouseClick(stagedFile!.querySelector('.vcs-tree-file-head')!)
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
-    assert.equal(stagedFile.querySelector('[data-stage-line]').attributes.get('data-stage-direction'), 'unstage')
-    harness.mouseClick(stagedBox)
+    assert.equal(stagedFile!.querySelector('[data-stage-line]')!.attributes.get('data-stage-direction'), 'unstage')
+    harness.mouseClick(stagedBox!)
     await harness.settle()
     assert.deepEqual(writes[4], { scopeId: 'stage-session', repo, path, scope: 'staged' })
     assert.ok((body.querySelector('[data-file-key="staged|example.txt"]')) == null)
@@ -5089,65 +5143,65 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     await toggleLayout()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
-    const stageLine = () => merged().querySelector('[data-stage-line="0:2"]')
+    const stageLine = () => merged()!.querySelector('[data-stage-line="0:2"]')
     assert.equal(await layoutMerged(), 'true')
     assert.ok(unstaged() == null)
-    assert.equal(merged().querySelector('.vcs-tree-file-head').attributes.get('aria-expanded'), 'true')
-    assert.equal(merged().querySelector('[data-stage-state="unstaged"]') !== null, true, 'merged unstaged lines carry dashed-bar state')
-    harness.mouseClick(stageLine())
+    assert.equal(merged()!.querySelector('.vcs-tree-file-head')!.attributes.get('aria-expanded'), 'true')
+    assert.equal(merged()!.querySelector('[data-stage-state="unstaged"]') !== null, true, 'merged unstaged lines carry dashed-bar state')
+    harness.mouseClick(stageLine()!)
     await harness.settle()
     assert.deepEqual(writes[5], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint, lines: [{ hunk: 0, line: 2 }] })
-    assert.equal(merged().querySelector('.vcs-stage-file').attributes.get('aria-checked'), 'mixed')
-    assert.equal(merged().querySelectorAll('[data-review-view]').length, 1)
-    assert.equal(stageLine().attributes.get('data-stage-direction'), 'unstage')
-    assert.equal(merged().querySelector('[data-stage-state="staged"]') !== null, true, 'merged staged lines carry solid-bar state')
-    assert.equal(merged().querySelector('[data-stage-state="unstaged"]') !== null, true, 'remaining merged unstaged lines stay dashed')
-    harness.mouseClick(stageLine())
+    assert.equal(merged()!.querySelector('.vcs-stage-file')!.attributes.get('aria-checked'), 'mixed')
+    assert.equal(merged()!.querySelectorAll('[data-review-view]').length, 1)
+    assert.equal(stageLine()!.attributes.get('data-stage-direction'), 'unstage')
+    assert.equal(merged()!.querySelector('[data-stage-state="staged"]') !== null, true, 'merged staged lines carry solid-bar state')
+    assert.equal(merged()!.querySelector('[data-stage-state="unstaged"]') !== null, true, 'remaining merged unstaged lines stay dashed')
+    harness.mouseClick(stageLine()!)
     await harness.settle()
     assert.deepEqual(writes[6], { scopeId: 'stage-session', repo, path, scope: 'staged', fingerprint: 'c'.repeat(64), lines: [{ hunk: 0, line: 2 }] })
-    harness.mouseClick(stageLine())
+    harness.mouseClick(stageLine()!)
     await harness.settle()
-    const menuTrigger = merged().querySelector('[aria-haspopup="menu"]')
-    assert.ok(merged().querySelector('.vcs-card-head').querySelector('[aria-haspopup="menu"]'), 'file stage menu sits inside the card head')
-    harness.keyClick(menuTrigger)
+    const menuTrigger = merged()!.querySelector('[aria-haspopup="menu"]')
+    assert.ok(merged()!.querySelector('.vcs-card-head')!.querySelector('[aria-haspopup="menu"]'), 'file stage menu sits inside the card head')
+    harness.keyClick(menuTrigger!)
     await harness.settle()
-    const unstageFile = merged().querySelector('[role="menuitem"]')
+    const unstageFile = merged()!.querySelector('[role="menuitem"]')
     assert.ok(unstageFile, 'the mixed file menu opens')
     assert.ok(harness.document.activeElement === unstageFile, `expected menu item focus, got ${harness.document.activeElement?.props.className}`)
-    harness.keyClick(unstageFile)
+    harness.keyClick(unstageFile!)
     await harness.settle()
     assert.deepEqual(writes[8], { scopeId: 'stage-session', repo, path, scope: 'staged' })
-    assert.equal(merged().querySelector('.vcs-stage-file').attributes.get('aria-checked'), 'false')
+    assert.equal(merged()!.querySelector('.vcs-stage-file')!.attributes.get('aria-checked'), 'false')
     await toggleLayout()
     assert.equal(await layoutMerged(), 'false')
     assert.ok(merged() == null)
-    assert.equal(unstaged().querySelector('.vcs-tree-file-head').attributes.get('aria-expanded'), 'true')
+    assert.equal(unstaged()!.querySelector('.vcs-tree-file-head')!.attributes.get('aria-expanded'), 'true')
 
     await toggleLayout()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
-    const hunkHeader = () => merged().querySelector('[data-diff-hunk-header]')
-    const hunkBtn = direction => merged().querySelectorAll('[data-stage-hunk]')
+    const hunkHeader = () => merged()!.querySelector('[data-diff-hunk-header]')
+    const hunkBtn = (direction: any) => merged()!.querySelectorAll('[data-stage-hunk]')
       .find(el => el.attributes.get('data-stage-direction') === direction) ?? null
     const hunkStageBtn = () => hunkBtn('stage')
     const hunkUnstageBtn = () => hunkBtn('unstage')
-    assert.equal(hunkHeader().attributes.get('aria-keyshortcuts'), 's')
+    assert.equal(hunkHeader()!.attributes.get('aria-keyshortcuts'), 's')
     assert.equal(textOf(hunkStageBtn()), 'stage.stageHunkButton')
     assert.equal(hunkUnstageBtn(), null)
     // Focus the hunk header and press `s` to stage the hunk directly via keyboard.
-    harness.mouseClick(hunkHeader())
+    harness.mouseClick(hunkHeader()!)
     assert.ok(harness.document.activeElement === hunkHeader())
-    harness.keyDown(hunkHeader(), 's')
+    harness.keyDown(hunkHeader()!, 's')
     await harness.settle()
     assert.deepEqual(writes[9], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint,
       lines: [{ hunk: 0, line: 1 }, { hunk: 0, line: 2 }] })
-    assert.equal(merged().querySelector('.vcs-tree-file-head').attributes.get('aria-expanded'), 'true')
+    assert.equal(merged()!.querySelector('.vcs-tree-file-head')!.attributes.get('aria-expanded'), 'true')
     // Partial staging in merged view shows both Stage remaining and Unstage hunk buttons and accepts both s and u.
-    assert.equal(hunkHeader().attributes.get('aria-keyshortcuts'), 's u')
+    assert.equal(hunkHeader()!.attributes.get('aria-keyshortcuts'), 's u')
     assert.equal(textOf(hunkStageBtn()), 'stage.stageRemainingHunkButton')
     assert.equal(textOf(hunkUnstageBtn()), 'stage.unstageHunkButton')
     assert.ok(harness.document.activeElement === hunkHeader(), 'focus stays on the hunk header after refresh')
-    harness.mouseClick(hunkStageBtn())
+    harness.mouseClick(hunkStageBtn()!)
     await harness.settle()
     assert.deepEqual(writes[10], { scopeId: 'stage-session', repo, path, scope: 'unstaged', fingerprint: 'c'.repeat(64),
       lines: [{ hunk: 0, line: 1 }] })
@@ -5157,11 +5211,11 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
 test('ChangeTree stages a group, a folder, or a file from its gutter and with s and u', async () => {
   await withHarness(async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const writes = []
-    const onStage = async target => { writes.push(target); return true }
-    const mount = (groups, { writable = true, stageDisabled = false } = {}) => {
+    const writes: any[] = []
+    const onStage = async (target: any) => { writes.push(target); return true }
+    const mount = (groups: any, { writable = true, stageDisabled = false } = {}) => {
       harness.mountTree(harness.react.createElement(ChangeTree, {
-        api: { async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
+        api: { async diff(_repo: any, target: any) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
         repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false, diffStyle: 'auto',
         revision: 0, cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
         control: { current: null }, onStage: writable ? onStage : undefined, partiallyStaged: new Set(['src/a.js']),
@@ -5178,38 +5232,38 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
       ] },
     ]
     const tree = () => harness.document.body.querySelector('.vcs-tree')
-    const head = key => tree().querySelector(`[data-row-key="${key}"]`)
-    const control = key => {
+    const head = (key: any) => tree()!.querySelector(`[data-row-key="${key}"]`)
+    const control = (key: any) => {
       const button = head(key)
-      const wrap = button.classList.contains('vcs-tree-file-head') ? button.parentElement.parentElement : button.parentElement
-      return wrap.querySelector('[data-stage-direction]') ?? wrap.querySelector('[role="checkbox"]')
+      const wrap = button!.classList.contains('vcs-tree-file-head') ? button!.parentElement!.parentElement : button!.parentElement
+      return wrap!.querySelector('[data-stage-direction]') ?? wrap!.querySelector('[role="checkbox"]')
     }
-    const press = async (key, letter) => {
-      harness.mouseClick(head(key))
-      const result = harness.keyDown(head(key), letter)
+    const press = async (key: any, letter: any) => {
+      harness.mouseClick(head(key)!)
+      const result = harness.keyDown(head(key)!, letter)
       await harness.settle()
       return result
     }
 
     // A move shows where the file was, since its name says nothing; a new name in the same directory is enough.
-    const formerName = key => textOf(head(key).querySelector('.vcs-tree-file-name').querySelector('.vcs-dim'))
+    const formerName = (key: any) => textOf(head(key)!.querySelector('.vcs-tree-file-name')!.querySelector('.vcs-dim'))
     await mount([{ id: 'unstaged', header: true, entries: [{ path: 'lib/a.js', status: 'R', origPath: 'src/a.js' }] }])
     assert.equal(formerName('unstaged|lib/a.js'), 'src/a.js →')
     harness.unmount()
     await mount(separate)
     assert.equal(formerName('staged|src/a.js'), 'old.js →')
-    assert.equal(control('staged|').attributes.get('data-stage-direction'), 'unstage')
-    assert.equal(control('staged|').attributes.get('title'), 'stage.unstageAll')
-    assert.equal(control('unstaged|src').attributes.get('title'), 'stage.stageFolder · src/')
-    assert.equal(head('staged|').attributes.get('aria-keyshortcuts'), 'u')
-    assert.equal(head('unstaged|src').attributes.get('aria-keyshortcuts'), 's')
-    assert.equal(control('unstaged|src/a.js').attributes.get('data-partial'), '')
-    assert.ok((head('unstaged|src/a.js').querySelector('.vcs-chevron')) == null, 'a file shows its status in the chevron slot')
-    assert.ok(head('unstaged|src').querySelector('.vcs-chevron'))
+    assert.equal(control('staged|')!.attributes.get('data-stage-direction'), 'unstage')
+    assert.equal(control('staged|')!.attributes.get('title'), 'stage.unstageAll')
+    assert.equal(control('unstaged|src')!.attributes.get('title'), 'stage.stageFolder · src/')
+    assert.equal(head('staged|')!.attributes.get('aria-keyshortcuts'), 'u')
+    assert.equal(head('unstaged|src')!.attributes.get('aria-keyshortcuts'), 's')
+    assert.equal(control('unstaged|src/a.js')!.attributes.get('data-partial'), '')
+    assert.ok((head('unstaged|src/a.js')!.querySelector('.vcs-chevron')) == null, 'a file shows its status in the chevron slot')
+    assert.ok(head('unstaged|src')!.querySelector('.vcs-chevron'))
     assert.equal(control('unstaged|src/conflict.js'), null, 'a conflict is resolved elsewhere')
-    assert.equal(head('unstaged|src/conflict.js').attributes.get('aria-keyshortcuts'), undefined)
+    assert.equal(head('unstaged|src/conflict.js')!.attributes.get('aria-keyshortcuts'), undefined)
 
-    harness.mouseClick(control('unstaged|'))
+    harness.mouseClick(control('unstaged|')!)
     await harness.settle()
     assert.deepEqual(writes.at(-1), { scope: 'unstaged', files: [{ path: 'src/a.js' }, { path: 'notes/' }] })
     assert.ok(harness.document.activeElement === (head('unstaged|')), 'a row command leaves focus on its row')
@@ -5228,10 +5282,10 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     assert.equal(writes.length, count)
 
     await mount(mergedWorktreeGroups(separate))
-    assert.equal(control('merged-dir|src').attributes.get('aria-checked'), 'mixed', 'the conflict does not count')
-    assert.equal(control('merged-dir|src').props.tabIndex, -1)
-    assert.equal(control('unstaged|notes').attributes.get('aria-checked'), 'false')
-    harness.mouseClick(control('merged-dir|src'))
+    assert.equal(control('merged-dir|src')!.attributes.get('aria-checked'), 'mixed', 'the conflict does not count')
+    assert.equal(control('merged-dir|src')!.props.tabIndex, -1)
+    assert.equal(control('unstaged|notes')!.attributes.get('aria-checked'), 'false')
+    harness.mouseClick(control('merged-dir|src')!)
     await harness.settle()
     assert.deepEqual(writes.at(-1), { scope: 'unstaged', files: [{ path: 'src/a.js' }] })
     await press('merged-dir|src', 'u')
@@ -5244,11 +5298,11 @@ test('ChangeTree stages a group, a folder, or a file from its gutter and with s 
     const before = writes.length
     await mount(separate, { stageDisabled: true })
     assert.equal((await press('unstaged|src', 's')).prevented, true, 'a busy index swallows the key')
-    harness.mouseClick(control('unstaged|'))
+    harness.mouseClick(control('unstaged|')!)
     await harness.settle()
     assert.equal(writes.length, before)
     await mount([{ id: 'commit', header: false, entries: [{ path: 'src/a.js', status: 'M' }] }], { writable: false })
-    assert.ok(tree().querySelector('.vcs-stage-gutter') == null, 'a commit has nothing to stage')
+    assert.ok(tree()!.querySelector('.vcs-stage-gutter') == null, 'a commit has nothing to stage')
     assert.equal((await press('commit|src/a.js', 's')).prevented, false)
   })
 })
@@ -5260,9 +5314,9 @@ test('ChangeTree keeps the cursor on the focused row when a refresh restores the
       { id: 'staged', header: true, entries: [{ path: 'docs/a.md', status: 'A' }] },
       { id: 'unstaged', header: true, entries: [{ path: 'src/b.js', status: 'M' }, { path: 'src/c.js', status: 'M' }] },
     ]
-    const mount = revision => {
+    const mount = (revision: any) => {
       harness.mountTree(harness.react.createElement(ChangeTree, {
-        api: { async diff(_repo, target) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
+        api: { async diff(_repo: any, target: any) { return { kind: 'text', path: target.path, before: true, after: true, hunks: [] } } },
         repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: {}, split: false, wrap: false, diffStyle: 'auto',
         revision, cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
         control: { current: null }, onStage: async () => true, partiallyStaged: new Set(), stageDisabled: false, t, locale: 'en-US',
@@ -5270,14 +5324,14 @@ test('ChangeTree keeps the cursor on the focused row when a refresh restores the
       return harness.settle()
     }
     await mount(0)
-    const head = key => harness.document.body.querySelector(`[data-row-key="${key}"]`)
-    harness.mouseClick(head('unstaged|src'))
+    const head = (key: any) => harness.document.body.querySelector(`[data-row-key="${key}"]`)
+    harness.mouseClick(head('unstaged|src')!)
     assert.ok(harness.document.activeElement === (head('unstaged|src')))
     // An automatic refresh anchors on the reading row at the top of the tree.
     await mount(1)
     assert.ok(harness.document.activeElement === (head('unstaged|src')))
-    assert.equal(head('unstaged|src').props.tabIndex, 0, 'the focused row stays the cursor')
-    assert.equal(head('staged|').props.tabIndex, -1)
+    assert.equal(head('unstaged|src')!.props.tabIndex, 0, 'the focused row stays the cursor')
+    assert.equal(head('staged|')!.props.tabIndex, -1)
   })
 })
 
@@ -5285,16 +5339,16 @@ test('FileDiff split layouts stage the exact side and suppress disabled actions'
   for (const wrap of [false, true]) {
     await withHarness({ width: 1000 }, async harness => {
       const { FileDiff } = await loadClientModule('src/react/diff/FileDiff.ts', harness)
-      const writes = []
+      const writes: any[] = []
       const state = {
         kind: 'text', path: 'example.txt', before: true, after: true, lineStaging: true,
         fingerprint: 'a'.repeat(64),
         hunks: [{ oldStart: 3, newStart: 8, oldLines: 3, newLines: 2,
           lines: [' shared', '-first', '-second', '+replacement'] }],
       }
-      const render = stageDisabled => harness.mount(harness.react.createElement(FileDiff, {
+      const render = (stageDisabled: any) => harness.mount(harness.react.createElement(FileDiff, {
         state, split: true, wrap, diffStyle: 'auto', stageScope: 'staged', stageDisabled, t,
-        onStageLines(fingerprint, lines) { writes.push({ fingerprint, lines }); return true },
+        onStageLines(fingerprint: any, lines: any) { writes.push({ fingerprint, lines }); return true },
       }))
       render(false)
       await harness.settle()
@@ -5302,11 +5356,11 @@ test('FileDiff split layouts stage the exact side and suppress disabled actions'
       const deleted = body.querySelector('[data-stage-line="0:2"]')
       const added = body.querySelector('[data-stage-line="0:3"]')
       assert.equal(body.querySelectorAll('[data-stage-line]').length, 3)
-      assert.equal(deleted.attributes.get('data-stage-direction'), 'unstage')
-      assert.equal(added.attributes.get('data-stage-direction'), 'unstage')
-      assert.equal(deleted.props.tabIndex, -1)
-      harness.mouseClick(deleted)
-      harness.mouseClick(added)
+      assert.equal(deleted!.attributes.get('data-stage-direction'), 'unstage')
+      assert.equal(added!.attributes.get('data-stage-direction'), 'unstage')
+      assert.equal(deleted!.props.tabIndex, -1)
+      harness.mouseClick(deleted!)
+      harness.mouseClick(added!)
       assert.deepEqual(writes, [2, 3].map(line => ({ fingerprint: state.fingerprint, lines: [{ hunk: 0, line }] })))
       const hunks = body.querySelectorAll('[data-stage-hunk]')
       assert.equal(hunks.length, 1, 'both split columns share a single hunk action')
@@ -5319,11 +5373,11 @@ test('FileDiff split layouts stage the exact side and suppress disabled actions'
       render(true)
       await harness.settle()
       const disabled = body.querySelector('[data-stage-line="0:3"]')
-      assert.equal(disabled.attributes.get('aria-disabled'), 'true')
-      harness.mouseClick(disabled)
+      assert.equal(disabled!.attributes.get('aria-disabled'), 'true')
+      harness.mouseClick(disabled!)
       const disabledHunk = body.querySelector('[data-stage-hunk]')
-      assert.equal(disabledHunk.attributes.get('aria-disabled'), 'true')
-      harness.mouseClick(disabledHunk)
+      assert.equal(disabledHunk!.attributes.get('aria-disabled'), 'true')
+      harness.mouseClick(disabledHunk!)
       assert.equal(writes.length, 3)
     })
   }
@@ -5332,30 +5386,8 @@ test('FileDiff split layouts stage the exact side and suppress disabled actions'
 test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed selections, and Escape dismissal', async () => {
   await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const writes = []
+    const writes: any[] = []
     let leftTree = 0
-    const diff = {
-      kind: 'text',
-      path: 'example.txt',
-      before: true,
-      after: true,
-      lineStaging: true,
-      fingerprint: 'a'.repeat(64),
-      hunks: [{
-        oldStart: 1,
-        newStart: 1,
-        oldLines: 4,
-        newLines: 5,
-        lines: [' ctx', '-removed', '+stagedAdd', '+unstagedAdd1', '+unstagedAdd2'],
-        origins: [
-          null,
-          { side: 'staged', hunk: 0, line: 1 },
-          { side: 'staged', hunk: 0, line: 2 },
-          { side: 'unstaged', hunk: 0, line: 1 },
-          { side: 'unstaged', hunk: 0, line: 2 },
-        ],
-      }],
-    }
     const groups = [{
       id: 'merged',
       header: false,
@@ -5380,51 +5412,50 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
       hunks: [{ oldStart: 1, newStart: 1, oldLines: 2, newLines: 4, lines: [' ctx', ' stagedAdd', '+unstagedAdd1', '+unstagedAdd2'] }],
     }
     harness.mountTree(harness.react.createElement(ChangeTree, {
-      api: { async diff(_repo, target) { return target.scope === 'staged' ? stagedDiff : unstagedDiff } },
+      api: { async diff(_repo: any, target: any) { return target.scope === 'staged' ? stagedDiff : unstagedDiff } },
       repo: '/repo', rev: null, rows: buildNodeRows(groups), budget: new Map(), folds: { 'merged|example.txt': false },
       split: false, wrap: false, diffStyle: 'auto', revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() { leftTree += 1 },
       control: { current: null },
-      onStage: async target => { writes.push(target); return true },
+      onStage: async (target: any) => { writes.push(target); return true },
       partiallyStaged: new Set(['example.txt']), stageDisabled: false, t, locale: 'en-US',
     }))
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     const body = harness.document.body
     const file = body.querySelector('[data-file-key="merged|example.txt"]')
-    assert.equal(file.attributes.get('data-open'), 'true')
+    assert.equal(file!.attributes.get('data-open'), 'true')
     // Solid vs dashed state attributes on merged lines.
-    assert.ok(file.querySelector('[data-stage-state="staged"]'))
-    assert.ok(file.querySelector('[data-stage-state="unstaged"]'))
+    assert.ok(file!.querySelector('[data-stage-state="staged"]'))
+    assert.ok(file!.querySelector('[data-stage-state="unstaged"]'))
 
     // Single click sets anchor; Shift+Click on a later changed line selects the mixed range and opens the floating bar.
-    const firstBtn = file.querySelector('[data-stage-line="0:1"]')
-    const lastBtn = file.querySelector('[data-stage-line="0:4"]')
-    harness.mouseClick(firstBtn)
+    const firstBtn = file!.querySelector('[data-stage-line="0:1"]')
+    const lastBtn = file!.querySelector('[data-stage-line="0:4"]')
+    harness.mouseClick(firstBtn!)
     await harness.settle()
     assert.equal(writes.length, 1, 'plain click stages/unstages the single line')
-    lastBtn.props.onClick({ shiftKey: true, stopPropagation() {} })
+    lastBtn!.props.onClick({ shiftKey: true, stopPropagation() {} })
     await harness.settle()
-    const bar = () => file.querySelector('.vcs-diff-selection-bar')
+    const bar = () => file!.querySelector('.vcs-diff-selection-bar')
     assert.ok(bar(), 'Shift+Click range opens the floating selection bar')
-    assert.ok(bar().querySelector('[data-stage-selection="stage"]'), 'mixed range offers stage selected button')
-    assert.ok(bar().querySelector('[data-stage-selection="unstage"]'), 'mixed range offers unstage selected button')
+    assert.ok(bar()!.querySelector('[data-stage-selection="stage"]'), 'mixed range offers stage selected button')
+    assert.ok(bar()!.querySelector('[data-stage-selection="unstage"]'), 'mixed range offers unstage selected button')
 
     // First Escape clears the line selection without leaving the change tree; second Escape leaves the tree.
-    const tree = body.querySelector('.vcs-tree')
-    const head = file.querySelector('.vcs-tree-file-head')
-    head.focus()
-    harness.keyDown(head, 'Escape')
+    const head = file!.querySelector('.vcs-tree-file-head')
+    head!.focus()
+    harness.keyDown(head!, 'Escape')
     await harness.settle()
     assert.ok(bar() == null, 'first Escape dismisses the floating selection bar')
     assert.equal(leftTree, 0, 'first Escape stays inside the change tree')
-    harness.keyDown(head, 'Escape')
+    harness.keyDown(head!, 'Escape')
     assert.equal(leftTree, 1, 'second Escape leaves the change tree')
 
     // Re-select via Shift+Click and submit the unstaged subset from the floating bar.
-    lastBtn.props.onClick({ shiftKey: true, stopPropagation() {} })
+    lastBtn!.props.onClick({ shiftKey: true, stopPropagation() {} })
     await harness.settle()
-    harness.mouseClick(bar().querySelector('[data-stage-selection="stage"]'))
+    harness.mouseClick(bar()!.querySelector('[data-stage-selection="stage"]')!)
     await harness.settle()
     assert.ok(bar() == null, 'submitting clears the selection bar')
     assert.deepEqual(writes.at(-1), {
@@ -5439,7 +5470,7 @@ test('FileDiff multi-line selection bar handles Shift+Click ranges, merged mixed
 test('ChangeTree runs s and u on focused hunk headers and restores hunk focus after refresh', async () => {
   await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const writes = []
+    const writes: any[] = []
     let stagedFirst = false
     const makeDiff = () => ({
       kind: 'text',
@@ -5460,13 +5491,13 @@ test('ChangeTree runs s and u on focused hunk headers and restores hunk focus af
       header: true,
       entries: [{ path: 'src/multi.js', status: 'M', added: stagedFirst ? 1 : 2, deleted: 0 }],
     }]
-    const renderTree = revision => harness.mountTree(harness.react.createElement(ChangeTree, {
+    const renderTree = (revision: any) => harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() { return makeDiff() } },
       repo: '/repo', rev: null, rows: buildNodeRows(makeGroups()), budget: new Map(),
       folds: { 'unstaged|src/multi.js': false }, split: false, wrap: false, diffStyle: 'auto', revision,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
-      onStage: async target => {
+      onStage: async (target: any) => {
         writes.push(target)
         stagedFirst = true
         return true
@@ -5502,7 +5533,7 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
   for (const moveTiming of ['before-refresh', 'after-refresh']) {
     await withHarness({ width: 900 }, async harness => {
       const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-      const writes = []
+      const writes: any[] = []
       let refreshed = false
       let releaseDiff
       const diffGate = new Promise(resolve => { releaseDiff = resolve })
@@ -5511,7 +5542,7 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
         { oldStart: 20, newStart: 21, oldLines: 1, newLines: 2, lines: [' b', '+second'] },
       ]
       const api = {
-        async diff(_repo, target) {
+        async diff(_repo: any, target: any) {
           if (target.path === 'a.ts' && refreshed) {
             await diffGate
             return {
@@ -5525,7 +5556,7 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
           }
         },
       }
-      const entry = (path, added = 1) => ({ path, status: 'M', added, deleted: 0 })
+      const entry = (path: any, added = 1) => ({ path, status: 'M', added, deleted: 0 })
       const startRows = buildNodeRows([
         { id: 'unstaged', header: true, entries: [entry('a.ts', 2), entry('b.ts')] },
       ])
@@ -5533,12 +5564,12 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
         { id: 'staged', header: true, entries: [entry('a.ts')] },
         { id: 'unstaged', header: true, entries: [entry('a.ts'), entry('b.ts')] },
       ])
-      const renderTree = (revision, rows, stageDisabled = false) => harness.mountTree(harness.react.createElement(ChangeTree, {
+      const renderTree = (revision: any, rows: any, stageDisabled = false) => harness.mountTree(harness.react.createElement(ChangeTree, {
         api, repo: '/repo', rev: null, rows, budget: new Map(),
         folds: { 'unstaged|a.ts': false }, split: false, wrap: false, diffStyle: 'auto', revision,
         cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
         control: { current: null },
-        onStage: async target => {
+        onStage: async (target: any) => {
           writes.push(target)
           return true
         },
@@ -5549,12 +5580,12 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
       await harness.settle()
       const firstHunk = harness.document.body.querySelector('[data-diff-hunk-header]')
       assert.ok(firstHunk)
-      harness.mouseClick(firstHunk)
-      assert.equal(harness.keyDown(firstHunk, 's').prevented, true)
+      harness.mouseClick(firstHunk!)
+      assert.equal(harness.keyDown(firstHunk!, 's').prevented, true)
       await harness.settle()
       assert.equal(writes[0]?.path, 'a.ts')
 
-      const rowKeyOf = el => {
+      const rowKeyOf = (el: any) => {
         for (let node = el; node; node = node.parentNode) {
           if (node.dataset?.rowKey) return node.dataset.rowKey
           if (node.dataset?.fileKey) return node.dataset.fileKey
@@ -5573,7 +5604,7 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
         assert.equal(harness.keyDown(harness.document.activeElement, '}').prevented, true)
       }
       assert.equal(rowKeyOf(harness.document.activeElement), 'unstaged|b.ts')
-      releaseDiff()
+      releaseDiff!()
       await harness.settle()
       assert.equal(rowKeyOf(harness.document.activeElement), 'unstaged|b.ts')
       assert.deepEqual(
@@ -5591,7 +5622,7 @@ test('ChangeTree cancels pending hunk restoration when navigating to another fil
 test('ChangeTree stages the line under the cursor with s, moves on to the next line, and writes v ranges', async () => {
   await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const writes = []
+    const writes: any[] = []
     // The first write stages the deletion; later writes leave the comparison as it is.
     let staged = false
     const makeDiff = () => ({
@@ -5601,14 +5632,14 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
         ? { oldStart: 1, newStart: 1, oldLines: 2, newLines: 4, lines: [' a', '+new1', '+new2', ' b'] }
         : { oldStart: 1, newStart: 1, oldLines: 3, newLines: 4, lines: [' a', '-old1', '+new1', '+new2', ' b'] }],
     })
-    const renderTree = revision => harness.mountTree(harness.react.createElement(ChangeTree, {
+    const renderTree = (revision: any) => harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() { return makeDiff() } },
       repo: '/repo', rev: null,
       rows: buildNodeRows([{ id: 'unstaged', header: true, entries: [{ path: 'src/lines.js', status: 'M', added: 2, deleted: staged ? 0 : 1 }] }]),
       budget: new Map(), folds: { 'unstaged|src/lines.js': false }, split: false, wrap: false, diffStyle: 'auto', revision,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
-      onStage: async target => {
+      onStage: async (target: any) => {
         writes.push(target)
         staged = true
         return true
@@ -5619,15 +5650,15 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     const body = harness.document.body
-    const line = text => body.querySelectorAll('[data-diff-stop="line"]').find(element => textOf(element).includes(text))
-    const press = (key, extra = {}) => harness.keyDown(harness.document.activeElement, key, extra)
+    const line = (text: any) => body.querySelectorAll('[data-diff-stop="line"]').find(element => textOf(element).includes(text))
+    const press = (key: any, extra = {}) => harness.keyDown(harness.document.activeElement, key, extra)
     const selected = () => body.querySelectorAll('[data-diff-stop="line"]')
       .filter(element => element.attributes.get('data-line-selected') !== undefined
         || element.querySelectorAll('[data-line-selected]').length > 0)
       .map(element => textOf(element).replace(/^[\d\s+-]+/u, ''))
 
     // A context line takes no write; a changed line writes only its direction.
-    harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
+    harness.mouseClick(body.querySelector('[data-diff-hunk-header]')!)
     press('j')
     assert.ok(harness.document.activeElement === line('a'))
     assert.equal(press('s').prevented, false, 's on a context line writes nothing')
@@ -5710,9 +5741,9 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
 
     // A Shift+Click range in the number column enters the same mode: the line
     // first clicked is the anchor and the line reached is the cursor.
-    harness.mouseClick(body.querySelector('[data-stage-line="0:1"]'))
+    harness.mouseClick(body.querySelector('[data-stage-line="0:1"]')!)
     await harness.settle()
-    body.querySelector('[data-stage-line="0:2"]').props.onClick({ shiftKey: true, stopPropagation() {} })
+    body.querySelector('[data-stage-line="0:2"]')!.props.onClick({ shiftKey: true, stopPropagation() {} })
     await harness.settle()
     assert.ok(harness.document.activeElement === line('new2'))
     assert.deepEqual(selected(), ['new1', 'new2'])
@@ -5730,7 +5761,7 @@ test('ChangeTree stages the line under the cursor with s, moves on to the next l
 test('ChangeTree reads a side-by-side row as one line stop and writes both of its cells', async () => {
   await withHarness({ width: 1200 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const writes = []
+    const writes: any[] = []
     harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() {
         return {
@@ -5743,7 +5774,7 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
       budget: new Map(), folds: { 'unstaged|src/pair.js': false }, split: true, wrap: false, diffStyle: 'auto', revision: 0,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
-      onStage: async target => { writes.push(target); return true },
+      onStage: async (target: any) => { writes.push(target); return true },
       partiallyStaged: new Set(), stageDisabled: false, t, locale: 'en-US',
     }))
     for (const observer of harness.intersections) observer.trigger(() => true)
@@ -5751,19 +5782,19 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
     const body = harness.document.body
     const left = body.querySelector('.vcs-diff-column[data-diff-side="left"]')
     const right = body.querySelector('.vcs-diff-column[data-diff-side="right"]')
-    const leftLines = left.querySelectorAll('[data-diff-stop="line"]')
-    const rightLines = right.querySelectorAll('[data-diff-stop="line"]')
+    const leftLines = left!.querySelectorAll('[data-diff-stop="line"]')
+    const rightLines = right!.querySelectorAll('[data-diff-stop="line"]')
     assert.equal(leftLines.length, 2)
     assert.equal(rightLines.length, 2)
-    const press = key => harness.keyDown(harness.document.activeElement, key)
+    const press = (key: any) => harness.keyDown(harness.document.activeElement, key)
 
     // The left cell stands for its row, so two rows are two stops. A focused
     // cell marks its partner, so the cursor covers the whole row.
     const columns = body.querySelector('.vcs-diff-columns')
-    harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
+    harness.mouseClick(body.querySelector('[data-diff-hunk-header]')!)
     press('j')
     assert.ok(harness.document.activeElement === leftLines[0])
-    columns.props.onFocus({ target: leftLines[0] })
+    columns!.props.onFocus({ target: leftLines[0] })
     assert.equal(rightLines[0].attributes.get('data-diff-peer-cursor'), '')
     press('j')
     assert.ok(harness.document.activeElement === leftLines[1])
@@ -5771,12 +5802,12 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
     // Clicking a right cell puts the cursor on its row; the next key moves on from that row.
     harness.mouseClick(rightLines[0])
     assert.ok(harness.document.activeElement === rightLines[0])
-    columns.props.onFocus({ target: rightLines[0] })
+    columns!.props.onFocus({ target: rightLines[0] })
     assert.equal(leftLines[0].attributes.get('data-diff-peer-cursor'), '')
     assert.equal(rightLines[0].attributes.get('data-diff-peer-cursor'), undefined)
     press('j')
     assert.ok(harness.document.activeElement === leftLines[1])
-    columns.props.onBlur({})
+    columns!.props.onBlur({})
     assert.equal(leftLines[0].attributes.get('data-diff-peer-cursor'), undefined, 'leaving the columns clears the mark')
 
     // `s` on the row writes the deletion in one cell and the addition in the other.
@@ -5791,7 +5822,7 @@ test('ChangeTree reads a side-by-side row as one line stop and writes both of it
 test('ChangeTree writes both halves of a rewritten line by its number, with s, and in a v range', async () => {
   await withHarness({ width: 900 }, async harness => {
     const { ChangeTree } = await loadClientModule('src/react/detail/ChangeTree.tsx', harness)
-    const writes = []
+    const writes: any[] = []
     harness.mountTree(harness.react.createElement(ChangeTree, {
       api: { async diff() {
         return {
@@ -5804,16 +5835,16 @@ test('ChangeTree writes both halves of a rewritten line by its number, with s, a
       budget: new Map(), folds: { 'unstaged|src/pair.js': false }, split: false, wrap: false, diffStyle: 'auto', revision: 0,
       cache: new Map(), initialAnchor: null, onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {},
       control: { current: null },
-      onStage: async target => { writes.push(target.lines); return true },
+      onStage: async (target: any) => { writes.push(target.lines); return true },
       partiallyStaged: new Set(), stageDisabled: false, t, locale: 'en-US',
     }))
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     const body = harness.document.body
-    const press = key => harness.keyDown(harness.document.activeElement, key)
+    const press = (key: any) => harness.keyDown(harness.document.activeElement, key)
     const both = [{ hunk: 0, line: 1 }, { hunk: 0, line: 2 }]
     const rewrite = body.querySelector('[data-diff-line="rewrite"]')
-    const buttons = rewrite.querySelectorAll('[data-stage-line]')
+    const buttons = rewrite!.querySelectorAll('[data-stage-line]')
     assert.equal(buttons.length, 2, 'the old and the new number each write the row')
     for (const button of buttons) {
       harness.mouseClick(button)
@@ -5821,7 +5852,7 @@ test('ChangeTree writes both halves of a rewritten line by its number, with s, a
       assert.deepEqual(writes.pop(), both)
     }
 
-    harness.mouseClick(body.querySelector('[data-diff-hunk-header]'))
+    harness.mouseClick(body.querySelector('[data-diff-hunk-header]')!)
     press('j')
     press('j')
     assert.ok(harness.document.activeElement === rewrite, 'the merged row is one stop')
@@ -5843,8 +5874,8 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
     const groups = [{ id: 'unstaged', header: false, entries: [{ path: 'a.js', status: 'M', added: 2, deleted: 2 }] }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
-    const api = { async diff(_repo, target) {
+    const control: { current: any } = { current: null }
+    const api = { async diff(_repo: any, target: any) {
       return {
         kind: 'text', path: target.path, before: true, after: true,
         hunks: [{ oldStart: 1, oldLines: 4, newStart: 1, newLines: 4, lines: ['-const size = 1', '+const size = 2', ' mid', '-let last = 1', '+let last = 2', ' end'] }],
@@ -5856,22 +5887,22 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
       split: false, wrap: true, revision: 0, cache: new Map(), initialAnchor: null,
       onReading() {}, onToggleRow() {}, onBulkFold() {}, onLeave() {}, control, t, locale: 'en-US',
     }
-    const render = diffStyle => harness.mountTree(harness.react.createElement(ChangeTree, { ...props, diffStyle }))
+    const render = (diffStyle: any) => harness.mountTree(harness.react.createElement(ChangeTree, { ...props, diffStyle }))
     render('lines')
-    harness.intersections.at(-1).trigger(() => true)
+    harness.intersections.at(-1)!.trigger(() => true)
     await harness.settle()
     await harness.settle()
 
     // Every line is 22 px tall; the second deletion is the first line below the file header, 26 px down.
     const tree = harness.document.body.querySelector('.vcs-tree')
     scrollerOf(tree).scrollTop = 1000
-    tree.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
+    tree!.getBoundingClientRect = () => ({ top: 0, bottom: 500, height: 500, left: 0, width: 1000 })
     const body = harness.document.body.querySelector('.vcs-tree-file-body')
-    body.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
-    const lines = () => body.querySelectorAll('[data-diff-stop="line"]')
+    body!.getBoundingClientRect = () => ({ top: -100, bottom: 2000, height: 2100, left: 0, width: 1000 })
+    const lines = () => body!.querySelectorAll('[data-diff-stop="line"]')
     const kinds = () => lines().map(line => line.attributes.get('data-diff-line'))
     const layOut = () => {
-      for (const element of body.querySelectorAll('[data-diff-line]')) {
+      for (const element of body!.querySelectorAll('[data-diff-line]')) {
         element.getBoundingClientRect = () => {
           const top = lines().indexOf(element) * 22 - 40 - (scrollerOf(tree).scrollTop - 1000)
           return { top, bottom: top + 22, height: 22, left: 0, width: 1000 }
@@ -5882,14 +5913,14 @@ test('ChangeTree keeps the reading line and the cursor’s line when the style o
     harness.mouseClick(lines()[3])
     assert.ok(harness.document.activeElement === lines()[3])
     // The choice is made in a menu, which has the focus until the reader comes back.
-    const switchTo = async diffStyle => {
+    const switchTo = async (diffStyle: any) => {
       harness.document.activeElement.blur()
-      control.current.preserveLine(() => {})
+      control.current!.preserveLine(() => {})
       render(diffStyle)
       layOut()
       await harness.settle()
       layOut()
-      assert.equal(control.current.restoreFocus(), true)
+      assert.equal(control.current!.restoreFocus(), true)
     }
 
     await switchTo('auto')
@@ -5910,20 +5941,21 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
   const sibling = '/topic'
   const head = 'a'.repeat(40)
   const capabilities = { ...GIT_CAPABILITIES, worktreeCreate: true, worktreeRemove: true }
-  const writes = []
+  const writes: any[] = []
   let created = false
   let dirty = true
-  function json(body, status = 200) {
+  function json(body: any, status = 200) {
     return { ok: status === 200, status, async json() { return body } }
   }
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
     if (pathname === '/api/vcs.worktree') {
-      assert.equal(init.method, 'POST')
-      assert.equal(init.credentials, 'same-origin')
-      assert.equal(init.headers['content-type'], 'application/json')
-      assert.ok(init.headers['X-VCS-Client'])
-      const payload = JSON.parse(init.body)
+      assert.equal(init!.method, 'POST')
+      assert.equal(init!.credentials, 'same-origin')
+      assert.equal((init!.headers as Record<string, string>)['content-type'], 'application/json')
+      assert.ok((init!.headers as Record<string, string>)['X-VCS-Client'])
+      const payload = JSON.parse(init!.body as string)
       writes.push(payload)
       if (payload.action === 'create') {
         created = true
@@ -5935,7 +5967,7 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     }
     assert.equal(searchParams.get('scopeId'), 'lifecycle-session')
     if (pathname === '/api/vcs.repositories') {
-      const worktrees = [{ path: repo, name: 'repo', branch: 'main', head, primary: true }]
+      const worktrees: Array<Record<string, any>> = [{ path: repo, name: 'repo', branch: 'main', head, primary: true }]
       if (created) worktrees.push({ path: sibling, name: 'topic', branch: 'topic', head, canRemove: true })
       return json({ cwd: repo, repositories: [{ path: repo, name: 'repo', vcs: 'git', enclosing: true, capabilities, worktrees }] })
     }
@@ -5949,30 +5981,30 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     }
     if (pathname === '/api/vcs.log') return json({ commits: [] })
     throw new Error(`unexpected route: ${pathname}`)
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'lifecycle-session', t }))
     await harness.settle()
     const body = harness.document.body
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const trigger = q('.vcs-checkout-button')
     const menu = () => q('.vcs-checkout-menu')
-    const rows = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
-    const ranges = () => menu().querySelectorAll('.vcs-range-option')
-    const branchItems = () => menu().querySelectorAll('[data-branch-item]')
-    const field = name => q(`[id="vcs-worktree-${name}"]`)
-    const change = (name, value) => field(name).props.onChange({ currentTarget: { value } })
-    const submit = () => q('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    const rows = () => menu()!.querySelectorAll('[role="menuitemcheckbox"]')
+    const ranges = () => menu()!.querySelectorAll('.vcs-range-option')
+    const branchItems = () => menu()!.querySelectorAll('[data-branch-item]')
+    const field = (name: any) => q(`[id="vcs-worktree-${name}"]`)
+    const change = (name: any, value: any) => field(name)!.props.onChange({ currentTarget: { value } })
+    const submit = () => q('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     const open = async () => {
-      trigger.focus()
-      harness.keyDown(trigger, 'ArrowDown')
+      trigger!.focus()
+      harness.keyDown(trigger!, 'ArrowDown')
       await harness.settle()
     }
 
     // With one protected Git worktree and switchable local branches, the worktree section stays compact.
     await open()
     assert.equal(rows().length, 0, 'single protected Git worktree omits its non-toggleable checkbox row')
-    assert.ok(menu().querySelector('.vcs-worktree-create') != null, '+ New stays reachable in compact mode')
+    assert.ok(menu()!.querySelector('.vcs-worktree-create') != null, '+ New stays reachable in compact mode')
     assert.ok(harness.document.activeElement === branchItems()[0], 'opening focuses the current branch first')
     harness.keyDown(branchItems()[0], 'ArrowUp')
     assert.ok(harness.document.activeElement.classList.contains('vcs-worktree-create'), 'ArrowUp from the first branch reaches + New')
@@ -5985,7 +6017,7 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     change('path', '../topic')
     change('mode', 'existing')
     await harness.settle()
-    assert.deepEqual(field('branch').children.map(textOf), ['worktree.chooseBranch', 'topic'])
+    assert.deepEqual(field('branch')!.children.map(textOf), ['worktree.chooseBranch', 'topic'])
     submit()
     assert.equal(writes.length, 0, 'a branch must be chosen')
     change('branch', 'topic')
@@ -6010,12 +6042,12 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     harness.keyClick(harness.document.activeElement)
     await harness.settle()
     const protectedRemove = q('[data-ops-item]')
-    assert.equal(protectedRemove.attributes.get('aria-description'), 'worktree.sessionProtected')
-    harness.keyClick(protectedRemove)
+    assert.equal(protectedRemove!.attributes.get('aria-description'), 'worktree.sessionProtected')
+    harness.keyClick(protectedRemove!)
     await harness.settle()
     assert.equal(q('.vcs-dialog'), null)
     assert.equal(writes.length, 1)
-    harness.keyDown(protectedRemove, 'Escape')
+    harness.keyDown(protectedRemove!, 'Escape')
     await harness.settle()
     assert.ok(harness.document.activeElement === trigger, 'menu dismissal restores the checkout trigger')
 
@@ -6024,7 +6056,7 @@ test('Git worktree lifecycle keeps filters, picks the created checkout, and fall
     await harness.settle()
     harness.keyDown(rows()[1], 'F10', { shiftKey: true })
     await harness.settle()
-    harness.keyClick(q('[data-ops-item]'))
+    harness.keyClick(q('[data-ops-item]')!)
     await harness.settle()
     assert.match(textOf(q('.vcs-dialog')), /\/topic/u)
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
@@ -6049,24 +6081,24 @@ test('worktree dialog sends only the chosen backend fields and distinguishes Juj
   await withHarness({ width: 1000 }, async harness => {
     const { WorktreeDialog } = await loadClientModule('src/react/WorktreeDialog.tsx', harness)
     const body = harness.document.body
-    const q = selector => body.querySelector(selector)
-    const field = name => q(`[id="vcs-worktree-${name}"]`)
-    const change = (name, value) => field(name).props.onChange({ currentTarget: { value } })
-    const submit = () => q('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    const writes = []
+    const q = (selector: any) => body.querySelector(selector)
+    const field = (name: any) => q(`[id="vcs-worktree-${name}"]`)
+    const change = (name: any, value: any) => field(name)!.props.onChange({ currentTarget: { value } })
+    const submit = () => q('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
+    const writes: any[] = []
     const tree = { path: '/example/linked', name: 'custom-name', head: null, branch: null }
-    const mount = async (kind, commitBased, detach) => {
+    const mount = async (kind: string, commitBased: boolean, detach?: string) => {
       harness.mount(harness.react.createElement(WorktreeDialog, {
         key: `${kind}-${commitBased}-${detach}`,
         request: { domain: 'worktree', kind, repo: '/example/repo', commitBased, tree, detach },
         busy: false, blocked: false, error: null, branches: [], branchesStatus: 'idle',
         branchesError: null, branchesTruncated: false, loadBranches() {}, onCancel() {},
-        onConfirm: request => { writes.push(JSON.parse(JSON.stringify(request ?? {}))) }, t,
+        onConfirm: (request: any) => { writes.push(JSON.parse(JSON.stringify(request ?? {}))) }, t,
       }))
       await harness.settle()
     }
     await mount('create', false)
-    assert.equal(field('revision').props.placeholder, 'HEAD')
+    assert.equal(field('revision')!.props.placeholder, 'HEAD')
     submit()
     assert.deepEqual(writes, [], 'empty destination cannot submit')
     change('path', '../new')
@@ -6074,14 +6106,14 @@ test('worktree dialog sends only the chosen backend fields and distinguishes Juj
     submit()
     change('mode', 'detach')
     await harness.settle()
-    assert.equal(field('revision').props.placeholder, 'HEAD')
+    assert.equal(field('revision')!.props.placeholder, 'HEAD')
     change('revision', 'main^')
     await harness.settle()
     submit()
     await mount('create', true)
     assert.equal(field('mode'), null)
-    assert.equal(field('name').props.placeholder, 'worktree.folderNameDefault')
-    assert.equal(field('revision').props.placeholder, 'worktree.defaultParent')
+    assert.equal(field('name')!.props.placeholder, 'worktree.folderNameDefault')
+    assert.equal(field('revision')!.props.placeholder, 'worktree.defaultParent')
     change('path', '../linked')
     await harness.settle()
     submit()
@@ -6099,8 +6131,8 @@ test('worktree dialog sends only the chosen backend fields and distinguishes Juj
     // From the commit menu the form opens on that commit with a detached HEAD.
     const sha = 'd'.repeat(40)
     await mount('create', false, sha)
-    assert.equal(field('mode').props.value, 'detach')
-    assert.equal(field('revision').props.value, sha)
+    assert.equal(field('mode')!.props.value, 'detach')
+    assert.equal(field('revision')!.props.value, sha)
     change('path', '../at-commit')
     await harness.settle()
     submit()
@@ -6124,14 +6156,15 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
   const topic = { ...base, sha: 'c'.repeat(40), parents: [base.sha], subject: 'topic-only commit' }
   let offered = true
   let mainDirectorySignal
-  let releaseMainDirectory
+  let releaseMainDirectory: ((value?: any) => void) | undefined
   let requestedDiff = null
-  const historyReads = []
-  const writes = []
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  globalThis.fetch = async (url, init) => {
+  const historyReads: any[] = []
+  const writes: any[] = []
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
-    if (init.method !== 'GET') writes.push(url)
+    if (init!.method !== 'GET') writes.push(url)
     assert.equal(parsed.searchParams.get('scopeId'), 'worktree-session')
     const target = parsed.searchParams.get('worktree')
     if (parsed.pathname === '/api/vcs.repositories') {
@@ -6164,7 +6197,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     if (parsed.pathname === '/api/vcs.untracked') {
       assert.equal(parsed.searchParams.get('path'), 'drafts/')
       if (!preview) {
-        mainDirectorySignal = init.signal
+        mainDirectorySignal = init!.signal
         await new Promise(resolve => { releaseMainDirectory = resolve })
       }
       const name = preview ? 'preview.txt' : 'source.txt'
@@ -6178,7 +6211,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
       return json({ kind: 'text', before: false, after: true, hunks: [] })
     }
     throw new Error(`unexpected route: ${parsed.pathname}`)
-  }
+  }) as typeof fetch
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'worktree-session', t }))
@@ -6186,22 +6219,22 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     const body = harness.document.body
     const button = () => body.querySelector('.vcs-checkout-button')
     const menu = () => body.querySelector('.vcs-checkout-menu')
-    const items = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
-    const ranges = () => menu().querySelectorAll('.vcs-range-option')
-    const branchItems = () => menu().querySelectorAll('[data-branch-item]')
+    const items = () => menu()!.querySelectorAll('[role="menuitemcheckbox"]')
+    const ranges = () => menu()!.querySelectorAll('.vcs-range-option')
+    const branchItems = () => menu()!.querySelectorAll('[data-branch-item]')
     const rows = () => body.querySelectorAll('.vcs-worktree-row')
     assert.ok((body.querySelector('[aria-label="history.refLabel"]')) == null, 'the closed menu leaves no range control in the header')
     assert.equal(body.querySelectorAll('.vcs-picker-button').length, 1, 'worktrees and branches share one header trigger')
     assert.equal(textOf(button()), 'main')
-    assert.equal(button().attributes.get('data-filtered'), undefined)
-    assert.ok(button().querySelector('.vcs-filter-icon') == null)
+    assert.equal(button()!.attributes.get('data-filtered'), undefined)
+    assert.ok(button()!.querySelector('.vcs-filter-icon') == null)
 
     // The unified menu puts commits range at the top, worktrees above, and local branches below.
-    button().focus()
-    harness.keyDown(button(), 'ArrowDown')
+    button()!.focus()
+    harness.keyDown(button()!, 'ArrowDown')
     await harness.settle()
-    assert.equal(menu().querySelector('.vcs-picker-header') !== null, true, 'range switch sits in the menu header')
-    assert.equal(textOf(menu().querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
+    assert.equal(menu()!.querySelector('.vcs-picker-header') !== null, true, 'range switch sits in the menu header')
+    assert.equal(textOf(menu()!.querySelector('.vcs-picker-header-title')), 'history.commitsLabel')
     assert.deepEqual(ranges().map(textOf), ['history.all', 'history.head'])
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
     assert.ok(harness.document.activeElement === branchItems()[0], 'opening focuses the checked-out branch first')
@@ -6214,16 +6247,16 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.ok(menu() != null, 'toggling range keeps the menu open')
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
     assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [] })
-    assert.equal(button().attributes.get('data-filtered'), '', 'narrowing marks the single trigger with a funnel indicator')
-    assert.ok(button().querySelector('.vcs-filter-icon') != null)
+    assert.equal(button()!.attributes.get('data-filtered'), '', 'narrowing marks the single trigger with a funnel indicator')
+    assert.ok(button()!.querySelector('.vcs-filter-icon') != null)
 
     harness.keyDown(ranges()[1], 'ArrowLeft')
     assert.ok(harness.document.activeElement === ranges()[0], 'ArrowLeft moves across the segmented range toggle')
     harness.keyClick(ranges()[0])
     await harness.settle()
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(button().attributes.get('data-filtered'), undefined, 'returning to All clears the filter indicator')
-    assert.ok(button().querySelector('.vcs-filter-icon') == null)
+    assert.equal(button()!.attributes.get('data-filtered'), undefined, 'returning to All clears the filter indicator')
+    assert.ok(button()!.querySelector('.vcs-filter-icon') == null)
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
 
     harness.keyDown(ranges()[0], 'ArrowDown')
@@ -6243,7 +6276,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     await harness.settle()
     assert.equal(items()[1].attributes.get('aria-checked'), 'true')
     assert.ok(harness.document.activeElement === items()[1], 'checking a box keeps the menu and its keyboard focus')
-    assert.ok(menu().querySelector('.vcs-branch-section') == null, 'multi-worktree selection hides local branch switching below without shifting worktree rows')
+    assert.ok(menu()!.querySelector('.vcs-branch-section') == null, 'multi-worktree selection hides local branch switching below without shifting worktree rows')
     assert.deepEqual(ranges().map(textOf), ['history.all', 'history.selectedWorktrees'])
     assert.equal(textOf(button()), t('top.worktreeSelection', { count: '2' }))
     harness.keyDown(items()[1], 'Home')
@@ -6253,8 +6286,8 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     harness.keyClick(ranges()[1])
     await harness.settle()
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['false', 'true'])
-    assert.equal(button().attributes.get('data-filtered'), '', 'multi-worktree Git keeps the funnel indicator on the trigger')
-    assert.ok(button().querySelector('.vcs-filter-icon') != null)
+    assert.equal(button()!.attributes.get('data-filtered'), '', 'multi-worktree Git keeps the funnel indicator on the trigger')
+    assert.ok(button()!.querySelector('.vcs-filter-icon') != null)
     assert.deepEqual(historyReads.at(-1), { ref: 'HEAD', paths: [source, sibling] })
     assert.deepEqual(rows().map(row => row.attributes.get('title')), [source, sibling])
     assert.match(textOf(body.querySelector('.vcs-timeline')), /topic-only commit/u)
@@ -6265,32 +6298,32 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.ok(menu() == null)
 
     assert.equal(rows()[0].attributes.get('aria-expanded'), 'true')
-    body.querySelector('.vcs-tree-dir-head').props.onClick()
+    body.querySelector('.vcs-tree-dir-head')!.props.onClick()
     await harness.settle()
-    assert.equal(mainDirectorySignal.aborted, false)
+    assert.equal(mainDirectorySignal!.aborted, false)
     harness.mouseClick(rows()[1])
     await harness.settle()
-    assert.equal(mainDirectorySignal.aborted, true)
+    assert.equal(mainDirectorySignal!.aborted, true)
     assert.equal(rows()[1].attributes.get('aria-expanded'), 'true')
     assert.match(textOf(rows()[1]), /other tree/u)
-    body.querySelector('.vcs-tree-dir-head').props.onClick()
+    body.querySelector('.vcs-tree-dir-head')!.props.onClick()
     await harness.settle()
-    releaseMainDirectory()
+    releaseMainDirectory!()
     await harness.settle()
     assert.match(textOf(body.querySelector('.vcs-tree-file-head')), /preview\.txt/u)
     const previewStage = body.querySelector('.vcs-stage-file')
-    assert.equal(previewStage.attributes.get('aria-disabled'), 'true', 'a sibling preview keeps merged state read-only')
-    assert.equal(body.querySelector('.vcs-tree-file-head').attributes.get('aria-keyshortcuts'), undefined)
-    harness.mouseClick(previewStage)
+    assert.equal(previewStage!.attributes.get('aria-disabled'), 'true', 'a sibling preview keeps merged state read-only')
+    assert.equal(body.querySelector('.vcs-tree-file-head')!.attributes.get('aria-keyshortcuts'), undefined)
+    harness.mouseClick(previewStage!)
     await harness.settle()
     assert.deepEqual(writes, [], 'a sibling preview has no staging action')
     assert.doesNotMatch(textOf(body.querySelector('.vcs-timeline-step')), /source\.txt/u)
-    body.querySelector('.vcs-tree-file-head').props.onClick()
+    body.querySelector('.vcs-tree-file-head')!.props.onClick()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     assert.deepEqual(requestedDiff, { scopeId: 'worktree-session', repo: source, worktree: sibling, scope: 'untracked', path: 'drafts/preview.txt' })
 
-    harness.mouseClick(button())
+    harness.mouseClick(button()!)
     await harness.settle()
     harness.keyDown(harness.document.activeElement, 'Home')
     const all = ranges()[0]
@@ -6299,10 +6332,10 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] })
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(button().attributes.get('data-filtered'), undefined)
-    assert.ok(button().querySelector('.vcs-filter-icon') == null)
+    assert.equal(button()!.attributes.get('data-filtered'), undefined)
+    assert.ok(button()!.querySelector('.vcs-filter-icon') == null)
     assert.ok(harness.document.activeElement === all, 'switching range keeps focus in the menu')
-    assert.equal(button().attributes.get('title'), 'history.allTitle')
+    assert.equal(button()!.attributes.get('title'), 'history.allTitle')
     assert.equal(rows().length, 2)
     const requestCount = historyReads.length
     harness.keyClick(all)
@@ -6317,7 +6350,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.equal(rows()[0].attributes.get('title'), sibling)
     assert.match(textOf(body.querySelector('.vcs-timeline')), /main-only commit/u)
     assert.equal(textOf(button()), 'other tree · topic/preview', 'a single sibling preview identifies both its worktree and branch')
-    assert.ok(menu().querySelector('.vcs-branch-section') == null, 'a single sibling stays read-only')
+    assert.ok(menu()!.querySelector('.vcs-branch-section') == null, 'a single sibling stays read-only')
     assert.ok(body.querySelector('.vcs-sync') == null)
     harness.keyDown(items()[0], 'Escape')
 
@@ -6329,7 +6362,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [] }, 'refresh preserves the chosen history range')
     assert.equal(textOf(button()), 'main')
     assert.ok(body.querySelector('.vcs-sync') != null)
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   } finally {
     releaseMainDirectory?.()
   }
@@ -6354,17 +6387,18 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
   let preview = { ...revision, sha: 'c'.repeat(40), changeId: 'preview', parents: [base.sha], subject: 'Preview work',
     refs: [{ kind: 'tag', name: 'v2' }] }
   const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true, naming: true, revisionOps: true }
-  const historyReads = []
-  const statusReads = []
+  const historyReads: any[] = []
+  const statusReads: any[] = []
   let requestedDiff = null
   let offered = true
   let blockSnapshot = false
-  let releaseSnapshot = null
-  const snapshotReads = []
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  globalThis.fetch = async (url, init) => {
+  let releaseSnapshot: ((value?: any) => void) | null = null
+  const snapshotReads: any[] = []
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const { pathname, searchParams: params } = new URL(url, 'http://127.0.0.1')
-    assert.equal(init.method, 'GET')
+    assert.equal(init!.method, 'GET')
     if (pathname === '/api/vcs.repositories') {
       const worktrees = [{ path: repo, name: 'default', head: primary.sha }]
       if (offered) worktrees.push({ path: sibling, name: 'review preview', head: preview.sha })
@@ -6412,28 +6446,28 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
       return json({ kind: 'text', before: true, after: true, hunks: [] })
     }
     throw new Error(`unexpected route: ${pathname}`)
-  }
+  }) as typeof fetch
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const body = harness.document.body
     const newChange = () => body.querySelector('.vcs-new-change')
     const changeActions = () => body.querySelector('.vcs-change-actions')
-    const checkChangeMenu = async (row, actions) => {
+    const checkChangeMenu = async (row: any, actions: any) => {
       row.focus()
       assert.equal(harness.keyDown(row, 'F10', { shiftKey: true }).prevented, true)
       await harness.settle()
       const items = body.querySelectorAll('[data-change-action]')
       assert.deepEqual(items.map(item => item.attributes.get('data-change-action')), [...actions, 'locate', 'copy-id', 'copy-change-id'])
       const danger = items.filter(item => item.classList.contains('vcs-ref-ops-danger'))
-      assert.deepEqual(danger.map(item => item.attributes.get('data-change-action')), actions.filter(action => action === 'abandon'))
+      assert.deepEqual(danger.map(item => item.attributes.get('data-change-action')), actions.filter((action: any) => action === 'abandon'))
       if (danger.length) {
-        assert.equal(body.querySelector('.vcs-ref-ops').querySelectorAll('[role="separator"]').length, 5)
+        assert.equal(body.querySelector('.vcs-ref-ops')!.querySelectorAll('[role="separator"]').length, 5)
         assert.equal(textOf(danger[0]), 'revision.abandon')
       }
       assert.ok(harness.document.activeElement === items[0])
       harness.keyDown(items[0], 'End')
       assert.ok(harness.document.activeElement === items.at(-1))
-      harness.keyDown(items.at(-1), 'Home')
+      harness.keyDown(items.at(-1)!, 'Home')
       assert.ok(harness.document.activeElement === items[0])
       harness.keyDown(items[0], 'Escape')
       await harness.settle()
@@ -6449,14 +6483,14 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     }
     const trigger = body.querySelector('.vcs-checkout-button')
     const menu = () => body.querySelector('.vcs-checkout-menu')
-    const choices = () => menu().querySelectorAll('[role="menuitemcheckbox"]')
-    const ranges = () => menu().querySelectorAll('.vcs-range-option')
+    const choices = () => menu()!.querySelectorAll('[role="menuitemcheckbox"]')
+    const ranges = () => menu()!.querySelectorAll('.vcs-range-option')
     const timeline = () => textOf(body.querySelector('.vcs-timeline'))
     const copies = () => body.querySelectorAll('.vcs-working-copy-row')
     const naming = ['bookmark', 'advance', 'tag']
     const revisions = ['duplicate', 'insertBefore', 'insertAfter', 'rebase', 'squash', 'split', 'revert', 'abandon']
     await checkChangeMenu(copies()[0], ['new', 'describe', ...naming, ...revisions])
-    const rowFor = commit => body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(commit.subject))
+    const rowFor = (commit: any) => body.querySelectorAll('.vcs-timeline-row').find(row => textOf(row).includes(commit.subject))
     await checkChangeMenu(rowFor(base), ['new', 'edit', 'describe', ...naming, 'merge', ...revisions])
     await checkChangeMenu(rowFor(root), ['new', 'edit', 'describe', ...naming])
     assert.equal(textOf(trigger), 'default@main', 'single Jujutsu workspace folds @ and change id into the trigger')
@@ -6464,7 +6498,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(statusReads, [null])
     assert.deepEqual(historyReads, [{ ref: 'all', paths: [] }])
     const openRefs = body.querySelector('.vcs-open-refs')
-    harness.keyClick(openRefs)
+    harness.keyClick(openRefs!)
     await harness.settle()
     const names = () => body.querySelectorAll('.vcs-ref-name')
     assert.deepEqual(names().map(item => item.attributes.get('aria-label')), ['split', 'topic@origin', 'root', 'v1@upstream', 'v2'])
@@ -6486,8 +6520,8 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.ok(body.querySelector('.vcs-worktree-row') == null, 'commits, not synthetic working-tree rows')
     assert.ok((body.querySelector('[aria-label="history.refLabel"]')) == null)
 
-    trigger.focus()
-    harness.keyDown(trigger, 'ArrowDown')
+    trigger!.focus()
+    harness.keyDown(trigger!, 'ArrowDown')
     await harness.settle()
     const [current, other] = choices()
     assert.match(textOf(current), /default@/u)
@@ -6497,15 +6531,15 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.equal(current.attributes.get('aria-checked'), 'true')
     assert.deepEqual(ranges().map(textOf), ['history.all', 'history.selectedWorktrees'])
     assert.deepEqual(ranges().map(item => item.attributes.get('aria-checked')), ['true', 'false'])
-    assert.equal(trigger.attributes.get('data-filtered'), undefined)
+    assert.equal(trigger!.attributes.get('data-filtered'), undefined)
     assert.ok(harness.document.activeElement === ranges()[0])
 
     harness.keyDown(ranges()[0], 'ArrowRight')
     assert.ok(harness.document.activeElement === ranges()[1])
     harness.keyClick(ranges()[1])
     await harness.settle()
-    assert.equal(trigger.attributes.get('data-filtered'), '')
-    assert.ok(trigger.querySelector('.vcs-filter-icon') != null)
+    assert.equal(trigger!.attributes.get('data-filtered'), '')
+    assert.ok(trigger!.querySelector('.vcs-filter-icon') != null)
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [] })
     const readsBeforeOther = historyReads.length
     blockSnapshot = true
@@ -6522,7 +6556,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.deepEqual(snapshotReads, [], 'mount and selection only read existing snapshots')
     assert.ok(harness.document.activeElement === other)
     blockSnapshot = false
-    releaseSnapshot()
+    releaseSnapshot!()
     await harness.settle()
     assert.deepEqual(historyReads.at(-1), { ref: '@', paths: [repo, sibling] })
     assert.equal(copies().length, 2)
@@ -6532,17 +6566,17 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.ok(harness.document.activeElement === trigger)
     await checkChangeMenu(copies().find(row => textOf(row).includes('Preview work')), naming)
 
-    harness.mouseClick(copies().find(row => textOf(row).includes('Preview work')))
+    harness.mouseClick(copies().find(row => textOf(row).includes('Preview work'))!)
     await harness.settle()
     assert.equal(textOf(body.querySelector('.vcs-node-title')), 'Preview work')
-    body.querySelector('.vcs-tree-file-head').props.onClick()
+    body.querySelector('.vcs-tree-file-head')!.props.onClick()
     for (const observer of harness.intersections) observer.trigger(() => true)
     await harness.settle()
     assert.deepEqual(requestedDiff, {
       scopeId: 'jj-range-menu', repo, scope: 'commit', path: 'same.txt', rev: preview.sha,
     })
 
-    harness.mouseClick(trigger)
+    harness.mouseClick(trigger!)
     await harness.settle()
     harness.keyClick(choices()[0])
     await harness.settle()
@@ -6553,7 +6587,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     harness.keyDown(harness.document.activeElement, 'Home')
     harness.keyClick(ranges()[0])
     await harness.settle()
-    assert.equal(trigger.attributes.get('data-filtered'), undefined)
+    assert.equal(trigger!.attributes.get('data-filtered'), undefined)
     assert.deepEqual(historyReads.at(-1), { ref: 'all', paths: [sibling] })
     assert.match(timeline(), /Source work/u)
     assert.equal(copies().length, 1, 'unchecked @ is an ordinary commit in all history')
@@ -6575,7 +6609,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     assert.equal(textOf(body.querySelector('.vcs-node-title')), 'Source work')
     assert.ok(body.querySelector('.vcs-worktree-row') == null)
   } finally {
-    releaseSnapshot?.()
+    ;(releaseSnapshot as (() => void) | null)?.()
   }
   })
 })
@@ -6587,9 +6621,10 @@ test('Jujutsu duplicate outside the selected history range reveals the copy whil
     const original = { sha: 'a'.repeat(40), changeId: 'k'.repeat(32), subject: 'Original', parents: ['0'.repeat(40)],
       refs: [], author: 'Ada', authorTime: 1_700_000_000_000 }
     const copy = { ...original, sha: 'b'.repeat(40), changeId: 'm'.repeat(32), subject: 'Duplicate' }
-    const ranges = []
+    const ranges: any[] = []
     let copied = false
-    globalThis.fetch = async (url, init) => {
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
       if (pathname === '/api/vcs.repositories') return Response.json({ repositories: [{
         path: repo, name: 'jj-copy', vcs: 'jujutsu', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: original.sha }],
@@ -6606,7 +6641,7 @@ test('Jujutsu duplicate outside the selected history range reveals the copy whil
         ...(searchParams.get('sha') === copy.sha ? copy : original), files: [],
       } })
       if (pathname === '/api/vcs.revision') {
-        if (init.method === 'GET') return Response.json({ workspace: 'default', head: original.sha, affected: 0,
+        if (init!.method === 'GET') return Response.json({ workspace: 'default', head: original.sha, affected: 0,
           source: { ...original, description: original.subject, conflict: false, immutable: false, empty: false, bookmarks: [] },
           affectedWorkspaces: [], bookmarks: [], mayAbandon: false, files: [], blocked: null, fingerprint: 'f'.repeat(64) })
         copied = true
@@ -6614,24 +6649,24 @@ test('Jujutsu duplicate outside the selected history range reveals the copy whil
           focus: copy.sha, focusChangeId: copy.changeId, conflicts: [] })
       }
       throw new Error(`Unexpected read ${pathname}`)
-    }
+    }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-copy', sessionScope: true, t }))
     await harness.settle()
-    const q = selector => harness.document.body.querySelector(selector)
-    harness.keyDown(q('.vcs-checkout-button'), 'ArrowDown')
+    const q = (selector: any) => harness.document.body.querySelector(selector)
+    harness.keyDown(q('.vcs-checkout-button')!, 'ArrowDown')
     await harness.settle()
     const selected = harness.document.body.querySelectorAll('.vcs-range-option')[1]
     harness.keyClick(selected)
     await harness.settle()
     harness.keyDown(selected, 'Escape')
     const row = q('.vcs-working-copy-row')
-    row.focus()
-    harness.keyDown(row, 'F10', { shiftKey: true })
+    row!.focus()
+    harness.keyDown(row!, 'F10', { shiftKey: true })
     await harness.settle()
-    harness.keyClick(q('[data-change-action="duplicate"]'))
+    harness.keyClick(q('[data-change-action="duplicate"]')!)
     await harness.settle()
-    q('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    q('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     await harness.settle()
     assert.deepEqual(ranges, ['all', '@', 'all'])
     assert.match(textOf(q('.vcs-working-copy-row')), /Original/u)
@@ -6646,19 +6681,20 @@ test('Jujutsu edit closes the finder and follows @ beyond the first page even wh
   await withHarness({ width: 1000 }, async harness => {
     const repo = '/jj-paged'
     const capabilities = { ...JUJUTSU_CAPABILITIES, newChange: true, changeTargets: true }
-    const sha = index => (index + 1).toString(16).padStart(40, '0')
+    const sha = (index: any) => (index + 1).toString(16).padStart(40, '0')
     const commits = Array.from({ length: 301 }, (_, index) => ({
       sha: sha(index), parents: [sha(index + 1)], changeId: index === 300 ? 'original' : `change-${index}`,
       refs: [], subject: `Revision ${index}`, author: 'Ada', authorTime: 1_700_000_000_000,
     }))
     const [start] = commits
-    const target = commits.at(-1)
+    const target = commits.at(-1)!
     let current = start
-    const status = Promise.withResolvers()
-    const pages = []
-    const writes = []
-    const json = body => ({ ok: true, status: 200, async json() { return body } })
-    globalThis.fetch = async (url, init) => {
+    const status = Promise.withResolvers<void>()
+    const pages: any[] = []
+    const writes: any[] = []
+    const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
       if (pathname === '/api/vcs.repositories') return json({ repositories: [{
         path: repo, name: 'jj-paged', vcs: 'jujutsu', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: current.sha }],
@@ -6680,35 +6716,35 @@ test('Jujutsu edit closes the finder and follows @ beyond the first page even wh
       if (pathname === '/api/vcs.tree') return json({ entries: [], truncated: false })
       if (pathname === '/api/vcs.change') {
         const result = { target: target.sha, targetChangeId: target.changeId, conflict: false, descendants: 300 }
-        if (init.method === 'GET') return json({ ...result, head: start.sha, changeId: start.changeId, workspace: 'default',
+        if (init!.method === 'GET') return json({ ...result, head: start.sha, changeId: start.changeId, workspace: 'default',
           immutable: false, affectedWorkspaces: [], headEmpty: false, headMerge: false, headSubject: start.subject, relation: 'ancestor',
           description: target.subject, targetConflict: false, targetImmutable: false, rewriteWorkspaces: [], mayAbandon: false,
           fingerprint: 'f'.repeat(64) })
-        writes.push(JSON.parse(init.body).action)
+        writes.push(JSON.parse(init!.body as string).action)
         current = target
         return json({ ...result, head: target.sha, changeId: target.changeId, parents: target.parents })
       }
       throw new Error(`Unexpected read ${pathname}`)
-    }
+    }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'jj-paged', sessionScope: true, t }))
     await harness.settle()
-    const q = selector => harness.document.body.querySelector(selector)
-    harness.keyClick(q('.vcs-load-more'))
+    const q = (selector: any) => harness.document.body.querySelector(selector)
+    harness.keyClick(q('.vcs-load-more')!)
     await harness.settle()
-    harness.keyDown(q('.vcs-working-copy-row'), 'End')
+    harness.keyDown(q('.vcs-working-copy-row')!, 'End')
     await harness.settle()
     const active = () => q('.vcs-timeline-row[aria-current="true"]')
     assert.match(textOf(active()), /Revision 300/u)
-    harness.keyClick(q('.vcs-files-button'))
+    harness.keyClick(q('.vcs-files-button')!)
     await harness.settle()
     assert.ok(q('.vcs-file-pane'))
-    active().focus()
-    harness.keyDown(active(), 'F10', { shiftKey: true })
+    active()!.focus()
+    harness.keyDown(active()!, 'F10', { shiftKey: true })
     await harness.settle()
-    harness.keyClick(q('[data-change-action="edit"]'))
+    harness.keyClick(q('[data-change-action="edit"]')!)
     await harness.settle()
-    q('.vcs-change-dialog').props.onSubmit({ preventDefault() {} })
+    q('.vcs-change-dialog')!.props.onSubmit({ preventDefault() {} })
     await harness.settle()
     status.resolve()
     await harness.settle()
@@ -6746,7 +6782,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     assert.equal(cancelBtn.props.disabled, false, 'blocked keeps Cancel enabled')
     assert.equal(submitBtn.attributes.get('aria-disabled'), 'true')
     assert.equal(submitBtn.classList.contains('vcs-button-danger'), true, 'delete-remote has danger styling')
-    harness.keyDown(body.querySelector('.vcs-dialog'), 'Escape')
+    harness.keyDown(body.querySelector('.vcs-dialog')!, 'Escape')
     await harness.settle()
     assert.equal(cancelled, 1, 'Escape closes a blocked dialog')
 
@@ -6768,43 +6804,43 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
       loadBranches: () => { loadCalls += 1 },
       onClearError: () => { clearedErrors += 1 },
       onCancel: () => {},
-      onConfirm: values => { remoteSubmitted = values },
+      onConfirm: (values: any) => { remoteSubmitted = values },
       t,
     }))
     await harness.settle()
     assert.equal(loadCalls, 1)
     assert.match(textOf(body.querySelector('.vcs-dialog-text')), /branch\.checkoutRemoteExistsHint:\{"branch":"origin\/topic","local":"topic"\}/u)
-    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]').props.checked, false)
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')!.props.checked, false)
     assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), 'true')
 
-    body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
+    body.querySelector('[id="vcs-branch-fast-forward"]')!.props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
     assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
-    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    body.querySelector('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(remoteSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'topic', fastForward: true, localTip: tileTopic, localCurrent: false })
 
     // Editing to a non-existent name hides fast-forward and resets checkbox state.
-    body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'topic-new' } })
+    body.querySelector('[id="vcs-branch-name"]')!.props.onChange({ currentTarget: { value: 'topic-new' } })
     await harness.settle()
     assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.checkoutRemoteAction')
-    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    body.querySelector('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(remoteSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'topic-new' })
 
     // Typing the current branch shows current-branch fast-forward copy and action label.
-    body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'main' } })
+    body.querySelector('[id="vcs-branch-name"]')!.props.onChange({ currentTarget: { value: 'main' } })
     await harness.settle()
-    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]').props.checked, false)
+    assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')!.props.checked, false)
     assert.match(textOf(body.querySelector('.vcs-dialog-check')), /branch\.checkoutRemoteFastForwardCurrent/u)
-    body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
+    body.querySelector('[id="vcs-branch-fast-forward"]')!.props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardAction')
-    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    body.querySelector('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(remoteSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'main', fastForward: true, localTip: tileMain, localCurrent: true })
 
     // Typing a branch occupied in another worktree omits the fast-forward checkbox and disables submit.
-    body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'busy-branch' } })
+    body.querySelector('[id="vcs-branch-name"]')!.props.onChange({ currentTarget: { value: 'busy-branch' } })
     await harness.settle()
     assert.match(textOf(body.querySelector('.vcs-dialog-text')), /branch\.checkoutRemoteOccupiedHint:\{"local":"busy-branch"\}/u)
     assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
@@ -6812,7 +6848,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
 
     // Reactive fallback: when branches list missed an existing branch, branch-exists reveals the option and retains it after clearing error.
     let reactiveSubmitted = null
-    const renderCheckout = error => harness.mount(harness.react.createElement(BranchDialog, {
+    const renderCheckout = (error: any) => harness.mount(harness.react.createElement(BranchDialog, {
       key: 'remote-reactive-test',
       request: { kind: 'checkout-remote', branch: 'origin/extra', remote: 'origin', local: 'extra', repo: tileAlpha },
       api: { refs: async () => ({ entries: [{ kind: 'branch', name: 'extra', sha: tileLoose, current: false, checkout: null }] }) },
@@ -6821,7 +6857,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
       branches: existingBranches,
       onClearError: () => { clearedErrors += 1 },
       onCancel: () => {},
-      onConfirm: values => { reactiveSubmitted = values },
+      onConfirm: (values: any) => { reactiveSubmitted = values },
       t,
     }))
     renderCheckout(null)
@@ -6830,12 +6866,12 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     renderCheckout({ code: 'branch-exists', message: 'exists' })
     await harness.settle()
     assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) != null)
-    body.querySelector('[id="vcs-branch-fast-forward"]').props.onChange({ currentTarget: { checked: true } })
+    body.querySelector('[id="vcs-branch-fast-forward"]')!.props.onChange({ currentTarget: { checked: true } })
     assert.ok(clearedErrors >= 1)
     renderCheckout(null)
     await harness.settle()
     assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')?.props.checked, true)
-    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    body.querySelector('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(reactiveSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'extra', fastForward: true, localTip: tileLoose, localCurrent: false })
 
     // A local tag deletion also respects blocked while keeping Cancel clickable.
@@ -6871,7 +6907,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     await harness.settle()
     assert.equal(textOf(body.querySelector('.vcs-dialog-commit')), `${sha.slice(0, 7)}fix edge case`)
     assert.equal(body.querySelectorAll('.vcs-button')[1].classList.contains('vcs-button-danger'), false, 'soft reset is not styled as danger')
-    body.querySelector('[id="vcs-reset-mode"]').props.onChange({ currentTarget: { value: 'hard' } })
+    body.querySelector('[id="vcs-reset-mode"]')!.props.onChange({ currentTarget: { value: 'hard' } })
     await harness.settle()
     assert.equal(body.querySelectorAll('.vcs-button')[1].classList.contains('vcs-button-danger'), true, 'hard reset uses danger styling')
 
@@ -6883,14 +6919,14 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
       error: null,
       busy: false,
       onCancel: () => {},
-      onConfirm: values => { submitted = values },
+      onConfirm: (values: any) => { submitted = values },
       t,
     }))
     await harness.settle()
-    body.querySelector('[id="vcs-new-branch-name"]').props.onChange({ currentTarget: { value: 'topic' } })
-    body.querySelector('[id="vcs-new-branch-checkout"]').props.onChange({ currentTarget: { checked: true } })
+    body.querySelector('[id="vcs-new-branch-name"]')!.props.onChange({ currentTarget: { value: 'topic' } })
+    body.querySelector('[id="vcs-new-branch-checkout"]')!.props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
-    body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
+    body.querySelector('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
     assert.deepEqual(submitted, { domain: 'commit', kind: 'branch', name: 'topic', checkout: true })
   })
 })
@@ -6900,10 +6936,11 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
   const sha = 'd'.repeat(40)
   const repo = '/repo'
   let backend = 'jujutsu'
-  const reads = []
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
+  const reads: any[] = []
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
   await withHarness({ width: 1000 }, async harness => {
-  globalThis.fetch = async url => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const { pathname } = new URL(url, 'http://127.0.0.1')
     if (pathname === '/api/vcs.repositories') {
       return json({
@@ -6955,7 +6992,7 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
       })
     }
     throw new Error(`unexpected route: ${pathname}`)
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId: 'backend-switch', t, locale: 'en-US' }))
     await harness.settle()
@@ -6966,7 +7003,7 @@ test('RepoAtelier resets reads when a repository switches to another backend', a
     assert.equal(textOf(body.querySelector('.vcs-checkout-button')), '@vvvvvvvv')
 
     // Read the working copy's step, as a reader would.
-    harness.keyClick(body.querySelector('.vcs-working-copy-row'))
+    harness.keyClick(body.querySelector('.vcs-working-copy-row')!)
     await harness.settle()
     assert.match(textOf(body.querySelector('.vcs-timeline-step')), /working copy/u)
 
@@ -6997,8 +7034,9 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     }
   })
   const extraSha = (300).toString(16).padStart(40, '0')
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const fetchImpl = async url => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
       return json({
@@ -7060,14 +7098,14 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
         { oldStart: 10, oldLines: 2, newStart: 10, newLines: 2, lines: ['-old2', '+new2'] },
       ],
     })
-  }
+  }) as typeof fetch
 
   await withHarness({ width: 1000 }, async harness => {
   const savedClipboard = Object.getOwnPropertyDescriptor(globalThis.navigator, 'clipboard')
   globalThis.fetch = fetchImpl
   let copiedText = null
   Object.defineProperty(globalThis.navigator, 'clipboard', {
-    value: { async writeText(text) { copiedText = text } },
+    value: { async writeText(text: any) { copiedText = text } },
     configurable: true,
   })
   try {
@@ -7088,7 +7126,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
     // Clicking Sync, Refresh, and Load More keeps focus on the timeline stop.
-    harness.mouseClick(body.querySelector('.vcs-sync'))
+    harness.mouseClick(body.querySelector('.vcs-sync')!)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
@@ -7098,24 +7136,24 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
 
     // Range changes keep the menu focused without changing the selected commit.
     const checkoutButton = body.querySelector('.vcs-checkout-button')
-    harness.mouseClick(checkoutButton)
+    harness.mouseClick(checkoutButton!)
     await harness.settle()
-    const [selectedWorktrees, allCommits] = body.querySelector('.vcs-checkout-menu').querySelectorAll('.vcs-range-option')
+    const [selectedWorktrees, allCommits] = body.querySelector('.vcs-checkout-menu')!.querySelectorAll('.vcs-range-option')
     harness.mouseClick(allCommits)
     await harness.settle()
     assert.ok(harness.document.activeElement === allCommits)
-    assert.equal(body.querySelector('[data-timeline-index="1"]').attributes.get('aria-current'), 'true')
+    assert.equal(body.querySelector('[data-timeline-index="1"]')!.attributes.get('aria-current'), 'true')
     harness.mouseClick(selectedWorktrees)
     await harness.settle()
     harness.keyDown(selectedWorktrees, 'Escape')
     assert.ok(harness.document.activeElement === checkoutButton)
-    harness.keyDown(checkoutButton, 'Escape')
+    harness.keyDown(checkoutButton!, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
     const loadMore = body.querySelector('.vcs-load-more')
     assert.ok(loadMore != null)
-    harness.mouseClick(loadMore)
+    harness.mouseClick(loadMore!)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
 
@@ -7130,7 +7168,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     // Enter ChangeTree, unfold a.js, and step onto its hunk header.
     const assignHunkGeometry = () => {
       const tree = body.querySelector('.vcs-tree')
-      const headers = tree.querySelectorAll('[data-diff-hunk-header]')
+      const headers = tree!.querySelectorAll('[data-diff-hunk-header]')
       headers.forEach((header, index) => {
         header.offsetTop = (index % 2) * 200 + 40
       })
@@ -7148,44 +7186,44 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     assert.notEqual(harness.document.activeElement?.attributes?.get('data-diff-hunk-header'), undefined)
 
     // Copy SHA keeps tree hunk focus.
-    harness.mouseClick(body.querySelector('.vcs-copy-id'))
+    harness.mouseClick(body.querySelector('.vcs-copy-id')!)
     await harness.settle()
     assert.equal(copiedText, commits[0].sha)
-    assert.equal(body.querySelector('.vcs-copy-id').attributes.get('title'), 'status.copied')
+    assert.equal(body.querySelector('.vcs-copy-id')!.attributes.get('title'), 'status.copied')
     assert.notEqual(harness.document.activeElement?.attributes?.get('data-diff-hunk-header'), undefined)
 
     // Every rendering preference is in the one Render menu, at every width, above all the steps it holds for.
     const display = () => body.querySelector('[aria-label="detail.render"]')
-    const option = id => body.querySelector(`[data-render-option="${id}"]`)
+    const option = (id: any) => body.querySelector(`[data-render-option="${id}"]`)
     assert.ok(body.querySelector('.vcs-diff-split') == null)
     assert.ok(body.querySelector('.vcs-diff-whole') == null)
     assert.ok((body.querySelector('[aria-label="diff.wrapAria"]')) == null, 'no display toggle stands in the header')
     assert.ok((body.querySelector('[aria-label="tree.collapseAll"]')) != null)
     // The row ends with collapse-all and the way into the files; the Render menu ends the header.
-    const tools = body.querySelector('.vcs-step-tools').children
+    const tools = body.querySelector('.vcs-step-tools')!.children
     assert.deepEqual([body.querySelector('[aria-label="tree.collapseAll"]'), body.querySelector('.vcs-files-button')]
-      .map(tool => tools.findIndex(item => item.contains(tool))), [0, 1])
+      .map(tool => tools.findIndex(item => (item as FakeElement)!.contains(tool))), [0, 1])
     assert.equal(tools.length, 2)
-    assert.ok(body.querySelector('.vcs-column-tools-end').children.at(-1).contains(display()))
-    assert.equal(display().attributes.get('aria-haspopup'), 'menu')
-    harness.mouseClick(display())
+    assert.ok((body.querySelector('.vcs-column-tools-end')!.children.at(-1) as FakeElement)!.contains(display()))
+    assert.equal(display()!.attributes.get('aria-haspopup'), 'menu')
+    harness.mouseClick(display()!)
     await harness.settle()
     assert.deepEqual(body.querySelectorAll('[role="menuitemcheckbox"]').map(item => item.attributes.get('data-render-option')),
       ['staging', 'whole', 'split', 'wrap', 'cursor'], 'the menu offers the same whichever step is open')
     assert.ok(harness.document.activeElement === option('staging'), 'the menu opens on its first option')
-    assert.equal(option('wrap').attributes.get('aria-checked'), 'true')
-    assert.equal(option('split').attributes.get('aria-description'), undefined, 'a wide tree holds nothing back')
-    harness.mouseClick(option('wrap'))
+    assert.equal(option('wrap')!.attributes.get('aria-checked'), 'true')
+    assert.equal(option('split')!.attributes.get('aria-description'), undefined, 'a wide tree holds nothing back')
+    harness.mouseClick(option('wrap')!)
     await harness.settle()
-    assert.equal(option('wrap').attributes.get('aria-checked'), 'false', 'the menu stays open after a toggle')
-    harness.mouseClick(option('whole'))
+    assert.equal(option('wrap')!.attributes.get('aria-checked'), 'false', 'the menu stays open after a toggle')
+    harness.mouseClick(option('whole')!)
     await harness.settle()
-    assert.equal(option('whole').attributes.get('aria-checked'), 'true')
-    harness.mouseClick(option('whole'))
+    assert.equal(option('whole')!.attributes.get('aria-checked'), 'true')
+    harness.mouseClick(option('whole')!)
     await harness.settle()
-    harness.mouseClick(option('split'))
+    harness.mouseClick(option('split')!)
     await harness.settle()
-    assert.equal(option('split').attributes.get('aria-checked'), 'true')
+    assert.equal(option('split')!.attributes.get('aria-checked'), 'true')
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
     assert.ok((body.querySelector('[role="menu"]')) == null)
@@ -7194,62 +7232,62 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     // Too narrow for side-by-side diffs, the same menu stays put; the split
     // option keeps its preference and says what holds it back.
     const details = body.querySelector('.vcs-detail')
-    details.clientWidth = 500
-    for (const observer of harness.resizes) observer.callback()
+    details!.clientWidth = 500
+    for (const observer of harness.resizes) (observer.callback as any)()
     await harness.settle()
-    harness.mouseClick(display())
+    harness.mouseClick(display()!)
     await harness.settle()
-    assert.equal(option('split').attributes.get('aria-checked'), 'true')
-    assert.equal(option('split').attributes.get('aria-description'), 'diff.splitNarrowOff diff.splitNarrow')
-    harness.mouseClick(option('split'))
+    assert.equal(option('split')!.attributes.get('aria-checked'), 'true')
+    assert.equal(option('split')!.attributes.get('aria-description'), 'diff.splitNarrowOff diff.splitNarrow')
+    harness.mouseClick(option('split')!)
     await harness.settle()
-    assert.equal(option('split').attributes.get('aria-checked'), 'false')
-    assert.equal(option('split').attributes.get('aria-description'), 'diff.splitNarrowOn diff.splitNarrow')
-    assert.equal(option('cursor').attributes.get('aria-checked'), 'true')
-    harness.mouseClick(option('cursor'))
+    assert.equal(option('split')!.attributes.get('aria-checked'), 'false')
+    assert.equal(option('split')!.attributes.get('aria-description'), 'diff.splitNarrowOn diff.splitNarrow')
+    assert.equal(option('cursor')!.attributes.get('aria-checked'), 'true')
+    harness.mouseClick(option('cursor')!)
     await harness.settle()
-    assert.equal(option('cursor').attributes.get('aria-checked'), 'false')
-    harness.mouseClick(option('cursor'))
+    assert.equal(option('cursor')!.attributes.get('aria-checked'), 'false')
+    harness.mouseClick(option('cursor')!)
     await harness.settle()
-    harness.mouseClick(option('wrap'))
+    harness.mouseClick(option('wrap')!)
     await harness.settle()
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
-    details.clientWidth = 1000
-    for (const observer of harness.resizes) observer.callback()
+    details!.clientWidth = 1000
+    for (const observer of harness.resizes) (observer.callback as any)()
     await harness.settle()
     assert.ok(display() != null, 'widening keeps the same menu')
     assert.ok(body.querySelector('.vcs-diff-split') == null)
-    body.querySelector('[data-diff-hunk-header]').focus()
+    body.querySelector('[data-diff-hunk-header]')!.focus()
 
     // Collapse All while on a hunk falls back synchronously to the owning file row.
     const collapseAll = body.querySelector('[aria-label="tree.collapseAll"]')
-    assert.equal(collapseAll.attributes.get('title'), 'tree.collapseAllHint')
-    assert.match(collapseAll.querySelector('.vcs-icon').children[0].props.d, /M4\.5 6 8 2\.5/u)
-    harness.mouseClick(collapseAll)
+    assert.equal(collapseAll!.attributes.get('title'), 'tree.collapseAllHint')
+    assert.match((collapseAll!.querySelector('.vcs-icon')!.children[0] as FakeElement)!.props.d, /M4\.5 6 8 2\.5/u)
+    harness.mouseClick(collapseAll!)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
 
     // Expand All restores expansion without stealing focus to the button.
     const expandAll = body.querySelector('[aria-label="tree.expandAll"]')
-    assert.equal(expandAll.attributes.get('title'), 'tree.expandAllHint')
-    assert.match(expandAll.querySelector('.vcs-icon').children[0].props.d, /M4\.5 2\.5 8 6/u)
-    harness.mouseClick(expandAll)
+    assert.equal(expandAll!.attributes.get('title'), 'tree.expandAllHint')
+    assert.match((expandAll!.querySelector('.vcs-icon')!.children[0] as FakeElement)!.props.d, /M4\.5 2\.5 8 6/u)
+    harness.mouseClick(expandAll!)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'commit|a.js')
 
     // Tab focus + Enter opens the history menu, triggers Refresh via Enter, returns focus to the button,
     // and subsequent movement keys route back to navigation.
     const moreBtn = body.querySelector('.vcs-history-more')
-    moreBtn.focus()
-    harness.keyClick(moreBtn, 'Enter')
+    moreBtn!.focus()
+    harness.keyClick(moreBtn!, 'Enter')
     await harness.settle()
     const refreshItem = body.querySelector('[aria-label="top.refresh"]')
     assert.ok(harness.document.activeElement === refreshItem)
-    harness.keyClick(refreshItem, 'Enter')
+    harness.keyClick(refreshItem!, 'Enter')
     await harness.settle()
     assert.ok(harness.document.activeElement === moreBtn, 'keyboard Enter returns focus to the Tab-focused trigger')
-    harness.keyDown(moreBtn, 'j')
+    harness.keyDown(moreBtn!, 'j')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2', 'movement key routes back to navigation stop')
 
@@ -7259,7 +7297,7 @@ test('RepoAtelier keeps keyboard navigation flowing across button clicks and Tab
     await harness.settle()
     assert.ok(body.querySelector('.vcs-history-more-menu') == null)
   } finally {
-    if (savedClipboard === undefined) delete globalThis.navigator.clipboard
+    if (savedClipboard === undefined) delete (globalThis.navigator as any).clipboard
     else Object.defineProperty(globalThis.navigator, 'clipboard', savedClipboard)
   }
   })
@@ -7269,8 +7307,9 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
   const sha1 = 'e'.repeat(40)
   const sha2 = 'f'.repeat(40)
   let currentBranch = 'main'
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const fetchImpl = async (url, init) => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
       return json({
@@ -7311,12 +7350,12 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
       })
     }
     if (parsed.pathname === '/api/vcs.switch') {
-      const payload = JSON.parse(init.body)
+      const payload = JSON.parse(init!.body as string)
       currentBranch = payload.branch
       return json({ branch: payload.branch })
     }
     if (parsed.pathname === '/api/vcs.branch') {
-      const payload = JSON.parse(init.body)
+      const payload = JSON.parse(init!.body as string)
       return json({ branch: payload.branch, remote: 'origin' })
     }
     if (parsed.pathname === '/api/vcs.commit') {
@@ -7327,7 +7366,7 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
       })
     }
     return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
-  }
+  }) as typeof fetch
 
   await withHarness({ width: 1000 }, async harness => {
     globalThis.fetch = fetchImpl
@@ -7339,11 +7378,11 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
 
     // Pointer-open checkout menu and switch to `feature`: focus returns to timeline stop, so `j` moves commits.
     const checkoutBtn = body.querySelector('.vcs-checkout-button')
-    harness.mouseClick(checkoutBtn)
+    harness.mouseClick(checkoutBtn!)
     await harness.settle()
     const featureItem = body.querySelector('[title="feature"]')
     assert.ok(featureItem != null)
-    harness.mouseClick(featureItem)
+    harness.mouseClick(featureItem!)
     await harness.settle()
     assert.equal(body.querySelector('.vcs-branch-name')?.props?.children, 'feature')
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '1')
@@ -7352,7 +7391,7 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2', 'j steps commit instead of reopening menu')
 
     // Context-menu Push on checkout button: focus returns to navigation stop after Push.
-    body.querySelector('.vcs-checkout-button').props.onContextMenu({
+    body.querySelector('.vcs-checkout-button')!.props.onContextMenu({
       clientX: 30,
       clientY: 30,
       preventDefault() {},
@@ -7361,21 +7400,21 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
     await harness.settle()
     const pushItem = body.querySelectorAll('[data-ops-item]').find(item => textOf(item) === 'branch.push → origin/feature')
     assert.ok(pushItem != null)
-    harness.mouseClick(pushItem)
+    harness.mouseClick(pushItem!)
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
 
     // Keyboard-opened checkout menu returns to .vcs-checkout-button on Escape, and Escape there returns to navigation stop.
     const activeCheckoutBtn = body.querySelector('.vcs-checkout-button')
-    activeCheckoutBtn.focus()
-    harness.keyDown(activeCheckoutBtn, 'ArrowDown')
+    activeCheckoutBtn!.focus()
+    harness.keyDown(activeCheckoutBtn!, 'ArrowDown')
     await harness.settle()
     const menu = body.querySelector('.vcs-checkout-menu')
     assert.ok(menu != null)
-    harness.keyDown(menu, 'Escape')
+    harness.keyDown(menu!, 'Escape')
     await harness.settle()
     assert.ok(harness.document.activeElement === activeCheckoutBtn)
-    harness.keyDown(activeCheckoutBtn, 'Escape')
+    harness.keyDown(activeCheckoutBtn!, 'Escape')
     await harness.settle()
     assert.equal(harness.document.activeElement?.dataset?.timelineIndex, '2')
   })
@@ -7383,8 +7422,9 @@ test('RepoAtelier returns focus cleanly after branch switch, push, and Escape on
 
 test('RepoAtelier claims keyboard readiness on window focus and visibility without stealing active inputs or modals', async () => {
   const sha = 'b'.repeat(40)
-  const json = body => ({ ok: true, status: 200, async json() { return body } })
-  const fetchImpl = async url => {
+  const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+  const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     if (parsed.pathname === '/api/vcs.repositories') {
       return json({
@@ -7436,7 +7476,7 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
       after: true,
       hunks: [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, lines: ['-a', '+b'] }],
     })
-  }
+  }) as typeof fetch
 
   const savedFetch = globalThis.fetch
   globalThis.fetch = fetchImpl
@@ -7454,7 +7494,7 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
     // Visible tab claims idle focus at focusRequest 0, and respects external textarea / modal + tree scrollTop.
     await withHarness({ width: 1000 }, async harness => {
       const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
-      const ModalShell = ({ showModal, visible = true }) => {
+      const ModalShell = ({ showModal, visible = true }: { showModal: boolean; visible?: boolean }) => {
         const children = [
           harness.react.createElement('textarea', { key: 'composer', className: 'external-composer' }),
           harness.react.createElement(RepoAtelier, { key: 'vcs', scopeId: 'session-ready', t, locale: 'en-US', visible, focusRequest: 0 }),
@@ -7471,7 +7511,7 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
 
       // External composer textarea must never lose focus on window focus or visibilitychange.
       const composer = harness.document.body.querySelector('.external-composer')
-      composer.focus()
+      composer!.focus()
       harness.dispatchWindow('focus')
       harness.dispatchDocument('visibilitychange')
       assert.ok(harness.document.activeElement === composer)
@@ -7511,8 +7551,8 @@ test('RepoAtelier claims keyboard readiness on window focus and visibility witho
 
 test('the overview gear opens repository management with an empty drawer and refreshes after a successful save', async () => {
   await withHarness({ width: 1000 }, async harness => {
-  const requests = []
-  const posts = []
+  const requests: any[] = []
+  const posts: any[] = []
   const scopeId = 'session-repository-config'
   const child = '/workspace/deep/path/repo'
   let config = {
@@ -7520,27 +7560,28 @@ test('the overview gear opens repository management with an empty drawer and ref
     repositories: [{ path: 'missing/repo', available: false }],
     revision: 'one',
   }
-  let listed = []
-  const pendingSave = Promise.withResolvers()
-  const pendingScan = Promise.withResolvers()
-  const scans = []
-  const response = (data, status = 200) => ({ ok: status === 200, status, async json() { return data } })
-  globalThis.fetch = async (url, options) => {
+  let listed: any[] = []
+  const pendingSave = Promise.withResolvers<void>()
+  const pendingScan = Promise.withResolvers<any>()
+  const scans: any[] = []
+  const response = (data: any, status = 200) => ({ ok: status === 200, status, async json() { return data } })
+  globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
     requests.push(parsed.pathname)
-    if (parsed.pathname === '/api/vcs.repository-config' && options.method === 'POST') {
-      const data = JSON.parse(options.body)
+    if (parsed.pathname === '/api/vcs.repository-config' && options!.method === 'POST') {
+      const data = JSON.parse(options!.body as string)
       posts.push(data)
-      assert.equal(options.credentials, 'same-origin')
-      assert.equal(options.headers['content-type'], 'application/json')
+      assert.equal(options!.credentials, 'same-origin')
+      assert.equal((options!.headers as Record<string, string>)['content-type'], 'application/json')
       if (data.revision === 'one') {
         await pendingSave.promise
         config = { scanDirectories: [], repositories: [], revision: 'two' }
         return response({ error: { code: 'repository-config-conflict', message: 'Changed on disk.' } }, 409)
       }
       config = {
-        scanDirectories: data.scanDirectories.map(path => ({ path, available: true })),
-        repositories: data.repositories.map(path => ({ path, available: true })),
+        scanDirectories: data.scanDirectories.map((path: any) => ({ path, available: true })),
+        repositories: data.repositories.map((path: any) => ({ path, available: true })),
         revision: 'three',
       }
       listed = [{ path: child, name: 'repo', vcs: 'git', capabilities: GIT_CAPABILITIES,
@@ -7554,7 +7595,7 @@ test('the overview gear opens repository management with an empty drawer and ref
       case '/api/vcs.overview': return overviewResponse(listed.map(repo => tileRepo(repo.path, [])), '/workspace')
       case '/api/vcs.repository-config': return response(config)
       case '/api/vcs.repository-scan': {
-        scans.push(options.signal)
+        scans.push(options!.signal)
         if (scans.length === 1) return pendingScan.promise
         if (scans.length === 2) return response({ roots: [], truncated: false })
         if (scans.length === 3) return response({ error: { code: 'timeout' } }, 500)
@@ -7578,26 +7619,26 @@ test('the overview gear opens repository management with an empty drawer and ref
       case '/api/vcs.log': return response({ commits: [] })
       default: assert.fail(`Unexpected route ${parsed.pathname}`)
     }
-  }
+  }) as typeof fetch
 
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
     const body = document.body
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const dialog = () => q('[role="dialog"]')
     // Text buttons match their text, icon-only buttons their accessible name.
-    const button = key => {
-      const control = dialog().querySelectorAll('[type="button"]')
+    const button = (key: any) => {
+      const control = dialog()!.querySelectorAll('[type="button"]')
         .find(item => textOf(item) === key || item.attributes.get('aria-label') === key)
       assert.ok(control, key)
       return control
     }
-    const submit = () => dialog().props.onSubmit({ preventDefault() {} })
-    const change = (id, value) => q(`[id="ws-repo-config-${id}"]`).props.onChange({ target: { value } })
+    const submit = () => dialog()!.props.onSubmit({ preventDefault() {} })
+    const change = (id: any, value: any) => q(`[id="ws-repo-config-${id}"]`)!.props.onChange({ target: { value } })
     const gear = () => q('.vcs-overview-manage')
     const open = async () => {
-      gear().focus()
-      harness.keyClick(gear())
+      gear()!.focus()
+      harness.keyClick(gear()!)
       await harness.settle()
       assert.ok(document.activeElement === (q('[id="ws-repo-config-title"]')))
       assert.ok(q('.vcs-overview'), 'opening management does not dismiss the drawer')
@@ -7609,21 +7650,21 @@ test('the overview gear opens repository management with an empty drawer and ref
     await chooseLayout(harness, document.body, 'repos')
     assert.notEqual(q('.vcs-repos-column'), null)
     assert.ok(document.activeElement === gear(), 'an empty overview lands at the management entry')
-    assert.ok(q('.vcs-repos-column').querySelector('.vcs-column-head').querySelector('.vcs-overview-manage') === gear())
-    assert.equal(gear().attributes.get('aria-label'), 'repositoryConfig.manage')
-    assert.equal(gear().attributes.get('title'), 'repositoryConfig.manage')
+    assert.ok(q('.vcs-repos-column')!.querySelector('.vcs-column-head')!.querySelector('.vcs-overview-manage') === gear())
+    assert.equal(gear()!.attributes.get('aria-label'), 'repositoryConfig.manage')
+    assert.equal(gear()!.attributes.get('title'), 'repositoryConfig.manage')
     assert.equal(scans.length, 0, 'opening the overview does not scan')
     await open()
     assert.equal(scans.length, 0, 'opening the settings does not scan')
     const scanButton = button('repositoryConfig.scanUnlisted')
-    assert.ok(dialog().querySelector('.ws-repo-footer').querySelector('.ws-repo-scan') === scanButton)
-    assert.ok(dialog().querySelector('.ws-repo-body').querySelector('.ws-repo-scan') == null)
-    const scanStatus = dialog().querySelector('.ws-repo-scan-results').querySelector('[role="status"]')
+    assert.ok(dialog()!.querySelector('.ws-repo-footer')!.querySelector('.ws-repo-scan') === scanButton)
+    assert.ok(dialog()!.querySelector('.ws-repo-body')!.querySelector('.ws-repo-scan') == null)
+    const scanStatus = dialog()!.querySelector('.ws-repo-scan-results')!.querySelector('[role="status"]')
     assert.equal(textOf(scanStatus), '')
-    harness.keyClick(scanButton)
+    harness.keyClick(scanButton!)
     await harness.settle()
     assert.match(textOf(scanStatus), /repositoryConfig.scanningUnlisted/u)
-    assert.equal(button('repositoryConfig.scanUnlisted').attributes.get('aria-disabled'), 'true')
+    assert.equal(button('repositoryConfig.scanUnlisted')!.attributes.get('aria-disabled'), 'true')
     harness.keyDown(document.activeElement, 'Escape')
     assert.equal(scans[0].aborted, true, 'closing the settings aborts its pending scan')
     pendingScan.resolve(response({ roots: [], truncated: false }))
@@ -7633,22 +7674,22 @@ test('the overview gear opens repository management with an empty drawer and ref
     await open()
     assert.match(textOf(dialog()), /repositoryConfig.scope.*\/workspace/u)
     assert.match(textOf(dialog()), /repositoryConfig.directoryHint/u)
-    harness.keyClick(button('repositoryConfig.scanUnlisted'))
+    harness.keyClick(button('repositoryConfig.scanUnlisted')!)
     await harness.settle()
     assert.match(textOf(dialog()), /repositoryConfig.noUnlisted/u)
-    harness.keyClick(button('repositoryConfig.scanUnlisted'))
+    harness.keyClick(button('repositoryConfig.scanUnlisted')!)
     await harness.settle()
-    assert.match(textOf(dialog().querySelector('[role="alert"]')), /error.timeout/u)
-    button('repositoryConfig.scanUnlisted').focus()
-    harness.keyClick(button('repositoryConfig.scanUnlisted'))
+    assert.match(textOf(dialog()!.querySelector('[role="alert"]')), /error.timeout/u)
+    button('repositoryConfig.scanUnlisted')!.focus()
+    harness.keyClick(button('repositoryConfig.scanUnlisted')!)
     await harness.settle()
     assert.match(textOf(dialog()), /repositoryConfig.scanCapacity.*49/u)
-    assert.equal(button('repositoryConfig.addScannedAll').props.disabled, true, 'bulk add cannot exceed the draft limit')
-    const scanDirBtn = dialog().querySelectorAll('[type="button"]').find(control =>
+    assert.equal(button('repositoryConfig.addScannedAll')!.props.disabled, true, 'bulk add cannot exceed the draft limit')
+    const scanDirBtn = dialog()!.querySelectorAll('[type="button"]').find(control =>
       control.attributes.get('aria-label')?.includes('repositoryConfig.addScannedDirectory'))
     assert.ok(scanDirBtn, 'multi-repo container directory is suggested for scanDirectories')
     assert.ok(document.activeElement === scanDirBtn, 'focus moves from Scan to the first container suggestion')
-    const scanButtons = dialog().querySelectorAll('[type="button"]').filter(control =>
+    const scanButtons = dialog()!.querySelectorAll('[type="button"]').filter(control =>
       control.attributes.get('aria-label')?.includes('repositoryConfig.addScannedPath'))
     assert.equal(scanButtons.length, 50)
     assert.equal(textOf(scanButtons[0]), '', 'each scanned row adds with an icon button')
@@ -7657,7 +7698,7 @@ test('the overview gear opens repository management with an empty drawer and ref
     await harness.settle()
     assert.ok(document.activeElement === scanButtons[1], 'focus moves to the next result')
     const removeScanned = button(t('repositoryConfig.removePath', { path: 'unlisted/repo-0' }))
-    harness.keyClick(removeScanned)
+    harness.keyClick(removeScanned!)
     await harness.settle()
     assert.equal(posts.length, 0)
     assert.match(textOf(dialog()), /missing\/repo.*repositoryConfig.unavailable/u)
@@ -7665,27 +7706,27 @@ test('the overview gear opens repository management with an empty drawer and ref
       'configured rules come before the form that adds one')
     const removeMissing = button(t('repositoryConfig.removePath', { path: 'missing/repo' }))
     assert.equal(textOf(removeMissing), '', 'removing a rule is an icon button')
-    assert.equal(removeMissing.attributes.get('title'), removeMissing.attributes.get('aria-label'), 'its tooltip names the path')
-    harness.keyClick(removeMissing)
+    assert.equal(removeMissing!.attributes.get('title'), removeMissing!.attributes.get('aria-label'), 'its tooltip names the path')
+    harness.keyClick(removeMissing!)
     assert.doesNotMatch(textOf(dialog()), /missing\/repo/u)
 
     change('path', './deep/path/')
     await harness.settle()
-    assert.equal(harness.keyDown(q('[id="ws-repo-config-path"]'), 'Enter').prevented, true)
+    assert.equal(harness.keyDown(q('[id="ws-repo-config-path"]')!, 'Enter').prevented, true)
     await harness.settle()
     assert.match(textOf(dialog()), /deep\/path\/repo/u)
     assert.match(textOf(dialog()), /repositoryConfig.previewTruncated/u)
-    assert.match(textOf(dialog().querySelector('[role="status"]')), /repositoryConfig.previewResult.*\(1\)/u)
+    assert.match(textOf(dialog()!.querySelector('[role="status"]')), /repositoryConfig.previewResult.*\(1\)/u)
     assert.equal(textOf(button('repositoryConfig.add')), '', 'adding a rule is an icon button')
-    assert.equal(button('repositoryConfig.add').attributes.get('title'), 'repositoryConfig.add')
-    harness.keyClick(button('repositoryConfig.add'))
+    assert.equal(button('repositoryConfig.add')!.attributes.get('title'), 'repositoryConfig.add')
+    harness.keyClick(button('repositoryConfig.add')!)
     await harness.settle()
-    assert.match(textOf(dialog().querySelector('[role="status"]')), /repositoryConfig.addedDraft.*deep\/path/u)
+    assert.match(textOf(dialog()!.querySelector('[role="status"]')), /repositoryConfig.addedDraft.*deep\/path/u)
     submit()
     await harness.settle()
     assert.ok(document.activeElement === (q('[id="ws-repo-config-title"]')))
-    assert.ok(dialog().querySelectorAll('[role="status"]').some(status => textOf(status) === 'repositoryConfig.saving'))
-    assert.equal(button('branch.cancel').attributes.get('aria-disabled'), 'true')
+    assert.ok(dialog()!.querySelectorAll('[role="status"]').some(status => textOf(status) === 'repositoryConfig.saving'))
+    assert.equal(button('branch.cancel')!.attributes.get('aria-disabled'), 'true')
     harness.keyDown(document.activeElement, 'Escape')
     assert.ok(dialog(), 'the in-flight write cannot be dismissed')
     pendingSave.resolve()
@@ -7698,28 +7739,28 @@ test('the overview gear opens repository management with an empty drawer and ref
     assert.match(textOf(dialog()), /deep\/path/u, 'conflict preserves the draft until reload')
     assert.equal(requests.filter(path => path === '/api/vcs.repositories').length, 1)
 
-    harness.keyClick(button('repositoryConfig.discardReload'))
+    harness.keyClick(button('repositoryConfig.discardReload')!)
     await harness.settle()
     assert.doesNotMatch(textOf(dialog()), /deep\/path/u)
-    harness.mouseClick(q('[id="ws-repo-config-kind-repository"]'))
+    harness.mouseClick(q('[id="ws-repo-config-kind-repository"]')!)
     change('path', 'deep/path')
     await harness.settle()
-    harness.keyClick(button('repositoryConfig.preview'))
+    harness.keyClick(button('repositoryConfig.preview')!)
     await harness.settle()
     assert.match(textOf(dialog()), /error.repositoryPathUnavailable/u)
-    assert.equal(button('repositoryConfig.add').props.disabled, true)
+    assert.equal(button('repositoryConfig.add')!.props.disabled, true)
     change('path', 'deep/path/repo')
     await harness.settle()
-    harness.keyClick(button('repositoryConfig.preview'))
+    harness.keyClick(button('repositoryConfig.preview')!)
     await harness.settle()
-    harness.keyClick(button('repositoryConfig.scanUnlisted'))
+    harness.keyClick(button('repositoryConfig.scanUnlisted')!)
     await harness.settle()
     assert.match(textOf(dialog()), /repositoryConfig.unlistedFound.*\(1\)/u)
     assert.match(textOf(dialog()), /repositoryConfig.scanTruncated/u)
-    const scanned = dialog().querySelectorAll('[type="button"]').find(control =>
+    const scanned = dialog()!.querySelectorAll('[type="button"]').find(control =>
       control.attributes.get('aria-label')?.includes('repositoryConfig.addScannedPath'))
     assert.ok(scanned)
-    harness.keyClick(scanned)
+    harness.keyClick(scanned!)
     await harness.settle()
     assert.match(textOf(dialog()), /repositoryConfig.unlistedInDraft/u)
     assert.match(textOf(dialog()), /repositoryConfig.addedDraft/u)
@@ -7737,18 +7778,18 @@ test('the overview gear opens repository management with an empty drawer and ref
     assert.equal(requests.filter(path => path === '/api/vcs.repositories').length, 2)
 
     await open()
-    const disclosure = dialog().querySelector('[aria-controls="ws-repo-sources"]')
-    const sources = dialog().querySelector('[id="ws-repo-sources"]')
-    assert.equal(disclosure.attributes.get('aria-expanded'), 'false')
-    assert.equal(sources.props.hidden, true)
-    disclosure.focus()
-    harness.keyClick(disclosure)
-    assert.equal(disclosure.attributes.get('aria-expanded'), 'true')
-    assert.equal(sources.props.hidden, false)
+    const disclosure = dialog()!.querySelector('[aria-controls="ws-repo-sources"]')
+    const sources = dialog()!.querySelector('[id="ws-repo-sources"]')
+    assert.equal(disclosure!.attributes.get('aria-expanded'), 'false')
+    assert.equal(sources!.props.hidden, true)
+    disclosure!.focus()
+    harness.keyClick(disclosure!)
+    assert.equal(disclosure!.attributes.get('aria-expanded'), 'true')
+    assert.equal(sources!.props.hidden, false)
     assert.ok(document.activeElement === disclosure)
     assert.match(textOf(sources), /repositoryConfig.sourceRepository/u)
     assert.match(textOf(sources), /repositoryConfig.sourceDirectory/u)
-    assert.ok(!sources.querySelector('.ws-repo-backend-select'))
+    assert.ok(!sources!.querySelector('.ws-repo-backend-select'))
     assert.equal(posts.length, 2, 'inspecting repository sources cannot change the version control tool')
   })
 })
@@ -7757,14 +7798,15 @@ test('repository management offers the load limit, keeps a hand-written count, a
   await withHarness({ width: 700 }, async harness => {
   const scopeId = 'session-repository-limit'
   const repo = { path: '/workspace/plugins/one', name: 'one', vcs: 'git', capabilities: GIT_CAPABILITIES, sources: [{ kind: 'directory', path: 'plugins' }] }
-  const posts = []
+  const posts: any[] = []
   let truncation = 'repository-limit'
   let config = { scanDirectories: [{ path: 'plugins', available: true }], repositories: [], repositoryLimit: 80, revision: 'one' }
-  const response = data => ({ ok: true, status: 200, async json() { return data } })
-  globalThis.fetch = async (url, options) => {
+  const response = (data: any) => ({ ok: true, status: 200, async json() { return data } })
+  globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const parsed = new URL(url, 'http://127.0.0.1')
-    if (parsed.pathname === '/api/vcs.repository-config' && options.method === 'POST') {
-      const data = JSON.parse(options.body)
+    if (parsed.pathname === '/api/vcs.repository-config' && options!.method === 'POST') {
+      const data = JSON.parse(options!.body as string)
       posts.push(data)
       config = { ...config, repositoryLimit: data.repositoryLimit, revision: 'two' }
       truncation = 'directory-limit'
@@ -7779,10 +7821,10 @@ test('repository management offers the load limit, keeps a hand-written count, a
       case '/api/vcs.log': return response({ commits: [] })
       default: assert.fail(`Unexpected route ${parsed.pathname}`)
     }
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
-    const q = selector => document.body.querySelector(selector)
+    const q = (selector: any) => document.body.querySelector(selector)
     const dialog = () => q('[role="dialog"]')
     const limit = () => q('[id="ws-repo-config-limit"]')
     harness.mount(react.createElement(RepoAtelier, { scopeId, t }))
@@ -7791,30 +7833,30 @@ test('repository management offers the load limit, keeps a hand-written count, a
     assert.match(textOf(q('.vcs-column-meta')), /^overview\.countUnlisted\./u)
     assert.match(textOf(q('.vcs-overview-unlisted')), /overview\.unlisted.*overview\.unlistedRepositoryLimit/u)
 
-    harness.keyClick(q('.vcs-overview-unlisted'))
+    harness.keyClick(q('.vcs-overview-unlisted')!)
     await harness.settle()
     assert.ok(dialog(), 'the list end opens repository management')
-    assert.match(textOf(dialog().querySelector('.ws-repo-count')), /^\(1\+\)$/u)
+    assert.match(textOf(dialog()!.querySelector('.ws-repo-count')), /^\(1\+\)$/u)
     assert.match(textOf(dialog()), /repositoryConfig\.repositoryLimitReached/u)
     assert.ok(textOf(dialog()).indexOf('repositoryConfig.limit') < textOf(dialog()).indexOf('repositoryConfig.discovered'),
       'the limit sits above the list it bounds')
-    assert.equal(limit().props.value, '80')
-    assert.deepEqual(limit().children.map(option => option.props.value),
+    assert.equal(limit()!.props.value, '80')
+    assert.deepEqual(limit()!.children.map(option => (option as FakeElement)!.props.value),
       ['50', '80', '100', '200', '500', 'unlimited'], 'a hand-written count stays selectable in order')
 
     // Values the Host would reject never reach the draft.
     for (const value of ['0', '1001', '2.5', 'abc', '']) {
-      limit().props.onChange({ target: { value } })
+      limit()!.props.onChange({ target: { value } })
       await harness.settle()
-      assert.equal(limit().props.value, '80', value)
-      assert.equal(dialog().querySelector('[type="submit"]').props.disabled, true, value)
+      assert.equal(limit()!.props.value, '80', value)
+      assert.equal(dialog()!.querySelector('[type="submit"]')!.props.disabled, true, value)
     }
     assert.match(textOf(dialog()), /repositoryConfig\.limitHint/u)
-    limit().props.onChange({ target: { value: 'unlimited' } })
+    limit()!.props.onChange({ target: { value: 'unlimited' } })
     await harness.settle()
     assert.match(textOf(dialog()), /repositoryConfig\.limitUnlimitedHint/u)
-    assert.equal(dialog().querySelector('[type="submit"]').props.disabled, false)
-    dialog().props.onSubmit({ preventDefault() {} })
+    assert.equal(dialog()!.querySelector('[type="submit"]')!.props.disabled, false)
+    dialog()!.props.onSubmit({ preventDefault() {} })
     await harness.settle()
     assert.deepEqual(posts, [{
       scopeId, revision: 'one', scanDirectories: ['plugins'], repositories: [], repositoryLimit: 'unlimited',
@@ -7828,10 +7870,10 @@ test('repository management offers the load limit, keeps a hand-written count, a
 
 test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above 4, and applies it to batch sync', async () => {
   const repos = ['/fixture/r1', '/fixture/r2', '/fixture/r3', '/fixture/r4'].map(path => tileRepo(path, [], undefined, { ahead: 1, behind: 0 }))
-  const gates = new Map(repos.map(repo => [repo.path, Promise.withResolvers()]))
+  const gates = new Map(repos.map(repo => [repo.path, Promise.withResolvers<void>()]))
   let active = 0
   let peak = 0
-  let savedConfig = null
+  let savedConfig: any = null
   await withGitPanel(repos, {
     width: 1200,
     panelState: { layout: 'repos' },
@@ -7849,52 +7891,52 @@ test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above
       assert.equal(path, '/api/vcs.sync')
       active += 1
       peak = Math.max(peak, active)
-      await gates.get(body.repo).promise
+      await gates.get(body.repo)!.promise
       active -= 1
       return json({ upstream: 'origin/main', pushed: 1, pulled: 0 })
     },
   }, async ({ harness, body, writes }) => {
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const dialog = () => q('[role="dialog"]')
     const slider = () => q('[id="vcs-repository-config-concurrency"]')
     const hint = () => q('[id="vcs-repository-config-concurrency-hint"]')
 
-    harness.keyClick(q('.vcs-overview-manage'))
+    harness.keyClick(q('.vcs-overview-manage')!)
     await harness.settle()
-    assert.equal(slider().attributes.get('type'), 'range')
-    assert.equal(slider().props.min, 1)
-    assert.equal(slider().props.max, 6)
-    assert.equal(slider().props.value, 4)
+    assert.equal(slider()!.attributes.get('type'), 'range')
+    assert.equal(slider()!.props.min, 1)
+    assert.equal(slider()!.props.max, 6)
+    assert.equal(slider()!.props.value, 4)
     assert.equal(textOf(hint()), 'repositoryConfig.batchConcurrencyHint')
-    assert.equal(hint().attributes.get('data-advisory'), undefined)
-    assert.match(textOf(dialog().querySelector('.vcs-repository-slider-value')), /repositoryConfig\.batchConcurrencyDefault/u)
+    assert.equal(hint()!.attributes.get('data-advisory'), undefined)
+    assert.match(textOf(dialog()!.querySelector('.vcs-repository-slider-value')), /repositoryConfig\.batchConcurrencyDefault/u)
 
     // Dragging above 4 shows the advisory note underneath.
-    slider().props.onChange({ target: { value: '5' } })
+    slider()!.props.onChange({ target: { value: '5' } })
     await harness.settle()
-    assert.equal(slider().props.value, 5)
+    assert.equal(slider()!.props.value, 5)
     assert.equal(textOf(hint()), 'repositoryConfig.batchConcurrencyHighHint')
-    assert.equal(hint().attributes.get('data-advisory'), '')
+    assert.equal(hint()!.attributes.get('data-advisory'), '')
 
     // Invalid slider values are ignored.
     for (const bad of ['0', '7', '2.5', 'abc']) {
-      slider().props.onChange({ target: { value: bad } })
+      slider()!.props.onChange({ target: { value: bad } })
       await harness.settle()
-      assert.equal(slider().props.value, 5, bad)
+      assert.equal(slider()!.props.value, 5, bad)
     }
 
     // Saving concurrency = 2 bounds the next batch sync to two in-flight requests.
-    slider().props.onChange({ target: { value: '2' } })
+    slider()!.props.onChange({ target: { value: '2' } })
     await harness.settle()
     assert.equal(textOf(hint()), 'repositoryConfig.batchConcurrencyHint')
-    assert.equal(hint().attributes.get('data-advisory'), undefined)
-    dialog().props.onSubmit({ preventDefault() {} })
+    assert.equal(hint()!.attributes.get('data-advisory'), undefined)
+    dialog()!.props.onSubmit({ preventDefault() {} })
     await harness.settle()
     assert.ok(dialog() == null)
     assert.equal(savedConfig.batchConcurrency, 2)
 
     const batchButton = q('.vcs-batch-sync')
-    harness.mouseClick(batchButton)
+    harness.mouseClick(batchButton!)
     await harness.settle()
     const syncWrites = () => writes.filter(([path]) => path === '/api/vcs.sync').map(([, payload]) => payload.repo)
     assert.deepEqual(syncWrites(), ['/fixture/r1', '/fixture/r2'])
@@ -7909,8 +7951,9 @@ test('RepoAtelier edits batch concurrency with a 1-6 range slider, advises above
 test('RepoAtelier leaves repository configuration read-only when the Host reports invalid JSON', async () => {
   await withHarness(async harness => {
   const code = 'repository-config-invalid'
-  globalThis.fetch = async (url, options) => {
-    assert.equal(options.method, 'GET')
+  globalThis.fetch = (async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    assert.equal(options!.method, 'GET')
     const path = new URL(url, 'http://127.0.0.1').pathname
     if (path === '/api/vcs.overview') return overviewResponse([])
     assert.ok(path === '/api/vcs.repositories' || path === '/api/vcs.repository-config')
@@ -7918,7 +7961,7 @@ test('RepoAtelier leaves repository configuration read-only when the Host report
       ? { repositories: [], configError: code }
       : { scanDirectories: [], repositories: [], revision: 'invalid', error: code }
     return { ok: true, status: 200, async json() { return data } }
-  }
+  }) as typeof fetch
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
     const body = document.body
@@ -7926,34 +7969,37 @@ test('RepoAtelier leaves repository configuration read-only when the Host report
     await harness.settle()
     assert.equal(textOf(body.querySelector('[role="alert"]')), 'error.repositoryConfigInvalid')
     await chooseLayout(harness, body, 'repos')
-    harness.keyClick(body.querySelector('.vcs-overview-manage'))
+    harness.keyClick(body.querySelector('.vcs-overview-manage')!)
     await harness.settle()
     const dialog = body.querySelector('[role="dialog"]')
     assert.match(textOf(dialog), /error.repositoryConfigInvalid/u)
-    assert.ok((dialog.querySelector('[id="vcs-repository-config-path"]')) == null)
-    assert.equal(dialog.querySelector('[type="submit"]').props.disabled, true)
+    assert.ok((dialog!.querySelector('[id="vcs-repository-config-path"]')) == null)
+    assert.equal(dialog!.querySelector('[type="submit"]')!.props.disabled, true)
   })
 })
 
 test('RepoAtelier merges visible invalidations, keeps domains separate, and catches up after hiding', async () => {
   await withHarness(async harness => {
-  const sources = []
+  const sources: any[] = []
   globalThis.EventSource = class extends EventTarget {
-    constructor(url) {
+    url: any
+    closed: boolean
+    constructor(url: any) {
       super()
       this.url = url
       this.closed = false
       sources.push(this)
     }
     close() { this.closed = true }
-  }
-  const reads = []
+  } as unknown as typeof EventSource
+  const reads: any[] = []
   const repo = { path: '/repo', name: 'repo', enclosing: true, vcs: 'git', capabilities: GIT_CAPABILITIES }
   let file = 'before.js'
   let nestedFile = 'old.txt'
-  let untrackedAdded = 27
-  let pendingStatus = null
-  globalThis.fetch = async url => {
+  let untrackedAdded: number | null = 27
+  let pendingStatus: any = null
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const { pathname: route, searchParams } = new URL(url, 'http://127.0.0.1')
     reads.push(route)
     let data
@@ -7980,12 +8026,12 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
       data = { commits: [] }
     }
     return { ok: true, status: 200, async json() { return data } }
-  }
+  }) as typeof fetch
 
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     const { document, react } = harness
-    const mount = (visible, focusRequest) => harness.mount(react.createElement('div', null,
+    const mount = (visible: any, focusRequest: any) => harness.mount(react.createElement('div', null,
       react.createElement('textarea', { className: 'composer' }),
       react.createElement('section', { 'data-dockkit-pane': 'right' },
         react.createElement(RepoAtelier, { scopeId: 'session-refresh', t, visible, focusRequest })),
@@ -7997,11 +8043,11 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     }
     const takeReads = () => reads.splice(0).sort()
     const all = ['/api/vcs.log', '/api/vcs.repositories', '/api/vcs.status']
-    const row = path => document.body.querySelector(`[data-row-key="merged|${path}"]`)
-    const emit = (source, ...domains) => source.dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains }) }))
-    const grayStat = container => container?.querySelector('.vcs-untracked-stat') ?? null
-    const grayText = container => textOf(grayStat(container)?.querySelector('[aria-hidden="true"]'))
-    const assertUntrackedLines = expected => {
+    const row = (path: any) => document.body.querySelector(`[data-row-key="merged|${path}"]`)
+    const emit = (source: any, ...domains: any[]) => source.dispatchEvent(new MessageEvent('invalidate', { data: JSON.stringify({ domains }) }))
+    const grayStat = (container: any) => container?.querySelector('.vcs-untracked-stat') ?? null
+    const grayText = (container: any) => textOf(grayStat(container)?.querySelector('[aria-hidden="true"]'))
+    const assertUntrackedLines = (expected: any) => {
       assert.equal(grayText(document.body.querySelector('.vcs-timeline')), expected)
     }
 
@@ -8012,8 +8058,8 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     assertUntrackedLines('+27')
     const watch = sources.at(-1)
     assert.match(watch.url, /repo=%2Frepo/u)
-    document.body.querySelector('.composer').focus()
-    pendingStatus = Promise.withResolvers()
+    document.body.querySelector('.composer')!.focus()
+    pendingStatus = Promise.withResolvers<void>()
     emit(watch, 'working')
     emit(watch, 'working')
     await settleWatch()
@@ -8066,10 +8112,10 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     assert.deepEqual(takeReads(), all)
     assert.ok(row(file))
 
-    const directory = key => document.body.querySelector(`[data-row-key="unstaged|${key}"]`)
-    harness.mouseClick(directory('outer'))
+    const directory = (key: any) => document.body.querySelector(`[data-row-key="unstaged|${key}"]`)
+    harness.mouseClick(directory('outer')!)
     await harness.settle()
-    harness.mouseClick(directory('outer/inner'))
+    harness.mouseClick(directory('outer/inner')!)
     await harness.settle()
     assert.ok(row('outer/inner/old.txt'))
     assertUntrackedLines('+27')
@@ -8082,13 +8128,13 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     assertUntrackedLines('+36')
     assert.ok(row('outer/inner/new.txt'))
     assert.ok(row('outer/inner/old.txt') == null)
-    harness.mouseClick(directory('outer/inner'))
+    harness.mouseClick(directory('outer/inner')!)
     await harness.settle()
     nestedFile = 'while-closed.txt'
     emit(currentWatch, 'working')
     await settleWatch()
     assert.deepEqual(takeReads(), ['/api/vcs.status', '/api/vcs.untracked'])
-    harness.mouseClick(directory('outer/inner'))
+    harness.mouseClick(directory('outer/inner')!)
     await harness.settle()
     assert.ok(row('outer/inner/while-closed.txt'))
 
@@ -8102,7 +8148,7 @@ test('RepoAtelier merges visible invalidations, keeps domains separate, and catc
     emit(currentWatch, 'working')
     await settleWatch()
     assert.ok(document.body.querySelector('.vcs-untracked-stat') == null)
-    assert.equal(textOf(document.body.querySelector('.vcs-timeline').querySelector('.vcs-add')), '+1')
+    assert.equal(textOf(document.body.querySelector('.vcs-timeline')!.querySelector('.vcs-add')), '+1')
   } finally {
     pendingStatus?.resolve()
   }
@@ -8138,8 +8184,8 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
         worktrees: [{ id: 'worktree:/repo', path: '/repo', label: 'Working tree', status: null, statusState: 'ready', refLabel: null }],
         selectedRow: selected,
         selection: rows[selected].node,
-        onSelectRow(idx) { selected = idx; renderTimeline() },
-        onMove(delta) {
+        onSelectRow(idx: any) { selected = idx; renderTimeline() },
+        onMove(delta: any) {
           selected = Math.max(0, Math.min(commits.length, selected + delta))
           renderTimeline()
         },
@@ -8157,50 +8203,50 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     }
     renderTimeline()
     const scrollEl = harness.document.body.querySelector('.vcs-timeline-scroll')
-    scrollEl.clientHeight = ROW_HEIGHT * 4
-    for (const ro of harness.resizes) ro.callback()
+    scrollEl!.clientHeight = ROW_HEIGHT * 4
+    for (const ro of harness.resizes) (ro.callback as any)()
 
-    const row1 = scrollEl.querySelector('[data-timeline-index="1"]')
-    row1.focus()
-    const graph = () => scrollEl.querySelector('.vcs-timeline-rows').querySelector('.vcs-graph')
+    const row1 = scrollEl!.querySelector('[data-timeline-index="1"]')
+    row1!.focus()
+    const graph = () => scrollEl!.querySelector('.vcs-timeline-rows')!.querySelector('.vcs-graph')
     assert.ok(graph(), 'the browser scrolls the graph together with the rows before onScroll runs')
-    scrollEl.scrollTop = 41 * ROW_HEIGHT
-    scrollEl.props.onScroll({ currentTarget: scrollEl })
+    scrollEl!.scrollTop = 41 * ROW_HEIGHT
+    scrollEl!.props.onScroll({ currentTarget: scrollEl })
     const svg = graph()
-    const dots = svg.querySelectorAll('.vcs-graph-dot')
+    const dots = svg!.querySelectorAll('.vcs-graph-dot')
     assert.ok(dots.length > 4 && dots.length < rows.length, 'only the buffered window is drawn')
-    const firstIndex = Number(scrollEl.querySelectorAll('.vcs-timeline-row')[1].dataset.timelineIndex)
-    assert.equal(svg.props.style.top, firstIndex * ROW_HEIGHT)
-    assert.equal(svg.props.viewBox, `0 ${svg.props.style.top} ${svg.props.width} ${svg.props.height}`)
+    const firstIndex = Number(scrollEl!.querySelectorAll('.vcs-timeline-row')[1].dataset.timelineIndex)
+    assert.equal(svg!.props.style.top, firstIndex * ROW_HEIGHT)
+    assert.equal(svg!.props.viewBox, `0 ${svg!.props.style.top} ${svg!.props.width} ${svg!.props.height}`)
     assert.equal(dots[0].props.cy, (firstIndex + 0.5) * ROW_HEIGHT)
-    assert.equal(svg.props.height, dots.length * ROW_HEIGHT)
-    const mountedRow1 = scrollEl.querySelector('[data-timeline-index="1"]')
+    assert.equal(svg!.props.height, dots.length * ROW_HEIGHT)
+    const mountedRow1 = scrollEl!.querySelector('[data-timeline-index="1"]')
     assert.ok(mountedRow1 != null, 'focused row stays mounted past overscan')
     assert.ok(harness.document.activeElement === mountedRow1)
 
-    harness.keyDown(mountedRow1, 'j')
-    assert.ok(selected === 2)
-    assert.equal(scrollEl.scrollTop, 2 * ROW_HEIGHT, 'selectedRow scrolls back into view synchronously')
-    assert.equal(graph().props.style.top, 0)
-    assert.equal(graph().querySelector('.vcs-graph-dot-selected').props.cy, 2.5 * ROW_HEIGHT)
-    scrollEl.querySelector('[data-timeline-index="2"]').focus()
+    harness.keyDown(mountedRow1!, 'j')
+    assert.ok((selected as number) === 2)
+    assert.equal(scrollEl!.scrollTop, 2 * ROW_HEIGHT, 'selectedRow scrolls back into view synchronously')
+    assert.equal(graph()!.props.style.top, 0)
+    assert.equal(graph()!.querySelector('.vcs-graph-dot-selected')!.props.cy, 2.5 * ROW_HEIGHT)
+    scrollEl!.querySelector('[data-timeline-index="2"]')!.focus()
 
     harness.keyDown(harness.document.activeElement, 'PageDown')
-    assert.ok(selected === 5)
+    assert.ok((selected as number) === 5)
     // `J` / `K` and Shift with the arrows page as the paging keys do.
-    scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
+    scrollEl!.querySelector(`[data-timeline-index="${selected}"]`)!.focus()
     harness.keyDown(harness.document.activeElement, 'J', { shiftKey: true })
-    assert.ok(selected === 8)
-    scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
+    assert.ok((selected as number) === 8)
+    scrollEl!.querySelector(`[data-timeline-index="${selected}"]`)!.focus()
     harness.keyDown(harness.document.activeElement, 'ArrowUp', { shiftKey: true })
-    assert.ok(selected === 5)
+    assert.ok((selected as number) === 5)
     harness.keyDown(harness.document.activeElement, 'End')
-    assert.ok(selected === commits.length)
-    scrollEl.querySelector(`[data-timeline-index="${selected}"]`).focus()
+    assert.ok((selected as number) === commits.length)
+    scrollEl!.querySelector(`[data-timeline-index="${selected}"]`)!.focus()
     harness.keyDown(harness.document.activeElement, 'PageUp')
-    assert.ok(selected === commits.length - 3)
+    assert.ok((selected as number) === commits.length - 3)
     harness.keyDown(harness.document.activeElement, 'Home')
-    assert.ok(selected === 0)
+    assert.ok((selected as number) === 0)
   })
 
   // Part B: ChangeTree `→` enters hunk 0, `↑`/`{` at top row scroll header to 0, PageUp/PageDown/Home/End, diff click vs selection.
@@ -8216,9 +8262,9 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     }]
     const rows = buildNodeRows(groups)
     const budget = budgetFolds(streamSections(groups, {}, null))
-    const control = { current: null }
+    const control: { current: any } = { current: null }
     const api = {
-      async diff(_repo, target) {
+      async diff(_repo: any, target: any) {
         return {
           kind: 'text',
           path: target.path,
@@ -8255,12 +8301,12 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     await harness.settle()
 
     const treeEl = harness.document.body.querySelector('.vcs-tree')
-    treeEl.offsetHeight = 1500
-    const groupWrap = treeEl.querySelector('.vcs-tree-group')
-    const [fileA, fileB] = treeEl.querySelectorAll('.vcs-tree-file')
-    const headers = treeEl.querySelectorAll('[data-diff-hunk-header]')
-    groupWrap.offsetTop = 80
-    groupWrap.offsetParent = treeEl
+    treeEl!.offsetHeight = 1500
+    const groupWrap = treeEl!.querySelector('.vcs-tree-group')
+    const [fileA, fileB] = treeEl!.querySelectorAll('.vcs-tree-file')
+    const headers = treeEl!.querySelectorAll('[data-diff-hunk-header]')
+    groupWrap!.offsetTop = 80
+    groupWrap!.offsetParent = treeEl
     fileA.offsetTop = 120
     fileA.offsetParent = treeEl
     fileB.offsetTop = 700
@@ -8271,14 +8317,14 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     headers[3].offsetTop = 260
 
     // Row 0 (`group`) scrolled down -> `{` / `ArrowUp` scrolls scrollTop back to 0 for the commit header.
-    const groupBtn = treeEl.querySelector('.vcs-tree-group-head')
-    groupBtn.focus()
+    const groupBtn = treeEl!.querySelector('.vcs-tree-group-head')
+    groupBtn!.focus()
     scrollerOf(treeEl).scrollTop = 80
-    harness.keyDown(groupBtn, 'ArrowUp')
+    harness.keyDown(groupBtn!, 'ArrowUp')
     assert.equal(scrollerOf(treeEl).scrollTop, 0, 'ArrowUp on top row scrolls header into view')
 
     // `}` onto open file a.js, then `ArrowRight` enters hunk 0 directly.
-    harness.keyDown(groupBtn, '}')
+    harness.keyDown(groupBtn!, '}')
     assert.equal(harness.document.activeElement?.dataset?.rowKey, 'unstaged|a.js')
     harness.keyDown(harness.document.activeElement, 'ArrowRight')
     assert.ok(harness.document.activeElement === headers[0], 'Right on open file steps into its first hunk')
@@ -8287,7 +8333,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     harness.keyDown(headers[0], 'PageDown')
     assert.equal(scrollerOf(treeEl).scrollTop > 0, true)
     harness.keyDown(harness.document.activeElement, 'End')
-    assert.ok(harness.document.activeElement === ([...treeEl.querySelectorAll('[data-diff-stop="line"]')].at(-1)))
+    assert.ok(harness.document.activeElement === ([...treeEl!.querySelectorAll('[data-diff-stop="line"]')].at(-1)))
     harness.keyDown(harness.document.activeElement, 'PageUp')
     assert.equal(scrollerOf(treeEl).scrollTop < 1000, true)
     harness.keyDown(harness.document.activeElement, 'Home')
@@ -8296,12 +8342,12 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 
     // Clicking a diff line puts the cursor on that line; a non-collapsed text selection keeps selection intact.
     const diffLineA1 = fileA.querySelector('[data-diff-line]')
-    harness.mouseClick(diffLineA1)
+    harness.mouseClick(diffLineA1!)
     assert.ok(harness.document.activeElement === diffLineA1)
 
     harness.setSelection('copied diff text')
     const fileBLine = fileB.querySelector('[data-diff-line]')
-    harness.mouseClick(fileBLine)
+    harness.mouseClick(fileBLine!)
     assert.ok(harness.document.activeElement === diffLineA1, 'text selection preserves focus/selection instead of jumping')
     harness.setSelection('')
   })
@@ -8311,8 +8357,9 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
     const c1 = '1'.repeat(40)
     const c2 = '2'.repeat(40)
     const commitCalls = new Map()
-    const json = body => ({ ok: true, status: 200, async json() { return body } })
-    const fetchImpl = async url => {
+    const json = (body: any) => ({ ok: true, status: 200, async json() { return body } })
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       const parsed = new URL(url, 'http://127.0.0.1')
       if (parsed.pathname === '/api/vcs.repositories') {
         return json({
@@ -8363,7 +8410,7 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
         })
       }
       return json({ kind: 'text', path: 'a.js', before: true, after: true, hunks: [] })
-    }
+    }) as typeof fetch
 
     const savedFetch = globalThis.fetch
     globalThis.fetch = fetchImpl
@@ -8372,10 +8419,10 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
       harnessNarrow.mount(harnessNarrow.react.createElement(RepoAtelier, { scopeId: 'session-narrow-empty', t, locale: 'en-US', focusRequest: 1 }))
       await harnessNarrow.settle()
       const body = harnessNarrow.document.body
-      harnessNarrow.mouseClick(body.querySelector('[data-timeline-index="2"]'))
+      harnessNarrow.mouseClick(body.querySelector('[data-timeline-index="2"]')!)
       await harnessNarrow.settle()
       assert.equal(body.querySelector('.vcs-timeline-step') !== null, true)
-      assert.equal(body.querySelector('.vcs-root').contains(harnessNarrow.document.activeElement), true)
+      assert.equal(body.querySelector('.vcs-root')!.contains(harnessNarrow.document.activeElement), true)
       harnessNarrow.keyDown(harnessNarrow.document.activeElement, 'ArrowLeft')
       await harnessNarrow.settle()
       assert.equal(harnessNarrow.document.activeElement?.dataset?.timelineIndex, '2', 'Left on 0-file commit detail returns to timeline')
@@ -8411,22 +8458,22 @@ test('Timeline virtualization, paging, ChangeTree hunk entry, header scroll-back
 
 test('the open row names a committer or a commit time only where they say something new', async () => {
   const day = 86_400_000
-  const made = { [tileMain]: ['Ada', 5 * 60_000], [tileTopic]: ['Grace', 2 * day], [tileLoose]: ['Ada', 2 * day] }
+  const made: Record<string, [string, number]> = { [tileMain]: ['Ada', 5 * 60_000], [tileTopic]: ['Grace', 2 * day], [tileLoose]: ['Ada', 2 * day] }
   await withGitPanel([tileRepo(tileAlpha, [])], {
     width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits: Object.keys(made),
     read: ({ pathname, searchParams }) => {
       if (pathname !== '/api/vcs.commit') return {}
-      const sha = searchParams.get('sha')
+      const sha = searchParams.get('sha')!
       const [committer, later] = made[sha]
       return { commit: { sha, parents: [tileMain, tileLoose], refs: [], author: 'Ada', authorTime: 1, committer, committerTime: 1 + later, subject: sha, message: '', files: [] } }
     },
   }, async ({ harness, body }) => {
-    const facts = async index => {
+    const facts = async (index: any) => {
       const row = body.querySelector(`[data-timeline-index="${index}"]`)
-      if (row.attributes.get('aria-expanded') !== 'true') harness.mouseClick(row)
+      if (row!.attributes.get('aria-expanded') !== 'true') harness.mouseClick(row!)
       await harness.settle()
-      assert.deepEqual(body.querySelector('.vcs-node-facts').children.filter(item => item.props.hidden !== true).map(textOf), [], 'the row says it all')
-      return body.querySelectorAll('.vcs-timeline-fact').map(fact => /^commit\.\w+( Grace)?/u.exec(textOf(fact))[0])
+      assert.deepEqual(body.querySelector('.vcs-node-facts')!.children.filter(item => (item as FakeElement)!.props.hidden !== true).map(textOf), [], 'the row says it all')
+      return body.querySelectorAll('.vcs-timeline-fact').map(fact => /^commit\.\w+( Grace)?/u.exec(textOf(fact))![0])
     }
     assert.deepEqual(await facts(1), [], 'an amended commit is not news')
     assert.deepEqual(await facts(2), ['commit.committer Grace', 'commit.committedAt'])
@@ -8443,15 +8490,15 @@ test('a closed row is one line, and the open row names its revision in full', as
       sha: String(index).repeat(40), parents: [], author, authorTime: now - 3_600_000, subject: `Change ${index}`,
       refs: index === 0 ? ['main', 'next', 'later'].map(name => ({ kind: 'branch', name })) : [],
     } }))
-    const render = (open, facts = null) => harness.mount(harness.react.createElement(Timeline, {
+    const render = (open: any, facts: any = null) => harness.mount(harness.react.createElement(Timeline, {
       rows, layout: { paths: [], links: [], dots: rows.map((_, y) => ({ center: { x: 10, y: y + 0.5 }, color: 0, type: 'default' })) },
       selectedRow: open, selection: rows[open].node, step: { row: open, content: null, facts, onClose() {} },
       onSelectRow() {}, onMove() {}, onOpen() {}, t, locale: 'en-US',
       loading: false, loadingMore: false, error: null, hasMore: false, truncated: false, onLoadMore() {}, onRetry() {},
     }))
-    const entry = index => harness.document.body.querySelector(`[data-timeline-index="${index}"]`).parentElement
-    const lines = index => entry(index).querySelectorAll('.vcs-timeline-line, .vcs-timeline-meta-open').length
-    const said = (index, selector) => entry(index).querySelectorAll(selector).map(textOf)
+    const entry = (index: any) => harness.document.body.querySelector(`[data-timeline-index="${index}"]`)!.parentElement
+    const lines = (index: any) => entry(index)!.querySelectorAll('.vcs-timeline-line, .vcs-timeline-meta-open').length
+    const said = (index: any, selector: any) => entry(index)!.querySelectorAll(selector).map(textOf)
 
     render(3, { stat: { count: 1, added: 2, deleted: 0 }, notes: ['Committed by Ada'] })
     assert.deepEqual([0, 1, 2, 3].map(lines), [1, 1, 1, 2])
@@ -8471,12 +8518,12 @@ test('a closed row is one line, and the open row names its revision in full', as
 
 test('the open row says how much its step changed, once all its files are known', async () => {
   const commits = [tileMain, tileTopic, tileLoose]
-  const files = { [tileMain]: [[3, 1], [2, 0]], [tileTopic]: [[7, 0]], [tileLoose]: [[9, 9]] }
+  const files: Record<string, number[][]> = { [tileMain]: [[3, 1], [2, 0]], [tileTopic]: [[7, 0]], [tileLoose]: [[9, 9]] }
   await withGitPanel([tileRepo(tileAlpha, [])], {
     width: 1000, panelState: { layout: 'repos', repo: tileAlpha }, commits,
     read: ({ pathname, searchParams }) => {
       if (pathname !== '/api/vcs.commit') return {}
-      const sha = searchParams.get('sha')
+      const sha = searchParams.get('sha')!
       return {
         truncated: sha === tileLoose,
         commit: { sha, parents: [], refs: [], author: 'Ada', authorTime: 1, committer: 'Ada', committerTime: 1, subject: sha, message: '',
@@ -8487,12 +8534,12 @@ test('the open row says how much its step changed, once all its files are known'
     const said = () => body.querySelectorAll('.vcs-timeline-stat').map(stat => [
       findRow(stat).dataset.timelineIndex, stat.children.map(textOf).join(' '),
     ])
-    const findRow = element => element.dataset?.timelineIndex === undefined ? findRow(element.parentElement) : element
-    const press = async index => {
-      harness.mouseClick(body.querySelector(`[data-timeline-index="${index}"]`))
+    const findRow = (element: FakeElement): FakeElement => element.dataset?.timelineIndex === undefined ? findRow(element.parentElement!) : element
+    const press = async (index: any) => {
+      harness.mouseClick(body.querySelector(`[data-timeline-index="${index}"]`)!)
       await harness.settle()
     }
-    if (body.querySelector('[data-timeline-index="1"]').attributes.get('aria-expanded') !== 'true') await press(1)
+    if (body.querySelector('[data-timeline-index="1"]')!.attributes.get('aria-expanded') !== 'true') await press(1)
     assert.deepEqual(said(), [['1', '+5 −1']])
     await press(2)
     assert.deepEqual(said(), [['2', '+7']])
@@ -8512,12 +8559,12 @@ test('the Render menu sets every preference with no step open', async () => {
     if (open !== null) harness.mouseClick(open)
     await harness.settle()
     assert.ok(body.querySelector('.vcs-detail') === null)
-    harness.mouseClick(body.querySelector('[aria-label="detail.render"]'))
+    harness.mouseClick(body.querySelector('[aria-label="detail.render"]')!)
     await harness.settle()
     const names = ['mergeStaging', 'wholeFile', 'split', 'wrap', 'cursorInView', 'diffStyle']
     const before = names.map(name => persisted()[name])
-    for (const id of ['staging', 'whole', 'split', 'wrap', 'cursor']) harness.mouseClick(body.querySelector(`[data-render-option="${id}"]`))
-    harness.mouseClick(body.querySelector('[data-diff-style="lines"]'))
+    for (const id of ['staging', 'whole', 'split', 'wrap', 'cursor']) harness.mouseClick(body.querySelector(`[data-render-option="${id}"]`)!)
+    harness.mouseClick(body.querySelector('[data-diff-style="lines"]')!)
     await harness.settle()
     assert.deepEqual(before, [true, false, false, true, true, 'auto'])
     assert.deepEqual(names.map(name => persisted()[name]), [false, true, true, false, false, 'lines'])
@@ -8533,17 +8580,17 @@ test('a timeline row opens its changes below itself, and closes them again', asy
       ? { commit: { sha: searchParams.get('sha'), parents: [], refs: [], author: 'Ada', authorTime: 0, committer: 'Ada', committerTime: 0, subject: searchParams.get('sha'), message: '', files: [file] } }
       : {},
   }, async ({ harness, body, persisted }) => {
-    const row = index => body.querySelector(`[data-timeline-index="${index}"]`)
+    const row = (index: any) => body.querySelector(`[data-timeline-index="${index}"]`)
     const open = () => body.querySelectorAll('.vcs-timeline-row').filter(item => item.attributes.get('aria-expanded') === 'true')
       .map(item => item.dataset.timelineIndex)
-    const step = () => body.querySelector('.vcs-timeline').querySelector('.vcs-timeline-step')
+    const step = () => body.querySelector('.vcs-timeline')!.querySelector('.vcs-timeline-step')
     const active = () => harness.document.activeElement
-    const press = async (key, target = active()) => { harness.keyDown(target, key); await harness.settle() }
-    const click = async (target, extra) => { harness.mouseClick(target, extra); await harness.settle() }
+    const press = async (key: any, target = active()) => { harness.keyDown(target, key); await harness.settle() }
+    const click = async (target: FakeElement | null, extra?: Record<string, any>) => { harness.mouseClick(target!, extra); await harness.settle() }
 
     assert.deepEqual([open(), body.querySelectorAll('.vcs-timeline-step').length], [['1'], 1], 'the first selection starts open')
-    assert.ok(step().querySelector('[data-row-key="commit|a.js"]') != null)
-    assert.equal(step().querySelector('.vcs-node-title').props.hidden, true, 'the row already says the title')
+    assert.ok(step()!.querySelector('[data-row-key="commit|a.js"]') != null)
+    assert.equal(step()!.querySelector('.vcs-node-title')!.props.hidden, true, 'the row already says the title')
     // The open row's second line lies beside its button and still acts as the row.
     await click(body.querySelector('.vcs-timeline-meta-open'))
     assert.deepEqual([open(), active() === row(1)], [[], true])
@@ -8555,7 +8602,7 @@ test('a timeline row opens its changes below itself, and closes them again', asy
     assert.deepEqual(open(), ['2'])
     await click(row(2))
     assert.deepEqual([open(), step()], [[], null])
-    assert.equal(row(2).attributes.get('aria-current'), 'true', 'a closed row stays selected')
+    assert.equal(row(2)!.attributes.get('aria-current'), 'true', 'a closed row stays selected')
     assert.equal(persisted().expanded, false)
 
     // Moving keeps the timeline closed or open; Enter opens and enters.
@@ -8580,9 +8627,9 @@ test('rows keep their place on screen while steps open, close, and grow around t
   await withHarness(async harness => {
     const { Timeline, ROW_HEIGHT } = await loadClientModule('src/react/history/Timeline.tsx', harness)
     const { OPEN_ROW_EXTRA } = await loadClientModule('src/react/history/rows.ts', harness)
-    const row = index => ({ kind: 'commit', node: `c${index}`, commit: { sha: `c${index}`, parents: [], refs: [], author: 'Ada', authorTime: 0, subject: `c-${index}` } })
+    const row = (index: any) => ({ kind: 'commit', node: `c${index}`, commit: { sha: `c${index}`, parents: [], refs: [], author: 'Ada', authorTime: 0, subject: `c-${index}` } })
     let rows = Array.from({ length: 40 }, (_, index) => row(index))
-    const render = open => harness.mount(harness.react.createElement(Timeline, {
+    const render = (open: any) => harness.mount(harness.react.createElement(Timeline, {
       rows, layout: { paths: [], links: [], dots: rows.map((_, y) => ({ center: { x: 10, y: y + 0.5 }, color: 0, type: 'default' })) },
       selectedRow: open, selection: rows[open].node,
       step: { row: open, content: harness.react.createElement('p'), facts: null, onClose() {} },
@@ -8592,33 +8639,33 @@ test('rows keep their place on screen while steps open, close, and grow around t
     render(2)
     await harness.settle()
     const scroll = harness.document.body.querySelector('.vcs-timeline-scroll')
-    scroll.clientHeight = ROW_HEIGHT * 12
-    const grow = height => {
-      scroll.querySelector('.vcs-timeline-step-body').offsetHeight = height
-      for (const observer of harness.resizes) observer.callback()
+    scroll!.clientHeight = ROW_HEIGHT * 12
+    const grow = (height: any) => {
+      scroll!.querySelector('.vcs-timeline-step-body')!.offsetHeight = height
+      for (const observer of harness.resizes) (observer.callback as any)()
     }
     grow(400)
 
     // Pressing row 6 closes the step above it, so the list scrolls up by that step and its row's second line.
-    scroll.scrollByUser(500)
+    scroll!.scrollByUser(500)
     render(6)
-    assert.equal(scroll.scrollTop, 500 - 400 - OPEN_ROW_EXTRA, 'the pressed row stays under the pointer')
+    assert.equal(scroll!.scrollTop, 500 - 400 - OPEN_ROW_EXTRA, 'the pressed row stays under the pointer')
 
     // A step that grows below the first visible row moves nothing; one above it does.
     grow(700)
-    assert.equal(scroll.scrollTop, 500 - 400 - OPEN_ROW_EXTRA)
-    scroll.scrollByUser(ROW_HEIGHT * 10 + 700)
+    assert.equal(scroll!.scrollTop, 500 - 400 - OPEN_ROW_EXTRA)
+    scroll!.scrollByUser(ROW_HEIGHT * 10 + 700)
     grow(500)
-    assert.equal(scroll.scrollTop, ROW_HEIGHT * 10 + 500)
+    assert.equal(scroll!.scrollTop, ROW_HEIGHT * 10 + 500)
 
     // New commits arrive above: the reader keeps the place, unless the list was at its top.
     rows = [row(100), row(101), ...rows]
     render(8)
-    assert.equal(scroll.scrollTop, ROW_HEIGHT * 12 + 500)
-    scroll.scrollByUser(0)
+    assert.equal(scroll!.scrollTop, ROW_HEIGHT * 12 + 500)
+    scroll!.scrollByUser(0)
     rows = [row(102), ...rows]
     render(9)
-    assert.equal(scroll.scrollTop, 0)
+    assert.equal(scroll!.scrollTop, 0)
   })
 })
 
@@ -8627,7 +8674,7 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
   const scopeId = 'stash-panel'
   let stored = JSON.stringify({ repo: tileAlpha, layout: 'repos' })
   Object.defineProperty(globalThis, 'sessionStorage', {
-    value: { getItem: () => stored, setItem: (_key, value) => { stored = value } }, configurable: true,
+    value: { getItem: () => stored, setItem: (_key: any, value: any) => { stored = value } }, configurable: true,
   })
   const stash = {
     sha: tileLoose, base: tileMain, selector: 'stash@{0}', branch: 'main', message: 'Saved changes',
@@ -8636,14 +8683,15 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
   const repo = tileRepo(tileAlpha, [tilePointer(stash.selector, stash.sha, {
     kind: 'stash', onto: stash.base, subject: stash.message, unique: 1,
   })])
-  const checks = []
-  const writes = []
+  const checks: any[] = []
+  const writes: any[] = []
   let stashReads = 0
-  globalThis.fetch = async (url, init) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     const query = new URL(url, 'http://127.0.0.1')
     const commit = { sha: tileMain, refs: [], parents: [], author: 'Ada', authorTime: 1_700_000_000_000, subject: 'The base', files: [] }
     if (init?.method === 'POST') {
-      writes.push(JSON.parse(init.body))
+      writes.push(JSON.parse(init.body as string))
       return Response.json({})
     }
     switch (query.pathname) {
@@ -8661,13 +8709,13 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
         assert.equal(query.searchParams.get('sha'), stash.sha)
         return Response.json({ stash: { ...stash, staged: 1, files: [{ path: 'work.txt', status: 'M' }] } })
       case '/api/vcs.stash-check': {
-        const { promise, resolve } = Promise.withResolvers()
-        checks.push({ mode: query.searchParams.get('mode'), index: query.searchParams.get('index'), signal: init.signal, resolve })
+        const { promise, resolve } = Promise.withResolvers<any>()
+        checks.push({ mode: query.searchParams.get('mode'), index: query.searchParams.get('index'), signal: init!.signal, resolve })
         return promise
       }
       default: return Response.json({})
     }
-  }
+  }) as typeof fetch
   try {
     const { RepoAtelier } = await loadClientModule('src/react/RepoAtelier.tsx', harness)
     harness.mount(harness.react.createElement(RepoAtelier, { scopeId, t, locale: 'en-US' }))
@@ -8677,39 +8725,39 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
     const row = () => body.querySelector('.vcs-stash-row')
     const menu = () => body.querySelector('.vcs-ref-ops[data-ref-kind="stash"]')
     const modal = () => body.querySelector('.vcs-stash-dialog')
-    const check = () => modal().querySelector('.vcs-stash-check')
-    const submit = () => modal().querySelector('[type="submit"]')
+    const check = () => modal()!.querySelector('.vcs-stash-check')
+    const submit = () => modal()!.querySelector('[type="submit"]')
 
     assert.ok(pointer())
-    harness.mouseClick(pointer())
+    harness.mouseClick(pointer()!)
     await harness.settle()
     assert.equal(JSON.parse(stored).node, 'stash:' + stash.sha)
-    assert.equal(pointer().props['aria-current'], true)
-    assert.equal(row().props['aria-current'], 'true')
+    assert.equal(pointer()!.props['aria-current'], true)
+    assert.equal(row()!.props['aria-current'], 'true')
     assert.equal(stashReads, 1)
     assert.ok(body.querySelector('[data-row-key="stash|work.txt"]'))
-    assert.equal(body.querySelector('.vcs-tree').attributes.has('data-gutter'), false)
+    assert.equal(body.querySelector('.vcs-tree')!.attributes.has('data-gutter'), false)
 
-    row().focus()
-    assert.equal(harness.keyDown(row(), 'F10', { shiftKey: true }).prevented, true)
+    row()!.focus()
+    assert.equal(harness.keyDown(row()!, 'F10', { shiftKey: true }).prevented, true)
     await harness.settle()
-    const items = menu().querySelectorAll('[role="menuitem"]')
+    const items = menu()!.querySelectorAll('[role="menuitem"]')
     assert.deepEqual(items.map(textOf), ['stash.apply', 'stash.branch', 'stash.drop'])
     assert.ok(items[2].classList.contains('vcs-ref-ops-danger'))
     assert.ok(harness.document.activeElement === items[0])
     harness.keyClick(items[0])
     await harness.settle()
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
-    assert.equal(check().dataset.state, 'checking')
-    assert.equal(submit().props['aria-disabled'], true)
-    modal().props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(writes, [])
+    assert.equal(check()!.dataset.state, 'checking')
+    assert.equal(submit()!.props['aria-disabled'], true)
+    modal()!.props.onSubmit({ preventDefault() {} })
+    assert.deepEqual<any>(writes, [])
     assert.equal(checks[0].mode, 'apply')
     assert.equal(checks[0].index, '1')
 
-    const restoreIndex = modal().querySelector('[type="checkbox"]')
-    assert.equal(restoreIndex.props.checked, true)
-    restoreIndex.props.onChange({ currentTarget: { checked: false } })
+    const restoreIndex = modal()!.querySelector('[type="checkbox"]')
+    assert.equal(restoreIndex!.props.checked, true)
+    restoreIndex!.props.onChange({ currentTarget: { checked: false } })
     await harness.settle()
     assert.equal(checks[0].signal.aborted, true)
     assert.equal(checks[1].index, '0')
@@ -8718,37 +8766,37 @@ test('overview opens the stash itself; row menu and Apply/Branch dialogs keep th
     // Even if the cancelled transport resolves later, its green result cannot win.
     checks[0].resolve(Response.json({ head: tileMain, baseIsHead: true, block: null }))
     await harness.settle()
-    assert.equal(check().dataset.state, 'blocked')
-    const displayedPaths = check().querySelector('.vcs-stash-paths').children
+    assert.equal(check()!.dataset.state, 'blocked')
+    const displayedPaths = check()!.querySelector('.vcs-stash-paths')!.children
     assert.equal(displayedPaths.length, 6)
-    assert.equal(displayedPaths[0].props.title, paths[0])
-    assert.equal(submit().props['aria-disabled'], true)
+    assert.equal((displayedPaths[0] as FakeElement)!.props.title, paths[0])
+    assert.equal(submit()!.props['aria-disabled'], true)
     assert.match(textOf(modal()), /stash\.applyMerge/u)
-    const shortcut = modal().querySelectorAll('[type="button"]').find(button => textOf(button) === 'stash.branch')
+    const shortcut = modal()!.querySelectorAll('[type="button"]').find(button => textOf(button) === 'stash.branch')
     assert.ok(shortcut)
-    harness.mouseClick(shortcut)
+    harness.mouseClick(shortcut!)
     await harness.settle()
     assert.equal(harness.document.activeElement.props.id, 'vcs-stash-branch')
     assert.equal(checks[2].mode, 'branch')
     checks[2].resolve(Response.json({ head: tileTopic, baseIsHead: false, block: null }))
     await harness.settle()
-    const name = modal().querySelector('[id="vcs-stash-branch"]')
-    name.props.onChange({ currentTarget: { value: 'bad..name' } })
-    assert.equal(submit().props['aria-disabled'], true)
-    name.props.onChange({ currentTarget: { value: 'recover/test' } })
-    assert.equal(submit().props['aria-disabled'], undefined)
+    const name = modal()!.querySelector('[id="vcs-stash-branch"]')
+    name!.props.onChange({ currentTarget: { value: 'bad..name' } })
+    assert.equal(submit()!.props['aria-disabled'], true)
+    name!.props.onChange({ currentTarget: { value: 'recover/test' } })
+    assert.equal(submit()!.props['aria-disabled'], undefined)
     harness.keyDown(harness.document.activeElement, 'Escape')
     await harness.settle()
     assert.ok(modal() == null)
     assert.ok(harness.document.activeElement === row())
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   } finally {
     for (const check of checks) check.resolve(Response.json({}))
   }
   })
 })
 
-const activityCommit = (repo, sha, subject, time, parents = []) => ({
+const activityCommit = (repo: string, sha: string, subject: string, time: number, parents: string[] = []) => ({
   kind: 'commit', repo, time,
   commit: { sha, subject, author: 'Ada', authorTime: time * 1000, refs: [{ kind: 'branch', name: 'main' }], parents },
 })
@@ -8762,68 +8810,68 @@ test('the overview pins All repositories through filtering and hands off the act
     width: 1450, panelState: { layout: 'repos' },
     activity: () => ({ entries: [first, older], next: null, failures: [] }),
   }, async ({ harness, body, discovery, persisted, reads, writes }) => {
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const all = () => q('[data-all-repositories]')
-    assert.equal(all(), q('.vcs-overview-list').children[0])
-    assert.equal(all().attributes.has('aria-expanded'), false)
-    assert.equal(all().attributes.has('aria-current'), false)
-    assert.equal(q(`[data-overview-key="repo:${tileAlpha}"]`).attributes.get('aria-current'), 'true')
-    q('[aria-label="overview.searchLabel"]').props.onChange({ target: { value: 'does not match any repository' } })
+    assert.equal(all(), q('.vcs-overview-list')!.children[0])
+    assert.equal(all()!.attributes.has('aria-expanded'), false)
+    assert.equal(all()!.attributes.has('aria-current'), false)
+    assert.equal(q(`[data-overview-key="repo:${tileAlpha}"]`)!.attributes.get('aria-current'), 'true')
+    q('[aria-label="overview.searchLabel"]')!.props.onChange({ target: { value: 'does not match any repository' } })
     await harness.settle()
-    harness.mouseClick(q('.vcs-state-chip'))
-    assert.equal(all(), q('.vcs-overview-list').children[0], 'neither search nor state filtering hides the aggregate row')
+    harness.mouseClick(q('.vcs-state-chip')!)
+    assert.equal(all(), q('.vcs-overview-list')!.children[0], 'neither search nor state filtering hides the aggregate row')
 
-    all().focus()
-    assert.equal(harness.keyDown(all(), 'Enter').prevented, true)
+    all()!.focus()
+    assert.equal(harness.keyDown(all()!, 'Enter').prevented, true)
     await harness.settle()
     const timeline = () => q('.vcs-timeline[data-scope="all"]')
     assert.ok(timeline())
-    assert.ok(timeline().querySelector('.vcs-timeline-rows').querySelector('.vcs-graph'))
+    assert.ok(timeline()!.querySelector('.vcs-timeline-rows')!.querySelector('.vcs-graph'))
     assert.equal(textOf(q('.vcs-repo-title')), 'all.title')
-    assert.match(q('.vcs-repo-title').attributes.get('title'), /all.count/)
+    assert.match(q('.vcs-repo-title')!.attributes.get('title')!, /all.count/)
     assert.equal(q('.vcs-checkout-button'), null)
-    assert.equal(q('.vcs-activity-read-only').attributes.get('title'), 'all.readOnly')
-    assert.equal(all().attributes.get('aria-current'), 'true')
+    assert.equal(q('.vcs-activity-read-only')!.attributes.get('title'), 'all.readOnly')
+    assert.equal(all()!.attributes.get('aria-current'), 'true')
     assert.equal(persisted().repo, tileAlpha, 'aggregate selection keeps the last single repository')
     assert.equal(persisted().timelineScope, 'all')
     assert.equal(reads.activity[0].get('limit'), '200')
     assert.equal(reads.activity[0].has('until'), false)
-    let selected = timeline().querySelector('[aria-current="true"]')
+    let selected = timeline()!.querySelector('[aria-current="true"]')
     assert.ok(harness.document.activeElement === selected)
-    assert.equal(harness.keyDown(selected, 'ArrowDown').prevented, true)
+    assert.equal(harness.keyDown(selected!, 'ArrowDown').prevented, true)
     await harness.settle()
-    selected = timeline().querySelector('[aria-current="true"]')
+    selected = timeline()!.querySelector('[aria-current="true"]')
     assert.match(textOf(selected), /beta previous day/)
-    assert.equal(selected.dataset.timelineIndex, '3', 'the second date heading is not a keyboard stop')
-    harness.keyDown(selected, 'ArrowLeft')
+    assert.equal(selected!.dataset.timelineIndex, '3', 'the second date heading is not a keyboard stop')
+    harness.keyDown(selected!, 'ArrowLeft')
     assert.ok(harness.document.activeElement === selected, 'left closes the open row first')
-    harness.keyDown(selected, 'ArrowLeft')
+    harness.keyDown(selected!, 'ArrowLeft')
     assert.ok(harness.document.activeElement === all())
 
     // Clearing the search and state filter lets the previous repository show again.
-    q('[aria-label="overview.searchLabel"]').props.onChange({ target: { value: '' } })
+    q('[aria-label="overview.searchLabel"]')!.props.onChange({ target: { value: '' } })
     await harness.settle()
-    harness.mouseClick(q('.vcs-state-chip'))
+    harness.mouseClick(q('.vcs-state-chip')!)
     await harness.settle()
     const sameRepo = q(`[data-overview-key="repo:${tileAlpha}"]`)
     assert.ok(sameRepo)
-    assert.equal(sameRepo.attributes.has('aria-current'), false)
-    harness.mouseClick(sameRepo)
+    assert.equal(sameRepo!.attributes.has('aria-current'), false)
+    harness.mouseClick(sameRepo!)
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository', 'clicking the preserved repo still exits aggregate scope')
-    assert.equal(sameRepo.attributes.get('aria-current'), 'true')
-    assert.equal(all().attributes.has('aria-current'), false)
+    assert.equal(sameRepo!.attributes.get('aria-current'), 'true')
+    assert.equal(all()!.attributes.has('aria-current'), false)
 
-    harness.mouseClick(all())
+    harness.mouseClick(all()!)
     await harness.settle()
-    assert.match(textOf(timeline().querySelector('[aria-current="true"]')), /beta previous day/)
+    assert.match(textOf(timeline()!.querySelector('[aria-current="true"]')), /beta previous day/)
     discovery.repositories = [alpha]
     clickHistoryRefresh(harness, body)
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')
     assert.equal(all(), null)
     assert.equal(timeline(), null)
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   })
 })
 
@@ -8846,7 +8894,7 @@ test('activity toggles keep selection, parent links expand the right activity, a
     first: { entries: [newCommit, burst, earlier, stash], next: stash.time - 1, failures: [] },
     older: { entries: [older], next: null, failures: [] },
   }
-  const details = []
+  const details: any[] = []
   await withGitPanel([alpha, beta], {
     width: 1450, panelState: { layout: 'repos', ref: 'HEAD' }, stashes: new Map([[tileBeta, [saved]]]),
     activity: params => params.has('until') ? activityResponses.older : activityResponses.first,
@@ -8863,78 +8911,78 @@ test('activity toggles keep selection, parent links expand the right activity, a
       return {}
     },
   }, async ({ harness, body, reads, persisted, writes, current }) => {
-    const q = selector => body.querySelector(selector)
+    const q = (selector: any) => body.querySelector(selector)
     const selected = () => q('.vcs-activity-row[aria-current="true"]')
     const button = () => q('.vcs-activity-open')
     const toggle = () => q('.vcs-activity-toggle')
-    const enter = async () => { harness.mouseClick(q('[data-all-repositories]')); await harness.settle() }
+    const enter = async () => { harness.mouseClick(q('[data-all-repositories]')!); await harness.settle() }
     await enter()
     const initial = persisted().activitySelected
     assert.match(initial, new RegExp(tileTopic))
     assert.deepEqual(details.at(-1), [tileAlpha, tileTopic])
     assert.ok(q('.vcs-ref-button') === null, 'aggregate ref badges never open menus')
     assert.equal(q('.vcs-stash-save'), null)
-    harness.keyDown(selected(), 'ContextMenu')
+    harness.keyDown(selected()!, 'ContextMenu')
     await harness.settle()
     const preview = q('[data-ref-kind="preview"]')
     assert.ok(preview)
-    assert.equal(preview.querySelectorAll('[data-ops-item]').length, 2)
-    assert.ok(preview.querySelector('[data-preview="locate"]'))
-    harness.keyDown(preview, 'Escape')
+    assert.equal(preview!.querySelectorAll('[data-ops-item]').length, 2)
+    assert.ok(preview!.querySelector('[data-preview="locate"]'))
+    harness.keyDown(preview!, 'Escape')
     await harness.settle()
     assert.ok(harness.document.activeElement === selected())
 
-    harness.mouseClick(toggle())
+    harness.mouseClick(toggle()!)
     await harness.settle()
     assert.equal(persisted().activitySelected, initial, 'clicking the toggle does not select the activity')
     assert.equal(harness.document.activeElement.dataset.kind, 'burst')
     assert.ok(q('.vcs-activity-row[data-kind="child"]'))
     harness.keyDown(harness.document.activeElement, 'ArrowDown')
     await harness.settle()
-    assert.equal(selected().dataset.kind, 'child')
-    harness.keyDown(selected(), ' ')
+    assert.equal(selected()!.dataset.kind, 'child')
+    harness.keyDown(selected()!, ' ')
     await harness.settle()
-    assert.equal(selected().dataset.kind, 'burst')
+    assert.equal(selected()!.dataset.kind, 'burst')
     assert.equal(q('.vcs-activity-row[data-kind="child"]'), null)
 
-    harness.keyDown(selected(), 'Home')
+    harness.keyDown(selected()!, 'Home')
     await harness.settle()
-    harness.mouseClick(toggle())
+    harness.mouseClick(toggle()!)
     await harness.settle()
-    harness.mouseClick(q('.vcs-activity-row[data-kind="child"]'))
+    harness.mouseClick(q('.vcs-activity-row[data-kind="child"]')!)
     await harness.settle()
-    assert.equal(selected().dataset.kind, 'child')
+    assert.equal(selected()!.dataset.kind, 'child')
     assert.ok(details.some(([repo, sha]) => repo === tileAlpha && sha === tileLoose))
     assert.equal(textOf(q('.vcs-node-title')), 'Earlier file')
     const fileHead = q('[data-row-key="commit|file.txt"]')
-    harness.mouseClick(fileHead)
+    harness.mouseClick(fileHead!)
     await harness.settle()
     assert.notEqual(q('.vcs-tree-file[data-open]'), null)
     assert.deepEqual(persisted().folds, {}, 'activity diff toggles never enter repository storage')
 
-    harness.keyDown(selected(), 'o')
+    harness.keyDown(selected()!, 'o')
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')
     assert.equal(persisted().node, tileLoose)
     assert.equal(persisted().ref, 'all')
     assert.equal(harness.document.activeElement.attributes.get('aria-current'), 'true')
     await enter()
-    assert.equal(selected().dataset.kind, 'child')
+    assert.equal(selected()!.dataset.kind, 'child')
     assert.notEqual(q('.vcs-tree-file[data-open]'), null, 'return restores reading state for the activity row')
-    harness.mouseClick(q('.vcs-load-more'))
+    harness.mouseClick(q('.vcs-load-more')!)
     await harness.settle()
-    assert.equal(reads.activity.at(-1).get('until'), String(stash.time - 1))
+    assert.equal(reads.activity.at(-1)!.get('until'), String(stash.time - 1))
     assert.ok(body.querySelectorAll('.vcs-activity-row').find(row => textOf(row).includes('Older page')))
     const beforeTiles = reads.activity.length
-    harness.keyDown(selected(), 't')
+    harness.keyDown(selected()!, 't')
     await harness.settle()
     assert.equal(persisted().timelineScope, 'all')
     assert.equal(current(), undefined, 'tiled activity carries no current repository column')
     assert.equal(reads.activity.length, beforeTiles)
-    harness.keyDown(q('.vcs-root'), 't')
+    harness.keyDown(q('.vcs-root')!, 't')
     await harness.settle()
-    assert.equal(selected().dataset.kind, 'child')
-    assert.equal(reads.activity.at(-1).has('until'), false)
+    assert.equal(selected()!.dataset.kind, 'child')
+    assert.equal(reads.activity.at(-1)!.has('until'), false)
     assert.ok(body.querySelectorAll('.vcs-activity-row').some(row => textOf(row).includes('Older page')),
       're-entering splices the new first page onto already loaded older rows')
     clickHistoryRefresh(harness, body)
@@ -8943,11 +8991,11 @@ test('activity toggles keep selection, parent links expand the right activity, a
       'manual refresh resets to the first page')
 
     const stashRow = body.querySelectorAll('.vcs-activity-row').find(row => textOf(row).includes('Save work'))
-    harness.mouseClick(stashRow)
+    harness.mouseClick(stashRow!)
     await harness.settle()
-    assert.match(button().attributes.get('title'), /beta/)
-    assert.equal(selected().querySelector('[data-kind="stash"]').tagName, 'SPAN')
-    harness.mouseClick(button())
+    assert.match(button()!.attributes.get('title')!, /beta/)
+    assert.equal(selected()!.querySelector('[data-kind="stash"]')!.tagName, 'SPAN')
+    harness.mouseClick(button()!)
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')
     assert.equal(persisted().repo, tileBeta)
@@ -8955,11 +9003,11 @@ test('activity toggles keep selection, parent links expand the right activity, a
     assert.ok(q('.vcs-stash-row[aria-current="true"]'))
     await enter()
     const pointer = q('.vcs-overview-pointer[data-kind="stash"]')
-    assert.equal(pointer.attributes.get('aria-current'), 'true')
-    harness.mouseClick(pointer)
+    assert.equal(pointer!.attributes.get('aria-current'), 'true')
+    harness.mouseClick(pointer!)
     await harness.settle()
     assert.equal(persisted().timelineScope, 'repository')
     assert.equal(persisted().node, `stash:${saved.sha}`, 'the overview pointer and activity reveal land at the same node')
-    assert.deepEqual(writes, [])
+    assert.deepEqual<any>(writes, [])
   })
 })

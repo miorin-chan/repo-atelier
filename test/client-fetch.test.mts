@@ -6,14 +6,16 @@ import { ApiError, createApi } from '../dist/react/api.js'
 
 test('fetch posts the standard envelope and preserves skipped, fetched, and error outcomes', async () => {
   const now = Date.now()
-  const calls = []
+  const calls: unknown[] = []
   const api = createApi('fetch session', {
     clientId: 'panel',
     fetchImpl: async (url, init) => {
       assert.equal(url, '/api/vcs.fetch')
+      assert.ok(init)
       assert.equal(init.method, 'POST')
       assert.equal(init.credentials, 'same-origin')
-      assert.equal(init.headers['X-VCS-Client'], 'panel')
+      assert.equal((init.headers as Record<string, string>)['X-VCS-Client'], 'panel')
+      assert.ok(typeof init.body === 'string')
       const body = JSON.parse(init.body)
       calls.push(body)
       if (body.mode === 'auto') return Response.json({ outcome: 'skipped', nextEligibleAt: now })
@@ -43,7 +45,7 @@ test('opening supplements the current target with at most three distinct eligibl
 })
 
 test('opening measures intersection with the scrollport and viewport on both axes', () => {
-  const rect = (left, right, top, bottom) => ({ left, right, top, bottom })
+  const rect = (left: number, right: number, top: number, bottom: number) => ({ left, right, top, bottom })
   const clip = rect(10, 100, 20, 250)
   assert.equal(intersectsFetchViewport(rect(5, 15, 30, 150), clip, 80, 200), true, 'partial x intersection counts')
   assert.equal(intersectsFetchViewport(rect(20, 30, 190, 220), clip, 80, 200), true, 'partial y intersection counts')

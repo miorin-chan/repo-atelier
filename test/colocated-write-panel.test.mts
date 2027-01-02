@@ -1,6 +1,6 @@
 /** A failed checkout guard must leave the reader, draft and original selection intact. */
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { act } from 'react'
 import { JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import { mountPanel } from './.helpers/jujutsu-panel.mts'
@@ -20,13 +20,19 @@ const source = { sha: target, changeId: targetChangeId, description: 'Initial ti
   immutable: false, empty: false, bookmarks: [] }
 const draft = 'Draft\n\nKeep the exact line breaks.'
 const files = ['one.txt', 'two.txt']
-const refusal = (code, snapshotRecorded) => Response.json({ error: { code, snapshotRecorded } }, { status: 409 })
+const refusal = (code: string, snapshotRecorded?: boolean | string) => Response.json({ error: { code, snapshotRecorded } }, { status: 409 })
 
-async function panel(context, { preview, write = () => refusal('worktree-dirty'), blocked = null } = {}) {
-  const reads = []
-  const inspections = []
-  const posts = []
-  const unexpected = []
+interface PanelOptions {
+  preview?: (params: Record<string, string>) => Response | null | undefined
+  write?: (body: any) => Response
+  blocked?: string | null
+}
+
+async function panel(context: TestContext, { preview, write = () => refusal('worktree-dirty'), blocked = null }: PanelOptions = {}) {
+  const reads: (string | undefined)[] = []
+  const inspections: Record<string, any>[] = []
+  const posts: Record<string, any>[] = []
+  const unexpected: [string, string][] = []
   const commits = [head, target].map((sha, i) => ({ sha, changeId: i ? targetChangeId : changeId, workingCopy: !i,
     subject: i ? 'Initial title' : 'Session work', parents: i ? [] : [target], refs: [], author: 'Ada', authorTime: 1700000000000 }))
   const view = await mountPanel(context, scopeId, async (url, init) => {
@@ -81,14 +87,14 @@ async function panel(context, { preview, write = () => refusal('worktree-dirty')
   })
   const { query, click, choose, fill } = view
   const historical = () => query('.vcs-timeline-row:not(.vcs-working-copy-row)')
-  const open = async (kind, current = false) => {
+  const open = async (kind: string, current = false) => {
     const row = current ? query('.vcs-working-copy-row') : historical()
     await click(row.closest('.vcs-timeline-head').querySelector('.vcs-change-actions'))
     await choose(kind)
   }
   const submit = () => query('[role="dialog"] [type="submit"]')
   const alert = () => query('[role="dialog"] [role="alert"]')?.textContent
-  const blockedAgain = async count => {
+  const blockedAgain = async (count: number) => {
     assert.equal(submit().getAttribute('aria-disabled'), 'true')
     await click(submit())
     assert.equal(posts.length, count)
@@ -215,7 +221,7 @@ test('a lost file creation response keeps a copyable name without resubmitting o
 for (const [message, write] of [
   ['change.checkoutDirty', () => refusal('worktree-dirty')],
   ['recovery.unknown', body => Response.json({ action: body.action, name: 'wrong bookmark', to: body.sha })],
-]) test(`recovery keeps the bookmark name and retires its fingerprint after ${message}`, async context => {
+] as [string, (body: any) => Response][]) test(`recovery keeps the bookmark name and retires its fingerprint after ${message}`, async context => {
   const { query, click, fill, alert, submit, blockedAgain } = await panel(context, { write })
   await click(query('[data-operation-history]'))
   await click(query('.vcs-operation-row'))

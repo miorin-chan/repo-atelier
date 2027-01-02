@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadClientModule, t, textOf, withHarness } from './.helpers/keyboard-harness.mts'
+import { type FakeElement, type Harness, loadClientModule, t, textOf, withHarness } from './.helpers/keyboard-harness.mts'
+import type { ExpectedCheckout } from '../dist/core/protocol.js'
+import type { RefEntry, RefListing, RefQuery, TagDetail } from '../dist/core/refs.js'
+import type { Api } from '../dist/react/api.js'
+import type { RefCommand, RefFormAction, RefOperationProps, RefTarget } from '../dist/react/ref-management.js'
 
 const tip = '1'.repeat(40)
 const head = '2'.repeat(40)
@@ -8,45 +12,69 @@ const oid = '3'.repeat(40)
 const topic = {
   kind: 'branch', name: 'fix/v1', ref: 'refs/heads/fix/v1', sha: tip, oid: tip,
   current: false, checkout: null, upstream: 'upstream/release',
-}
+} satisfies Extract<RefEntry, { kind: 'branch' }>
 const main = {
   ...topic, name: 'main', ref: 'refs/heads/main', sha: head, oid: head, current: true, checkout: '/repo',
-}
+} satisfies Extract<RefEntry, { kind: 'branch' }>
 const remote = {
   kind: 'remote', name: 'team/fork/fix/v1', remote: 'team/fork', branch: 'fix/v1',
   ref: 'refs/remotes/team/fork/fix/v1', oid, sha: oid,
-}
-const tag = { kind: 'tag', name: 'v1', ref: 'refs/tags/v1', oid, sha: tip }
-const remoteTag = { kind: 'remote-tag', name: tag.name, remote: remote.remote, oid }
-const expected = { ref: main.ref, head, worktree: '/repo/checkout' }
-const list = (entries, fields = {}) => ({
+} satisfies Extract<RefEntry, { kind: 'remote' }>
+const tag = { kind: 'tag', name: 'v1', ref: 'refs/tags/v1', oid, sha: tip } satisfies Extract<RefEntry, { kind: 'tag' }>
+const remoteTag = { kind: 'remote-tag', name: tag.name, remote: remote.remote, oid } satisfies Extract<RefTarget, { kind: 'remote-tag' }>
+const expected: ExpectedCheckout = { ref: 'refs/heads/main', head, worktree: '/repo/checkout' }
+const list = (entries: RefEntry[], fields: Partial<RefListing> = {}): RefListing => ({
   entries, remotes: ['upstream', remote.remote], head, current: 'main', more: false, ...fields,
 })
 
+type FormProps = Partial<Omit<RefOperationProps, 'api'>> & { api?: Partial<Api> }
+interface FormContext {
+  body: FakeElement
+  harness: Harness
+  sent: RefCommand[]
+  cancelled: boolean[]
+  render: (changes?: FormProps) => void
+  find: (selector: string) => FakeElement | null
+  change: (id: string, value: string) => void
+  check: (index: number, checked: boolean) => void
+  submit: () => void
+  blocked: () => void
+}
+
 /** Mount the actual dialog tree. In particular, submit even when aria-disabled to test its keyboard guard. */
-function withForm(action, target, run, fields = {}) {
+function withForm(action: RefFormAction, target: RefTarget, run: (ctx: FormContext) => Promise<void> | void, fields: FormProps = {}) {
   return withHarness(async harness => {
     const { RefOperationDialog } = await loadClientModule('src/react/RefOperationDialog.tsx', harness)
     const { body } = harness.document
-    const sent = []
-    const cancelled = []
-    const props = {
+    const sent: RefCommand[] = []
+    const cancelled: boolean[] = []
+    const props: FormProps & {
+      action: RefFormAction
+      target: RefTarget
+      repo: string
+      t: typeof t
+      busy: boolean
+      error: RefOperationProps['error']
+      onConfirm: (command: RefCommand) => void
+      onCancel: () => void
+      onClearError: () => void
+    } = {
       action, target, repo: '/repo', t, busy: false, error: null,
-      api: { refs: async (_repo, query) => list(query.kind === 'remote' ? [remote] : [main, topic]) },
+      api: { refs: async (_repo: string, query: RefQuery) => list(query.kind === 'remote' ? [remote] : [main, topic]) },
       onConfirm: command => sent.push(command), onCancel: () => cancelled.push(true),
       onClearError: () => render({ error: null }), ...fields,
     }
-    function render(changes = {}) {
+    function render(changes: FormProps = {}) {
       Object.assign(props, changes)
       harness.mount(harness.react.createElement(RefOperationDialog, { ...props }))
     }
-    const find = selector => body.querySelector(selector)
-    const submit = () => find('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    const change = (id, value) => find(`[id="${id}"]`).props.onChange({ currentTarget: { value } })
-    const check = (index, checked) => body.querySelectorAll('[type="checkbox"]')[index].props.onChange({ currentTarget: { checked } })
+    const find = (selector: string) => body.querySelector(selector)
+    const submit = () => find('.vcs-dialog')!.props.onSubmit({ preventDefault() {} })
+    const change = (id: string, value: string) => find(`[id="${id}"]`)!.props.onChange({ currentTarget: { value } })
+    const check = (index: number, checked: boolean) => body.querySelectorAll('[type="checkbox"]')[index].props.onChange({ currentTarget: { checked } })
     const blocked = () => {
       const count = sent.length
-      assert.equal(find('[type="submit"]').getAttribute('aria-disabled'), 'true')
+      assert.equal(find('[type="submit"]')!.getAttribute('aria-disabled'), 'true')
       submit()
       assert.equal(sent.length, count)
     }
@@ -80,9 +108,9 @@ test('a one-off push has an explicit destination and preserves the previous upst
 })
 
 test('upstream selection can reach a later page or clear tracking without a push', async () => {
-  const queries = []
+  const queries: RefQuery[] = []
   const first = { ...remote, ref: 'refs/remotes/upstream/release', name: topic.upstream }
-  const api = { async refs(_repo, query) {
+  const api = { async refs(_repo: string, query: RefQuery) {
     queries.push(query)
     // A moving list can repeat the last row. The cursor still counts both pages.
     return query.offset === 2 ? list([remote]) : list([first], { more: true })
@@ -91,11 +119,11 @@ test('upstream selection can reach a later page or clear tracking without a push
     change('vcs-ref-branch', 'refs/remotes/upstream/release')
     blocked()
     for (let i = 0; i < 2; i++) {
-      harness.mouseClick(body.querySelectorAll('.vcs-button').find(button => textOf(button) === 'history.loadMore'))
+      harness.mouseClick(body.querySelectorAll('.vcs-button').find(button => textOf(button) === 'history.loadMore')!)
       await harness.settle()
     }
     assert.deepEqual(queries, [{ kind: 'remote' }, { kind: 'remote', offset: 1 }, { kind: 'remote', offset: 2 }])
-    assert.deepEqual(body.querySelector('[id="vcs-ref-branch"]').children.map(option => option.props.value), ['', first.ref, remote.ref])
+    assert.deepEqual(body.querySelector('[id="vcs-ref-branch"]')!.children.map(option => (option as FakeElement).props.value), ['', first.ref, remote.ref])
     change('vcs-ref-branch', remote.ref)
     assert.ok(textOf(body).includes(remote.name))
     submit()
@@ -127,9 +155,9 @@ test('creating a local branch separates tracking and checkout and preserves slas
 
 test('fast-forward excludes occupied branches, cancels superseded searches and pins both tips', async () => {
   const occupied = { ...topic, checkout: '/elsewhere' }
-  const pending = Promise.withResolvers()
-  let signal
-  const api = { async refs(_repo, query, abort) {
+  const pending = Promise.withResolvers<RefListing>()
+  let signal: AbortSignal | undefined
+  const api = { async refs(_repo: string, query: RefQuery, abort?: AbortSignal) {
     if (query.search === 'old') { signal = abort; return pending.promise }
     return list(query.search ? [topic] : [main, occupied])
   } }
@@ -137,10 +165,10 @@ test('fast-forward excludes occupied branches, cancels superseded searches and p
     assert.ok(textOf(body).includes(occupied.checkout))
     change('vcs-ref-branch', occupied.ref)
     blocked()
-    const search = value => find('[aria-label="refForm.filterBranches"]').props.onChange({ currentTarget: { value } })
+    const search = (value: string) => find('[aria-label="refForm.filterBranches"]')!.props.onChange({ currentTarget: { value } })
     search('old')
     search('fix')
-    assert.equal(signal.aborted, true)
+    assert.equal(signal!.aborted, true)
     pending.resolve(list([occupied]))
     await harness.settle()
     assert.ok(!textOf(body).includes(occupied.checkout))
@@ -157,9 +185,9 @@ test('merge strategies preserve source, receiving ref, worktree and HEAD, and st
     for (const value of [expected.worktree, expected.head, expected.ref, topic.ref, topic.oid]) assert.ok(textOf(body).includes(value))
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
     const choices = ['default', 'ff-only', 'no-ff', 'squash']
-    const select = () => find('[id="vcs-ref-strategy"]')
+    const select = () => find('[id="vcs-ref-strategy"]')!
     const pause = () => find('[type="checkbox"]')
-    assert.deepEqual(select().children.map(option => option.props.value), choices)
+    assert.deepEqual(select().children.map(option => (option as FakeElement).props.value), choices)
     for (const strategy of choices) {
       change('vcs-ref-strategy', strategy)
       assert.equal(textOf(body).includes('refForm.squashHint'), strategy === 'squash')
@@ -169,30 +197,30 @@ test('merge strategies preserve source, receiving ref, worktree and HEAD, and st
         action: 'merge', branch: topic.name, expectedTip: topic.oid, strategy, expected,
       } })
       if (strategy === 'no-ff') {
-        assert.equal(pause().props.checked, false)
+        assert.equal(pause()!.props.checked, false)
         check(0, true)
         assert.equal(select().props.value, 'no-ff')
         assert.match(textOf(body), /refForm\.pauseHint/u)
         submit()
-        assert.equal(sent.at(-1).request.strategy, 'no-ff-pause')
+        assert.equal((sent.at(-1)!.request as { strategy?: string }).strategy, 'no-ff-pause')
       }
     }
     change('vcs-ref-strategy', 'no-ff')
-    assert.equal(pause().props.checked, false)
+    assert.equal(pause()!.props.checked, false)
     check(0, true)
     render({ action: 'merge-remote', target: remote })
     assert.ok(!pause())
     submit()
-    assert.deepEqual(sent.at(-1).request, {
+    assert.deepEqual(sent.at(-1)!.request, {
       action: 'merge-remote', branch: remote.name, expectedTip: remote.oid, strategy: 'default', expected,
     })
     render({ busy: true })
     blocked()
-    harness.keyDown(find('.vcs-dialog'), 'Escape')
+    harness.keyDown(find('.vcs-dialog')!, 'Escape')
     assert.equal(cancelled.length, 0)
     render({ busy: false, blocked: true })
     blocked()
-    harness.keyDown(find('.vcs-dialog'), 'Escape')
+    harness.keyDown(find('.vcs-dialog')!, 'Escape')
     assert.equal(cancelled.length, 1)
     render({ blocked: false, error: { code: 'checkout-stale', currentRef: 'refs/heads/renamed', currentHead: oid } })
     change('vcs-ref-strategy', 'ff-only')
@@ -202,8 +230,8 @@ test('merge strategies preserve source, receiving ref, worktree and HEAD, and st
 })
 
 test('delete compares exact branch identities and requires a second confirmation for the same mainline', async () => {
-  const checks = []
-  const api = { async refs(_repo, query) {
+  const checks: RefQuery[] = []
+  const api = { async refs(_repo: string, query: RefQuery) {
     if (!query.base) return list(query.kind === 'remote' ? [remote] : [topic, main])
     checks.push(query)
     const base = query.base === remote.ref ? remote : main
@@ -216,7 +244,7 @@ test('delete compares exact branch identities and requires a second confirmation
     await harness.settle()
     assert.ok(textOf(body).includes('refForm.unmerged · 17'))
     assert.deepEqual(checks, [{ kind: 'branch', name: topic.name, base: main.ref }])
-    const button = find('[type="submit"]')
+    const button = find('[type="submit"]')!
     assert.ok(button.classList.contains('vcs-button-danger'))
     button.focus()
     submit()
@@ -232,13 +260,13 @@ test('delete compares exact branch identities and requires a second confirmation
     assert.deepEqual(checks.at(-1), { kind: 'branch', name: topic.name, base: remote.ref })
     assert.ok(textOf(body).includes('refForm.unmerged · 0'))
     submit()
-    assert.deepEqual(sent.at(-1).request, { ...request, force: false, base: { ref: remote.ref, oid: remote.oid } })
+    assert.deepEqual(sent.at(-1)!.request, { ...request, force: false, base: { ref: remote.ref, oid: remote.oid } })
   }, { api })
 })
 
 test('a changed branch, changed mainline or newly occupied checkout prevents deletion', async () => {
   for (const [entry, base] of [[{ ...topic, oid }, main], [topic, { ...main, oid }], [{ ...topic, checkout: '/other' }, main]]) {
-    const api = { async refs(_repo, query) {
+    const api = { async refs(_repo: string, query: RefQuery) {
       return query.base ? list([entry], { comparison: { ref: base.ref, oid: base.oid, unique: 0 } })
         : list(query.kind === 'branch' ? [main] : [])
     } }
@@ -252,7 +280,7 @@ test('a changed branch, changed mainline or newly occupied checkout prevents del
 })
 
 test('tag creation preserves multiline annotations and sends only the chosen type and exact source', async () => {
-  const commit = { kind: 'commit', name: 'Fix the release', sha: head }
+  const commit: RefTarget = { kind: 'commit', name: 'Fix the release', sha: head }
   await withForm('create-tag', commit, async ({ harness, body, find, render, change, blocked, submit, sent }) => {
     assert.ok(harness.document.activeElement === find('[id="vcs-tag-name"]'))
     assert.ok(textOf(body).includes(commit.name))
@@ -275,8 +303,8 @@ test('tag creation preserves multiline annotations and sends only the chosen typ
 })
 
 test('when publication fails only a push of the newly created object is available', async () => {
-  const requests = []
-  const api = { async refs(repo, query) { requests.push({ repo, query }); return list([]) } }
+  const requests: Array<{ repo: string; query: RefQuery }> = []
+  const api = { async refs(repo: string, query: RefQuery) { requests.push({ repo, query }); return list([]) } }
   await withForm('create-tag', tag, async ({ harness, body, find, render, change, check, blocked, submit, sent }) => {
     change('vcs-tag-name', 'v2')
     change('vcs-tag-type', 'signed')
@@ -306,9 +334,9 @@ test('when publication fails only a push of the newly created object is availabl
 })
 
 test('signed tag edits obtain exact original details and require explicit re-signing for each operation', async () => {
-  const detail = { type: 'signed', target: tip, targetType: 'commit' }
-  const queries = []
-  const api = { async refs(_repo, query) { queries.push(query); return list([{ ...tag, detail }]) } }
+  const detail = { type: 'signed', target: tip, targetType: 'commit' } as unknown as TagDetail
+  const queries: RefQuery[] = []
+  const api = { async refs(_repo: string, query: RefQuery) { queries.push(query); return list([{ ...tag, detail }]) } }
   await withForm('rename-tag', tag, async ({ body, render, change, check, blocked, submit, sent }) => {
     assert.deepEqual(queries, [{ kind: 'tag', name: tag.name }])
     for (const value of [tag.ref, oid, tip, 'refForm.rebuild', 'refForm.resign']) assert.ok(textOf(body).includes(value))
@@ -340,7 +368,9 @@ test('signed tag edits obtain exact original details and require explicit re-sig
 })
 
 test('retagging the same commit invalidates the original edit before submission', async () => {
-  const api = { async refs() { return list([{ ...tag, oid: head, detail: { type: 'annotated', target: tip } }]) } }
+  const api = { async refs() {
+    return list([{ ...tag, oid: head, detail: { type: 'annotated', target: tip } as unknown as TagDetail }])
+  } }
   await withForm('rename-tag', tag, async ({ body, change, blocked }) => {
     change('vcs-ref-tag-new', 'release/v1')
     assert.ok(textOf(body).includes('refForm.changed'))
@@ -356,7 +386,7 @@ test('tag push retries a failed local remote list and local deletion never inclu
   } }
   await withForm('push-tag', tag, async ({ harness, body, find, change, render, blocked, submit, sent }) => {
     blocked()
-    harness.mouseClick(body.querySelectorAll('.vcs-button').find(button => textOf(button) === 'error.retry'))
+    harness.mouseClick(body.querySelectorAll('.vcs-button').find(button => textOf(button) === 'error.retry')!)
     await harness.settle()
     assert.ok(harness.document.activeElement === find('[id="vcs-ref-remote"]'))
     change('vcs-ref-remote', remote.remote)
@@ -379,7 +409,7 @@ test('fetch uses the remote object and deletion requires a separate acknowledgem
     render({ action: 'delete-remote-tag' })
     for (const value of ['/repo', tag.ref, oid, remote.remote]) assert.ok(textOf(body).includes(value))
     assert.equal(textOf(harness.document.activeElement), 'branch.cancel')
-    assert.ok(find('[type="submit"]').classList.contains('vcs-button-danger'))
+    assert.ok(find('[type="submit"]')!.classList.contains('vcs-button-danger'))
     blocked()
     check(0, true)
     submit()

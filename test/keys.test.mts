@@ -5,6 +5,7 @@ import {
   BACK, canClaimFocusFrom, changeStep, DOWN, FORWARD, isDiscreteActionButton, isEditableTarget,
   isNavigationStop, isOverlayOrMenuTarget, isOverlayTarget, movement, pageStep, rowStep, unmodified, UP, zoneOf,
 } from '../dist/react/keys.js'
+import type { DocumentLike, ElementLike, KeyEventLike } from '../dist/react/keys.js'
 
 test('movement maps arrows and vim keys to one direction', () => {
   assert.equal(movement({ key: 'ArrowUp' }), UP)
@@ -83,13 +84,13 @@ test('changeStep maps the brackets and rowStep the braces, by the character type
 })
 
 test('AltGr is a character modifier, not a command modifier', () => {
-  const altGraph = { altKey: true, getModifierState: key => key === 'AltGraph' }
-  assert.equal(unmodified(altGraph), true)
+  const altGraph = { altKey: true, getModifierState: (key: string) => key === 'AltGraph' }
+  assert.equal(unmodified(altGraph as unknown as KeyEventLike), true)
   assert.equal(movement({ ...altGraph, key: 'j' }), DOWN)
   assert.equal(changeStep({ ...altGraph, key: ']' }), 1, 'German and French layouts type brackets with AltGr')
   assert.equal(rowStep({ ...altGraph, key: '}' }), 1, 'and braces too')
-  assert.equal(unmodified({ altKey: true, getModifierState: () => false }), false)
-  assert.equal(unmodified({ altKey: true }), false, 'an event without modifier state keeps Alt as a command key')
+  assert.equal(unmodified({ altKey: true, getModifierState: () => false } as unknown as KeyEventLike), false)
+  assert.equal(unmodified({ altKey: true } as unknown as KeyEventLike), false, 'an event without modifier state keeps Alt as a command key')
 })
 
 test('isEditableTarget recognizes form controls and editable elements without HTMLElement', () => {
@@ -103,18 +104,41 @@ test('isEditableTarget recognizes form controls and editable elements without HT
   assert.equal(isEditableTarget(undefined), false)
 })
 
-function stubNode(tagName, { classes = [], attrs = {}, dataset = {}, children = [] } = {}) {
+interface StubDocument extends DocumentLike {
+  documentElement: StubNode
+  body: StubNode
+}
+
+interface StubNode extends ElementLike {
+  tagName: string
+  dataset: Record<string, string>
+  attributes: Map<string, string>
+  parentElement: StubNode | null
+  ownerDocument: StubDocument | null
+  classList: { contains: (token: string) => boolean }
+  contains(target: unknown): boolean
+  querySelectorAll?: (selector: string) => StubNode[]
+}
+
+interface StubNodeOptions {
+  classes?: string[]
+  attrs?: Record<string, string>
+  dataset?: Record<string, string>
+  children?: StubNode[]
+}
+
+function stubNode(tagName: string, { classes = [], attrs = {}, dataset = {}, children = [] }: StubNodeOptions = {}): StubNode {
   const classSet = new Set(classes)
   const attrMap = new Map(Object.entries(attrs))
-  const node = {
+  const node: StubNode = {
     tagName: tagName.toUpperCase(),
     dataset: { ...dataset },
     attributes: attrMap,
     parentElement: null,
     ownerDocument: null,
-    classList: { contains: token => classSet.has(token) },
-    contains(target) {
-      let current = target
+    classList: { contains: (token: string) => classSet.has(token) },
+    contains(target: unknown) {
+      let current = target as StubNode | null | undefined
       while (current !== null && current !== undefined) {
         if (current === node) return true
         current = current.parentElement ?? null
@@ -200,12 +224,12 @@ test('zoneOf, isNavigationStop, isOverlayOrMenuTarget, and isDiscreteActionButto
 })
 
 test('canClaimFocusFrom accepts idle/pane/VCS targets and refuses external inputs, other panes, and modals', () => {
-  const modalNodes = []
-  const doc = {
+  const modalNodes: StubNode[] = []
+  const doc: StubDocument = {
     documentElement: stubNode('html'),
     body: stubNode('body'),
   }
-  doc.body.querySelectorAll = selector => (selector === '[aria-modal="true"]' ? modalNodes : [])
+  doc.body.querySelectorAll = (selector: string) => (selector === '[aria-modal="true"]' ? modalNodes : [])
 
   const syncButton = stubNode('button', { classes: ['vcs-sync'] })
   const repoButton = stubNode('button', { attrs: { 'aria-haspopup': 'menu' } })

@@ -24,12 +24,12 @@ const PANEL_STYLES = [
 ]
 
 function readShellStyles() {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   return SHELL_STYLES.map(read).join('\n')
 }
 
 function panelSources() {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   return PANEL_STYLES.map(read)
 }
 
@@ -43,8 +43,8 @@ test('no function component receives the reserved ref prop (React 18 drops it)',
   // <Badge ref={value}> would render the badge with undefined and crash.
   // ForwardRef primitives explicitly forward ref to their underlying DOM element.
   const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput', 'RowButton'])
-  const files = []
-  const walk = dir => {
+  const files: string[] = []
+  const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
@@ -65,8 +65,8 @@ test('no function component receives the reserved ref prop (React 18 drops it)',
 
 test('Tooltip wraps only DOM-ref-accepting anchors and no raw HTML title attributes leak in src/react', () => {
   const FORWARD_REF_COMPONENTS = new Set(['Button', 'PrimitiveButton', 'Input', 'DialogTextInput', 'RowButton'])
-  const files = []
-  const walk = dir => {
+  const files: string[] = []
+  const walk = (dir: string) => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
@@ -90,7 +90,7 @@ test('Tooltip wraps only DOM-ref-accepting anchors and no raw HTML title attribu
 })
 
 test('selection styles target the classes and attributes the components set', () => {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = readShellStyles()
   const timeline = read('history/Timeline.tsx')
   const tree = read('detail/ChangeTree.tsx')
@@ -155,7 +155,7 @@ test('focus marks use the host focus color and leave sticky rows opaque', () => 
 })
 
 test('the change tree exposes disclosure semantics and one tab stop', () => {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = readShellStyles()
   const tree = [
     read('detail/ChangeTree.tsx'),
@@ -181,12 +181,12 @@ test('a long branch list leaves the worktree list its height in the checkout men
 })
 
 test('sizes set on host buttons outrank the single class of the host button', () => {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   assert.match(read('diff/staging.css'), /\.vcs-diff-selection-bar \.vcs-diff-selection-btn \{[^}]*height: 24px;/u)
 })
 
 test('long refs, menu items, and dialog selects keep single-line ellipsis and stay readable', () => {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = readShellStyles()
   const menu = read('RefActionsMenu.tsx')
 
@@ -254,7 +254,7 @@ test('every column header has the same two rows: a title row that yields its nam
 
 test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, and hover-only horizontal scrollbars', async () => {
   const { diffStyles } = await import('@miorin/workbench-ui/diff')
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  const read = (path: string) => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const shellCss = readShellStyles()
   const diffCss = `${diffStyles('--atelier-', 'vcs-diff')}\n${read('diff/staging.css')}`
   const tree = read('detail/ChangeTree.tsx')
@@ -317,7 +317,7 @@ test('the stylesheet and inline colors resolve tokens under the host prefix', as
     assert.doesNotMatch(css, /--wb-/u)
     assert.doesNotMatch(css, /--(?:dsh|ds|shiki)-/u)
   }
-  const renderPanel = prefix => PANEL_STYLES.map(path => (
+  const renderPanel = (prefix: string) => PANEL_STYLES.map(path => (
     path === 'diff/staging.css'
       ? `${diffStyles(prefix, 'vcs-diff')}\n${transformSync(readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8'), { loader: 'css', minify: true, target: 'es2022' }).code.trimEnd()}`
       : transformSync(readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8'), { loader: 'css', minify: true, target: 'es2022' }).code.trimEnd()

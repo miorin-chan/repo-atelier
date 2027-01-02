@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import { act } from 'react'
 import { JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
 import { mountPanel } from './.helpers/jujutsu-panel.mts'
@@ -12,15 +12,15 @@ const base = 'c'.repeat(40)
 const changeId = 'p'.repeat(32)
 const parentId = 'q'.repeat(32)
 
-async function panel(context, hold: 'GET' | 'POST' | null, failReadback = false) {
+async function panel(context: TestContext, hold: 'GET' | 'POST' | null, failReadback = false) {
   const capabilities = hold ? { ...JUJUTSU_CAPABILITIES, changeTargets: true, newChange: true, revisionOps: true, naming: true }
     : JUJUTSU_CAPABILITIES
   const copied: string[] = []
   const saved = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
-  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { copied.push(text) } } })
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { copied.push(text) } } })
   context.after(() => {
     if (saved) Object.defineProperty(navigator, 'clipboard', saved)
-    else delete navigator.clipboard
+    else delete (navigator as { clipboard?: Clipboard }).clipboard
   })
   const gate = Promise.withResolvers<void>()
   const snapshots: string[] = []
@@ -50,7 +50,7 @@ async function panel(context, hold: 'GET' | 'POST' | null, failReadback = false)
         return Response.json({ commits })
       case '/api/vcs.commit': return Response.json({ commit: { ...commits.find(row => row.sha === searchParams.get('sha')), files: [] } })
       case '/api/vcs.change':
-        inspections.push({ head: searchParams.get('head'), target: searchParams.get('target') })
+        inspections.push({ head: searchParams.get('head')!, target: searchParams.get('target')! })
         return Response.json({ error: { code: 'worktree-stale' } }, { status: 409 })
       default: throw new Error(pathname)
     }

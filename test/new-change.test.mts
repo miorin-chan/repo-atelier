@@ -1,6 +1,7 @@
 /** Exercise Jujutsu actions in React DOM, including the actual HTTP client. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import type { TestContext } from 'node:test'
 import { act } from 'react'
 
 import { JUJUTSU_CAPABILITIES } from '../dist/core/capabilities.js'
@@ -25,41 +26,82 @@ const selected = { ...impact, target, targetChangeId: 'original', description: '
   targetImmutable: false, descendants: 3, rewriteWorkspaces: [], mayAbandon: false, fingerprint: 'f'.repeat(64) }
 const merge = { ...result, parents: [head, target], target, targetChangeId: selected.targetChangeId, descendants: selected.descendants }
 
+interface RevisionInfo {
+  sha: string
+  changeId: string
+  subject: string
+  parents: string[]
+}
+
+interface CurrentState {
+  head: string
+  changeId: string
+  conflict: boolean
+  parents?: string[]
+  conflictFiles?: string[]
+  [key: string]: unknown
+}
+
+interface LandedRef {
+  kind: 'tag' | 'bookmark'
+  name: string
+  sha: string
+}
+
+interface PanelOptions {
+  inspect?: (request: Record<string, string>, signal: AbortSignal | undefined) => Record<string, unknown> | Promise<Record<string, unknown>>
+  write?: () => Response | Promise<Response>
+  enclosing?: boolean
+  newChange?: boolean
+  changeTargets?: boolean
+  naming?: {
+    inspect: (request: Record<string, unknown>) => Record<string, unknown> | Promise<Record<string, unknown>>
+    movesHead?: boolean
+  }
+  mergeResult?: Record<string, unknown>
+  initialTarget?: string
+}
+
+interface NamePanelOptions extends Omit<PanelOptions, 'naming'> {
+  preview?: (request: Record<string, any>) => Record<string, unknown> | Promise<Record<string, unknown>>
+  movesHead?: boolean
+}
+
 // Both working copies descend from the bookmark. Naming can leave the session on a new child.
-const revisions = {
+const revisions: Record<string, RevisionInfo> = {
   [head]: { sha: head, changeId: 'p'.repeat(32), subject: 'Session', parents: [target] },
   [review]: { sha: review, changeId: 'r'.repeat(32), subject: 'Review', parents: [target] },
   [target]: { sha: target, changeId: 't'.repeat(32), subject: 'Title', parents: [] },
   [child]: { sha: child, changeId: 'n'.repeat(32), subject: '', parents: [head] },
 }
 /** A row's whole line: its button and what lies beside it. */
-const line = row => row.closest('.vcs-timeline-head')
-const openLine = () => document.querySelector('.vcs-timeline-entry[data-open]').querySelector('.vcs-timeline-head')
+const line = (row: Element) => row.closest('.vcs-timeline-head')!
+const openLine = () => document.querySelector('.vcs-timeline-entry[data-open]')!.querySelector('.vcs-timeline-head')!
 const draft = { name: 'draft', commit: target, changeId: revisions[target].changeId, subject: 'Title' }
 
-function namedHistory(current, historical, landed) {
+function namedHistory(current: CurrentState, historical: { refs: Array<{ kind: string; name: string }>; [key: string]: unknown }, landed: LandedRef | undefined) {
   const order = current.head === child ? [child, head, review, target] : [head, review, target]
   return order.map(sha => {
     const refs = sha === target ? historical.refs.filter(ref => ref.kind !== landed?.kind || ref.name !== landed?.name) : []
     if (sha === landed?.sha) refs.unshift({ kind: landed.kind, name: landed.name })
-    const revision = revisions[sha]
+    const revision = revisions[sha]!
     return { ...historical, ...revision, parents: sha === current.head ? current.parents ?? revision.parents : revision.parents,
       refs, workingCopy: sha === current.head }
   })
 }
 
-async function panel(context, {
+async function panel(context: TestContext, {
   inspect = () => impact, write, enclosing = true, newChange = true, changeTargets = false, naming, mergeResult, initialTarget = target,
-} = {}) {
-  const calls = []
-  const reads = []
-  const files = []
-  const unexpected = []
-  let current = naming ? { ...impact, changeId: revisions[head].changeId } : impact
+}: PanelOptions = {}) {
+  const calls: Array<Record<string, any>> = []
+  const reads: Array<string | null> = []
+  const files: Array<Record<string, string>> = []
+  const unexpected: unknown[] = []
+  let current: CurrentState = naming ? { ...impact, changeId: revisions[head].changeId } : impact
   let selectedSha = initialTarget
   let description = selected.description
-  let landed
-  const fetch = async (url, init) => {
+  let landed: LandedRef | undefined
+  const fetch = async (url: string, init: RequestInit) => {
     const { pathname, searchParams } = new URL(url, window.location.href)
     if (pathname === '/api/vcs.name' && naming) {
       if (init.method === 'GET') {
@@ -67,27 +109,27 @@ async function panel(context, {
         calls.push(request)
         return Response.json(await naming.inspect(request))
       }
-      const request = { method: init.method, ...JSON.parse(init.body) }
+      const request = { method: init.method, ...JSON.parse(String(init.body)) }
       calls.push(request)
       if (write) return write()
       landed = { kind: request.action === 'tag' ? 'tag' : 'bookmark', name: request.name, sha: request.target }
       if (naming.movesHead) current = { ...result, changeId: revisions[child].changeId }
       return Response.json({ head: current.head, changeId: current.changeId, conflict: current.conflict,
-        workspace: 'default', name: request.name, target: request.target, targetChangeId: revisions[request.target].changeId })
+        workspace: 'default', name: request.name, target: request.target, targetChangeId: revisions[request.target]!.changeId })
     }
     if (pathname === '/api/vcs.change' && (!naming || mergeResult)) {
       if (init.method === 'GET') {
         const request = { method: 'GET', ...Object.fromEntries(searchParams) }
         calls.push(request)
-        return Response.json(await inspect(request, init.signal))
+        return Response.json(await inspect(request, init.signal ?? undefined))
       }
-      calls.push({ method: init.method, ...JSON.parse(init.body) })
+      calls.push({ method: init.method, ...JSON.parse(String(init.body)) })
       if (write) return write()
-      const request = calls.at(-1)
+      const request = calls.at(-1)!
       if (request.action === 'edit' || request.action === 'merge') {
         current = request.action === 'edit'
           ? { ...merge, head: target, changeId: selected.targetChangeId, parents: [rootCommit] }
-          : mergeResult ?? merge
+          : (mergeResult ?? merge) as CurrentState
         return Response.json(current)
       }
       if (request.action === 'describe') {
@@ -124,7 +166,7 @@ async function panel(context, {
         } })
       case '/api/vcs.log': return Response.json({ commits })
       case '/api/vcs.commit': {
-        const revision = commits.find(row => row.sha === searchParams.get('sha'))
+        const revision = commits.find(row => row.sha === searchParams.get('sha')) as (Record<string, any> | undefined)
         return Response.json({ commit: { parents: [], ...revision, files: [], conflictFiles: revision?.conflict ? current.conflictFiles : undefined } })
       }
       case '/api/vcs.tree': {
@@ -145,24 +187,24 @@ async function panel(context, {
     assert.ok(reads.length > 0 && reads.every(value => value === '1'), 'all status reads bypass snapshots')
   })
   const start = () => view.query('.vcs-new-change')
-  const click = (element = start()) => view.click(element)
+  const click = (element: any = start()) => view.click(element)
   const resolveConflict = () => { current = { ...current, head: rewritten, conflict: false, conflictFiles: undefined } }
   return { ...view, calls, reads, start, click, files, resolveConflict }
 }
 
-async function targetPanel(context, changes = {}, options = {}) {
+async function targetPanel(context: TestContext, changes: Record<string, unknown> = {}, options: PanelOptions = {}) {
   const view = await panel(context, { changeTargets: true, inspect: () => ({ ...selected, ...changes }), ...options })
   const { query, click } = view
   const row = () => query('.vcs-timeline-row:not(.vcs-working-copy-row)')
-  const menu = (entry = row()) => click(entry.closest('.vcs-timeline-head').querySelector('.vcs-change-actions'))
+  const menu = (entry: any = row()) => click(entry.closest('.vcs-timeline-head').querySelector('.vcs-change-actions'))
   const field = () => query('#vcs-change-description')
   const submit = () => query('.vcs-change-dialog [type="submit"]')
-  const input = text => view.fill(field(), text)
+  const input = (text: string) => view.fill(field(), text)
   return { ...view, row, menu, field, submit, input }
 }
 
 test('new change inspects and writes once, then selects the child without taking another snapshot', async context => {
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Record<string, unknown>>()
   const { query, reads, start, calls, notice } = await panel(context, { inspect: () => pending.promise })
   assert.equal(start().getAttribute('aria-label'), 'change.newHint')
   assert.ok(query('.vcs-change-actions'))
@@ -173,8 +215,8 @@ test('new change inspects and writes once, then selects the child without taking
   assert.deepEqual(calls.slice(1), [{ method: 'POST', scopeId, repo, selected: [repo], head, workspace: 'default', action: 'new' }])
   assert.deepEqual(reads, ['1', '1'])
   assert.ok(!query('.vcs-dialog'))
-  assert.match(notice(), /change.created.*newchild/u)
-  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
+  assert.match(notice()!, /change.created.*newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent!, /newchild/u)
 })
 
 test('without change capabilities revisions still have a read-only menu', async context => {
@@ -206,7 +248,7 @@ test('right-clicking history in the global workbench pins the chosen repository 
     { method: 'POST', scopeId, repo, selected: [repo], head, target, workspace: 'default',
       action: 'describe', fingerprint: selected.fingerprint, description },
   ])
-  assert.match(line(query('.vcs-timeline-row[aria-current=\"true\"]')).textContent, /From the workbench/u)
+  assert.match(line(query('.vcs-timeline-row[aria-current=\"true\"]')).textContent!, /From the workbench/u)
 })
 
 test('an unchecked workspace at risk blocks even the conflict prompt and sends no write', async context => {
@@ -214,13 +256,13 @@ test('an unchecked workspace at risk blocks even the conflict prompt and sends n
     inspect: () => ({ ...impact, conflict: true, affectedWorkspaces: ['review', 'docs'] }),
   })
   await click()
-  assert.match(notice(), /change.shared.*review.*docs/u)
+  assert.match(notice()!, /change.shared.*review.*docs/u)
   assert.ok(!query('.vcs-dialog'))
   assert.deepEqual(calls.map(call => call.method), ['GET'])
 })
 
 test('a selection change during inspection invalidates its response even if the old selection is restored', async context => {
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Record<string, unknown>>()
   const { calls, click, query, start } = await panel(context, { inspect: () => pending.promise })
   await click()
   await click(query('.vcs-checkout-button'))
@@ -234,7 +276,7 @@ test('a selection change during inspection invalidates its response even if the 
 })
 
 test('a hidden session cannot submit a late inspection', async context => {
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Record<string, unknown>>()
   const { calls, click, mount } = await panel(context, { inspect: () => pending.promise })
   await click()
   await mount({ visible: false })
@@ -247,7 +289,7 @@ test('a workspace that joined after inspection is named without submitting twice
     write: () => Response.json({ error: { code: 'worktree-protected', affectedWorkspaces: ['review'] } }, { status: 409 }),
   })
   await click()
-  assert.match(notice(), /change.shared.*review/u)
+  assert.match(notice()!, /change.shared.*review/u)
   assert.deepEqual(calls.map(call => call.method), ['GET', 'POST'])
 })
 
@@ -286,8 +328,13 @@ test('conflicting @ requires explicit confirmation and an expired submission clo
   assert.deepEqual(reads, ['1', '1'])
 })
 
-for (const [code, message] of [['worktree-protected', 'change.protected'], ['worktree-partial', 'change.partial'],
-  ['worktree-failed', 'change.failed'], ['network', 'change.partial']]) {
+const newChangeErrorCases: Array<[string, string]> = [
+  ['worktree-protected', 'change.protected'],
+  ['worktree-partial', 'change.partial'],
+  ['worktree-failed', 'change.failed'],
+  ['network', 'change.partial'],
+]
+for (const [code, message] of newChangeErrorCases) {
   test(`new change reports ${code} without replaying the request`, async context => {
     const { calls, click, notice } = await panel(context, { write: () => {
       if (code === 'network') throw new Error('connection lost')
@@ -326,8 +373,8 @@ test('Shift+F10 in an outer session opens a pinned description editor and follow
   assert.deepEqual(calls.slice(1), [{ method: 'POST', scopeId, repo, selected: [repo], head, target,
     workspace: 'default', action: 'describe', fingerprint: selected.fingerprint, description }])
   assert.ok(!query('.vcs-dialog'))
-  assert.match(notice(), /change.saved.*eeeeeee.*3/u)
-  assert.match(line(query('.vcs-timeline-row[aria-current=\"true\"]')).textContent, /Updated title/u)
+  assert.match(notice()!, /change.saved.*eeeeeee.*3/u)
+  assert.match(line(query('.vcs-timeline-row[aria-current=\"true\"]')).textContent!, /Updated title/u)
   assert.ok(!query('.vcs-working-copy-row[aria-current="true"]'))
 })
 
@@ -368,8 +415,8 @@ test('the row menu can start at a protected parent after one confirmation includ
   assert.deepEqual(calls.slice(1), [{ method: 'POST', scopeId, repo, selected: [repo], head, target,
     workspace: 'default', action: 'new', fingerprint: selected.fingerprint }])
   assert.ok(!query('.vcs-dialog'))
-  assert.match(notice(), /change.created.*newchild/u)
-  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
+  assert.match(notice()!, /change.created.*newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent!, /newchild/u)
 })
 
 test('bookmark and tag actions use the attached revision and expose the same menu on the open row', async context => {
@@ -391,7 +438,7 @@ test('bookmark and tag actions use the attached revision and expose the same men
   assert.deepEqual(calls.map(call => call.method), ['GET', 'GET'])
 })
 
-for (const [action, changes, message] of [
+const blockedTargetCases: Array<[string, Record<string, unknown>, RegExp]> = [
   ['edit', { targetImmutable: true }, /change.editImmutable/u],
   ['edit', { rewriteWorkspaces: ['review'] }, /change.editShared.*review/u],
   ['merge', { affectedWorkspaces: ['review'] }, /change.snapshotRisk.*review/u],
@@ -402,7 +449,8 @@ for (const [action, changes, message] of [
   ['describe', { affectedWorkspaces: ['shared'] }, /change.snapshotRisk.*shared/u],
   ['new', { affectedWorkspaces: ['shared'] }, /change.snapshotRisk.*shared/u],
   ['new', { fingerprint: 'invalid' }, /change.unsafe/u],
-]) {
+]
+for (const [action, changes, message] of blockedTargetCases) {
   test(`${action} stays blocked for ${Object.keys(changes)[0]}`, async context => {
     const { calls, click, query, row, choose, submit } = await targetPanel(context, changes)
     await act(async () => { row().dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
@@ -450,8 +498,8 @@ test('editing an original revision warns about leaving an unnamed empty merge an
   assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'edit' }])
   assert.deepEqual(reads, ['1', '1'])
   assert.ok(!query('.vcs-dialog'))
-  assert.match(notice(), /change.edited.*original.*ddddddd/u)
-  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /Title.*draft/u)
+  assert.match(notice()!, /change.edited.*original.*ddddddd/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent!, /Title.*draft/u)
 })
 
 test('the open row’s menu merges an empty @ with a protected shared ancestor and keeps both parents', async context => {
@@ -464,7 +512,7 @@ test('the open row’s menu merges an empty @ with a protected shared ancestor a
   await choose('merge')
   const dialog = query('.vcs-change-dialog')
   assert.deepEqual(calls, [targetRead])
-  const summaries = [...dialog.querySelectorAll('summary')].map(node => node.textContent)
+  const summaries = [...dialog.querySelectorAll('summary')].map((node: Element) => node.textContent!)
   assert.match(summaries[0], /change.firstParent.*default.*aaaaaaa.*In progress/u)
   assert.match(summaries[1], /change.secondParent.*ddddddd.*Title/u)
   assert.match(dialog.textContent, /change.mergeEmpty/u)
@@ -475,8 +523,8 @@ test('the open row’s menu merges an empty @ with a protected shared ancestor a
   await click(submit())
   assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }])
   assert.deepEqual(reads, ['1', '1'])
-  assert.match(notice(), /change.merged.*newchild.*bbbbbbb/u)
-  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
+  assert.match(notice()!, /change.merged.*newchild.*bbbbbbb/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent!, /newchild/u)
   assert.equal(document.querySelectorAll('.vcs-timeline-row').length, 3)
   assert.equal(query('.vcs-timeline-head .vcs-ref-bookmark').textContent, 'draft')
 })
@@ -501,9 +549,9 @@ for (const reference of [{ kind: 'bookmark', name: 'draft' }, { kind: 'tag', nam
     assert.ok(dialog.textContent.includes(t(`change.${reference.kind}Parent`, { name: reference.name })))
     await click(dialog.querySelector('[type="submit"]'))
     assert.deepEqual(posts(), [{ ...targetWrite, action: 'merge', reference }])
-    assert.match(notice(), /change.merged/u)
+    assert.match(notice()!, /change.merged/u)
     assert.equal(row(child).getAttribute('aria-current'), 'true')
-    assert.equal(line(row(target)).querySelector(`.vcs-ref-${reference.kind}`).textContent, reference.name)
+    assert.equal(line(row(target)).querySelector(`.vcs-ref-${reference.kind}`)!.textContent, reference.name)
   })
 }
 
@@ -519,8 +567,8 @@ test('a zero-diff merge opens its conflict read-only at the merged SHA and clear
   await menu()
   await choose('merge')
   await click(submit())
-  assert.match(notice(), /change.merged.*change.conflictFiles.one.*1/u)
-  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
+  assert.match(notice()!, /change.merged.*change.conflictFiles.one.*1/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent!, /newchild/u)
   assert.ok(!query('.vcs-tree-file'))
   const path = () => query('.vcs-commit-conflicts .vcs-conflict-path')
   assert.equal(path().textContent, conflictPath)
@@ -547,7 +595,7 @@ test('a zero-diff merge opens its conflict read-only at the merged SHA and clear
   await act(async () => context.mock.timers.tick(500))
   assert.deepEqual(reads, ['1', '1', '1'])
   assert.ok(!query('.vcs-commit-conflicts, [data-change-conflicts]'))
-  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent, /newchild/u)
+  assert.match(line(query('.vcs-working-copy-row[aria-current=\"true\"]')).textContent!, /newchild/u)
   assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }, { ...targetRead, head: child }])
 })
 
@@ -558,8 +606,8 @@ test('a merge with incomplete conflict paths offers the file tree without claimi
   await menu()
   await choose('merge')
   await click(submit())
-  assert.match(notice(), /change.merged.*change.hasConflicts/u)
-  assert.doesNotMatch(notice(), /change.conflictFiles/u)
+  assert.match(notice()!, /change.merged.*change.hasConflicts/u)
+  assert.doesNotMatch(notice()!, /change.conflictFiles/u)
   assert.ok(query('.vcs-commit-conflicts [data-conflict-tree]'))
   await click(query('[data-change-conflicts]'))
   assert.ok(query('.vcs-file-pane .vcs-finder'))
@@ -568,11 +616,12 @@ test('a merge with incomplete conflict paths offers the file tree without claimi
   assert.deepEqual(calls, [targetRead, { ...targetWrite, action: 'merge' }])
 })
 
-for (const [action, problem, write, message] of [
+const targetFailureCases: Array<[string, string, () => Response, string]> = [
   ['edit', 'wrong working copy', () => Response.json({ ...merge, changeId: selected.targetChangeId, parents: [rootCommit] }), 'change.unknown'],
   ['merge', 'reversed parents', () => Response.json({ ...merge, parents: [target, head] }), 'change.unknown'],
   ['merge', 'stale confirmation', () => Response.json({ error: { code: 'worktree-stale' } }, { status: 409 }), 'change.expired'],
-]) {
+]
+for (const [action, problem, write, message] of targetFailureCases) {
   test(`${action} after ${problem} refreshes read-only without replaying the write`, async context => {
     const { menu, choose, click, submit, query, notice, calls, reads } = await targetPanel(context, {}, { write })
     await menu()
@@ -592,7 +641,7 @@ test('Escape dismisses IME composition before it can close the description dialo
   await menu()
   await choose('describe')
   await input('草稿')
-  const escape = options => new window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true, ...options })
+  const escape = (options?: KeyboardEventInit) => new window.KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true, ...options })
   for (const composition of [{ isComposing: true }, { keyCode: 229 }]) {
     const event = escape(composition)
     await act(async () => { field().dispatchEvent(event) })
@@ -633,7 +682,12 @@ for (const changed of [{ target }, { changeId: 'wrong' }, { descendants: 0 }, { 
   })
 }
 
-for (const [code, message] of [['worktree-stale', 'change.expired'], ['worktree-partial', 'change.unknown'], ['worktree-failed', 'change.error']]) {
+const describeFailureCases: Array<[string, string]> = [
+  ['worktree-stale', 'change.expired'],
+  ['worktree-partial', 'change.unknown'],
+  ['worktree-failed', 'change.error'],
+]
+for (const [code, message] of describeFailureCases) {
   test(`description retains the draft after ${code}, with no reinspection or replay`, async context => {
     const { calls, click, query, menu, choose, field, input, submit } = await targetPanel(context, {}, {
       write: () => Response.json({ error: { code } }, { status: 409 }),
@@ -649,9 +703,9 @@ for (const [code, message] of [['worktree-stale', 'change.expired'], ['worktree-
   })
 }
 
-async function namePanel(context, { preview = () => ({}), movesHead = false, write, ...options } = {}) {
-  const inspect = async request => {
-    const revision = revisions[request.target]
+async function namePanel(context: TestContext, { preview = () => ({}), movesHead = false, write, ...options }: NamePanelOptions = {}) {
+  const inspect = async (request: Record<string, any>) => {
+    const revision = revisions[request.target]!
     return {
       head, changeId: revisions[head].changeId, conflict: false, workspace: 'default',
       target: revision.sha, targetChangeId: revision.changeId, subject: revision.subject, targetEmpty: false, targetConflict: false,
@@ -663,17 +717,17 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
   }
   const view = await panel(context, { changeTargets: true, naming: { inspect, movesHead }, write, ...options })
   const { click, query, calls } = view
-  const row = sha => [...document.querySelectorAll('.vcs-timeline-row')]
-    .find(node => node.title.includes(revisions[sha].changeId))
-  const trigger = sha => row(sha) && line(row(sha)).querySelector('.vcs-change-actions')
-  const menu = async sha => {
+  const row = (sha: string) => [...document.querySelectorAll('.vcs-timeline-row')]
+    .find(node => (node as HTMLElement).title.includes(revisions[sha]!.changeId))!
+  const trigger = (sha: string) => row(sha) && line(row(sha)).querySelector('.vcs-change-actions')
+  const menu = async (sha: string) => {
     assert.ok(trigger(sha), 'a concrete revision has an actions menu')
     await click(trigger(sha))
   }
   const dialog = () => query('.vcs-name-dialog')
   const field = () => query('#vcs-name')
   const submit = () => dialog().querySelector('[type="submit"]')
-  const checkDraft = async change => {
+  const checkDraft = async (change: () => Promise<void>) => {
     // Advance the name check debounce without replacing jsdom's focus timers for the whole test.
     context.mock.timers.enable({ apis: ['setTimeout'] })
     try {
@@ -683,7 +737,7 @@ async function namePanel(context, { preview = () => ({}), movesHead = false, wri
       context.mock.timers.reset()
     }
   }
-  const input = (text, control = field()) => checkDraft(() => view.fill(control, text))
+  const input = (text: string, control = field()) => checkDraft(() => view.fill(control, text))
   const posts = () => calls.filter(call => call.method === 'POST')
   return { ...view, row, trigger, menu, dialog, field, submit, input, posts, checkDraft }
 }
@@ -716,10 +770,10 @@ test('multiple workspaces allow a safe bookmark on review@ without enabling chan
   assert.deepEqual(posts(), [{ method: 'POST', ...request, head, workspace: 'default', fingerprint: selected.fingerprint }])
   assert.ok(!dialog())
   assert.match(query('[data-name-result]').textContent, /name.bookmarkResult.*feature\/search/u)
-  assert.equal(line(row(review)).querySelector('.vcs-ref-bookmark').textContent, request.name)
+  assert.equal(line(row(review)).querySelector('.vcs-ref-bookmark')!.textContent, request.name)
   assert.equal(row(target).getAttribute('aria-current'), 'true')
-  assert.match(line(row(review)).textContent, /review@/u)
-  assert.match(line(row(head)).textContent, /default@/u)
+  assert.match(line(row(review)).textContent!, /review@/u)
+  assert.match(line(row(head)).textContent!, /default@/u)
   await click(query('.vcs-checkout-button'))
   assert.deepEqual(checkboxes().map(item => item.getAttribute('aria-checked')), ['true', 'true'])
 })
@@ -742,7 +796,7 @@ test('previewing only review advances a chosen bookmark to the concrete revision
   await click(submit())
   assert.deepEqual(posts(), [{ method: 'POST', ...request, name: 'draft', head, workspace: 'default', fingerprint: selected.fingerprint }])
   assert.ok(!line(row(target)).querySelector('.vcs-ref-bookmark'))
-  assert.equal(line(row(review)).querySelector('.vcs-ref-bookmark').textContent, 'draft')
+  assert.equal(line(row(review)).querySelector('.vcs-ref-bookmark')!.textContent, 'draft')
   assert.equal(row(review).getAttribute('aria-current'), 'true')
   assert.ok(!row(head).classList.contains('vcs-working-copy-row'))
 })
@@ -767,7 +821,7 @@ test('a tag protecting @ shows the risk and refreshes both the tag and the new w
   assert.match(feedback, /"workspace":"default"/u)
   assert.match(feedback, /"target":"pppppppp.*aaaaaaa/u)
   assert.match(feedback, /"head":"nnnnnnnn.*bbbbbbb/u)
-  assert.equal(line(row(head)).querySelector('.vcs-ref-tag').textContent, 'v2')
+  assert.equal(line(row(head)).querySelector('.vcs-ref-tag')!.textContent, 'v2')
   assert.equal(row(head).getAttribute('aria-current'), 'true')
   assert.ok(row(child).classList.contains('vcs-working-copy-row'))
   await click(query('[data-name-locate="head"]'))
@@ -791,7 +845,7 @@ test('a tag requiring a single workspace keeps its draft and checks it again aft
   await click(submit())
   assert.deepEqual(posts(), [])
   assert.equal(field().value, 'v2')
-  assert.match(line(row(review)).textContent, /review@/u)
+  assert.match(line(row(review)).textContent!, /review@/u)
   await escape(field())
   await toggleWorkspaces('review')
   await menu(head)
@@ -802,13 +856,13 @@ test('a tag requiring a single workspace keeps its draft and checks it again aft
   assert.deepEqual(posts(), [])
 })
 
-async function openBookmark(row) {
+async function openBookmark(row: Element) {
   await act(async () => {
-    row.querySelector('.vcs-ref-bookmark').dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    row.querySelector('.vcs-ref-bookmark')!.dispatchEvent(new window.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   })
 }
 
-function recheckButton(dialog) {
+function recheckButton(dialog: Element) {
   return [...dialog.querySelectorAll('button')].find(button => button.textContent === 'name.check')
 }
 
@@ -827,7 +881,7 @@ test('the eligible bookmark shortcut fixes the old bookmark and points at empty 
   assert.ok(document.activeElement === query('.vcs-name-dialog .vcs-dialog-actions [type="button"]'))
   await click(submit())
   assert.deepEqual(posts(), [{ method: 'POST', ...request, name: 'draft', head, workspace: 'default', fingerprint: selected.fingerprint }])
-  assert.equal(line(row(head)).querySelector('.vcs-ref-bookmark').textContent, 'draft')
+  assert.equal(line(row(head)).querySelector('.vcs-ref-bookmark')!.textContent, 'draft')
   assert.equal(row(review).getAttribute('aria-current'), 'true')
 })
 
@@ -891,7 +945,7 @@ for (const fixed of [true, false]) {
     const check = recheckButton(dialog())
     if (fixed) {
       assert.ok(!check)
-      assert.equal(calls.at(-1).method, 'POST')
+      assert.equal(calls.at(-1)!.method, 'POST')
     } else {
       assert.ok(check)
       await click(check)
@@ -903,14 +957,14 @@ for (const fixed of [true, false]) {
 }
 
 test('late approval for a previous name cannot override a duplicate, and Escape restores the menu trigger', async context => {
-  const pending = Promise.withResolvers()
+  const pending = Promise.withResolvers<Record<string, unknown>>()
   const { menu, choose, input, field, dialog, trigger, submit, posts, click, calls, escape } = await namePanel(context, {
     preview: ({ name }) => name === 'first' ? pending.promise : name === 'v1' ? { blocked: 'duplicate', existing: [target] } : {},
   })
   await menu(head)
   await choose('tag')
   await input('first')
-  assert.equal(calls.at(-1).name, 'first')
+  assert.equal(calls.at(-1)!.name, 'first')
   await input('v1')
   await act(async () => pending.resolve({}))
   assert.match(dialog().textContent, /name.duplicate/u)
@@ -940,7 +994,11 @@ test('hiding and reopening the panel retires an approved name without discarding
   assert.equal(calls.length, inspected, 'showing the panel cannot renew or submit an old confirmation')
 })
 
-for (const [code, message] of [['worktree-stale', /name.stale/u], ['worktree-partial', /change.unknown/u]]) {
+const bookmarkFailureCases: Array<[string, RegExp]> = [
+  ['worktree-stale', /name.stale/u],
+  ['worktree-partial', /change.unknown/u],
+]
+for (const [code, message] of bookmarkFailureCases) {
   test(`a ${code} bookmark write keeps the draft and never replays the old confirmation`, async context => {
     const { menu, choose, input, field, dialog, submit, posts, click, query, calls, reads, checkDraft } = await namePanel(context, {
       write: () => Response.json({ error: { code } }, { status: 409 }),
@@ -958,8 +1016,8 @@ for (const [code, message] of [['worktree-stale', /name.stale/u], ['worktree-par
     if (code === 'worktree-stale') {
       assert.ok(check)
       await checkDraft(() => click(check))
-      assert.equal(calls.at(-1).method, 'GET')
-      assert.equal(calls.at(-1).name, 'save-me')
+      assert.equal(calls.at(-1)!.method, 'GET')
+      assert.equal(calls.at(-1)!.name, 'save-me')
       assert.ok(!dialog().querySelector('[role="alert"]'))
     } else {
       assert.ok(!check && field().readOnly)
