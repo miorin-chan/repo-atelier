@@ -7,7 +7,14 @@
  */
 
 import { workspaceRepositoriesStyles } from '@miorin/workspace-repositories/react'
-import shellStyles from './styles.css'
+import headerAndMenusStyles from './styles/header-and-menus.css'
+import dialogsStyles from './styles/dialogs.css'
+import columnsAndOperationsStyles from './styles/columns-and-operations.css'
+import timelineStyles from './styles/timeline.css'
+import changeTreeStyles from './styles/change-tree.css'
+import fileLayerStyles from './styles/file-layer.css'
+import controlsAndStatesStyles from './styles/controls-and-states.css'
+import overviewStyles from './styles/overview.css'
 import diffStyles from './diff/FileDiff.css'
 import graphStyles from './history/graph.css'
 import browserStyles from './RefBrowser.css'
@@ -17,6 +24,19 @@ import { ATELIER_TOKEN_PREFIX, normalizeTokenPrefix, withTokenPrefix } from './t
 /** The panel's stylesheet, with token references under `prefix`. */
 export function atelierStyles(prefix: string = ATELIER_TOKEN_PREFIX): string {
   const normalized = normalizeTokenPrefix(prefix)
-  const panel = [shellStyles, diffStyles, graphStyles, browserStyles, operationStyles].join('\n')
+  const panel = [
+    headerAndMenusStyles,
+    dialogsStyles,
+    columnsAndOperationsStyles,
+    timelineStyles,
+    changeTreeStyles,
+    fileLayerStyles,
+    controlsAndStatesStyles,
+    overviewStyles,
+    diffStyles,
+    graphStyles,
+    browserStyles,
+    operationStyles,
+  ].join('\n')
   return `${workspaceRepositoriesStyles(normalized)}\n${withTokenPrefix(panel, normalized)}`
 }

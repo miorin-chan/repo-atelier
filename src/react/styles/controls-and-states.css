@@ -1,0 +1,553 @@
+/* Controls ---------------------------------------------------------------- */
+
+/* Focusable aria-disabled buttons dim like disabled buttons while keeping focus and context menus. */
+.vcs-button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+  --atelier-alias-interactive-bg-hover: transparent;
+  --atelier-alias-button-primary-bg-hover: var(--atelier-alias-button-primary-bg);
+}
+
+/* Fallback styles apply only when DSH runtime primitives are unavailable. */
+.vcs-button[data-vcs-fallback] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0.5px solid var(--atelier-button-outline-color, var(--atelier-alias-border-l3));
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vcs-button[data-vcs-fallback][data-button-variant='ghost'] {
+  border-color: transparent;
+}
+
+.vcs-button[data-vcs-fallback][data-button-variant='primary'] {
+  border-color: transparent;
+  color: var(--atelier-alias-button-primary-text, var(--atelier-alias-bg-base));
+  background: var(--atelier-alias-button-primary-bg, var(--atelier-alias-brand-primary));
+}
+
+@media (hover: hover) {
+  .vcs-button[data-vcs-fallback]:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+
+  .vcs-button[data-vcs-fallback][data-button-variant='primary']:hover:not(:disabled):not([aria-disabled='true']) {
+    background: var(--atelier-alias-button-primary-bg-hover, var(--atelier-alias-brand-primary));
+  }
+}
+
+.vcs-button[data-vcs-fallback]:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.vcs-input-fallback[data-vcs-fallback] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 32px;
+  padding: 0 10px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+}
+
+.vcs-input-fallback[data-vcs-fallback]:focus-within {
+  border-color: var(--atelier-alias-state-business-primary);
+}
+
+.vcs-input-fallback[data-vcs-fallback] > input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--atelier-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] > .vcs-segmented-indicator {
+  display: none;
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] > button[role='tab'] {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vcs-segmented-fallback[data-vcs-fallback] > button[role='tab'][data-selected='true'] {
+  background: var(--atelier-alias-bg-layer-3, var(--atelier-alias-bg-base));
+  color: var(--atelier-alias-label-primary);
+  box-shadow: var(--atelier-elevation-soft);
+}
+
+.vcs-state-dot-fallback[data-vcs-fallback] {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  border: 1.5px solid var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  border-top-color: var(--atelier-alias-label-primary);
+  border-radius: 50%;
+  corner-shape: round;
+  animation: vcs-spin 0.9s linear infinite;
+}
+
+@keyframes vcs-spin {
+  to { transform: rotate(360deg); }
+}
+
+.vcs-icon-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.vcs-icon-button[aria-pressed='true'] {
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .vcs-icon-button:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-icon-button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.vcs-stage-history-button[aria-disabled='true'] {
+  color: var(--atelier-alias-label-tertiary);
+  background: transparent;
+  cursor: default;
+}
+
+/* Busy: clicks wait for the work, the look stays as it was when clicked. */
+.vcs-icon-button[aria-busy='true'] {
+  cursor: default;
+}
+
+/* States ------------------------------------------------------------------ */
+
+.vcs-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.vcs-note {
+  margin: 6px 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+}
+
+.vcs-snapshot-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
+  line-height: 16px;
+}
+
+/* A working copy that waits for an answer keeps a glimpse of its last reading under the question. */
+.vcs-detail[data-masked] > .vcs-detail-changes {
+  max-height: 220px;
+  overflow: clip;
+}
+
+.vcs-detail[data-masked] > .vcs-worktree-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  background: color-mix(in srgb, var(--atelier-alias-bg-base) 90%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.vcs-worktree-mask {
+  display: flex;
+  box-sizing: border-box;
+  min-height: 160px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 8px;
+  padding: 16px;
+  overflow: auto;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.vcs-worktree-mask p {
+  max-width: 32ch;
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.vcs-worktree-mask .vcs-button,
+.vcs-git-view .vcs-snapshot-note .vcs-button {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  padding-block: 4px;
+  white-space: normal;
+}
+
+/* The History header's message: one line that yields width first; the title carries the full text. */
+.vcs-notice {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-state-error-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.vcs-notice-info {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-notice.vcs-panel-result {
+  flex: none;
+  max-height: 30%;
+  padding: 4px 10px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+
+.vcs-dim {
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* Visible to assistive technology only. */
+.vcs-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Loading ------------------------------------------------------------------
+   Waiting draws the outline of what is coming, where it will land; work on
+   content already on screen is one thin bar under the header plus the
+   clicked icon turning. Every loading shape waits out the delay before it
+   fades in, so a quick answer never flashes. */
+
+.vcs-skeleton {
+  animation: vcs-appear 160ms ease-out var(--vcs-skeleton-delay) both;
+}
+
+.vcs-skeleton-shape {
+  background: var(--vcs-skeleton-fill);
+  animation: vcs-pulse 1.6s ease-in-out infinite;
+}
+
+.vcs-skeleton-bar {
+  display: block;
+  flex: none;
+  height: 8px;
+  border-radius: 4px;
+}
+
+@keyframes vcs-appear {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes vcs-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* Timeline rows: one lane with dots, a subject line, a shorter meta line. */
+.vcs-timeline-skeleton {
+  position: relative;
+}
+
+.vcs-timeline-skeleton-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  box-sizing: border-box;
+  padding-right: 16px;
+}
+
+.vcs-skeleton-title {
+  height: 9px;
+}
+
+.vcs-skeleton-meta {
+  height: 7px;
+}
+
+.vcs-skeleton-dot {
+  position: absolute;
+  top: 50%;
+  left: var(--vcs-skeleton-lane);
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  transform: translate(-50%, -50%);
+}
+
+.vcs-skeleton-lane {
+  position: absolute;
+  top: calc(var(--vcs-skeleton-row) / 2);
+  bottom: calc(var(--vcs-skeleton-row) / 2);
+  left: var(--vcs-skeleton-lane);
+  width: 1.5px;
+  transform: translateX(-50%);
+}
+
+.vcs-timeline-meta-skeleton {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+}
+
+.vcs-timeline-meta-skeleton .vcs-skeleton-bar {
+  height: 7px;
+}
+
+/* Change-tree rows at the tree's own row height. */
+.vcs-tree-skeleton {
+  padding: 4px 0;
+}
+
+.vcs-tree-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  height: var(--vcs-row-height, 28px);
+  padding-right: 12px;
+}
+
+.vcs-skeleton-glyph {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+
+.vcs-skeleton-stat {
+  width: 36px;
+}
+
+/* A comparison: a hunk header, then numbered code lines at the diff's line height. */
+.vcs-diff-skeleton {
+  padding: 4px 0;
+}
+
+.vcs-diff-skeleton-line {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: var(--vcs-diff-line-height, 20px);
+  padding: 0 12px;
+}
+
+.vcs-diff-skeleton-line .vcs-skeleton-bar {
+  height: 7px;
+}
+
+.vcs-diff-skeleton-number {
+  width: 3ch;
+}
+
+.vcs-diff-skeleton-header {
+  width: 32%;
+}
+
+/* The first page before any repository is known: the sidebar keeps its edge. */
+/* Work on content already shown: a thin sweep along the bottom of the header row.
+   It stays mounted and fades with transitions, which start from the current
+   opacity: work that ends during the fade-in delay never shows, and work that
+   ends mid-sweep fades out with the sweep still moving. The fade-out time is
+   `PROGRESS_FADE` in `ColumnHeader.jsx`. */
+.vcs-progress {
+  position: absolute;
+  top: calc(var(--vcs-header-height, 44px) + var(--vcs-tools-height, 36px) - 2px);
+  right: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 240ms ease-in;
+}
+
+.vcs-progress[data-busy='true'] {
+  opacity: 1;
+  transition: opacity 160ms ease-out var(--vcs-skeleton-delay);
+}
+
+.vcs-progress[data-sweeping='true']::before {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 30%;
+  border-radius: 1px;
+  background: var(--atelier-alias-brand-primary);
+  content: '';
+  animation: vcs-sweep 1.2s ease-in-out infinite;
+}
+
+@keyframes vcs-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(340%); }
+}
+
+/* The icon that was clicked turns while its work runs; `Turning` in `ui.jsx`
+   drives the rotation, including reduced motion. */
+.vcs-turning {
+  display: inline-flex;
+  flex: none;
+}
+
+/* Working-copy state and bookmarks --------------------------------------- */
+
+/* A local bookmark is a named pointer, like a branch but not a branch. */
+.vcs-ref-bookmark {
+  color: var(--atelier-alias-brand-primary);
+  background: color-mix(in srgb, var(--atelier-alias-brand-primary) 10%, transparent);
+  border-color: color-mix(in srgb, var(--atelier-alias-brand-primary) 45%, transparent);
+}
+
+/* The `@` marker names the working-copy commit in Jujutsu. */
+.vcs-working-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-width: 16px;
+  max-width: 120px;
+  height: 16px;
+  padding: 0 4px;
+  border: 0.5px solid color-mix(in srgb, var(--atelier-alias-brand-primary) 65%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--atelier-alias-brand-primary);
+  background: color-mix(in srgb, var(--atelier-alias-brand-primary) 12%, transparent);
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 10px;
+  line-height: 15px;
+  font-weight: 600;
+}
+
+.vcs-working-badge-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-working-copy {
+  display: inline-flex;
+  flex: 0 100 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 240px;
+  overflow: hidden;
+  white-space: nowrap;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+}
+
+.vcs-working-copy > .vcs-ref {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.vcs-working-change {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--atelier-alias-label-primary);
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+
+.vcs-conflict-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 0.5px solid color-mix(in srgb, var(--atelier-alias-state-warn-primary) 55%, transparent);
+  border-radius: 999px;
+  corner-shape: round;
+  color: var(--atelier-alias-state-warn-primary);
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.vcs-working-copy-row .vcs-timeline-title {
+  font-weight: 500;
+}

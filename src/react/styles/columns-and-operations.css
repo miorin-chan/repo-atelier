@@ -1,0 +1,397 @@
+/* Columns ------------------------------------------------------------------
+   Repositories and History side by side. A fixed column keeps its width; the
+   one that takes the rest carries `data-flex`. */
+
+.vcs-columns {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-columns[hidden],
+.vcs-column.vcs-operation-history[hidden] {
+  display: none;
+}
+
+.vcs-git-view {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.vcs-git-bar,
+.vcs-git-bar > strong,
+.vcs-git-checkout {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.vcs-git-bar {
+  padding: 6px 8px 0;
+  flex-wrap: wrap;
+}
+
+.vcs-git-checkout {
+  flex: 1 1 112px;
+  min-width: 0;
+}
+
+.vcs-git-checkout > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-git-view > .vcs-note {
+  padding-bottom: 6px;
+  margin-bottom: 0;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
+}
+
+.vcs-column {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-width: 0;
+  min-height: 0;
+  /* A column paints inside its own width; clip, not hidden, keeps sticky rows and hanging popups working. */
+  overflow: clip;
+}
+
+.vcs-column[data-flex] {
+  flex: 1 1 0;
+}
+
+/* The timeline, or the file open over it. The layer lies over everything the
+   column shows, so the columns beside it keep their place. */
+.vcs-code-frame,
+.vcs-code-frame-base {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Columns abut with zero layout gap so header hairlines run unbroken past
+   the seam. Both dividers draw one 0.5px rule; the resizer adds an 8px
+   overhanging hit strip with a subtle caption-ink grip on hover and drag. */
+.vcs-divider,
+.vcs-resizer {
+  position: relative;
+  z-index: 6;
+  flex: none;
+  width: 0;
+}
+
+.vcs-divider::before,
+.vcs-resizer::before {
+  position: absolute;
+  inset-block: var(--vcs-divider-top, 0) 0;
+  inset-inline-start: -0.25px;
+  width: 0.5px;
+  background: var(--atelier-alias-border-l3);
+  content: '';
+  pointer-events: none;
+}
+
+.vcs-resizer {
+  touch-action: none;
+  cursor: col-resize;
+}
+
+.vcs-resizer::after {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: -4px;
+  background: linear-gradient(to bottom, transparent, var(--atelier-alias-label-caption, var(--atelier-alias-label-tertiary)) 50%, transparent) center / 1px 100% no-repeat;
+  opacity: 0;
+  content: '';
+  transition: opacity 120ms ease-out;
+}
+
+@media (hover: hover) {
+  .vcs-resizer:hover::after {
+    opacity: 1;
+  }
+}
+
+.vcs-resizer[data-dragging]::after {
+  opacity: 1;
+}
+
+/* Keyboard focus replaces the muted grip with a 2px focus-color rule. */
+.vcs-resizer:focus-visible {
+  outline: none;
+}
+
+.vcs-resizer:focus-visible::after {
+  background: linear-gradient(var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary)) 0 0) center / 2px 100% no-repeat;
+  opacity: 1;
+}
+
+
+/* Operation history. Keep the virtual list mounted under the narrow detail
+   pane so leaving a preview returns to the same row and scroll offset. */
+.vcs-operations,
+.vcs-operation-columns {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-operations {
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.vcs-operation-history {
+  width: clamp(300px, 38%, 520px);
+}
+
+.vcs-operation-history:only-child {
+  width: 100%;
+}
+
+.vcs-operation-placeholder {
+  display: grid;
+  flex: 1;
+  place-content: center;
+  padding: 16px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-operation-list,
+.vcs-operation-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.vcs-operation-list {
+  container: vcs-operations-list / inline-size;
+}
+
+/* Keep the log ordinal readable even when a long branch name must yield. */
+.vcs-operation-list .vcs-timeline-meta > .vcs-ref.vcs-operation-selector {
+  display: inline-flex;
+  flex: none;
+  max-width: min(140px, 40%);
+}
+
+.vcs-operation-selector bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-operation-list .vcs-timeline-meta > .vcs-timeline-time:last-child {
+  flex: none;
+  max-width: 28%;
+}
+
+@container vcs-operations-list (max-width: 359px) {
+  .vcs-operation-before {
+    display: none;
+  }
+}
+
+.vcs-operations .vcs-column-tools-start {
+  flex: 1;
+  gap: 4px;
+}
+
+.vcs-operations .vcs-operation-filter {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 43%;
+}
+
+.vcs-operations .vcs-operation-filter > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-operations .vcs-operation-search {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 28px;
+}
+
+.vcs-operation-search input {
+  min-width: 0;
+  outline: none;
+}
+
+.vcs-operations .vcs-operation-close {
+  max-width: 48%;
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+  line-height: 16px;
+}
+
+.vcs-operations :is(.vcs-operation-close, .vcs-operation-back) .vcs-chevron {
+  transform: rotate(180deg);
+}
+
+.vcs-operation-history > .vcs-note {
+  margin: 6px 12px;
+  line-height: 16px;
+}
+
+.vcs-operation-notice {
+  max-height: 25%;
+  padding: 4px 12px;
+  overflow: auto;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-operation-notice[role='alert'] {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-operation-detail .vcs-column-tools {
+  min-height: var(--vcs-tools-height, 36px);
+  height: auto;
+  padding-block: 3px;
+}
+
+.vcs-operation-detail .vcs-column-tools-start,
+.vcs-operation-parents,
+.vcs-operation-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcs-operation-detail .vcs-button {
+  box-sizing: border-box;
+  height: auto;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 8px;
+  white-space: normal;
+  line-height: 16px;
+}
+
+.vcs-operation-detail .vcs-button[aria-pressed='true'] {
+  background: var(--vcs-current-fill);
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-operation-description {
+  padding: 8px 12px;
+  user-select: text;
+}
+
+.vcs-operation-description > bdi {
+  white-space: pre-wrap;
+}
+
+.vcs-operation-parents,
+.vcs-operation-description .vcs-dim,
+.vcs-operation-range {
+  font-size: 12px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-operation-parents,
+.vcs-operation-compare {
+  margin-top: 6px;
+}
+
+.vcs-operation-range {
+  border-block: 0.5px solid var(--atelier-alias-border-l3);
+  padding: 4px 12px;
+}
+
+.vcs-operation-commits {
+  position: relative;
+}
+
+.vcs-operation-commit {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.vcs-operation-summary {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcs-operation-detail button.vcs-timeline-sha {
+  padding: 0 2px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-operation-detail button.vcs-timeline-sha:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-operation-diff,
+.vcs-recovery-diff {
+  box-sizing: border-box;
+  margin: 4px 8px 10px;
+  padding: 8px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font: 12px/18px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace);
+  tab-size: 4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.vcs-dialog.vcs-recovery-dialog {
+  width: min(520px, 100%);
+}
+
+.vcs-recovery-dialog .vcs-button.vcs-button-danger {
+  color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 55%, var(--atelier-alias-label-primary));
+}
+
+.vcs-recovery-diff {
+  max-height: min(280px, 36vh);
+  margin-inline: 0;
+  overflow: auto;
+}
+
+.vcs-ref-ops[data-ref-kind='operation'] {
+  width: 280px;
+}
+
+.vcs-ref-ops:is([data-ref-kind='operation'], [data-ref-kind='operation-filter']) .vcs-menu-item {
+  min-height: 28px;
+  height: auto;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-ops:is([data-ref-kind='operation'], [data-ref-kind='operation-filter']) .vcs-menu-item-name {
+  white-space: normal;
+}

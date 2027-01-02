@@ -1,0 +1,385 @@
+/* Change tree ------------------------------------------------------------- */
+
+/* Every row has one height, so the two sticky layers and the scroll
+   alignment agree on where a row starts.
+
+   Every row also shares one horizontal geometry, read from the left edge: the
+   staging gutter (when the tree has one), the row's indent, the cursor pill,
+   and a little further in, the content. Rows declare only their level; an open
+   file card is drawn on its row's pill rectangle, so opening a file keeps the
+   pill and the content where they were and only grows the card around them. */
+.vcs-tree {
+  --vcs-row-height: 28px;
+  --vcs-gutter: 0px;
+  --vcs-indent-step: 14px;
+  --vcs-pill-start: 4px;
+  --vcs-pill-end: 4px;
+  --vcs-content-start: 8px;
+  container-type: inline-size;
+  container-name: vcs-change-tree;
+  position: relative;
+  padding-bottom: 24px;
+}
+
+/* Beside a gutter the pill meets the gutter column at the root level. */
+.vcs-tree[data-gutter] {
+  --vcs-gutter: 22px;
+  --vcs-pill-start: 0px;
+  --vcs-content-start: 6px;
+}
+
+/* `--vcs-level` comes from the row; group rows sit at the root level. */
+.vcs-tree,
+.vcs-tree-dir,
+.vcs-tree-file,
+.vcs-tree-loading {
+  --vcs-indent: calc(var(--vcs-level, 0) * var(--vcs-indent-step));
+  --vcs-pill-left: calc(var(--vcs-indent) + var(--vcs-pill-start));
+}
+
+/* Group, directory, and file rows share one control; its pill is drawn under
+   Focus at the top of this sheet and starts at the row's indent. The whole
+   width still takes the click. */
+.vcs-tree-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--vcs-row-height);
+  padding-right: 8px;
+  padding-left: calc(var(--vcs-indent) + var(--vcs-content-start));
+  border: none;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.vcs-tree-row::before {
+  inset-inline: var(--vcs-pill-left) var(--vcs-pill-end);
+}
+
+/* A row and its staging gutter share one head; the group head sticks above
+   the files of its group. */
+.vcs-tree-head {
+  display: flex;
+  align-items: center;
+}
+
+.vcs-tree-head > .vcs-tree-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vcs-tree-group-head-wrap {
+  position: sticky;
+  top: var(--vcs-timeline-open-row);
+  z-index: 3;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-tree-group-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.vcs-tree-dir-head {
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* A file head sticks under its group head and only until the comparison
+   below it ends, so at most two rows hold the top of the tree. Only an open
+   head takes the file-head band and draws a rule, under itself and without
+   layout, so a folded list reads as one list and every row keeps the shared
+   height. */
+.vcs-tree-file-head-wrap {
+  position: sticky;
+  top: var(--vcs-timeline-open-row);
+  z-index: 2;
+  background: var(--atelier-alias-bg-base);
+}
+
+/* A file takes the chevron's slot with its status letter, so file and folder
+   names at one depth line up; the open head's band shows the expansion. */
+.vcs-tree-file-head > .vcs-status {
+  width: 11px;
+}
+
+/* The staging gutter is one column outside the indentation. The groups name
+   the state, so a command appears on the row being pointed at or focused, and
+   a partly staged file keeps a half-filled mark until then. */
+.vcs-stage-gutter {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--vcs-gutter);
+  height: var(--vcs-row-height);
+}
+
+/* The whole gutter cell takes the click; the hover square stays small. */
+.vcs-stage-action {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  cursor: pointer;
+}
+
+.vcs-stage-action::before {
+  position: absolute;
+  inset: calc(50% - 9px) calc(50% - 9px);
+  border-radius: 4px;
+  content: '';
+}
+
+.vcs-stage-action > * {
+  position: relative;
+  grid-area: 1 / 1;
+}
+
+.vcs-stage-icon {
+  width: 12px;
+  height: 12px;
+  opacity: 0;
+}
+
+.vcs-stage-partial {
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  corner-shape: round;
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+.vcs-tree-head:focus-within .vcs-stage-icon {
+  opacity: 1;
+}
+
+.vcs-tree-head:focus-within .vcs-stage-partial {
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .vcs-tree-head:hover .vcs-stage-icon {
+    opacity: 1;
+  }
+
+  .vcs-tree-head:hover .vcs-stage-partial {
+    opacity: 0;
+  }
+
+  .vcs-stage-action:hover:not([aria-disabled='true']) {
+    color: var(--atelier-alias-label-primary);
+  }
+
+  .vcs-stage-action:hover:not([aria-disabled='true'])::before {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-stage-action[aria-disabled='true'] {
+  cursor: default;
+}
+
+.vcs-tree-head .vcs-stage-action[aria-disabled='true'] .vcs-stage-icon {
+  opacity: 0.35;
+}
+
+/* Without hover, the commands stay visible. */
+@media (hover: none) {
+  .vcs-stage-icon {
+    opacity: 1;
+  }
+
+  .vcs-stage-partial {
+    opacity: 0;
+  }
+}
+
+/* File and diff rows share the same checkbox mark and state styling. */
+.vcs-stage-checkbox {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  min-width: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-stage-checkbox:hover:not([aria-disabled='true']) {
+    background: var(--atelier-alias-interactive-bg-hover);
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-stage-checkbox:focus-visible {
+  outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+  outline-offset: -1px;
+}
+
+.vcs-stage-checkbox[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.vcs-stage-mark {
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+
+/* A checked mark is a tint with a drawn mark, so a column of staged lines
+   stays quieter than the code beside it. */
+.vcs-stage-checkbox[aria-checked='true'] .vcs-stage-mark,
+.vcs-stage-checkbox[aria-checked='mixed'] .vcs-stage-mark {
+  border-color: var(--atelier-alias-brand-primary);
+  background: color-mix(in srgb, var(--atelier-alias-brand-primary) 14%, transparent);
+  color: var(--atelier-alias-brand-primary);
+}
+
+.vcs-stage-checkbox[aria-checked='true'] .vcs-stage-mark::after {
+  box-sizing: border-box;
+  width: 4px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0;
+  content: '';
+  transform: translateY(-1px) rotate(45deg);
+}
+
+.vcs-stage-checkbox[aria-checked='mixed'] .vcs-stage-mark::after {
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  content: '';
+}
+
+.vcs-stage-gutter > .vcs-stage-checkbox {
+  height: 24px;
+}
+
+.vcs-file-stage-menu {
+  position: relative;
+  flex: none;
+  margin-inline-end: calc(var(--vcs-pill-end) + 4px);
+}
+
+/* A card's way into the file layer ends its head, before the staging menu. */
+.vcs-button.vcs-card-open {
+  position: relative;
+  flex: none;
+  height: 22px;
+  margin-inline-end: calc(var(--vcs-pill-end) + 4px);
+  padding: 0 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-card-open:has(+ .vcs-file-stage-menu) {
+  margin-inline-end: 2px;
+}
+
+.vcs-tree-file-head-wrap:has(.vcs-file-stage-popup) {
+  z-index: 4;
+}
+
+.vcs-file-stage-popup {
+  position: absolute;
+  inset-inline-end: 0;
+  top: 100%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 220px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  --atelier-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --atelier-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+  font: var(--atelier-font-xs-13);
+}
+
+.vcs-file-stage-popup .vcs-menu-item {
+  height: auto;
+  min-height: 28px;
+  white-space: normal;
+}
+
+.vcs-file-stage-popup .vcs-menu-item[aria-disabled='true'] {
+  opacity: 0.55;
+}
+
+.vcs-diff-source-label {
+  padding: 4px 16px;
+  color: var(--atelier-alias-label-secondary);
+  font: var(--atelier-font-xs-13);
+}
+
+/* Expanded files become bordered cards drawn on the row's pill rectangle
+   (`--vcs-pill-left` to `--vcs-pill-end`), so the pill, the status letter, and
+   the name stay put and the card reads as the opened row. The frame paints
+   under the row without layout, so the row inside keeps its folded geometry.
+   The sticky wrapper keeps its opaque base backdrop so scrolled diff lines
+   never bleed behind the gutter, the indent, the right margin, or the rounded
+   corners; the non-sticky body clips bottom corners. The card opens in place,
+   so only its end keeps a gap from the next row. */
+.vcs-tree-file[data-open] {
+  margin-block-end: 6px;
+}
+
+.vcs-card-head {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: var(--vcs-row-height);
+}
+
+.vcs-card-head > .vcs-tree-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.vcs-tree-file-head-wrap[data-open] > .vcs-card-head::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline: var(--vcs-pill-left) var(--vcs-pill-end);
+  box-sizing: border-box;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px) var(--atelier-radius-sm, 8px) 0 0;
+  background: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
+  content: '';
+}
+
+.vcs-tree[data-grouped] .vcs-tree-file-head-wrap {
+  top: calc(var(--vcs-timeline-open-row) + var(--vcs-row-height));
+}

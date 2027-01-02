@@ -1,0 +1,913 @@
+/* Version control panel shell: header, timeline, detail toolbar, and the
+   change tree. Colors and fonts come from DSH theme tokens; only artwork may
+   use literals.
+
+   Type follows DSH's scale: 13px body (xs-13), 12px secondary text (xxs-12),
+   11px meta and counts (xxxs-11). Emphasis is weight 500, as in the host
+   (its "strong" tokens); 600 is kept for the one heading. Identifiers and
+   code use the host code font, which follows the user's font settings. */
+
+.vcs-root {
+  --vcs-current-fill: var(--atelier-alias-interactive-bg-active, var(--atelier-alias-interactive-bg-hover));
+  --vcs-cursor-fill: color-mix(in srgb, var(--atelier-alias-state-business-primary) 14%, transparent);
+  --vcs-cursor-ring-width: 1px;
+  --vcs-skeleton-delay: 180ms;
+  --vcs-skeleton-fill: color-mix(in srgb, var(--atelier-alias-label-secondary) 16%, transparent);
+  --vcs-state-op: var(--atelier-alias-state-error-primary);
+  --vcs-state-unsaved: color-mix(in srgb, var(--atelier-alias-state-error-primary) 55%, var(--atelier-alias-state-warn-primary));
+  --vcs-state-unique: var(--atelier-alias-state-warn-primary);
+  --vcs-state-diverged: var(--atelier-alias-state-warn-primary);
+  --vcs-state-stash: var(--atelier-alias-state-warn-primary);
+  --vcs-state-behind: var(--atelier-alias-state-business-primary);
+  --vcs-state-merged: var(--atelier-alias-label-tertiary);
+  --vcs-state-foreign: var(--atelier-alias-label-tertiary);
+  --vcs-state-synced: var(--atelier-alias-label-secondary);
+  --vcs-state-shadow: var(--atelier-alias-label-tertiary);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-bg-base);
+  font-family: var(--atelier-font-family);
+  font-size: 13px;
+  line-height: 20px;
+  font-kerning: normal;
+}
+
+.vcs-root:focus {
+  outline: none;
+}
+
+/* Focus --------------------------------------------------------------------
+   Two shapes, both in the host's focus color. The host clears that color for
+   pointer input, so rings appear only while the keyboard is in use.
+
+   Buttons, selects and checkboxes carry the host ring outside their edge.
+   Text fields show focus on the rounded wrapper via :focus-within. An outline
+   on the inner input would draw a second, square ring around just the text.
+
+   Rows are stops of the panel's one cursor: timeline rows, change-tree rows,
+   hunk headers, and menu items. Each draws its state on a rounded
+   pill inset from the edges and painted under its content, so a sticky row
+   keeps its opaque band and the lane graph stays on top. The pill reads, in
+   rising order: hover; current (the selected node or the row being read),
+   in the host's selection fill; and cursor (the focused stop), tinted with
+   the focus color, plus a thin ring while the keyboard is in use. A current
+   row whose pane has lost focus keeps the neutral fill, so the tint always
+   names the one stop the keys will move. */
+
+.vcs-root :where(button, select, textarea, input[type='checkbox'], input[type='range'], [tabindex]:not(input)):focus-visible {
+  outline: var(--atelier-focus-ring-width, 2px) solid var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+  outline-offset: 1px;
+}
+
+:is(.vcs-overview-search, .vcs-finder-search, .vcs-dialog-input-wrap) input:focus {
+  outline: none;
+}
+
+.vcs-timeline-row,
+.vcs-tree-row,
+.vcs-tree .vcs-diff-hunk-header {
+  isolation: isolate;
+}
+
+.vcs-timeline-row::before,
+.vcs-tree-row::before,
+.vcs-tree .vcs-diff-hunk-header::before {
+  position: absolute;
+  inset: 1px 4px;
+  z-index: -1;
+  border-radius: var(--atelier-radius-sm, 8px);
+  content: '';
+  pointer-events: none;
+}
+
+@media (hover: hover) {
+  .vcs-timeline-row:hover::before,
+  .vcs-tree-row:hover::before {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-timeline-row[aria-current='true']::before,
+.vcs-tree-row[aria-current]::before {
+  background: var(--vcs-current-fill);
+}
+
+.vcs-timeline-row:focus::before,
+.vcs-tree-row:focus::before,
+.vcs-tree .vcs-diff-hunk-header:focus::before,
+.vcs-menu-item:focus {
+  background: var(--vcs-cursor-fill);
+}
+
+.vcs-timeline-row:focus-visible,
+.vcs-tree-row:focus-visible,
+.vcs-tree .vcs-diff-hunk-header:focus-visible,
+.vcs-menu-item:focus-visible {
+  outline: none;
+}
+
+.vcs-timeline-row:focus-visible::before,
+.vcs-tree-row:focus-visible::before,
+.vcs-tree .vcs-diff-hunk-header:focus-visible::before,
+.vcs-menu-item:focus-visible {
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+/* Column headers -----------------------------------------------------------
+   Every column opens with one header of the same two rows. The title rows
+   stand side by side and read as a path: the names of folded columns, then
+   the subject, which yields width after them; History's title row ends with
+   the panel's layout button. The tools rows below hold each column's actions,
+   frequent ones from the start and rare ones at the end. Both rules run
+   unbroken across the column seams. */
+
+.vcs-column-head {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  white-space: nowrap;
+}
+
+.vcs-column-title-row,
+.vcs-column-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
+  overflow: hidden;
+}
+
+.vcs-column-title-row {
+  height: var(--vcs-header-height, 44px);
+  padding: 0 8px 0 12px;
+}
+
+.vcs-column-tools {
+  justify-content: space-between;
+  height: var(--vcs-tools-height, 36px);
+  padding: 0 8px;
+}
+
+.vcs-column-tools-start,
+.vcs-column-tools-end {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vcs-column-tools-start {
+  flex: 0 1 auto;
+}
+
+.vcs-column-tools-end {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+/* A menu that opens inside the tools row hangs out of it while open. */
+.vcs-column-tools:has(.vcs-render-popup) {
+  overflow: visible;
+}
+
+.vcs-column-subject {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vcs-column-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+/* The subject's name yields last: the counts and notes after it shrink to their ellipses first. */
+.vcs-column-subject > :first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.vcs-column-subject > :not(:first-child) {
+  flex-shrink: 100;
+}
+
+/* A repository's name with its directory, in either order. Only the directory shrinks; the name shortens once it
+   alone overflows, because any shrink at all would cost it its last letters. */
+.vcs-repo-name,
+.vcs-repo-path {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.vcs-repo-name {
+  column-gap: 6px;
+}
+
+.vcs-repo-name > .vcs-icon {
+  align-self: center;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-repo-dir,
+.vcs-repo-base {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-repo-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  color: var(--atelier-alias-label-tertiary);
+  font-weight: 400;
+}
+
+.vcs-repo-name > .vcs-repo-dir {
+  font-size: 11px;
+}
+
+.vcs-repo-base {
+  flex: none;
+  max-width: 100%;
+}
+
+/* The icon and its gap come out of the name's share. */
+.vcs-repo-name > .vcs-repo-base {
+  max-width: calc(100% - 20px);
+}
+
+/* Folded columns are named as context, not controls, and give up their width first. */
+.vcs-column-context {
+  display: inline-flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-column-context-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Laid out in a row, so the separator stays beside a shortened path. */
+.vcs-column-context-name:has(> .vcs-repo-path) {
+  display: flex;
+}
+
+.vcs-column-context-name::after {
+  content: '/';
+  margin-inline: 6px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-column-tools-start > .vcs-checkout-group {
+  flex: 0 1 auto;
+}
+
+.vcs-column-meta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+}
+
+/* The batch result: icons with counts. It stays in the tree while empty, so its next result is announced. */
+.vcs-batch-note {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-inline-start: 6px;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-batch-tally {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+}
+
+.vcs-batch-tally .vcs-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.vcs-batch-tally[data-tone='success'] .vcs-icon {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-batch-tally[data-tone='error'] {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+/* The layout button ends the last column's title row; the menu lists the layouts with their frames. */
+.vcs-layout-wrap {
+  flex: none;
+  margin-inline-end: -2px;
+}
+
+/*
+ * Items that lead with an icon: the layouts with their frames, the batch sync modes with their glyphs,
+ * the rendering preferences with what each one renders.
+ */
+:is(.vcs-layout-menu, .vcs-ref-ops, .vcs-render-popup) .vcs-menu-item .vcs-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+:is(.vcs-layout-menu, .vcs-ref-ops, .vcs-render-popup) .vcs-menu-item .vcs-icon + .vcs-menu-item-name {
+  margin-inline-start: 2px;
+}
+
+:is(.vcs-layout-menu, .vcs-ref-ops, .vcs-render-popup) .vcs-menu-item-name + .vcs-icon {
+  width: 12px;
+  height: 12px;
+}
+
+.vcs-branch-name,
+.vcs-picker-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-branch-name {
+  max-width: 160px;
+}
+
+.vcs-picker-wrap {
+  display: inline-flex;
+  flex: none;
+  min-width: 0;
+  max-width: min(240px, 100%);
+}
+
+/* Checkout menu and upstream sync joined inside one bordered segmented pill. */
+.vcs-checkout-group {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  height: 26px;
+  overflow: hidden;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+}
+
+.vcs-checkout-group > .vcs-picker-wrap {
+  flex: 0 1 auto;
+  min-width: 28px;
+}
+
+.vcs-checkout-group > .vcs-picker-wrap:not(:last-child) {
+  border-inline-end: 0.5px solid var(--atelier-alias-border-l2);
+}
+
+.vcs-picker-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0 8px 0 7px;
+  overflow: hidden;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vcs-checkout-group :is(.vcs-picker-button, .vcs-sync) {
+  height: 100%;
+  border: 0;
+  border-radius: calc(var(--atelier-radius-sm, 8px) - 0.5px);
+}
+
+.vcs-checkout-group > .vcs-picker-wrap:not(:last-child) .vcs-picker-button {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.vcs-checkout-group > :is(.vcs-sync, .vcs-new-change):not(:first-child) {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.vcs-checkout-group > .vcs-new-change {
+  flex: 0 0 auto;
+  max-width: 55%;
+}
+
+.vcs-new-change[aria-disabled='true'] {
+  color: var(--atelier-alias-label-secondary);
+  cursor: progress;
+}
+
+.vcs-checkout-group :is(.vcs-picker-button, .vcs-sync):focus-visible {
+  outline-offset: calc(-1 * var(--atelier-focus-ring-width, 2px));
+}
+
+.vcs-picker-button[aria-expanded='true'] {
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+@media (hover: hover) {
+  .vcs-picker-button:hover:enabled {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+/* Fixed so menus can hang below the clipped header or open over the panel. */
+.vcs-picker-menu,
+.vcs-ref-ops {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  --atelier-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --atelier-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+  color: var(--atelier-alias-label-primary);
+  font-size: 12px;
+}
+
+.vcs-picker-menu {
+  z-index: 1000;
+  width: 260px;
+  max-height: min(360px, calc(100vh - 96px));
+}
+
+.vcs-checkout-menu {
+  max-height: min(420px, calc(100vh - 96px));
+  overflow: hidden;
+}
+
+.vcs-picker-menu:focus,
+.vcs-ref-ops:focus {
+  outline: none;
+}
+
+.vcs-picker-menu-note {
+  margin: 2px 6px 6px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-menu-item {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-menu-item:hover:not(:focus) {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-menu-item[aria-checked='true'] {
+  color: var(--atelier-alias-brand-primary);
+  font-weight: 500;
+}
+
+.vcs-menu-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-menu-item:has(.vcs-menu-item-notice) {
+  align-items: flex-start;
+  height: auto;
+  padding-block: 5px;
+  line-height: 18px;
+}
+
+.vcs-menu-item:has(.vcs-menu-item-notice) .vcs-icon {
+  margin-top: 1px;
+}
+
+/* What an item does beyond the panel, in full below its name. */
+.vcs-menu-item-notice {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 16px;
+  white-space: normal;
+}
+
+.vcs-menu-item .vcs-icon {
+  width: 12px;
+  height: 12px;
+}
+
+/* The host shortcut that runs the item, right-aligned after its name as in an application menu. */
+.vcs-menu-item-keys {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.vcs-menu-item-keys kbd {
+  font: inherit;
+}
+
+.vcs-picker-button[data-filtered] .vcs-filter-icon {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--atelier-alias-brand-primary);
+}
+
+/* The checkout menu opens with one fixed range row above independently scrolling
+   worktree and local-branch sections; a narrow locale wraps the row rather than clipping it. */
+.vcs-picker-header {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 24px;
+  margin-bottom: 4px;
+  padding: 0 0 6px 6px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1, var(--atelier-alias-border-l2));
+}
+
+.vcs-picker-header-title {
+  flex: none;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vcs-picker-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.vcs-menu-item.vcs-picker-action {
+  justify-content: center;
+  gap: 4px;
+  width: auto;
+  min-width: 24px;
+  height: 24px;
+  padding-inline: 5px;
+  color: var(--atelier-alias-label-secondary);
+}
+
+@media (hover: hover) {
+  .vcs-menu-item.vcs-picker-action:hover:not(:focus) {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-picker-action[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.vcs-picker-action-text {
+  font-size: 11px;
+}
+
+.vcs-picker-range {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-range-option {
+  flex: none;
+  height: 20px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--atelier-alias-label-secondary);
+  font: inherit;
+  font-size: 11px;
+  line-height: 20px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-range-option:hover:not([aria-checked='true']) {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-range-option[aria-checked='true'] {
+  background: var(--atelier-alias-bg-layer-3, var(--atelier-alias-bg-base));
+  color: var(--atelier-alias-label-primary);
+  font-weight: 500;
+  box-shadow: var(--atelier-elevation-soft);
+}
+
+.vcs-range-option:focus {
+  outline: none;
+}
+
+.vcs-range-option:focus-visible {
+  background: var(--vcs-cursor-fill);
+  color: var(--atelier-alias-label-primary);
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-picker-section {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* Only the branch list gives up height; a long one would otherwise squeeze the worktrees out of sight. */
+.vcs-checkout-menu[data-branches] .vcs-worktree-section {
+  flex: none;
+}
+
+.vcs-checkout-menu[data-branches] .vcs-worktree-choices {
+  max-height: 120px;
+}
+
+.vcs-branch-section {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1, var(--atelier-alias-border-l2));
+}
+
+.vcs-picker-section-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  padding: 0 0 0 6px;
+}
+
+.vcs-picker-choices {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-top: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.vcs-picker-section > .vcs-picker-menu-note {
+  margin: 4px 6px 2px;
+  font-size: 11px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-picker-menu [role='menuitemcheckbox'][aria-disabled='true'] {
+  cursor: default;
+}
+
+.vcs-picker-item-detail,
+.vcs-picker-item-badge {
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 10px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-picker-item-detail {
+  flex: 0 2 auto;
+  max-width: 50%;
+}
+
+/* A tag, so it reads apart from the branch beside it. */
+.vcs-picker-item-badge {
+  flex: none;
+  box-sizing: border-box;
+  max-width: 40%;
+  padding: 0 5px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 4px;
+  line-height: 15px;
+}
+
+.vcs-worktree-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.vcs-worktree-choice > [role='menuitemcheckbox'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcs-worktree-choice[data-duplicate] > [role='menuitemcheckbox'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 2px 4px;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+}
+
+.vcs-worktree-choice[data-duplicate] .vcs-picker-item-detail {
+  grid-area: 2 / 1 / 3 / -1;
+  max-width: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-menu-item.vcs-worktree-icon-action {
+  flex: none;
+  justify-content: center;
+  width: 26px;
+  padding: 0;
+  color: var(--atelier-alias-label-secondary);
+}
+
+@media (hover: hover) {
+  .vcs-menu-item.vcs-worktree-icon-action:hover:not(:focus) {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-ref[data-ref-actions] {
+  cursor: context-menu;
+}
+
+/* Ref actions menu -------------------------------------------------------- */
+
+.vcs-ref-ops {
+  z-index: 1001;
+  width: 252px;
+  max-height: min(420px, calc(100vh - 16px));
+}
+
+.vcs-ref-ops[data-ref-kind='change'] {
+  max-height: calc(100vh - 16px);
+}
+
+.vcs-ref-ops-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 6px 6px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vcs-ref-ops-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-change-scope {
+  margin: 4px 6px 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vcs-ref-ops-detail {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-ref-ops-current,
+.vcs-ref-ops-remote {
+  flex: none;
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  corner-shape: round;
+  background: var(--atelier-alias-interactive-bg-hover);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.vcs-ref-ops-sep {
+  margin: 4px 6px;
+  border-top: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-ref-ops-item {
+  height: 28px;
+}
+
+.vcs-ref-ops-item[aria-disabled='true'] {
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  cursor: default;
+  opacity: 0.65;
+}
+
+.vcs-ref-ops:is([data-ref-kind='worktree'], [data-ref-kind='change']) .vcs-ref-ops-item {
+  display: grid;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  gap: 0;
+}
+
+.vcs-ref-ops:is([data-ref-kind='worktree'], [data-ref-kind='change']) .vcs-menu-item-name,
+.vcs-worktree-action-reason {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-worktree-action-reason {
+  font-size: 11px;
+}
+
+@media (hover: hover) {
+  .vcs-ref-ops-item[aria-disabled='true']:hover {
+    background: transparent;
+  }
+}
+
+.vcs-ref-ops-danger,
+.vcs-button.vcs-button-danger {
+  color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 70%, var(--atelier-alias-label-primary));
+}
+
+@media (hover: hover) {
+  .vcs-ref-ops-danger:hover:not(:focus) {
+    background: color-mix(in srgb, var(--atelier-alias-state-error-primary) 10%, transparent);
+  }
+}

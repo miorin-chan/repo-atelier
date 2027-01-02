@@ -1,0 +1,526 @@
+/* Ref action dialogs ------------------------------------------------------ */
+
+.vcs-dialog-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 16px;
+  background: var(--atelier-alias-bg-mask-1, color-mix(in srgb, var(--atelier-alias-bg-base) 62%, transparent));
+  backdrop-filter: blur(var(--atelier-mask-blur, 12px));
+}
+
+.vcs-dialog {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  max-height: 100%;
+  padding: 20px;
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--atelier-radius-lg, 16px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  --atelier-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l2);
+  --atelier-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l2);
+}
+
+.vcs-dialog-title {
+  margin: 0 0 10px;
+  color: var(--atelier-alias-label-primary);
+  font: var(--atelier-font-title-xs, 600 15px/22px var(--atelier-font-family));
+}
+
+.vcs-dialog-text {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-worktree-path {
+  overflow-wrap: anywhere;
+}
+
+.vcs-file-dialog-list {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font-size: 12px;
+  line-height: 18px;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.vcs-dialog-commit {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-dialog-commit code {
+  flex: none;
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-dialog-commit span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-dialog-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  margin: 0 0 12px;
+  color: var(--atelier-alias-label-primary);
+  font: var(--atelier-font-body-m, 13px/20px var(--atelier-font-family));
+  cursor: pointer;
+  user-select: none;
+}
+
+.vcs-dialog-check input {
+  margin: 0;
+  accent-color: var(--atelier-alias-brand-primary);
+  cursor: inherit;
+}
+
+.vcs-dialog-label {
+  margin: 0 0 6px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* The wrap carries the host input's padding and border, so its width includes them. */
+.vcs-dialog-input-wrap {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 10px;
+}
+
+.vcs-dialog-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  margin: 0 0 10px;
+  padding: 0 10px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.vcs-change-dialog textarea.vcs-dialog-input {
+  flex: none;
+  height: auto;
+  min-height: 72px;
+  max-height: 40vh;
+  padding: 8px 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.vcs-change-dialog .vcs-dialog-text code {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-change-dialog summary {
+  cursor: pointer;
+}
+
+.vcs-change-dialog details > code {
+  user-select: text;
+  white-space: normal;
+  /* Keep the full 40-character revision together in the narrow sidebar. */
+  letter-spacing: -0.015em;
+}
+
+.vcs-change-subject {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-change-dialog > * {
+  flex: none;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-change-dialog .vcs-dialog-input-wrap {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.vcs-change-dialog .vcs-dialog-error,
+.vcs-worktree-dialog .vcs-dialog-error,
+.vcs-recovery-dialog .vcs-dialog-warning {
+  border-inline-start: 3px solid var(--atelier-alias-state-error-primary);
+  color: var(--atelier-alias-label-primary);
+  text-wrap: pretty;
+}
+
+.vcs-change-dialog .vcs-dialog-actions .vcs-button {
+  max-width: 100%;
+  min-height: 28px;
+  height: auto;
+  white-space: normal;
+}
+
+.vcs-name-commits {
+  max-height: 120px;
+  margin: 4px 0 0;
+  padding: 4px 8px;
+  overflow-y: auto;
+  list-style: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-1);
+}
+
+.vcs-revision-dialog {
+  width: min(460px, 100%);
+}
+
+.vcs-revision-dialog .vcs-dialog-text {
+  margin-bottom: 8px;
+}
+
+.vcs-revision-candidates,
+.vcs-revision-files {
+  margin: 0 0 10px;
+  padding: 4px;
+  overflow-y: auto;
+  max-height: min(184px, 28vh);
+  list-style: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: var(--atelier-alias-bg-layer-1);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-revision-candidates .vcs-menu-item {
+  display: block;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+.vcs-revision-candidates .vcs-change-subject {
+  -webkit-line-clamp: 2;
+}
+
+.vcs-revision-option {
+  margin-bottom: 8px;
+}
+
+.vcs-revision-files li {
+  padding: 2px 4px;
+  white-space: pre-wrap;
+}
+
+.vcs-revision-files .vcs-dialog-check,
+.vcs-revision-option .vcs-dialog-check {
+  max-width: 100%;
+  margin: 0;
+}
+
+.vcs-dialog-select {
+  position: relative;
+  display: block;
+  margin: 0 0 10px;
+}
+
+.vcs-dialog-select > select.vcs-dialog-input {
+  margin: 0;
+}
+
+.vcs-dialog-select-caret {
+  position: absolute;
+  inset-block: 1px;
+  right: 1px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 30px;
+  padding-right: 7px;
+  border-radius: 0 calc(var(--atelier-radius-md, 12px) - 1px) calc(var(--atelier-radius-md, 12px) - 1px) 0;
+  background: linear-gradient(90deg, transparent, var(--atelier-alias-bg-layer-1) 10px);
+  color: var(--atelier-alias-label-secondary);
+  pointer-events: none;
+}
+
+select.vcs-dialog-input {
+  appearance: none;
+  padding-left: 10px;
+  padding-right: 26px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-dialog-input:disabled {
+  opacity: 0.55;
+}
+
+.vcs-dialog-error,
+.vcs-dialog-warning {
+  overflow-wrap: anywhere;
+  margin: 0 0 12px;
+  padding: 6px 10px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-state-error-primary);
+  background: color-mix(in srgb, var(--atelier-alias-state-error-primary) 10%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-snapshot-dialog .vcs-dialog-error {
+  color: var(--atelier-alias-label-primary);
+  border-inline-start: 2px solid var(--atelier-alias-state-error-primary);
+}
+
+.vcs-dialog-busy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.vcs-stash-dialog .vcs-dialog-commit > .vcs-ref,
+.vcs-ref-ops-title > .vcs-ref[data-kind='stash'] {
+  flex: none;
+}
+
+.vcs-stash-check {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-stash-check[data-state='checking'] {
+  animation: vcs-appear 160ms ease-out var(--vcs-skeleton-delay) both;
+}
+
+.vcs-stash-check[data-state='blocked'] {
+  border-color: var(--vcs-state-stash);
+  background: color-mix(in srgb, var(--vcs-state-stash) 8%, transparent);
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-stash-check-message {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.vcs-stash-check-message > .vcs-icon {
+  align-self: center;
+  flex: none;
+}
+
+.vcs-stash-check-diamond {
+  position: relative;
+  top: -1px;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: var(--vcs-state-stash);
+}
+
+.vcs-stash-paths {
+  margin: 4px 0 0;
+  padding-left: 16px;
+  list-style: none;
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+}
+
+.vcs-stash-paths > li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-stash-more-paths {
+  color: var(--atelier-alias-label-secondary);
+  font-family: inherit;
+}
+
+/* Repository management (panel-specific concurrency slider) --------------- */
+
+.vcs-repository-concurrency {
+  display: flex;
+  flex-direction: column;
+}
+
+.vcs-repository-concurrency .vcs-repository-hint {
+  margin: 6px 0 0;
+}
+
+.vcs-repository-slider-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vcs-repository-slider-value {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-dialog-range {
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--atelier-alias-brand-primary);
+  cursor: pointer;
+}
+
+.vcs-dialog-range:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.vcs-repository-concurrency .vcs-repository-hint[data-advisory] {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+.vcs-button.vcs-button-danger {
+  --atelier-button-outline-color: color-mix(in srgb, var(--atelier-alias-state-error-primary) 30%, transparent);
+  --atelier-alias-interactive-bg-hover: color-mix(in srgb, var(--atelier-alias-state-error-primary) 8%, transparent);
+}
+
+.vcs-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+/* An icon-only `Button`: square, named by its `aria-label` and the matching tooltip. */
+.vcs-button.vcs-button-icon {
+  flex: none;
+  justify-content: center;
+  width: 28px;
+  min-width: 0;
+  padding-inline: 0;
+}
+
+.vcs-arrow {
+  width: 9px;
+  height: 9px;
+  flex: none;
+}
+
+.vcs-arrow[data-up] {
+  transform: rotate(180deg);
+}
+
+.vcs-ahead,
+.vcs-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-ahead {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-behind {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+/* The counts and the action that settles them, as one control. */
+.vcs-sync {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .vcs-sync:hover {
+    color: var(--atelier-alias-label-primary);
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-sync[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.55;
+}
+
+@media (hover: hover) {
+  .vcs-sync[aria-disabled='true']:not([aria-busy='true']):hover {
+    color: var(--atelier-alias-label-secondary);
+    background: transparent;
+  }
+}
+
+/* Running is not unavailable: keep full contrast and the hover look while the icon turns. */
+.vcs-sync[aria-busy='true'] {
+  opacity: 1;
+}
+
+/* The batch scope shares the sync's frame; its icon and count name the repositories the sync reaches. */
+.vcs-batch-scope:not([data-scope='all']) {
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-batch-scope-count {
+  font-variant-numeric: tabular-nums;
+}

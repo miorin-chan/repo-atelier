@@ -1,11 +1,36 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { transformSync } from 'esbuild'
+
+const SHELL_STYLES = [
+  'styles/header-and-menus.css',
+  'styles/dialogs.css',
+  'styles/columns-and-operations.css',
+  'styles/timeline.css',
+  'styles/change-tree.css',
+  'styles/file-layer.css',
+  'styles/controls-and-states.css',
+  'styles/overview.css',
+]
+
+const PANEL_STYLES = [
+  ...SHELL_STYLES,
+  'diff/FileDiff.css',
+  'history/graph.css',
+  'RefBrowser.css',
+  'RefOperationDialog.css',
+]
+
+function readShellStyles() {
+  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
+  return SHELL_STYLES.map(read).join('\n')
+}
 
 function panelSources() {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  return ['styles.css', 'diff/FileDiff.css', 'history/graph.css', 'RefBrowser.css', 'RefOperationDialog.css'].map(read)
+  return PANEL_STYLES.map(read)
 }
 
 test('the panel stylesheets carry no DSH entry-point rules', () => {
@@ -66,7 +91,7 @@ test('Tooltip wraps only DOM-ref-accepting anchors and no raw HTML title attribu
 
 test('selection styles target the classes and attributes the components set', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const css = read('styles.css')
+  const css = readShellStyles()
   const timeline = read('history/Timeline.tsx')
   const tree = read('detail/ChangeTree.tsx')
 
@@ -82,7 +107,7 @@ test('selection styles target the classes and attributes the components set', ()
 })
 
 test('text fields show focus on the rounded wrapper without a second outline inside', () => {
-  const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
+  const css = readShellStyles()
   const controls = css.match(/\.vcs-root :where\((.+)\):focus-visible \{\s*outline:/u)?.[1].split(/,\s*/u) ?? []
   assert.ok(!controls.includes('input') && !controls.includes('[tabindex]'), 'exclude even tabbable text inputs')
   assert.ok(controls.includes("input[type='checkbox']"), 'checkboxes keep their own focus ring')
@@ -96,7 +121,7 @@ test('text fields show focus on the rounded wrapper without a second outline ins
 })
 
 test('focus marks use the host focus color and leave sticky rows opaque', () => {
-  const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
+  const css = readShellStyles()
     .replace(/\/\*[\s\S]*?\*\//gu, '')
   const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/gu)]
     .map(([, selector, body]) => ({ parts: selector.split(',').map(part => part.trim()), body }))
@@ -131,7 +156,7 @@ test('focus marks use the host focus color and leave sticky rows opaque', () => 
 
 test('the change tree exposes disclosure semantics and one tab stop', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const css = read('styles.css')
+  const css = readShellStyles()
   const tree = read('detail/ChangeTree.tsx')
 
   // Every expandable row announces its state and controls its content.
@@ -147,7 +172,7 @@ test('the change tree exposes disclosure semantics and one tab stop', () => {
 })
 
 test('a long branch list leaves the worktree list its height in the checkout menu', () => {
-  const css = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
+  const css = readShellStyles()
   assert.match(css, /\.vcs-checkout-menu\[data-branches\] \.vcs-worktree-section \{\s*flex: none;/u)
 })
 
@@ -158,7 +183,7 @@ test('sizes set on host buttons outrank the single class of the host button', ()
 
 test('long refs, menu items, and dialog selects keep single-line ellipsis and stay readable', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const css = read('styles.css')
+  const css = readShellStyles()
   const menu = read('RefActionsMenu.tsx')
 
   // text-overflow: ellipsis does not apply to flex containers; ref pills must
@@ -189,8 +214,7 @@ test('long refs, menu items, and dialog selects keep single-line ellipsis and st
 })
 
 test('every column header has the same two rows: a title row that yields its name last and a tools row', () => {
-  const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const css = read('styles.css')
+  const css = readShellStyles()
   assert.match(css, /\.vcs-column-head \{[^}]*flex-direction: column;[^}]*white-space: nowrap;/u)
   assert.match(css, /\.vcs-column-title-row,\s*\.vcs-column-tools \{[^}]*border-bottom: 0\.5px solid var\(--atelier-alias-border-l3\);[^}]*overflow: hidden;/u)
   assert.match(css, /\.vcs-column-title-row \{[^}]*height: var\(--vcs-header-height, 44px\);/u)
@@ -226,7 +250,7 @@ test('every column header has the same two rows: a title row that yields its nam
 
 test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, and hover-only horizontal scrollbars', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  const shellCss = read('styles.css')
+  const shellCss = readShellStyles()
   const diffCss = read('diff/FileDiff.css')
   const tree = read('detail/ChangeTree.tsx')
 
@@ -259,7 +283,7 @@ test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, 
 })
 
 test('styles avoid elevation shadows and round every circle and pill', () => {
-  const shellCss = readFileSync(new URL('../src/react/styles.css', import.meta.url), 'utf8')
+  const shellCss = readShellStyles()
   const diffCss = readFileSync(new URL('../src/react/diff/FileDiff.css', import.meta.url), 'utf8')
   assert.doesNotMatch(shellCss, /--atelier-alias-shadow/u)
   assert.doesNotMatch(diffCss, /--atelier-alias-shadow/u)
@@ -281,13 +305,23 @@ test('the stylesheet and inline colors resolve tokens under the host prefix', as
     assert.doesNotMatch(css, /--dsw-/u)
     assert.doesNotMatch(css, /--(?:dsh|ds|shiki)-/u)
   }
-  assert.equal(atelierStyles(), `${workspaceRepositoriesStyles(ATELIER_TOKEN_PREFIX)}\n${sources.join('\n')}`)
+  const expected = sources
+    .map(css => transformSync(css, { loader: 'css', minify: true, target: 'es2022' }).code.trimEnd())
+    .join('\n')
+  assert.equal(atelierStyles(), `${workspaceRepositoriesStyles(ATELIER_TOKEN_PREFIX)}\n${expected}`)
   assert.equal(atelierStyles(''), atelierStyles())
   const hosted = atelierStyles('--dsw-')
   assert.doesNotMatch(hosted, /--atelier-/u)
   assert.doesNotMatch(hosted, /--ws-repo-/u)
-  assert.equal(hosted, `${workspaceRepositoriesStyles('--dsw-')}\n${sources.join('\n').replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-')}`)
+  assert.equal(hosted, `${workspaceRepositoriesStyles('--dsw-')}\n${expected.replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-')}`)
   assert.equal(atelierStyles('--dsw'), hosted)
+
+  for (const path of PANEL_STYLES) {
+    assert.ok(existsSync(new URL(`../dist/react/${path}.js`, import.meta.url)), `missing dist/react/${path}.js`)
+    const dtsUrl = new URL(`../dist/react/${path}.d.ts`, import.meta.url)
+    assert.ok(existsSync(dtsUrl), `missing dist/react/${path}.d.ts`)
+    assert.equal(readFileSync(dtsUrl, 'utf8'), 'declare const css: string\nexport default css\n')
+  }
 
   assert.equal(tokenVar('alias-bg-base'), 'var(--atelier-alias-bg-base)')
   provideAtelierTokenPrefix('--dsw-')

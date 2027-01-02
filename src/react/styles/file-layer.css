@@ -1,0 +1,805 @@
+/* File layer -----------------------------------------------------------------
+   One version's files over the step's changes: the finder on the left, the
+   opened text on the right, and one of the two at a time when narrow. */
+/* Above the sticky headers it covers, below the resizer at its edge. */
+.vcs-file-pane {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-file-pane:focus {
+  outline: none;
+}
+
+.vcs-file-columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcs-file-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.vcs-file-dir,
+.vcs-file-access {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+/* The same file can have two different texts. Keep the version visible even with a long name. */
+.vcs-git-view .vcs-file-pane .vcs-column-title-row {
+  min-height: var(--vcs-header-height, 44px);
+  height: auto;
+  padding-block: 2px;
+}
+
+.vcs-git-view .vcs-file-pane .vcs-column-subject {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+  row-gap: 0;
+  line-height: 16px;
+}
+
+.vcs-git-view .vcs-file-access {
+  grid-column: 1 / -1;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.vcs-button kbd.vcs-key {
+  margin-inline-start: 5px;
+}
+
+/* The filled button's own text color, softened, keeps its key readable. */
+.vcs-file-save kbd.vcs-key {
+  color: inherit;
+  opacity: 0.7;
+}
+
+.vcs-draft-dot {
+  flex: none;
+  color: var(--atelier-alias-state-warn-primary);
+  font-size: 9px;
+  line-height: 1;
+}
+
+.vcs-files-button .vcs-draft-dot {
+  margin-inline-start: 5px;
+}
+
+.vcs-finder {
+  display: flex;
+  flex: 0 0 clamp(200px, 30%, 320px);
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-end: 0.5px solid var(--atelier-alias-border-l3);
+}
+
+.vcs-file-pane[data-narrow] .vcs-finder {
+  flex: 1 1 auto;
+  border-inline-end: 0;
+}
+
+.vcs-finder-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 8px 4px;
+}
+
+.vcs-finder-search > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.vcs-finder-list[hidden] {
+  display: none;
+}
+
+.vcs-finder-list {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 4px 8px;
+  overflow: hidden auto;
+}
+
+.vcs-finder-list:focus {
+  outline: none;
+}
+
+.vcs-finder-row,
+.vcs-finder-note {
+  --vcs-finder-indent: calc(4px + var(--vcs-level, 0) * 14px);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 26px;
+  margin: 0;
+  padding-inline: var(--vcs-finder-indent) 8px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  white-space: nowrap;
+}
+
+.vcs-finder-note {
+  padding-inline-start: calc(var(--vcs-finder-indent) + 20px);
+  font-size: 12px;
+}
+
+.vcs-finder-row {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-finder-row:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-finder-row[data-active] {
+  background: var(--vcs-current-fill);
+}
+
+.vcs-finder-row:focus {
+  outline: none;
+  background: var(--vcs-cursor-fill);
+}
+
+.vcs-finder-row:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+/* Rows chosen together, and the directory a drag would drop into. */
+.vcs-finder-row[data-picked] {
+  background: var(--vcs-cursor-fill);
+}
+
+:is(.vcs-finder-row, .vcs-finder-list)[data-drop] {
+  background: var(--vcs-cursor-fill);
+  box-shadow: inset 0 0 0 1px var(--atelier-alias-state-business-primary);
+}
+
+.vcs-finder-row[data-ignored] {
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-finder-naming {
+  cursor: default;
+}
+
+.vcs-finder-input {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 22px;
+  margin: 0 -4px 0 -5px;
+  padding: 0 4px;
+  border: 1px solid var(--atelier-alias-state-business-primary);
+  border-radius: 5px;
+  background: var(--atelier-alias-bg-base);
+  color: var(--atelier-alias-label-primary);
+  font: inherit;
+}
+
+.vcs-finder-input:focus {
+  outline: none;
+}
+
+/* What the last step did, under the tree that shows it. */
+.vcs-finder-step {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 4px 6px 4px 12px;
+  border-top: 0.5px solid var(--atelier-alias-border-l3);
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-finder-step > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.vcs-finder-step[data-refused] {
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 10%, transparent);
+  color: var(--atelier-alias-label-primary);
+}
+
+.vcs-finder-undo {
+  flex: none;
+}
+
+.vcs-finder-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+}
+
+.vcs-finder-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-finder-match {
+  gap: 8px;
+  padding-inline-start: 8px;
+}
+
+.vcs-finder-heading {
+  margin: 0;
+  padding: 8px 8px 4px;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* The file a run of matching lines belongs to. */
+.vcs-finder-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  margin: 0;
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+.vcs-finder-line {
+  gap: 8px;
+  padding-inline-start: 8px;
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+}
+
+.vcs-finder-number {
+  flex: none;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.vcs-finder-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.vcs-finder-text mark {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 32%, transparent);
+  color: inherit;
+}
+
+:is(.vcs-finder-match, .vcs-finder-file) > .vcs-finder-dir {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.vcs-file-text {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-file-text[data-hidden] {
+  display: none;
+}
+
+.vcs-file-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.vcs-file-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-file-pick {
+  flex: 1;
+  justify-content: center;
+}
+
+.vcs-file-notice {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  padding: 7px 12px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 10%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.vcs-file-notice > span:first-child {
+  flex: 1 1 200px;
+}
+
+.vcs-file-choices {
+  display: inline-flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Editor. CodeMirror's own theme sets the structure with one more class, so the rules name the wrapper too. */
+.vcs-editor {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  --vcs-editor-font: var(--atelier-font-markdown-code-block, 11px/22px var(--atelier-font-family-code, ui-monospace, monospace));
+}
+
+.vcs-editor .cm-editor.cm-editor {
+  flex: 1;
+  min-width: 0;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+}
+
+.vcs-editor .cm-editor.cm-focused {
+  outline: none;
+}
+
+.vcs-editor .cm-editor .cm-scroller {
+  font: var(--vcs-editor-font);
+}
+
+.vcs-editor .cm-editor .cm-content {
+  padding: 6px 0;
+  caret-color: var(--atelier-alias-label-primary);
+}
+
+.vcs-editor .cm-editor .cm-line {
+  padding: 0 12px 0 6px;
+}
+
+.vcs-editor .cm-editor .cm-gutters {
+  border: 0;
+  color: var(--atelier-alias-label-tertiary);
+  background: var(--atelier-alias-bg-base);
+}
+
+.vcs-editor .cm-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: 4.5ch;
+  padding: 0 6px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-editor .cm-editor .cm-activeLine {
+  background: color-mix(in srgb, var(--atelier-alias-label-secondary) 7%, transparent);
+}
+
+.vcs-editor .cm-editor .cm-activeLineGutter {
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+}
+
+/* A text without input has no caret, so its line carries the panel's cursor. */
+.vcs-editor .cm-editor.cm-focused .cm-content[aria-readonly='true'] .cm-activeLine {
+  background: var(--vcs-cursor-fill);
+}
+
+.vcs-editor .cm-editor .cm-selectionMatch {
+  background: color-mix(in srgb, var(--atelier-alias-state-business-primary) 16%, transparent);
+}
+
+.vcs-editor .cm-editor .cm-searchMatch {
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 24%, transparent);
+}
+
+.vcs-editor .cm-editor .cm-searchMatch-selected {
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 48%, transparent);
+}
+
+.vcs-editor .cm-editor .cm-panels {
+  color: inherit;
+  background: var(--atelier-alias-bg-layer-1);
+}
+
+.vcs-editor .cm-editor .cm-panels-top {
+  border-bottom: 0.5px solid var(--atelier-alias-border-l3);
+}
+
+/* Inline boxes, so CodeMirror's own line break keeps replacing on a line below finding. */
+.vcs-editor .cm-editor .cm-panel.cm-search {
+  padding: 3px 32px 3px 8px;
+  font: var(--atelier-font-xs-13);
+  font-size: 12px;
+}
+
+/* Selecting every match at once is an editor's tool; the find row keeps to finding. */
+.vcs-editor .cm-editor .cm-panel.cm-search [name='select'] {
+  display: none;
+}
+
+.vcs-editor .cm-editor .cm-panel.cm-search :is(input, button, label) {
+  margin: 3px 6px 3px 0;
+  vertical-align: middle;
+}
+
+.vcs-editor .cm-editor .cm-panel.cm-search label input {
+  margin: 0;
+}
+
+.vcs-editor .cm-editor .cm-panel.cm-search label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-editor .cm-editor .cm-textfield {
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 8px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: inherit;
+  background: var(--atelier-alias-bg-base);
+  font: inherit;
+}
+
+.vcs-editor .cm-editor .cm-textfield:focus {
+  border-color: var(--atelier-alias-state-business-primary);
+  outline: none;
+}
+
+.vcs-editor .cm-editor :is(.cm-button, .vcs-merge-choice) {
+  height: 26px;
+  padding: 0 9px;
+  border: 0.5px solid var(--atelier-button-outline-color, var(--atelier-alias-border-l3));
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: inherit;
+  background: var(--atelier-alias-bg-base);
+  font: var(--atelier-font-xs-13);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-editor .cm-editor :is(.cm-button, .vcs-merge-choice):hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-editor .cm-editor .cm-panel.cm-search [name='close'] {
+  margin: 0;
+  top: 6px;
+  right: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 16px;
+  cursor: pointer;
+}
+
+/* Lines the node added or rewrote carry the diff's bar; a deletion is a wedge on the boundary it left. */
+.vcs-editor .vcs-file-marks {
+  width: 12px;
+}
+
+.vcs-editor .vcs-file-marks .cm-gutterElement {
+  position: relative;
+}
+
+.vcs-file-mark {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+
+.vcs-file-mark[data-changed]::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 2px;
+  width: 3px;
+  background: var(--atelier-alias-file-diff-added-marker);
+  content: '';
+}
+
+.vcs-file-mark:is([data-deleted-above], [data-deleted-below])::after {
+  position: absolute;
+  inset-inline-start: 2px;
+  border-block: 4px solid transparent;
+  border-inline-start: 6px solid var(--atelier-alias-file-diff-deleted-marker);
+  content: '';
+}
+
+.vcs-file-mark[data-deleted-above]::after {
+  top: -4px;
+}
+
+.vcs-file-mark[data-deleted-below]::after {
+  bottom: -4px;
+}
+
+@media (hover: hover) {
+  .vcs-file-mark:hover::before,
+  .vcs-file-mark:hover::after {
+    filter: brightness(1.2);
+  }
+}
+
+/* Two texts compared in place: the disk's lines above, the reader's below. */
+.vcs-editor .cm-editor .cm-changedLine,
+.vcs-editor .cm-editor .cm-insertedLine {
+  background: var(--atelier-alias-file-diff-added-bg);
+}
+
+.vcs-editor .cm-editor .cm-deletedChunk {
+  padding-inline-start: 6px;
+  background: var(--atelier-alias-file-diff-deleted-bg);
+}
+
+.vcs-editor .cm-editor .cm-changedText {
+  background: color-mix(in srgb, var(--atelier-alias-file-diff-added-marker) 32%, transparent);
+}
+
+.vcs-editor .cm-editor .cm-deletedChunk .cm-deletedText {
+  background: color-mix(in srgb, var(--atelier-alias-file-diff-deleted-marker) 32%, transparent);
+}
+
+.vcs-editor .cm-editor .cm-changeGutter {
+  display: none;
+}
+
+.vcs-editor .cm-editor .cm-chunkButtons {
+  display: inline-flex;
+  gap: 4px;
+  inset-inline-end: 8px;
+}
+
+/* A choice sits on one line of code, so it is no taller than that line. */
+.vcs-editor .cm-editor .cm-chunkButtons .vcs-merge-choice {
+  height: 18px;
+  margin: 0;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1;
+}
+
+/* The name gives way last: the parent path and a rename's old name shrink
+   first, then the name itself ends in an ellipsis. */
+.vcs-tree-file-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.vcs-tree-file-name > * {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-tree-file-name strong {
+  flex-shrink: 1;
+  font-weight: 500;
+}
+
+/* An expanded file head adds its parent path, because the directory row that
+   named it may have scrolled away. */
+.vcs-tree-parent {
+  font-size: 12px;
+}
+
+.vcs-tree-dir-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-tree-spacer {
+  flex: 1;
+}
+
+/* Chevron: expands a row toward the right when open. */
+.vcs-chevron {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  color: var(--atelier-alias-label-secondary);
+  transition: transform 0.12s ease;
+}
+
+.vcs-chevron[data-open] {
+  transform: rotate(90deg);
+}
+
+/* Status letters shared by group, directory, and file rows. */
+.vcs-status {
+  flex: none;
+  width: 12px;
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  text-align: center;
+}
+
+.vcs-status-M {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+.vcs-status-A {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-status-D,
+.vcs-status-U {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-status-R,
+.vcs-status-C {
+  color: var(--atelier-alias-brand-primary);
+}
+
+.vcs-status-untracked {
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-add {
+  color: var(--atelier-alias-state-success-primary);
+}
+
+.vcs-del {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-tree-stat {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--atelier-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-untracked-stat {
+  font-family: var(--atelier-font-family-code, var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  font-variant-numeric: tabular-nums;
+}
+
+/* A loading row has no gutter cell, so it steps over the gutter itself. */
+.vcs-tree-loading {
+  padding-left: calc(var(--vcs-gutter) + var(--vcs-indent) + var(--vcs-content-start));
+  color: var(--atelier-alias-label-secondary);
+  cursor: default;
+}
+
+.vcs-tree-loading::before {
+  content: none;
+}
+
+.vcs-tree-file-body {
+  min-width: 0;
+}
+
+.vcs-card-body {
+  margin-right: var(--vcs-pill-end);
+  margin-left: calc(var(--vcs-gutter) + var(--vcs-pill-left));
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-top: none;
+  border-radius: 0 0 var(--atelier-radius-sm, 8px) var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-base);
+  overflow: hidden;
+}
+
+.vcs-tree-folded {
+  margin: 0;
+  padding: 6px 16px 10px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-tree-placeholder {
+  display: flex;
+  box-sizing: border-box;
+}
+
+/* Inside the tree a comparison takes its natural height; only long lines
+   scroll sideways. */
+.vcs-tree .vcs-diff-root,
+.vcs-tree .vcs-diff-surface,
+.vcs-tree .vcs-diff-columns {
+  flex: none;
+}
+
+.vcs-tree .vcs-diff-body {
+  flex: none;
+  padding: 4px 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.vcs-tree .vcs-diff-body[data-review-wrap] {
+  overflow-x: hidden;
+}
+
+.vcs-tree .vcs-diff-column {
+  overflow-y: hidden;
+}
+
+/* A hunk header is a cursor stop too: its pill is drawn under Focus, and its
+   text steps up from tertiary while the cursor is on it. */
+.vcs-tree .vcs-diff-hunk-header {
+  position: relative;
+}
+
+.vcs-tree .vcs-diff-hunk-header:focus {
+  color: var(--atelier-alias-label-secondary);
+}
+
+/* A diff line is a cursor stop that spans the card, so its
+   cursor is a layer of the focus tint over the line's own add or delete fill,
+   with the thin ring while the keyboard is in use. A side-by-side row shows
+   it on both halves. */
+.vcs-tree [data-diff-stop='line']:focus,
+.vcs-tree [data-diff-peer-cursor] {
+  outline: none;
+  box-shadow: inset 0 0 0 999px var(--vcs-cursor-fill);
+}
+
+.vcs-tree [data-diff-stop='line']:focus-visible {
+  box-shadow:
+    inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary)),
+    inset 0 0 0 999px var(--vcs-cursor-fill);
+}

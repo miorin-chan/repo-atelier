@@ -1,0 +1,972 @@
+/* Repositories and the tiles ----------------------------------------------
+   States carry one color each; the kind of pointer is its glyph's shape. */
+
+.vcs-overview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-overview-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 8px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-overview-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 8px;
+  border: 0.5px solid var(--atelier-alias-border-l4, var(--atelier-alias-border-l2));
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-1);
+  transition: border-color 140ms ease;
+}
+
+.vcs-overview-search:focus-within {
+  border-color: var(--atelier-alias-state-business-primary);
+}
+
+.vcs-overview-search-icon {
+  flex: none;
+  color: var(--atelier-alias-label-tertiary, var(--atelier-alias-label-secondary));
+}
+
+.vcs-overview-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+}
+
+@media (pointer: coarse) {
+  .vcs-overview-search input {
+    font-size: 16px;
+  }
+}
+
+.vcs-overview-search kbd,
+.vcs-state-chip kbd,
+.vcs-button kbd {
+  color: var(--atelier-alias-label-tertiary);
+  font-family: var(--atelier-font-family-code, monospace);
+  font-size: 10px;
+}
+
+/* One row of state chips for the list's filters and the tiles' traversal; it wraps rather than scrolls. */
+.vcs-state-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.vcs-state-chip {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 11px;
+  corner-shape: round;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vcs-state-chip b {
+  font-weight: 500;
+}
+
+.vcs-state-chip[aria-pressed='true'] {
+  border-color: var(--vcs-chip-color);
+  background: color-mix(in srgb, var(--vcs-chip-color) 14%, transparent);
+}
+
+.vcs-state-chip[data-zero] {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vcs-state-position {
+  color: var(--atelier-alias-label-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-state-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vcs-chip-color);
+}
+
+.vcs-root [data-state='turn'] { --vcs-chip-color: var(--atelier-alias-state-business-primary); }
+.vcs-root :is([data-state='active'], [data-state='clean']) { --vcs-chip-color: var(--atelier-alias-state-success-primary); }
+.vcs-root [data-state='op'] { --vcs-chip-color: var(--vcs-state-op); }
+.vcs-root [data-state='unsaved'] { --vcs-chip-color: var(--vcs-state-unsaved); }
+.vcs-root [data-state='unique'] { --vcs-chip-color: var(--vcs-state-unique); }
+.vcs-root [data-state='diverged'] { --vcs-chip-color: var(--vcs-state-diverged); }
+.vcs-root [data-state='stash'] { --vcs-chip-color: var(--vcs-state-stash); }
+.vcs-root [data-state='behind'] { --vcs-chip-color: var(--vcs-state-behind); }
+.vcs-root [data-state='merged'] { --vcs-chip-color: var(--vcs-state-merged); }
+.vcs-root [data-state='foreign'] { --vcs-chip-color: var(--vcs-state-foreign); }
+.vcs-root [data-state='synced'] { --vcs-chip-color: var(--vcs-state-synced); }
+.vcs-root [data-state='shadow'] { --vcs-chip-color: var(--vcs-state-shadow); }
+
+.vcs-overview-list {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 16px;
+  overflow-y: auto;
+}
+
+.vcs-overview-section {
+  padding: 10px 12px 4px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+}
+
+/* The in-sync heading folds its group; it keeps the plain heading's look. */
+.vcs-overview-section.vcs-overview-quiet-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vcs-overview-quiet-heading .vcs-chevron {
+  width: 9px;
+  height: 9px;
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .vcs-overview-quiet-heading:hover {
+    color: var(--atelier-alias-label-secondary);
+  }
+}
+
+.vcs-overview-repo,
+.vcs-overview-pointer,
+.vcs-overview-quiet-row {
+  position: relative;
+  display: grid;
+  isolation: isolate;
+  margin: 0 4px;
+  padding: 3px 8px;
+  border-radius: var(--atelier-radius-sm, 8px);
+  cursor: pointer;
+}
+
+.vcs-overview-repo {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 4px;
+  margin-top: 4px;
+}
+
+.vcs-overview-repo[data-turn-choice] {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.vcs-overview-repo[data-turn-choice] .vcs-overview-repo-name {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.vcs-overview-repo[data-turn-choice] .vcs-repo-name {
+  flex-wrap: wrap;
+}
+
+.vcs-overview-repo[data-turn-choice] .vcs-overview-repo-meta {
+  flex-wrap: wrap;
+  justify-content: end;
+  max-width: 140px;
+  white-space: normal;
+}
+
+.vcs-overview-repo.vcs-overview-all {
+  margin-bottom: 8px;
+}
+
+.vcs-overview-all::after {
+  position: absolute;
+  inset: auto 8px -5px;
+  height: 1px;
+  background: var(--atelier-alias-border-l1);
+  content: '';
+  pointer-events: none;
+}
+
+.vcs-overview-list .vcs-overview-all .vcs-overview-repo-name {
+  font-weight: 600;
+}
+
+.vcs-overview-all > .vcs-icon {
+  width: 16px;
+  height: 16px;
+  color: var(--atelier-alias-label-tertiary);
+}
+
+@media (hover: hover) {
+  .vcs-overview-repo:hover,
+  .vcs-overview-pointer:hover,
+  .vcs-overview-quiet-row:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+:is(.vcs-overview-repo, .vcs-overview-quiet-row)[aria-current='true'] .vcs-overview-repo-name {
+  font-weight: 500;
+}
+
+.vcs-overview-pointer[aria-current='true'] {
+  background: var(--vcs-current-fill);
+}
+
+.vcs-overview-repo:focus-visible,
+.vcs-overview-pointer:focus-visible,
+.vcs-overview-quiet-row:focus-visible {
+  outline: none;
+  background: var(--vcs-cursor-fill);
+  box-shadow: inset 0 0 0 var(--vcs-cursor-ring-width) var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-overview-twist {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  color: var(--atelier-alias-label-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+
+.vcs-overview-twist:disabled {
+  cursor: default;
+}
+
+.vcs-overview-repo-name,
+.vcs-overview-pointer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-overview-repo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.vcs-overview-repo-meta [data-stale] {
+  color: var(--atelier-alias-state-warn-primary);
+}
+
+.vcs-overview-tag {
+  flex: none;
+  padding: 0 5px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 8px;
+}
+
+.vcs-overview-tag[data-current] {
+  color: var(--atelier-alias-label-primary);
+  font-size: 11px;
+}
+
+.vcs-overview-tag[data-off] {
+  border-style: dashed;
+}
+
+.vcs-overview-drift {
+  display: flex;
+  grid-column: 2 / -1;
+  flex-direction: column;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+}
+
+.vcs-overview-pointer {
+  grid-template-columns: 16px minmax(0, 1fr) 60px auto;
+  align-items: center;
+  column-gap: 6px;
+  padding-left: 22px;
+  line-height: 18px;
+}
+
+.vcs-overview-pointer[data-faded] {
+  opacity: 0.4;
+}
+
+.vcs-overview-pending {
+  --vcs-chip-color: var(--vcs-skeleton-fill);
+  pointer-events: none;
+}
+
+.vcs-overview-pending .vcs-overview-pointer {
+  min-height: 18px;
+}
+
+.vcs-overview-placeholder-fact {
+  grid-column: 4;
+}
+
+.vcs-overview-repo[data-failed] .vcs-overview-repo-meta {
+  max-width: min(45vw, 15em);
+}
+
+.vcs-overview-error {
+  overflow: hidden;
+  color: var(--atelier-alias-state-warn-primary);
+  text-overflow: ellipsis;
+}
+
+.vcs-overview-metric {
+  color: var(--vcs-chip-color);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.vcs-overview-metric[data-quiet] {
+  color: var(--atelier-alias-label-tertiary);
+  font-weight: 400;
+}
+
+.vcs-overview-facts {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-overview-quiet-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  column-gap: 8px;
+  /* A repository row's padding, twist column, and gap, so the icons of both kinds of row line up. */
+  padding-left: 28px;
+}
+
+/* The header's sync control, sized to a one-line row. */
+.vcs-overview-sync {
+  height: 18px;
+  padding: 0 4px;
+}
+
+.vcs-overview-sync-note {
+  grid-column: 2 / -1;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-overview-sync-note[data-tone='error'] {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-overview-quiet-row .vcs-overview-sync-note {
+  grid-column: 1 / -1;
+}
+
+.vcs-overview-quiet-name {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vcs-overview-quiet-row .vcs-overview-facts {
+  grid-column: auto;
+}
+
+/* Both list-end summaries: quiet repositories folded into one row, and the repositories discovery left out. */
+.vcs-overview-quiet,
+.vcs-overview-unlisted {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  box-sizing: border-box;
+  width: calc(100% - 16px);
+  margin: 6px 8px;
+  padding: 8px 10px;
+  border: 0.5px dashed var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+:is(.vcs-overview-quiet, .vcs-overview-unlisted) b {
+  color: var(--atelier-alias-label-primary);
+  font-weight: 500;
+}
+
+:is(.vcs-overview-quiet, .vcs-overview-unlisted) span {
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The hint is the way out, so it wraps instead of losing its end. */
+.vcs-overview-unlisted span {
+  white-space: normal;
+}
+
+/* Kind glyphs: local branch filled, detached head hollow, stash a diamond,
+   a remote branch without a local counterpart a thin ring. */
+.vcs-pointer-glyph {
+  display: inline-block;
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  margin: 0 auto;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vcs-chip-color);
+}
+
+.vcs-pointer-glyph[data-kind='detached'] {
+  border: 2px solid var(--vcs-chip-color);
+  background: transparent;
+}
+
+.vcs-pointer-glyph[data-kind='stash'] {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  corner-shape: superellipse(1.5);
+  transform: rotate(45deg);
+}
+
+.vcs-pointer-glyph[data-kind='remote'] {
+  border: 1px solid var(--vcs-chip-color);
+  background: transparent;
+}
+
+/* The gauge around a pointer's base: behind to the left, ahead to the right,
+   the part only this machine has in the unique color. */
+.vcs-gauge {
+  position: relative;
+  width: 60px;
+  height: 6px;
+}
+
+.vcs-gauge::before {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 1px;
+  background: var(--atelier-alias-border-l2);
+  content: '';
+}
+
+.vcs-gauge > span {
+  position: absolute;
+  top: 1px;
+  height: 4px;
+  border-radius: 2px;
+}
+
+.vcs-gauge-behind {
+  right: 50%;
+  background: var(--vcs-state-behind);
+  opacity: 0.7;
+}
+
+.vcs-gauge-behind[data-merged] {
+  background: var(--vcs-state-merged);
+}
+
+.vcs-gauge-published {
+  left: 50%;
+  background: var(--atelier-alias-label-tertiary);
+  opacity: 0.6;
+}
+
+.vcs-gauge-unique {
+  background: var(--vcs-state-unique);
+}
+
+/* Tiled layout: the columns scroll sideways over the rail that is their scrollbar. */
+.vcs-main-tiled {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-tiled {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.vcs-tile-columns {
+  display: flex;
+  flex: 1;
+  gap: 12px;
+  min-height: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  /* The rail below is this row's scrollbar. */
+  scrollbar-width: none;
+}
+
+.vcs-tile-columns::-webkit-scrollbar {
+  display: none;
+}
+
+.vcs-tiled[data-narrow] .vcs-tile-columns {
+  scroll-snap-type: x mandatory;
+}
+
+.vcs-tile-column {
+  --vcs-tile-surface: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
+  display: flex;
+  flex: 0 0 340px;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--vcs-tile-surface);
+  scroll-snap-align: start;
+  transition: opacity 0.2s;
+}
+
+.vcs-tiled[data-narrow] .vcs-tile-column:not(.vcs-tile-spine) {
+  flex-basis: min(340px, calc(100% - 40px));
+}
+
+.vcs-tile-column[data-current] {
+  border-color: var(--atelier-alias-border-l3);
+}
+
+.vcs-tile-column[data-no-hit] {
+  opacity: 0.45;
+}
+
+.vcs-tile-spine {
+  flex: 0 0 44px;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  border-style: dashed;
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-tile-spine:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-tile-spine-mark {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-tile-spine[data-remote] .vcs-tile-spine-mark {
+  background: var(--vcs-state-synced);
+}
+
+.vcs-tile-spine-name {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  writing-mode: vertical-rl;
+}
+
+.vcs-tile-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 8px;
+  border-bottom: 0.5px solid var(--atelier-alias-border-l1);
+}
+
+.vcs-tile-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vcs-tile-title h3 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-tile-meta,
+.vcs-tile-counts,
+.vcs-tile-drift {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+}
+
+.vcs-tile-branch {
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--atelier-font-family-code, monospace);
+}
+
+.vcs-tile-counts span {
+  color: var(--vcs-chip-color);
+}
+
+.vcs-tile-sync-note {
+  grid-column: auto;
+  min-width: 0;
+}
+
+.vcs-tile-body {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 10px 16px 6px;
+  overflow-y: auto;
+}
+
+.vcs-tile-loading {
+  padding: 12px;
+}
+
+.vcs-tile-row {
+  display: flex;
+  align-items: stretch;
+  min-height: 26px;
+}
+
+.vcs-tile-lane {
+  position: relative;
+  flex: none;
+}
+
+.vcs-tile-lane svg {
+  display: block;
+}
+
+.vcs-tile-lane i {
+  position: absolute;
+  top: 26px;
+  bottom: 0;
+  width: 1.6px;
+}
+
+.vcs-tile-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 3px 4px;
+  min-width: 0;
+  padding: 2px 0 6px 4px;
+}
+
+.vcs-pointer-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: 11px;
+  corner-shape: round;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vcs-pointer-chip[data-loud] {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--vcs-chip-color) 16%, transparent);
+}
+
+.vcs-pointer-chip[data-state='merged'] {
+  border-style: dashed;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-pointer-chip-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-pointer-chip em,
+.vcs-pointer-chip-shadow {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-style: normal;
+  white-space: nowrap;
+}
+
+.vcs-pointer-chip[data-loud] em {
+  color: var(--vcs-chip-color);
+  font-weight: 500;
+}
+
+.vcs-pointer-chip[data-focused] {
+  box-shadow: 0 0 0 1.5px var(--atelier-focus-ring-color, var(--atelier-alias-state-business-primary));
+}
+
+.vcs-tiled[data-filtering] .vcs-pointer-chip:not([data-hit]) {
+  opacity: 0.35;
+}
+
+.vcs-tile-info,
+.vcs-tile-gap,
+.vcs-tile-tags {
+  flex-basis: 100%;
+  overflow: hidden;
+  color: var(--atelier-alias-label-tertiary);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-tile-tags {
+  flex-basis: auto;
+  color: var(--atelier-alias-label-secondary);
+}
+
+button.vcs-tile-tags {
+  min-width: 0;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+button.vcs-tile-tags:focus-visible {
+  color: var(--atelier-alias-label-primary);
+  text-decoration: underline;
+}
+
+@media (hover: hover) {
+  button.vcs-tile-tags:hover {
+    color: var(--atelier-alias-label-primary);
+    text-decoration: underline;
+  }
+}
+
+.vcs-overview-repo-meta .vcs-open-refs {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+
+.vcs-tile-unplaced {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 8px;
+  padding: 8px 4px 0;
+  border-top: 0.5px dashed var(--atelier-alias-border-l2);
+}
+
+/* The selected pointer's card closes its chip's row, beside the lanes that run on. */
+.vcs-tile-selected {
+  display: flex;
+  flex: 1 0 100%;
+  flex-direction: column;
+  box-sizing: border-box;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 8px 10px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-sm, 8px);
+  background: var(--atelier-alias-bg-layer-2, var(--atelier-alias-bg-base));
+}
+
+.vcs-tile-selected-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vcs-tile-selected-who > span:last-child {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vcs-tile-selected-name {
+  font-weight: 500;
+}
+
+.vcs-tile-selected-facts {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.vcs-tile-selected-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vcs-tile-direct-action {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vcs-tile-direct-action > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-tile-rail {
+  position: relative;
+  flex: none;
+  height: 14px;
+  margin: 0 14px 8px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.vcs-tile-rail-segments {
+  display: flex;
+  gap: 2px;
+  height: 100%;
+}
+
+.vcs-tile-rail-segment {
+  flex-basis: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 2px;
+  background: var(--atelier-alias-interactive-bg-hover);
+}
+
+.vcs-tile-rail-segment[data-hit] {
+  background: color-mix(in srgb, var(--atelier-alias-state-business-primary) 22%, transparent);
+}
+
+.vcs-tile-rail-view {
+  position: absolute;
+  top: -1px;
+  bottom: -1px;
+  border: 1px solid var(--atelier-alias-label-secondary);
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.vcs-motion-ghost {
+  overflow: hidden;
+}
+
+/* Body-portaled tooltip for high-cardinality diff-line gutter controls. */
+.vcs-delegated-tooltip {
+  position: fixed;
+  z-index: 1100;
+  width: max-content;
+  box-sizing: border-box;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 3px 7px;
+  border-radius: var(--atelier-radius-sm, 6px);
+  background: var(--atelier-alias-tooltip-bg, var(--atelier-alias-bg-layer-2));
+  color: var(--atelier-alias-tooltip-label, var(--atelier-alias-label-primary));
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  animation: vcs-tooltip-in 150ms ease-in-out;
+}
+
+@keyframes vcs-tooltip-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vcs-root,
+  .vcs-overview,
+  .vcs-tile-column,
+  .vcs-chevron,
+  .vcs-resizer::after {
+    transition: none;
+  }
+
+  .vcs-skeleton-shape,
+  .vcs-overview .vcs-skeleton,
+  .vcs-delegated-tooltip {
+    animation: none;
+  }
+
+  .vcs-progress[data-sweeping='true']::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}

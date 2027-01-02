@@ -1,0 +1,839 @@
+/* Timeline ---------------------------------------------------------------- */
+
+.vcs-timeline {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.vcs-timeline-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.vcs-timeline-scroll {
+  position: absolute;
+  inset: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  isolation: isolate;
+}
+
+.vcs-timeline-rows {
+  position: relative;
+  min-width: 100%;
+}
+
+/* Rows place themselves by index. The open one reserves the room its step
+   takes, and its line stays pinned while that step is read. The step itself is
+   laid over that room rather than inside the row, so a history that reloads
+   can redraw every row without touching it. */
+.vcs-timeline-entry {
+  position: absolute;
+  inset-inline: 0;
+}
+
+.vcs-timeline-entry[data-open] {
+  height: calc(var(--vcs-timeline-row) + var(--vcs-open-room));
+}
+
+.vcs-timeline-head {
+  --vcs-row-end: 10px;
+  position: relative;
+  height: var(--vcs-timeline-row);
+}
+
+/* The band starts after the gutter: the lanes run on under the pinned row. */
+.vcs-timeline-entry[data-open] > .vcs-timeline-head {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  height: var(--vcs-timeline-open-row);
+  background: linear-gradient(to right, transparent var(--vcs-graph-width), var(--atelier-alias-bg-base) var(--vcs-graph-width));
+}
+
+.vcs-timeline-step {
+  position: absolute;
+  inset-inline: var(--vcs-graph-width) 0;
+  padding-top: var(--vcs-timeline-open-row);
+  pointer-events: none;
+}
+
+.vcs-timeline-step-body {
+  position: relative;
+  pointer-events: auto;
+}
+
+.vcs-timeline[data-scope='all'] .vcs-timeline-scroll {
+  overflow-anchor: none;
+}
+
+.vcs-activity-day {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 0 10px 0 calc(var(--vcs-graph-width) + 8px);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.vcs-activity-day-title,
+.vcs-activity-day-sticky {
+  color: var(--atelier-alias-label-primary);
+  font-weight: 600;
+}
+
+.vcs-activity-day-meta {
+  color: var(--atelier-alias-label-tertiary);
+}
+
+.vcs-activity-day-sticky {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 1;
+  box-sizing: border-box;
+  height: 24px;
+  padding-right: 10px;
+  border-bottom: 1px solid var(--atelier-alias-border-l1);
+  background: var(--atelier-alias-bg-base);
+  font-size: 11px;
+  line-height: 23px;
+  pointer-events: none;
+}
+
+.vcs-activity-day > span,
+.vcs-activity-day-sticky,
+.vcs-activity-names,
+.vcs-activity-repo-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-activity-repo {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 45%;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-activity-repo-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  corner-shape: round;
+  background: var(--vcs-activity-color);
+}
+
+.vcs-activity-row[data-kind='member'] .vcs-activity-repo {
+  color: var(--atelier-alias-label-primary);
+  font-weight: 600;
+}
+
+.vcs-activity-toggle {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 3px 0 1px;
+  border: 0;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-activity-toggle:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-timeline .vcs-activity-failures {
+  flex: none;
+}
+
+.vcs-activity-read-only {
+  display: inline-flex;
+  color: var(--atelier-alias-label-secondary);
+}
+
+.vcs-timeline-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 0 var(--vcs-row-end) 0 calc(var(--vcs-graph-width) + 8px);
+  border: none;
+  color: var(--atelier-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vcs-timeline-head:has(> .vcs-timeline-row-end) {
+  --vcs-row-end: 36px;
+}
+
+/* The open row's text ends where the tools of its step start, and its title
+   stays where the closed row has it, level with the row's mark in the graph. */
+.vcs-timeline-entry[data-open] .vcs-timeline-row {
+  justify-content: flex-start;
+  gap: 0;
+  padding-top: 5px;
+  padding-right: calc(var(--vcs-row-end) + var(--vcs-step-tools, 0px));
+}
+
+.vcs-timeline-row-end {
+  position: absolute;
+  inset-block: 0;
+  right: 4px;
+  display: flex;
+  align-items: center;
+}
+
+.vcs-timeline-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vcs-timeline-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What changed follows the title, and the title gives way to it. */
+.vcs-timeline-stat {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-timeline-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vcs-timeline-meta > * {
+  flex: none;
+}
+
+/* A closed row has one line, which ends with what the second line starts with. */
+.vcs-timeline-aside {
+  flex: none;
+  align-self: center;
+  max-width: 60%;
+  margin-inline-start: auto;
+}
+
+.vcs-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  corner-shape: round;
+  color: color-mix(in srgb, var(--vcs-avatar-color) 40%, var(--atelier-alias-label-primary));
+  background: color-mix(in srgb, var(--vcs-avatar-color) 32%, transparent);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.vcs-avatar-frame {
+  display: inline-flex;
+}
+
+.vcs-avatar[data-picture] {
+  background: none;
+}
+
+.vcs-avatar > img {
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  corner-shape: round;
+  object-fit: cover;
+}
+
+.vcs-timeline-meta > .vcs-timeline-byline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.vcs-timeline-byline > .vcs-avatar {
+  flex: none;
+}
+
+.vcs-timeline-byline > .vcs-timeline-author {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The open row's second line shows each part whole or not at all: what finds
+   no room wraps out of sight, and the step says it. */
+.vcs-timeline-entry[data-open] .vcs-timeline-meta {
+  flex-wrap: wrap;
+  row-gap: 16px;
+  height: 18px;
+  margin-top: -1px;
+}
+
+/* A row's second line can lie beside its button, so that its parts have actions of
+   their own. The padding leaves room for focus rings, which the line would cut off. */
+.vcs-timeline-meta-open {
+  position: absolute;
+  inset: 20px calc(var(--vcs-row-end) + var(--vcs-step-tools, 0px)) auto calc(var(--vcs-graph-width) + 5px);
+  padding: 3px;
+  cursor: pointer;
+}
+
+/* The repository name identifies an activity row: it keeps its width up to its 45% cap. */
+.vcs-timeline-meta > .vcs-activity-repo {
+  flex: none;
+}
+
+/* Let non-HEAD ref pills yield before pushing the +N counter off the row;
+   the checked-out HEAD pill keeps its width (capped) so current branch stays readable. */
+.vcs-timeline-meta > .vcs-ref:not(.vcs-ref-more, .vcs-ref-head) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.vcs-timeline-meta > .vcs-ref.vcs-ref-head {
+  flex: none;
+  max-width: 110px;
+}
+
+.vcs-timeline-meta > .vcs-ref-group {
+  flex: 0 1 auto;
+}
+
+.vcs-timeline-meta > .vcs-ref-group:has(> .vcs-ref-head) {
+  flex: none;
+}
+
+.vcs-timeline-meta > .vcs-ref-group > .vcs-ref-head {
+  max-width: 110px;
+}
+
+/* The open row names its refs in full. */
+.vcs-timeline-meta-open :is(.vcs-ref, .vcs-ref-group):not(.vcs-ref-more) {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+.vcs-timeline-meta > :is(.vcs-worktree-ref, .vcs-worktree-change-count, :last-child) {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-timeline-meta > :is(.vcs-timeline-author, .vcs-timeline-time, .vcs-timeline-fact) {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Times form a column at the end of the closed rows, so there the names yield instead. */
+.vcs-timeline-aside > .vcs-timeline-time {
+  flex: none;
+  min-width: 60px;
+  text-align: end;
+}
+
+.vcs-timeline-sha {
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11px;
+}
+
+.vcs-worktree-row .vcs-timeline-title {
+  font-weight: 500;
+}
+
+.vcs-worktree-row[data-clean] .vcs-timeline-title {
+  color: var(--atelier-alias-label-secondary);
+  font-weight: 400;
+}
+
+.vcs-timeline-error {
+  color: var(--atelier-alias-state-error-primary);
+}
+
+.vcs-timeline-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-timeline-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-height: 34px;
+  padding: 4px 10px;
+}
+
+.vcs-timeline-count {
+  color: var(--atelier-alias-label-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vcs-load-more {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-secondary);
+  background: var(--atelier-alias-interactive-bg-hover);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-load-more:hover {
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-load-more:disabled,
+.vcs-load-more[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Ref badges -------------------------------------------------------------- */
+
+.vcs-ref {
+  display: inline-block;
+  box-sizing: border-box;
+  max-width: 140px;
+  padding: 0 6px;
+  border: 0.5px solid transparent;
+  border-radius: 999px;
+  corner-shape: round;
+  font-size: 11px;
+  line-height: 15px;
+  vertical-align: middle;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A branch and the remotes that agree with it: one pill whose parts keep their menus. */
+.vcs-ref-group {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.vcs-ref-group > .vcs-ref:first-child {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.vcs-ref-group > .vcs-ref:not(:first-child) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 80px;
+  margin-inline-start: -0.5px;
+  padding-inline-start: 5px;
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.vcs-ref-group > .vcs-ref:not(:last-child) {
+  padding-inline-end: 5px;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.vcs-ref-head {
+  color: var(--atelier-alias-bg-base);
+  background: var(--atelier-alias-brand-primary);
+  border-color: var(--atelier-alias-brand-primary);
+}
+
+.vcs-ref-branch {
+  color: var(--atelier-alias-brand-primary);
+  border-color: color-mix(in srgb, var(--atelier-alias-brand-primary) 55%, transparent);
+}
+
+.vcs-ref-remote {
+  color: var(--atelier-alias-label-secondary);
+  border-color: var(--atelier-alias-border-l2);
+}
+
+.vcs-ref-tag {
+  color: color-mix(in srgb, var(--atelier-alias-label-primary) 70%, var(--atelier-alias-state-warn-primary));
+  border-color: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 55%, transparent);
+}
+
+.vcs-ref-button {
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  line-height: 15px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-ref-button:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+  }
+}
+
+.vcs-ref[data-kind='stash'] {
+  color: var(--vcs-state-stash);
+  border-color: color-mix(in srgb, var(--vcs-state-stash) 55%, transparent);
+  background: color-mix(in srgb, var(--vcs-state-stash) 9%, transparent);
+}
+
+@media (hover: hover) {
+  .vcs-ref-button[data-kind='stash']:hover {
+    background: color-mix(in srgb, var(--vcs-state-stash) 18%, transparent);
+  }
+}
+
+.vcs-ref-head.vcs-ref-button {
+  background: var(--atelier-alias-brand-primary);
+}
+
+@media (hover: hover) {
+  .vcs-ref-head.vcs-ref-button:hover {
+    opacity: 0.9;
+  }
+}
+
+.vcs-ref-more {
+  color: var(--atelier-alias-label-secondary);
+  border-color: var(--atelier-alias-border-l1);
+  cursor: default;
+}
+
+/* Detail ------------------------------------------------------------------ */
+
+.vcs-detail {
+  position: relative;
+}
+
+/* The open row's actions, at that row's end. The bar takes no room of its own:
+   it is pinned right under the pinned row, and its tools reach up over it. */
+.vcs-step-bar {
+  container: vcs-step-bar / inline-size;
+  position: sticky;
+  top: var(--vcs-timeline-open-row);
+  z-index: 7;
+  height: 0;
+}
+
+.vcs-step-tools {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: var(--vcs-timeline-open-row);
+  padding: 0 8px;
+  white-space: nowrap;
+}
+
+/* A row that ends in a menu of its own keeps it there, after the step's tools. */
+.vcs-timeline-rows:has(.vcs-timeline-entry[data-open] .vcs-timeline-row-end) .vcs-step-tools {
+  right: 32px;
+  padding-inline-end: 0;
+}
+
+.vcs-activity-read-only .vcs-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.vcs-detail-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-diff-tools {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  align-items: center;
+}
+
+.vcs-diff-tool .vcs-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.vcs-diff-split .vcs-icon[data-unified] {
+  transform: rotate(90deg);
+}
+
+/* The Render menu's options open below their button; the toolbar
+   lets the menu out while it is open. */
+.vcs-render-menu {
+  position: relative;
+  display: inline-flex;
+}
+
+.vcs-render-popup {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 180px;
+  max-width: min(300px, calc(100cqi - 20px));
+  padding: 4px;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2);
+  box-shadow: var(--atelier-elevation-prominent);
+  font: var(--atelier-font-xs-13);
+}
+
+.vcs-render-popup .vcs-menu-item {
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+}
+
+.vcs-render-popup .vcs-menu-item-name {
+  white-space: normal;
+}
+
+/* Node header (inside the stream, scrolls away) --------------------------- */
+
+/* It takes no room while the row says everything. */
+.vcs-node-header {
+  display: flow-root;
+  max-width: 820px;
+  padding: 0 16px 0 8px;
+}
+
+.vcs-node-header:not(.vcs-node-empty) > :not([hidden]) {
+  margin-top: 8px;
+}
+
+:is(.vcs-node-rest, .vcs-node-facts):not(:has(> :not([hidden]))) {
+  display: none;
+}
+
+.vcs-node-header:not(.vcs-node-empty) > .vcs-note {
+  margin-inline: 0;
+}
+
+/* What the row leaves out or cuts off comes first: its title, then its badges. */
+.vcs-node-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.vcs-node-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+}
+
+.vcs-node-empty {
+  max-width: none;
+  padding: 36px 16px;
+  text-align: center;
+}
+
+.vcs-node-rest {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 4px;
+}
+
+.vcs-node-rest > * {
+  margin-bottom: 6px;
+}
+
+.vcs-node-rest :is(.vcs-ref, .vcs-activity-repo) {
+  max-width: 100%;
+}
+
+/* One quiet line of what a row cannot show. */
+.vcs-node-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  margin: 0 0 4px;
+  color: var(--atelier-alias-label-secondary);
+  font-size: 12px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-node-facts > :not([hidden]) ~ :not([hidden])::before {
+  content: '·';
+  margin-inline-end: 8px;
+}
+
+.vcs-node-rest > [hidden],
+.vcs-node-facts > [hidden] {
+  display: none;
+}
+
+.vcs-commit-conflicts {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-inline-start: 3px solid var(--atelier-alias-state-warn-primary);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: color-mix(in srgb, var(--atelier-alias-state-warn-primary) 10%, transparent);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.vcs-commit-conflicts > strong {
+  display: block;
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.vcs-commit-conflicts ul {
+  max-height: 140px;
+  overflow-y: auto;
+  list-style: none;
+  margin: 0 -4px;
+  padding: 0;
+}
+
+.vcs-conflict-path {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.vcs-root .vcs-conflict-path:focus-visible {
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .vcs-conflict-path:hover {
+    background: var(--atelier-alias-interactive-bg-hover);
+    text-decoration: underline;
+  }
+}
+
+.vcs-commit-message {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border: 0.5px solid var(--atelier-alias-border-l1);
+  border-radius: var(--atelier-radius-sm, 8px);
+  color: var(--atelier-alias-label-primary);
+  background: var(--atelier-alias-card-fill, var(--atelier-alias-bg-layer-1));
+  font: var(--atelier-font-markdown-code, 12px/19px var(--atelier-font-markdown-code-font-family, ui-monospace, monospace));
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A revision's id reads as part of its line, and copies itself. */
+.vcs-copy-id {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vcs-copy-id code {
+  font-family: var(--atelier-font-markdown-code-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.vcs-copy-id .vcs-icon {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  opacity: 0.7;
+}
+
+@media (hover: hover) {
+  .vcs-copy-id:hover {
+    color: var(--atelier-alias-label-primary);
+  }
+}
