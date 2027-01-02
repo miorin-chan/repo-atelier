@@ -5,7 +5,7 @@
  * `@deepseek-ai/dsh-client-ui-deliverables/src/client/FileDiff.module.css`.
  * CSS modules were replaced with the `vcs-diff-` prefix so the stylesheet can
  * be imported as text by the client entry. Typography and row height follow
- * DSH's code-block font (11px on 22px rows, shifting with `--dsh-code-font-delta`),
+ * the code-block font (11px on 22px rows, shifting with `--atelier-code-font-delta`),
  * while keeping the stageable line-number gutter wide enough for four-digit
  * numbers and hover `+`/`−` stage buttons.
  */
@@ -13,7 +13,7 @@
 .vcs-diff-root {
   --vcs-diff-empty-fill: color-mix(in srgb, var(--atelier-alias-interactive-bg-hover) 50%, transparent);
   /* `detail.js` estimates unloaded comparisons with the 22px default. */
-  --vcs-diff-line-height: calc(22px + var(--dsh-code-font-delta, 0px));
+  --vcs-diff-line-height: calc(22px + var(--atelier-code-font-delta, 0px));
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -51,7 +51,7 @@
   min-height: 0;
   padding: 8px 0 16px;
   overflow: auto;
-  font: var(--atelier-font-markdown-code-block, 11px/22px var(--ds-font-family-code, ui-monospace, monospace));
+  font: var(--atelier-font-markdown-code-block, 11px/22px var(--atelier-font-family-code, ui-monospace, monospace));
   font-variant-ligatures: none;
 }
 
@@ -85,24 +85,24 @@
 }
 
 /* Horizontal scrollbars stay quiet until the diff is hovered or scrolled,
-   reusing DSH's `--dsh-scrollbar-thumb` variables without toggling `overflow-x`. */
+   using `--atelier-scrollbar-thumb` tokens without toggling `overflow-x`. */
 .vcs-diff-body,
 .vcs-diff-column {
-  --dsh-scrollbar-thumb: transparent;
-  --dsh-scrollbar-thumb-hover: transparent;
+  --atelier-scrollbar-thumb: transparent;
+  --atelier-scrollbar-thumb-hover: transparent;
 }
 
 .vcs-diff-body[data-h-scrolling],
 .vcs-diff-column[data-h-scrolling] {
-  --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l1);
-  --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l1);
+  --atelier-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l1);
+  --atelier-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l1);
 }
 
 @media (hover: hover) {
   .vcs-diff-body:hover,
   .vcs-diff-columns:hover .vcs-diff-column {
-    --dsh-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l1);
-    --dsh-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l1);
+    --atelier-scrollbar-thumb: var(--atelier-alias-scrollbar-bg-l1);
+    --atelier-scrollbar-thumb-hover: var(--atelier-alias-scrollbar-hover-l1);
   }
 }
 
@@ -458,7 +458,7 @@
 }
 
 .vcs-diff-context .vcs-diff-text[data-diff-code] {
-  color: var(--shiki-foreground);
+  color: var(--atelier-code-foreground, var(--atelier-alias-label-primary));
 }
 
 .vcs-diff-empty {

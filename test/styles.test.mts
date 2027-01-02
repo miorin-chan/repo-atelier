@@ -250,7 +250,7 @@ test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, 
   // Diff horizontal scrollbars stay overflow-x: auto (no layout jump) and reveal thumb only on hover or scroll.
   assert.match(diffCss, /\.vcs-diff-column \{[\s\S]*?overflow-x: auto;/u)
   assert.doesNotMatch(diffCss, /\.vcs-diff-column \{[\s\S]*?overflow-x: scroll;/u)
-  assert.match(diffCss, /--dsh-scrollbar-thumb: transparent;/u)
+  assert.match(diffCss, /--atelier-scrollbar-thumb: transparent;/u)
   assert.match(diffCss, /\.vcs-diff-body\[data-h-scrolling\]/u)
 
   // Hunk headers stay pinned to the visible card width so focusing a wide diff never scrolls off-gutter.
@@ -277,17 +277,26 @@ test('the stylesheet and inline colors resolve tokens under the host prefix', as
   const { ATELIER_TOKEN_PREFIX, atelierStyles, provideAtelierTokenPrefix, tokenVar } = await import('../dist/react/index.js')
   const { workspaceRepositoriesStyles } = await import('@miorin/workspace-repositories/react')
   const sources = panelSources()
-  for (const css of sources) assert.doesNotMatch(css, /--dsw-/u)
+  for (const css of sources) {
+    assert.doesNotMatch(css, /--dsw-/u)
+    assert.doesNotMatch(css, /--(?:dsh|ds|shiki)-/u)
+  }
   assert.equal(atelierStyles(), `${workspaceRepositoriesStyles(ATELIER_TOKEN_PREFIX)}\n${sources.join('\n')}`)
+  assert.equal(atelierStyles(''), atelierStyles())
   const hosted = atelierStyles('--dsw-')
   assert.doesNotMatch(hosted, /--atelier-/u)
   assert.doesNotMatch(hosted, /--ws-repo-/u)
   assert.equal(hosted, `${workspaceRepositoriesStyles('--dsw-')}\n${sources.join('\n').replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-')}`)
+  assert.equal(atelierStyles('--dsw'), hosted)
 
   assert.equal(tokenVar('alias-bg-base'), 'var(--atelier-alias-bg-base)')
   provideAtelierTokenPrefix('--dsw-')
   try {
     assert.equal(tokenVar('alias-bg-base'), 'var(--dsw-alias-bg-base)')
+    provideAtelierTokenPrefix('--dsw')
+    assert.equal(tokenVar('alias-bg-base'), 'var(--dsw-alias-bg-base)')
+    provideAtelierTokenPrefix('')
+    assert.equal(tokenVar('alias-bg-base'), 'var(--atelier-alias-bg-base)')
   } finally {
     provideAtelierTokenPrefix(ATELIER_TOKEN_PREFIX)
   }
