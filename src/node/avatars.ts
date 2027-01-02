@@ -8,12 +8,12 @@
  * this side: the panel names a commit and gets an image.
  */
 
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 import type { AvatarAnswer } from '../core/protocol.js'
-import { isRecord } from '../core/errors.js'
+import { errorCode, isRecord } from '../core/errors.js'
 import type { AtelierWeb } from './host.js'
 
 /** The remote a repository is mainly pushed to: `origin`, or else its first one. */
@@ -188,19 +188,26 @@ export function createAvatars(web: AtelierWeb, { signal: lifetime, now = Date.no
     entries.set(key, entry)
     const directory = web.cacheDirectory
     if (directory === undefined) return
+    let draft: string | undefined
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 })
       const target = file(directory, key)
-      const draft = `${target}.${process.pid}.tmp`
+      draft = `${target}.${process.pid}.${randomUUID()}.tmp`
       await writeFile(draft, JSON.stringify(entry), { mode: 0o600 })
       await rename(draft, target)
+      draft = undefined
       if (pruned) return
       pruned = true
       await Promise.all((await readdir(directory)).map(async name => {
         const path = join(directory, name)
-        if (now() - (await stat(path)).mtimeMs > FOUND_MS) await rm(path, { force: true })
+        const info = await stat(path).catch(error => {
+          if (errorCode(error) === 'ENOENT') return undefined
+          throw error
+        })
+        if (info !== undefined && now() - info.mtimeMs > FOUND_MS) await rm(path, { force: true })
       }))
     } catch (error) {
+      if (draft !== undefined) await rm(draft, { force: true }).catch(() => {})
       warn(`The author picture cache could not be written: ${error instanceof Error ? error.message : String(error)}`)
     }
   }

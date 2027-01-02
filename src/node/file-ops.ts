@@ -21,6 +21,7 @@ import { badRequest, errorCode, FileActionError, isAbortError, notFound, VcsErro
 import { isDirPath, plainPath, topmostPaths } from '../core/files.js'
 import type { DeleteAsk, FileAction, FileAnswer, FileMove, FileUndo, UnrecordedContent } from '../core/files.js'
 import { pruneTrash, trashDirectory } from './file-trash.js'
+import { isRepositoryMetadataPath } from './paths.js'
 import { entryAt } from './worktree-files.js'
 import { placeEntry } from './worktree-place.js'
 import type { EditPlace, PlacedEntry } from './worktree-place.js'
@@ -74,14 +75,32 @@ async function present({ ctx, place, signal }: Work, path: string): Promise<Pres
 
 /** Resolve the place of an entry that is about to appear; its parents may be missing, but none may be a file. */
 async function vacant({ ctx, place, signal }: Work, path: string): Promise<PlacedEntry> {
-  const parts = plainPath(path).split('/')
+  const rel = plainPath(path)
+  if (isRepositoryMetadataPath(rel)) {
+    throw badRequest('The path names repository metadata, not a working-tree file.')
+  }
+  const parts = rel.split('/')
+  const [workspace, checkout] = await Promise.all([
+    ctx.fs.resolve(place.cwd, { signal }),
+    ctx.fs.resolve(place.root, { signal }),
+  ])
   for (let depth = 1; depth < parts.length; depth += 1) {
     const parent = parts.slice(0, depth).join('/')
-    const info = await stat(join(place.root, parent)).catch(() => undefined)
+    const target = await ctx.fs.resolve(join(place.root, parent), { signal }).catch(error => {
+      if (signal.aborted || isAbortError(error)) throw error
+      throw badRequest('The path does not resolve inside the repository.')
+    })
+    if (!ctx.fs.contains(checkout, target)) {
+      throw badRequest('The path is outside the repository.')
+    }
+    if (!ctx.fs.contains(workspace, target)) {
+      throw new VcsError('file-outside-scope', 'The file is outside the working directory of this session.')
+    }
+    const info = await stat(ctx.fs.processPath(target)).catch(() => undefined)
     if (info === undefined) break
     if (!info.isDirectory()) throw new FileActionError('file-exists', parent)
   }
-  return placeEntry(ctx, place, parts.join('/'), signal)
+  return placeEntry(ctx, place, rel, signal)
 }
 
 /** Whether two names lead to one entry, as they do when only the case of a name changes. */

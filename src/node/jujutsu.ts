@@ -12,7 +12,7 @@ import type { AtelierHost } from './host.js'
 import { CommandRunner } from './command.js'
 import type { GitRunner } from './git.js'
 import { isBinaryDiff } from '../core/diff.js'
-import { isRecord } from '../core/errors.js'
+import { isRecord, VcsError } from '../core/errors.js'
 import type { RawHit } from '../core/content-search.js'
 import type { CommitNode, JjRef } from '../core/protocol.js'
 export type { JjRef } from '../core/protocol.js'
@@ -175,13 +175,19 @@ function parseJsonList(values: unknown): JjRecord[] {
   if (!Array.isArray(values)) return []
   const parsed: JjRecord[] = []
   for (const value of values) {
-    if (typeof value !== 'string') continue
-    try {
-      const record: unknown = JSON.parse(value)
-      if (isRecord(record)) parsed.push(record)
-    } catch {
-      // A record this version cannot read is skipped, not fatal.
+    if (typeof value !== 'string') {
+      throw new VcsError('internal', 'The Jujutsu output could not be parsed.')
     }
+    let record: unknown
+    try {
+      record = JSON.parse(value)
+    } catch {
+      throw new VcsError('internal', 'The Jujutsu output could not be parsed.')
+    }
+    if (!isRecord(record)) {
+      throw new VcsError('internal', 'The Jujutsu output could not be parsed.')
+    }
+    parsed.push(record)
   }
   return parsed
 }

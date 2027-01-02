@@ -79,8 +79,15 @@ export interface CommandResult {
  * command could not be run or observed at all. Callers decide whether a
  * nonzero exit is a legitimate answer (an empty repository, for example).
  */
+interface ResolveFlight {
+  controller: AbortController
+  waiters: number
+  promise: Promise<string | null>
+}
+
 export class CommandRunner {
   #executable: string | null | undefined
+  #resolving: ResolveFlight | undefined
   #command: string
   #prefixArgs: string[]
   #env: Record<string, string | undefined>
@@ -100,18 +107,61 @@ export class CommandRunner {
     return this.#executable ?? null
   }
 
-  /** Locate the executable once; a host without it is remembered as such. */
+  /** Locate the executable once, coalescing concurrent lookups; transient failures are retried. */
   async resolve(signal?: AbortSignal): Promise<string | null> {
     if (this.#executable !== undefined) return this.#executable
-    try {
-      const lookup = this.ctx.subprocess.resolveExecutable(this.#command, undefined, signal)
-      this.#executable = await (signal ? untilAbort(lookup, signal) : lookup)
-    } catch {
-      // A canceled lookup says nothing about availability for later requests.
-      if (signal?.aborted) throw abortError()
-      this.#executable = null
+    if (signal?.aborted) throw abortError()
+    let flight = this.#resolving
+    if (flight === undefined) {
+      const controller = new AbortController()
+      const created: ResolveFlight = {
+        controller,
+        waiters: 0,
+        promise: Promise.resolve(null),
+      }
+      created.promise = (async () => {
+        try {
+          const executable = await this.ctx.subprocess.resolveExecutable(this.#command, undefined, controller.signal)
+          if (this.#resolving === created) this.#executable = executable
+          return executable
+        } catch {
+          // A canceled or transient lookup (e.g. EACCES/EMFILE) must not permanently cache null.
+          return null
+        } finally {
+          if (this.#resolving === created) this.#resolving = undefined
+        }
+      })()
+      this.#resolving = created
+      flight = created
     }
-    return this.#executable
+
+    const active = flight
+    active.waiters += 1
+    return new Promise<string | null>((resolve, reject) => {
+      let settled = false
+      const finish = (cb: () => void) => {
+        if (settled) return
+        settled = true
+        signal?.removeEventListener('abort', onAbort)
+        active.waiters -= 1
+        cb()
+      }
+      const onAbort = () => finish(() => {
+        if (this.#resolving === active && active.waiters === 0) {
+          this.#resolving = undefined
+          active.controller.abort()
+        }
+        reject(abortError())
+      })
+      signal?.addEventListener('abort', onAbort, { once: true })
+      void active.promise.then(
+        value => finish(() => {
+          if (signal?.aborted) reject(abortError())
+          else resolve(value)
+        }),
+        error => finish(() => reject(error)),
+      )
+    })
   }
 
   /**

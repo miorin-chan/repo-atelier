@@ -564,9 +564,9 @@ test('parseJjCommit reads parents, refs, times, and descriptions', () => {
   ])
 })
 
-test('parseJjRefs skips malformed records and keeps the three kinds apart', () => {
+test('parseJjRefs keeps the three kinds apart, skips empty names, and rejects malformed JSON', () => {
   const refs = parseJjRefs({
-    localBookmarks: [JSON.stringify({ name: 'main' }), 'not json', JSON.stringify({ name: '' })],
+    localBookmarks: [JSON.stringify({ name: 'main' }), JSON.stringify({ name: '' })],
     remoteBookmarks: [JSON.stringify({ name: 'main', remote: 'origin' })],
     tags: [JSON.stringify({ name: 'v1' })],
   })
@@ -576,6 +576,9 @@ test('parseJjRefs skips malformed records and keeps the three kinds apart', () =
     { name: 'v1', kind: 'tag' },
   ])
   assert.deepEqual(parseJjRefs({}), [])
+  for (const bad of ['not json', 123, '"string"']) {
+    assert.throws(() => parseJjRefs({ localBookmarks: [bad] }), { code: 'internal' })
+  }
 })
 
 test('mergeJjFiles pairs counts and keeps rename sources only for renames and copies', () => {

@@ -102,12 +102,12 @@ import { WORKING_COPY_NODE } from '../../core/nodes.js'
 interface ObservedSnapshot {
   /** True until the snapshot command settles. */
   pending: boolean
-  /** Aborts the snapshot when every waiter has gone away. */
-  controller: AbortController
+  /** Aborts the snapshot when every waiter has gone away; cleared once settled. */
+  controller: AbortController | null
   /** How many callers await the snapshot. */
   waiters: number
-  /** The snapshot command's own result. */
-  promise: Promise<void>
+  /** The snapshot command's own result; cleared once settled. */
+  promise: Promise<void> | null
 }
 
 /** Output cap for one path's tree entries; a single file's record is far smaller. */
@@ -222,8 +222,9 @@ export class JujutsuBackend {
     return createJjWorkspace(this.ctx, this.runner, root, common, request, signal, recheck, changed)
   }
 
-  deleteWorktree(root: string, common: string, tree: Worktree, action: 'remove' | 'forget', signal: AbortSignal, recheck: RecheckTarget, changed: WorktreeChange): Promise<void> {
-    return deleteJjWorkspace(this.ctx, this.runner, root, common, tree, action, signal, recheck, changed)
+  async deleteWorktree(root: string, common: string, tree: Worktree, action: 'remove' | 'forget', signal: AbortSignal, recheck: RecheckTarget, changed: WorktreeChange): Promise<void> {
+    await deleteJjWorkspace(this.ctx, this.runner, root, common, tree, action, signal, recheck, changed)
+    this.#observed.delete(tree.path)
   }
 
   /** Fail with `vcs-missing` when this host has no jj. */
@@ -274,8 +275,13 @@ export class JujutsuBackend {
       created.promise = this.#snapshot(root, controller.signal).then(
         () => {
           created.pending = false
+          created.controller = null
+          created.promise = null
         },
         error => {
+          created.pending = false
+          created.controller = null
+          created.promise = null
           if (this.#observed.get(root) === created) this.#observed.delete(root)
           throw error
         },
@@ -298,12 +304,14 @@ export class JujutsuBackend {
       const onAbort = () => settle(() => {
         if (entry.pending && entry.waiters === 0) {
           if (this.#observed.get(root) === entry) this.#observed.delete(root)
-          entry.controller.abort()
+          entry.controller?.abort()
         }
         reject(abortError())
       })
       signal.addEventListener('abort', onAbort, { once: true })
-      entry.promise.then(() => settle(resolve), error => settle(() => reject(error)))
+      const promise = entry.promise
+      if (promise === null) settle(resolve)
+      else promise.then(() => settle(resolve), error => settle(() => reject(error)))
     })
     return false
   }
@@ -692,14 +700,19 @@ export class JujutsuBackend {
     const listed = await this.#read(['file', 'list', '-r', rev, '-T', JJ_PATH_TEMPLATE], { cwd: root, signal, maxBytes: TREE_LIST_MAX_BYTES })
     if (listed.exitCode !== 0 && !listed.lossy) throw notFound('That commit is not available.')
     const lines = listed.stdout.split('\n')
-    const paths = (listed.lossy ? lines.slice(0, -1) : lines).flatMap(line => {
+    const completeLines = listed.lossy ? lines.slice(0, -1) : lines
+    const paths = completeLines.flatMap(line => {
       if (line === '') return []
+      let path: unknown
       try {
-        const path: unknown = JSON.parse(line)
-        return typeof path === 'string' ? [path] : []
+        path = JSON.parse(line)
       } catch {
-        return []
+        throw new VcsError('internal', 'The file list could not be read.')
       }
+      if (typeof path !== 'string') {
+        throw new VcsError('internal', 'The file list could not be read.')
+      }
+      return [path]
     })
     const answer = searchPaths(paths, query)
     return listed.lossy ? { ...answer, truncated: true } : answer
@@ -735,10 +748,17 @@ export class JujutsuBackend {
     )
     if (listed.lossy) throw outputTooLarge()
     if (listed.exitCode !== 0) throw new VcsError('internal', 'The working copy could not be read.')
-    const recorded = parseJjRecords(listed.stdout).map(parseJjTreeEntry).filter(entry => entry !== undefined)
+    const unverified = () => new VcsError('worktree-protected', 'Could not verify the selected files against the recorded working copy.')
+    let records: JjRecord[]
+    try {
+      records = parseJjRecords(listed.stdout)
+    } catch (error) {
+      if (colocated && error instanceof VcsError && error.code === 'internal') throw unverified()
+      throw error
+    }
+    const recorded = records.map(parseJjTreeEntry).filter(entry => entry !== undefined)
     if (colocated && !recorded.some(entry => entry.conflict || entry.fileType === 'git-submodule')) {
       // Browsing may skip malformed records. Here every emitted line must count.
-      const unverified = () => new VcsError('worktree-protected', 'Could not verify the selected files against the recorded working copy.')
       if (recorded.length !== listed.stdout.split('\n').length - 1) throw unverified()
       const files = recorded.map(({ path, fileType, id }) => {
         if (fileType !== 'file' || !isFullSha(id) || validateRelPath(path) !== path || isRepositoryMetadataPath(path)) throw unverified()

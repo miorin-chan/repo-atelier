@@ -289,7 +289,7 @@ export async function requireStagingTarget(
   if (result.exitCode !== 0) throw new VcsError('staging-failed', 'The file status could not be verified.')
   const { branch, entries } = parsePorcelainV2(result.stdout)
   const side = scope === 'staged' ? 'index' : 'worktree'
-  const entry = entries.find(item => item.path === path && (scope === 'untracked' ? item.untracked : item[side] !== null))
+  const entry = entries.find(item => item.path === path && (scope === 'untracked' ? item.untracked : item[side] !== null && item[side] !== undefined))
   if (entry === undefined) {
     // A file that moved on disk alone: its new name is untracked.
     if (scope !== 'unstaged' || oldPath === undefined) throw staleDiff()
@@ -319,7 +319,7 @@ export async function requireStagingFiles(
   const side = scope === 'staged' ? 'index' : 'worktree'
   const changed = new Map<string, StatusEntry>()
   for (const entry of entries) {
-    if (entry[side] !== null) changed.set(entry.path, entry)
+    if (entry[side] !== null && entry[side] !== undefined) changed.set(entry.path, entry)
   }
   const paths = new Set<string>()
   const resolved = new Set<string>()

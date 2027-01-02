@@ -207,3 +207,68 @@ test('lost observations never replenish capacity and exhaustion rejects queued a
   assert.ok(warnings.length > 0)
   assert.doesNotMatch(warnings.join(' '), /private details/u)
 })
+
+test('an already-aborted caller throws AbortError instead of git-capacity when queue is full or exhausted', async () => {
+  const { jobs, run, fill } = fixture()
+  await fill()
+  const queueController = new AbortController()
+  const queue = Array.from({ length: 256 }, (_, i) =>
+    assert.rejects(run(`queued-${i}`, { signal: queueController.signal }), { name: 'AbortError' }))
+  await turn()
+  const aborted = AbortSignal.abort()
+  await assert.rejects(run('already-aborted-full', { signal: aborted }), { name: 'AbortError' })
+  await assert.rejects(run('live-excess'), { code: 'git-capacity' })
+  queueController.abort()
+  await Promise.all(queue)
+  for (const job of jobs) job.exit.resolve(false)
+  await turn()
+  await assert.rejects(run('already-aborted-exhausted', { signal: aborted }), { name: 'AbortError' })
+  await assert.rejects(run('live-exhausted'), { code: 'git-capacity' })
+})
+
+test('CommandRunner.resolve coalesces concurrent calls and retries transient failures without poisoning cache', async () => {
+  const { subprocess, runner } = fixture()
+  let calls = 0
+  let current = Promise.withResolvers<string>()
+  subprocess.resolveExecutable = () => {
+    calls += 1
+    return current.promise
+  }
+  const git = runner()
+  const controller = new AbortController()
+  const cancelled = assert.rejects(git.resolve(controller.signal), { name: 'AbortError' })
+  const first = git.resolve()
+  const second = git.resolve()
+  assert.equal(calls, 1)
+  controller.abort()
+  await cancelled
+  current.reject(new Error('EACCES'))
+  assert.deepEqual(await Promise.all([first, second]), [null, null])
+  assert.equal(git.executable, null)
+
+  // Transient error was not permanently negative-cached; next call retries and succeeds.
+  current = Promise.withResolvers<string>()
+  const retried = git.resolve()
+  assert.equal(calls, 2)
+  current.resolve('/retry/git')
+  assert.equal(await retried, '/retry/git')
+  assert.equal(git.executable, '/retry/git')
+  assert.equal(await git.resolve(), '/retry/git')
+  assert.equal(calls, 2)
+
+  // Explicit null return (confirmed missing binary) is cached.
+  let missingCalls = 0
+  const missing = createMissingRunner(() => { missingCalls += 1; return Promise.resolve(null as never) })
+  assert.equal(await missing.resolve(), null)
+  assert.equal(await missing.resolve(), null)
+  assert.equal(missingCalls, 1)
+})
+
+function createMissingRunner(resolveExecutable: () => Promise<string>) {
+  return new GitRunner({
+    subprocess: {
+      resolveExecutable,
+      spawn() { throw new Error('unused') },
+    },
+  } as never)
+}

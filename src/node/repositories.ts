@@ -94,7 +94,8 @@ const combineRevision = (repoRevision: string, panelRevision: string) => `${repo
 
 function splitRevision(raw: string): { repoRevision: string; panelRevision: string } | undefined {
   const idx = raw.indexOf('|')
-  return idx < 0 ? undefined : { repoRevision: raw.slice(0, idx), panelRevision: raw.slice(idx + 1) }
+  if (idx <= 0 || idx >= raw.length - 1) return undefined
+  return { repoRevision: raw.slice(0, idx), panelRevision: raw.slice(idx + 1) }
 }
 
 function assertPanelWritable(panel: PanelConfig, expectedRevision: string | undefined): void {
@@ -206,16 +207,19 @@ export function saveRepositoryConfig(
   }
 
   const parts = splitRevision(revision)
+  if (parts === undefined) {
+    throw new VcsError('repository-config-invalid', 'The repository configuration revision is invalid.')
+  }
   return asVcsError(async () => {
     const cwdTarget = await requireCwdTarget(ctx.fs, cwd, signal)
     const panelCurrent = await loadPanelConfig(ctx.fs, cwdTarget, signal)
-    assertPanelWritable(panelCurrent, parts?.panelRevision)
+    assertPanelWritable(panelCurrent, parts.panelRevision)
 
     const repoDesc = await saveRepositoriesConfig(
       ctx.fs,
       cwd,
       scopeId,
-      { revision: parts!.repoRevision, scanDirectories, repositories, repositoryLimit, migrate },
+      { revision: parts.repoRevision, scanDirectories, repositories, repositoryLimit, migrate },
       signal,
     )
 

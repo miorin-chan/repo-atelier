@@ -1,7 +1,7 @@
 /** File reads for a temporary Git view. No edit buffers, patch credentials or arbitrary object lookups. */
 import { createHash } from 'node:crypto'
 import { lstat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { mapLimited } from '@miorin/workspace-repositories/node'
 import { CONTENT_QUERY_MIN } from '../core/content-search.js'
 import { CONCURRENCY } from '../core/concurrency.js'
@@ -47,8 +47,32 @@ function visible(path: string) {
   return !isRepositoryMetadataPath(path)
 }
 
+/** Confirm a candidate stays within `root` without following any parent symlink before statting it. */
+async function containedCandidate(root: string, rel: string, signal: AbortSignal): Promise<string | undefined> {
+  signal.throwIfAborted()
+  if (validateRelPath(rel) !== rel) return undefined
+  const base = resolve(root)
+  const candidate = resolve(base, rel)
+  const diff = relative(base, candidate)
+  if (diff === '' || diff.startsWith('..') || isAbsolute(diff)) return undefined
+  const parts = rel.split('/')
+  let parent = base
+  for (let index = 0; index < parts.length - 1; index += 1) {
+    parent = join(parent, parts[index])
+    try {
+      const info = await lstat(parent)
+      if (info.isSymbolicLink() || !info.isDirectory()) return undefined
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) return undefined
+      throw error
+    }
+  }
+  return candidate
+}
+
 async function fileVersion(root: string, path: string, signal: AbortSignal) {
-  return digest([path, await stamp(join(root, path), signal)])
+  const candidate = await containedCandidate(root, path, signal)
+  return digest([path, candidate === undefined ? undefined : await stamp(candidate, signal)])
 }
 
 /** Only the displayed paths need disk tokens. The index is checked in full independently of the display cap. */

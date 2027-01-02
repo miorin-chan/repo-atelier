@@ -251,8 +251,9 @@ export class StageHistory {
     this.#bytes += bytes
     if (history.records.length > MAX_PER_TREE) this.#dropOldest(root, history)
     while (this.#bytes > MAX_HISTORY_BYTES) {
-      // #add never runs during a replay, so a tree that can be trimmed exists.
+      // #add never runs during a replay; guard in case no trimmable entry remains.
       const trimmable = [...this.#trees].filter(([treeRoot]) => !this.#replaying.has(treeRoot))
+      if (trimmable.length === 0) break
       const oldest = trimmable.reduce((best, pair) => (
         pair[1].records[0].order < best[1].records[0].order ? pair : best
       ))

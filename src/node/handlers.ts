@@ -15,7 +15,7 @@
  * routes with a fake host context, and so `apply` stays thin.
  */
 
-import { basename, dirname, isAbsolute } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 
 import { loadRepositoriesConfig, mapLimited, probeUnlistedHint, requireCwdTarget, scanUnlistedRepositories } from '@miorin/workspace-repositories/node'
 import type { WorkspaceFsDirEntry } from '@miorin/workspace-repositories/node'
@@ -75,7 +75,7 @@ import { createWatchHub, watchClientId } from './watch.js'
 import type { WatchHub, WriteFinish } from './watch.js'
 import { HISTORY, REFS, REPOSITORIES, WORKING } from './watch-repository.js'
 import { newWorktreePath, worktreeInUse, worktreeSessionDirectories, type RecheckTarget, type WorktreeChange } from './worktree-ops.js'
-import { hasGitMarker } from './jujutsu-worktrees.js'
+import { hasGitMarker, readJjPointerTarget } from './jujutsu-worktrees.js'
 import { createGitView, rejectGitView } from './git-view.js'
 import type { Worktree } from './worktrees.js'
 
@@ -1074,10 +1074,15 @@ export function createHandlers(ctx: AtelierHost, {
     // Standard colocated stores have different metadata paths, but own the
     // same primary checkout. Other stores still synchronize by exact identity.
     if (store !== null && repo.vcs === 'git' && basename(store) === '.git') keys.push(dirname(store))
-    if (store !== null && repo.vcs === 'jujutsu' && basename(store) === 'repo' && basename(dirname(store)) === '.jj') {
-      keys.push(dirname(dirname(store)))
+    if (store !== null && repo.vcs === 'jujutsu') {
+      if (basename(store) === 'repo' && basename(dirname(store)) === '.jj') keys.push(dirname(dirname(store)))
+      const gitTarget = await readJjPointerTarget(ctx, join(store, 'store'), 'git_target', signal)
+      if (gitTarget !== null) {
+        keys.push(gitTarget)
+        if (basename(gitTarget) === '.git') keys.push(dirname(gitTarget))
+      }
     }
-    return { store, keys }
+    return { store, keys: [...new Set(keys)] }
   }
 
   /** Run one write under the repository's single-flight lock. */
@@ -1800,7 +1805,7 @@ export function createHandlers(ctx: AtelierHost, {
           throw new VcsError('worktree-stale', 'The checkout has changed. Refresh and choose it again.')
         }
         if (await worktreeInUse(ctx, tree.path, await worktreeSessionDirectories(ctx, signal), signal)) {
-          throw new VcsError('worktree-in-use', 'A DSH session is using this directory.')
+          throw new VcsError('worktree-in-use', 'An active session is using this directory.')
         }
         return tree
       }

@@ -16,6 +16,7 @@ class GitJobs {
   #unconfirmed = 0
 
   acquire(signal: AbortSignal) {
+    signal.throwIfAborted()
     if (this.#unconfirmed === gitJobs || this.#pool.waiting >= gitWaiting) throw busy()
     return this.#pool.acquire(signal)
   }

@@ -427,13 +427,20 @@ export async function readGitOverview(options: GitOverviewOptions): Promise<Over
   ])
   const remotes = [...remoteList].sort()
   if (refsOut.lossy) throw outputTooLarge()
-  let records = refsOut.exitCode === 0 ? parseRefRecords(refsOut.stdout) : []
+  if (refsOut.exitCode !== 0) {
+    throw new VcsError('internal', 'The repository references could not be read.')
+  }
+  let records = parseRefRecords(refsOut.stdout)
   if (records.length > OVERVIEW_REF_MAX) {
     truncated = true
     records = records.slice(0, OVERVIEW_REF_MAX)
   }
-  const tags = tagsOut.exitCode === 0 && !tagsOut.lossy ? tagsOut.stdout.split('\n').filter(line => line !== '').length : 0
-  truncated ||= stashesTruncated
+  if (tagsOut.exitCode !== 0 && !tagsOut.lossy) {
+    throw new VcsError('internal', 'The repository tags could not be read.')
+  }
+  const tagLines = tagsOut.stdout.split('\n')
+  const tags = (tagsOut.lossy ? tagLines.slice(0, -1) : tagLines).filter(line => line !== '').length
+  truncated ||= tagsOut.lossy || stashesTruncated
 
   // Counts are keyed by commit id: a ref name may hold characters a format atom
   // cannot quote, and two pointers on one commit share every count.
