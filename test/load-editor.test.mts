@@ -148,7 +148,7 @@ test('FileView surfaces editor load failures with retry without caching rejectio
       path: 'image.bin',
     }))
     await harness.settle()
-    assert.equal(document.body.querySelector('.vcs-skeleton'), null)
+    assert.ok(document.body.querySelector('.vcs-skeleton') === null)
     assert.ok(document.body.textContent.includes(t('browse.binary')))
   })
 })
