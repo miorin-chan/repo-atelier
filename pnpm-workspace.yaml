@@ -4,5 +4,5 @@
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
-  - '@miorin/workbench-ui@0.1.1'
+  - '@miorin/workbench-ui@0.1.0 || 0.1.1'
   - '@miorin/workspace-repositories@0.1.3'
