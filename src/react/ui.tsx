@@ -14,7 +14,7 @@ import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, S
 import type { Translate } from './translate.js'
 import type { VcsRef } from '../core/protocol.js'
 import type { PanelLayout } from './columns.js'
-import type { DiffStyle } from './diff/inline.js'
+import type { DiffStyle } from '@miorin/workbench-ui/diff'
 import { BATCH_MODE_KEYS } from './sync.js'
 import type { BatchSyncMode } from './sync.js'
 

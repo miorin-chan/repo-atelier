@@ -1,13 +1,14 @@
 /** Keep both the working copy and the selected revision pinned through confirmation. */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { CHANGE_DESCRIPTION_BYTES, recordedDescription } from '../core/change.js'
 import type { ChangeTargetImpact } from '../core/protocol.js'
-import { failureOf, type Api, type ApiFailure, type ChangeCommand } from './api.js'
-import { Dialog } from './Dialog.jsx'
-import { formatCount, shortChangeId, shortSha } from './format.js'
+import type { Api, ApiFailure, ChangeCommand } from './api.js'
+import { Dialog, DialogRevision } from './Dialog.jsx'
+import { formatCount } from './format.js'
 import type { Translate } from './translate.js'
+import { usePreflightInspection } from './usePreflightInspection.js'
 import type { ChangeTargetRequest } from './useRepoActions.js'
-import { uncertainWrite, withSnapshot } from './writeProtection.js'
+import { commonJujutsuFailure, formatWorkspaceList, uncertainWrite, withSnapshot } from './writeProtection.js'
 
 interface Props {
   request: ChangeTargetRequest
@@ -24,31 +25,15 @@ interface Props {
 
 function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
   if (error.affectedWorkspaces?.length) {
-    return t('change.snapshotRisk', { names: new Intl.ListFormat(locale).format(error.affectedWorkspaces) })
+    return t('change.snapshotRisk', { names: formatWorkspaceList(error.affectedWorkspaces, locale) })
   }
   if (error.code === 'worktree-stale') return t('change.expired')
-  if (error.code === 'worktree-dirty') return t('revision.blocked.gitIndex')
-  if (error.code === 'diverged') return t('snapshot.diverged')
-  if (error.code === 'worktree-protected') return t('change.unsafe')
-  if (error.code === 'busy') return t('error.busy')
+  const shared = commonJujutsuFailure(t, error, 'change.snapshotRisk', locale)
+  if (shared !== null) return shared
   if (error.code === 'worktree-partial' || (submitted && uncertainWrite(error))) {
     return t('change.unknown')
   }
   return t('change.error')
-}
-
-function ChangeRevision({ label, id, sha, subject, conflict }: {
-  label: string; id: string; sha: string; subject?: string; conflict?: string
-}) {
-  return (
-    <details className="vcs-dialog-text">
-      <summary tabIndex={0}>{label}{' '}<code>{shortChangeId(id)} · {shortSha(sha)}</code>
-        {conflict && ` · ${conflict}`}
-        {subject && <bdi className="vcs-change-subject">{subject}</bdi>}
-      </summary>
-      <code>{id}</code><br /><code>{sha}</code>
-    </details>
-  )
 }
 
 const labels = {
@@ -69,7 +54,7 @@ function commandFor({ kind, reference }: ChangeTargetRequest, draft: string): Ch
 
 function blockedReason(kind: ChangeTargetRequest['kind'], impact: ChangeTargetImpact, t: Translate, locale?: string) {
   const { head, target, affectedWorkspaces, rewriteWorkspaces, targetImmutable } = impact
-  const names = (items: string[]) => new Intl.ListFormat(locale).format(items)
+  const names = (items: string[]) => formatWorkspaceList(items, locale)
   if (affectedWorkspaces.length) return t('change.snapshotRisk', { names: names(affectedWorkspaces) })
   if (kind === 'edit' || kind === 'describe') {
     if (rewriteWorkspaces.length) {
@@ -97,27 +82,20 @@ function MergeEffects({ impact, t }: { impact: ChangeTargetImpact; t: Translate 
 }
 
 export function ChangeTargetDialog({ request, api, error, busy, blocked, onCancel, onConfirm, onRefusal, t, locale }: Props) {
-  const [impact, setImpact] = useState<ChangeTargetImpact | null>(null)
-  const [failure, setFailure] = useState<ApiFailure | null>(null)
   const [draft, setDraft] = useState('')
   const { repo, head, target, kind, reference } = request
   const describe = kind === 'describe'
   const merge = kind === 'merge'
   const [title, confirm, working] = labels[kind]
+  const inspect = useCallback((_q: ChangeTargetRequest, signal: AbortSignal) => (
+    api.changeTargetImpact(repo, head, target, signal, describe ? 'describe' : undefined)
+  ), [api, describe, head, repo, target])
+  const { current } = usePreflightInspection({ scopeKey: request, query: request, inspect, onError: onRefusal })
+  const impact = current?.status === 'ready' ? current.data : null
+  const failure = current?.status === 'error' ? current.error : null
   useEffect(() => {
-    const controller = new AbortController()
-    void api.changeTargetImpact(repo, head, target, controller.signal, describe ? 'describe' : undefined).then(answer => {
-      if (controller.signal.aborted) return
-      setDraft(answer.description)
-      setImpact(answer)
-    }, reason => {
-      if (controller.signal.aborted) return
-      const failure = failureOf(reason)
-      setFailure(failure)
-      onRefusal(failure)
-    })
-    return () => { controller.abort() }
-  }, [api, repo, head, target, describe, onRefusal])
+    if (impact !== null) setDraft(impact.description)
+  }, [impact])
 
   const changed = impact !== null && describe && recordedDescription(draft) !== recordedDescription(impact.description)
   const tooLong = changed && new TextEncoder().encode(draft).byteLength > CHANGE_DESCRIPTION_BYTES
@@ -135,10 +113,10 @@ export function ChangeTargetDialog({ request, api, error, busy, blocked, onCance
       busyLabel={t(working)} onCancel={onCancel} onSubmit={onSubmit}>
       {!impact ? !reason && <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p> : (
         <>
-          <ChangeRevision label={t(merge ? 'change.firstParent' : 'change.current', { workspace: impact.workspace })}
+          <DialogRevision label={t(merge ? 'change.firstParent' : 'change.current', { workspace: impact.workspace })}
             id={impact.changeId} sha={head} subject={impact.headSubject || t('commit.noDescription')}
             conflict={impact.conflict ? t('status.conflict') : undefined} />
-          <ChangeRevision label={t(merge ? 'change.secondParent' : kind === 'from' ? 'change.parent' : 'change.target')}
+          <DialogRevision label={t(merge ? 'change.secondParent' : kind === 'from' ? 'change.parent' : 'change.target')}
             id={impact.targetChangeId} sha={target} conflict={impact.targetConflict ? t('status.conflict') : undefined}
             subject={describe ? undefined : impact.description.split('\n', 1)[0].trim() || t('commit.noDescription')} />
           {merge && reference && <p className="vcs-dialog-text"><bdi>
@@ -149,10 +127,6 @@ export function ChangeTargetDialog({ request, api, error, busy, blocked, onCance
               <label className="vcs-dialog-label" htmlFor="vcs-change-description">{t('change.description')}</label>
               <textarea id="vcs-change-description" className="vcs-dialog-input" rows={5} data-autofocus={reason ? undefined : ''}
                 value={draft} onChange={event => setDraft(event.currentTarget.value)} readOnly={busy || !!reason}
-                onKeyDown={event => {
-                  const { isComposing, keyCode } = event.nativeEvent
-                  if (event.key === 'Escape' && (isComposing || keyCode === 229)) event.stopPropagation()
-                }}
                 aria-invalid={tooLong || undefined} />
               <p className="vcs-dialog-text">{t('change.descendants', { number: formatCount(impact.descendants, locale) })}</p>
               {tooLong && <p className="vcs-dialog-error" role="alert">{t('change.tooLong')}</p>}

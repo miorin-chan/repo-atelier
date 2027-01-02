@@ -309,6 +309,12 @@ test('every dictionary key is referenced in client or capability sources', () =>
   }
   const sharedDialog = fileURLToPath(new URL('../node_modules/@miorin/workspace-repositories/dist/react/RepositoryConfigDialog.js', import.meta.url))
   scan(readFileSync(sharedDialog, 'utf8'))
+  const sharedDiffDir = fileURLToPath(new URL('../node_modules/@miorin/workbench-ui/dist/diff', import.meta.url))
+  for (const entry of readdirSync(sharedDiffDir, { withFileTypes: true })) {
+    if (entry.isFile() && entry.name.endsWith('.js')) {
+      scan(readFileSync(join(sharedDiffDir, entry.name), 'utf8'))
+    }
+  }
   scan(readFileSync(capabilitiesFile, 'utf8'))
 
   // Keys assembled dynamically through shared status/error/change helpers.

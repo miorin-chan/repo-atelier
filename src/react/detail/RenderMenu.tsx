@@ -16,8 +16,8 @@ import { useFloatingMenu } from '../useFloatingMenu.js'
 import {
   AuthorIcon, CheckIcon, CompareSplitIcon, CursorInViewIcon, RenderIcon, RewrittenLinesIcon, ShowHiddenIcon, StagingLayersIcon, WholeFileIcon, WrapLinesIcon,
 } from '../ui.jsx'
-import { DIFF_STYLES } from '../diff/inline.js'
-import type { DiffStyle } from '../diff/inline.js'
+import { DIFF_STYLES } from '@miorin/workbench-ui/diff'
+import type { DiffStyle } from '@miorin/workbench-ui/diff'
 
 /** The rendering preferences the menu offers. */
 export type RenderOptionId = 'staging' | 'whole' | 'split' | 'wrap' | 'cursor' | 'ignored' | 'pictures'

@@ -6782,7 +6782,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardCheckoutAction')
     assert.equal(body.querySelectorAll('.vcs-button')[1].attributes.get('aria-disabled'), undefined)
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(remoteSubmitted, { local: 'topic', fastForward: true, localTip: tileTopic, localCurrent: false })
+    assert.deepEqual(remoteSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'topic', fastForward: true, localTip: tileTopic, localCurrent: false })
 
     // Editing to a non-existent name hides fast-forward and resets checkbox state.
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'topic-new' } })
@@ -6790,7 +6790,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     assert.ok((body.querySelector('[id="vcs-branch-fast-forward"]')) == null)
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.checkoutRemoteAction')
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(remoteSubmitted, { local: 'topic-new' })
+    assert.deepEqual(remoteSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'topic-new' })
 
     // Typing the current branch shows current-branch fast-forward copy and action label.
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'main' } })
@@ -6801,7 +6801,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     await harness.settle()
     assert.equal(textOf(body.querySelectorAll('.vcs-button')[1]), 'branch.fastForwardAction')
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(remoteSubmitted, { local: 'main', fastForward: true, localTip: tileMain, localCurrent: true })
+    assert.deepEqual(remoteSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'main', fastForward: true, localTip: tileMain, localCurrent: true })
 
     // Typing a branch occupied in another worktree omits the fast-forward checkbox and disables submit.
     body.querySelector('[id="vcs-branch-name"]').props.onChange({ currentTarget: { value: 'busy-branch' } })
@@ -6836,7 +6836,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     await harness.settle()
     assert.equal(body.querySelector('[id="vcs-branch-fast-forward"]')?.props.checked, true)
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(reactiveSubmitted, { local: 'extra', fastForward: true, localTip: tileLoose, localCurrent: false })
+    assert.deepEqual(reactiveSubmitted, { domain: 'branch', kind: 'checkout-remote', local: 'extra', fastForward: true, localTip: tileLoose, localCurrent: false })
 
     // A local tag deletion also respects blocked while keeping Cancel clickable.
     let tagCancelled = 0
@@ -6891,7 +6891,7 @@ test('branch, tag and commit dialogs cover blocked state, delete-remote danger, 
     body.querySelector('[id="vcs-new-branch-checkout"]').props.onChange({ currentTarget: { checked: true } })
     await harness.settle()
     body.querySelector('.vcs-dialog').props.onSubmit({ preventDefault() {} })
-    assert.deepEqual(submitted, { name: 'topic', checkout: true })
+    assert.deepEqual(submitted, { domain: 'commit', kind: 'branch', name: 'topic', checkout: true })
   })
 })
 

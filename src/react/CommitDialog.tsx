@@ -79,9 +79,9 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
 
   const submit = () => {
     if (!canSubmit) return
-    if (request.kind === 'branch') onConfirm({ name: trimmed, checkout })
-    else if (request.kind === 'reset') onConfirm({ mode })
-    else onConfirm({})
+    if (request.kind === 'branch') onConfirm({ domain: 'commit', kind: 'branch', name: trimmed, checkout })
+    else if (request.kind === 'reset') onConfirm({ domain: 'commit', kind: 'reset', mode })
+    else onConfirm({ domain: 'commit', kind: request.kind })
   }
 
   return (

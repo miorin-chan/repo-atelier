@@ -55,7 +55,7 @@ import { UnlessInRow } from './UnlessInRow.jsx'
 import type { FoldedColumn } from '../ColumnHeader.jsx'
 import type { BulkFoldMode, ChangeStage, ChangeTreeControl, DiffFetchResult, OpenTarget, RowExpansion } from './ChangeTree.js'
 import type { ReadingAnchor } from '../state.js'
-import type { LineRange } from '../diff/context.js'
+import type { LineRange } from '@miorin/workbench-ui/diff'
 import type { DiffDisplay } from './DiffRenderMenu.jsx'
 
 /* The arrow turns back on itself: a U-turn, not a corner with a stub. */

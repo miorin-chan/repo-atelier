@@ -1,0 +1,159 @@
+/**
+ * VCS staging rules layered on top of `@miorin/workbench-ui/diff`'s core stylesheet.
+ */
+
+.vcs-diff-hunk-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.1s ease;
+}
+
+.vcs-diff-hunk-header:focus-within .vcs-diff-hunk-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) {
+  .vcs-diff-hunk-header:hover .vcs-diff-hunk-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (hover: none) {
+  .vcs-diff-hunk-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.vcs-diff-hunk-btn {
+  box-sizing: border-box;
+  height: 20px;
+  padding: 0 7px;
+  border: 0.5px solid var(--atelier-alias-border-l2);
+  border-radius: var(--atelier-radius-xs, 4px);
+  background: var(--atelier-alias-bg-layer-1);
+  color: var(--atelier-alias-label-secondary);
+  font-family: var(--atelier-font-family, system-ui, -apple-system, sans-serif);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .vcs-diff-hunk-btn:hover:not([aria-disabled='true']) {
+    border-color: var(--atelier-alias-border-l3, var(--atelier-alias-border-l2));
+    background: var(--atelier-alias-interactive-bg-hover);
+    color: var(--atelier-alias-label-primary);
+  }
+}
+
+.vcs-diff-hunk-btn[aria-disabled='true'],
+.vcs-diff-selection-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.vcs-diff-number-stageable {
+  position: relative;
+  cursor: pointer;
+}
+
+.vcs-diff-number-text {
+  display: inline-block;
+}
+
+.vcs-diff-line-stage {
+  position: absolute;
+  inset: 0 0 0 3px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--vcs-diff-marker, var(--atelier-alias-label-primary));
+  cursor: pointer;
+  opacity: 0;
+}
+
+.vcs-diff-line-stage-icon {
+  width: 12px;
+  height: 12px;
+}
+
+@media (hover: hover) {
+  .vcs-diff-number-stageable:hover .vcs-diff-number-text {
+    opacity: 0;
+  }
+
+  .vcs-diff-number-stageable:hover .vcs-diff-line-stage {
+    opacity: 1;
+  }
+
+  .vcs-diff-number-stageable:hover .vcs-diff-line-stage:not([aria-disabled='true']) {
+    background: color-mix(in srgb, var(--vcs-diff-marker, var(--atelier-alias-brand-primary)) 16%, transparent);
+  }
+}
+
+.vcs-diff-line-stage[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.35;
+}
+
+[data-line-selected] {
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--atelier-alias-state-business-primary) 12%, transparent);
+}
+
+.vcs-diff-body[data-selecting-side='left'] [data-diff-side='right'],
+.vcs-diff-body[data-selecting-side='right'] [data-diff-side='left'] {
+  user-select: none;
+}
+
+.vcs-diff-selection-bar {
+  position: absolute;
+  right: 12px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--atelier-radius-md, 12px);
+  background: var(--atelier-alias-bg-layer-2, var(--atelier-alias-bg-layer-1));
+  box-shadow: var(--atelier-elevation-panel);
+}
+
+.vcs-diff-selection-bar .vcs-diff-selection-btn {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+.vcs-diff-selection-btn[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.45;
+  --atelier-alias-interactive-bg-hover: transparent;
+  --atelier-alias-button-primary-bg-hover: var(--atelier-alias-button-primary-bg);
+}
+
+.vcs-diff-line[data-stage-state='unstaged'] > .vcs-diff-number:first-of-type,
+.vcs-diff-side-line[data-stage-state='unstaged'] > .vcs-diff-number:first-of-type,
+.vcs-diff-cell[data-stage-state='unstaged'] > .vcs-diff-number:first-of-type {
+  box-shadow: none;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    var(--vcs-diff-marker) 0 4px,
+    transparent 4px 7px
+  );
+  background-position: left top;
+  background-size: 3px 100%;
+  background-repeat: no-repeat;
+}

@@ -1,20 +1,21 @@
 /** Repository-wide ref lookup. Only an explicit remote check contacts a server. */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
 import type { RefEntry, RefKind, RefListing, TagDetail } from '../core/refs.js'
 import type { Api, ApiFailure } from './api.js'
 import { ApiError } from './api.js'
+import { BrowserRow, menuPointAtAnchor, moveInList } from './BrowserList.jsx'
 import { Dialog, DialogSelect } from './Dialog.jsx'
 import { errorMessage, formatDateTime, shortSha } from './format.js'
-import { anchorMenuPoint, isContextMenuKey, unmodified } from './keys.js'
 import { PointMenu } from './PointMenu.jsx'
 import type { MenuPoint } from './PointMenu.jsx'
 import { Input, SearchIcon, SegmentedControl, StateDot, Tooltip } from './primitives.js'
 import type { RefBrowserProps, RefChoice, RefTarget } from './ref-management.js'
 import type { Translate } from './translate.js'
-import { Button, CheckIcon, CopyIcon, IconButton, MoreIcon, PlusIcon, RemoveIcon } from './ui.jsx'
+import { Button, CheckIcon, CopyIcon, IconButton, PlusIcon, RemoveIcon } from './ui.jsx'
 import { EXACT_BATCH, useRead, useRefPages, type ExactNames, type ReadResult } from './useRefReads.js'
+
+export { moveInList }
 
 type RemoteTag = Extract<RefTarget, { kind: 'remote-tag' }>
 type LocalTag = Extract<RefEntry, { kind: 'tag' }>
@@ -76,8 +77,7 @@ function menuLabel(t: Translate, row: Row) {
 }
 
 function atAnchor(anchor: HTMLElement): MenuPoint {
-  const { clientX, clientY } = anchorMenuPoint(anchor)
-  return { x: clientX, y: clientY }
+  return menuPointAtAnchor(anchor)
 }
 
 interface RowProps {
@@ -100,44 +100,23 @@ function RefRow({ row, t, snapshot, onLocate, open }: RowProps & { row: Row }) {
   const description = [current && t('branch.current'), upstream, checkout, status, sha ? t('tile.openTimeline') : label]
     .filter(Boolean).join(' · ')
   return (
-    <div
-      className="vcs-ref-row"
-      onContextMenu={event => {
-        event.preventDefault()
-        event.stopPropagation()
-        const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('.vcs-ref-name, .vcs-ref-more'))
-        const anchor = controls.find(control => control.contains(event.target as Node)) ?? controls[0]
-        if (anchor) open(row, anchor, { x: event.clientX, y: event.clientY })
-      }}
-      onKeyDown={event => {
-        if (!isContextMenuKey(event)) return
-        event.preventDefault()
-        event.stopPropagation()
-        open(row, event.target as HTMLElement)
-      }}
+    <BrowserRow
+      label={row.name}
+      tooltip={`${row.name}\n${row.oid}`}
+      current={current}
+      description={description}
+      menuLabel={label}
+      onActivate={anchor => { if (sha) onLocate(sha); else open(row, anchor) }}
+      onOpenMenu={(anchor, point) => { open(row, anchor, point) }}
     >
-      <Tooltip label={`${row.name}\n${row.oid}`} side="top" maxWidth={380}>
-        <button
-          type="button" className="vcs-menu-item vcs-ref-name" aria-label={row.name}
-          aria-current={current || undefined} aria-description={description} aria-keyshortcuts="Shift+F10"
-          onClick={event => { if (sha) onLocate(sha); else open(row, event.currentTarget) }}
-        >
-          {current ? <CheckIcon /> : null}
-          <span className="vcs-ref-row-name">{row.kind === 'remote' ? row.branch : row.name}</span>
-          <span className="vcs-ref-row-info">
-            {upstream ? <span>{upstream}</span> : <code>{shortSha(sha ?? row.oid)}</code>}
-            {checkout && <span>{checkout}</span>}
-            {status && <span data-different={(row.kind === 'tag' && remote && remote.oid !== row.oid) || undefined}>{status}</span>}
-          </span>
-        </button>
-      </Tooltip>
-      <Tooltip label={label} side="top">
-        <button
-          type="button" className="vcs-icon-button vcs-ref-more" aria-label={label} aria-haspopup="menu"
-          onClick={event => { open(row, event.currentTarget) }}
-        ><MoreIcon /></button>
-      </Tooltip>
-    </div>
+      {current ? <CheckIcon /> : null}
+      <span className="vcs-ref-row-name">{row.kind === 'remote' ? row.branch : row.name}</span>
+      <span className="vcs-ref-row-info">
+        {upstream ? <span>{upstream}</span> : <code>{shortSha(sha ?? row.oid)}</code>}
+        {checkout && <span>{checkout}</span>}
+        {status && <span data-different={(row.kind === 'tag' && remote && remote.oid !== row.oid) || undefined}>{status}</span>}
+      </span>
+    </BrowserRow>
   )
 }
 
@@ -180,26 +159,6 @@ function LocalRows({ entries, ...props }: RowProps & { entries: RefEntry[] }) {
       {rows.map(row => <RefRow key={row.ref} {...props} row={row} />)}
     </div>
   ))
-}
-
-export function moveInList(event: KeyboardEvent<HTMLElement>, list: HTMLElement | null, fromSearch = false) {
-  if (!list || !unmodified(event) || event.shiftKey || event.nativeEvent?.isComposing) return
-  const { key } = event
-  if (fromSearch && key !== 'ArrowUp' && key !== 'ArrowDown') return
-  const names = Array.from(list.querySelectorAll<HTMLElement>('.vcs-ref-name'))
-  const index = names.findIndex(name => name.parentElement?.contains(event.target as Node))
-  if (!fromSearch && index < 0) return
-  const position = key === 'Home' ? 0 : key === 'End' ? names.length - 1
-    : key === 'ArrowDown' ? Math.min(index + 1, names.length - 1)
-    : key === 'ArrowUp' ? fromSearch ? names.length - 1 : Math.max(0, index - 1)
-    : key === 'ArrowLeft' || key === 'ArrowRight' ? index : -1
-  const name = names[position]
-  if (!name) return
-  event.preventDefault()
-  event.stopPropagation()
-  const toMenu = key === 'ArrowRight' || (key !== 'ArrowLeft' && !fromSearch && event.target !== names[index])
-  const target = toMenu ? name.parentElement?.querySelector<HTMLElement>('.vcs-ref-more') : name
-  target?.focus()
 }
 
 function TagDetails({ tag, t, repo, close }: { tag: DetailedTag; t: Translate; repo: string; close: () => void }) {

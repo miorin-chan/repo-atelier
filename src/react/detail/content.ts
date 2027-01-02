@@ -12,7 +12,7 @@
 
 import type { ContentTarget, DiffTarget, FileContent } from '../api.js'
 import type { VcsFileDiff, VcsTextDiff } from '../diff/FileDiff.js'
-import { sameContent } from '../diff/context.js'
+import { sameContent } from '@miorin/workbench-ui/diff'
 
 /** Texts kept, and the characters they may hold together. */
 const CACHE_ENTRIES = 200

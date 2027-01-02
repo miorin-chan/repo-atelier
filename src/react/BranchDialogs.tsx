@@ -113,12 +113,13 @@ export function BranchDialog({
 
   const submit = () => {
     if (!canSubmit) return
-    if (request.kind === 'rename') onConfirm({ name: trimmed })
+    if (request.kind === 'rename') onConfirm({ domain: 'branch', kind: 'rename', name: trimmed })
     else if (request.kind === 'checkout-remote') {
       setSubmittedLocal(trimmed)
-      onConfirm(fastForward && confirmed ? { local: trimmed, fastForward: true, localTip: confirmed.sha, localCurrent: confirmed.current }
-        : { local: trimmed })
-    } else onConfirm({})
+      onConfirm(fastForward && confirmed
+        ? { domain: 'branch', kind: 'checkout-remote', local: trimmed, fastForward: true, localTip: confirmed.sha, localCurrent: confirmed.current }
+        : { domain: 'branch', kind: 'checkout-remote', local: trimmed })
+    } else onConfirm({ domain: 'branch', kind: request.kind })
   }
 
   return (

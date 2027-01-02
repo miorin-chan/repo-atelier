@@ -5,7 +5,7 @@ import test from 'node:test'
 import {
   CONTEXT_FILES_MAX, CONTEXT_STEP, diffGaps, expandRange, knownLineCount, lastHunkLine, layoutGaps, normalizeRanges,
   pieceActions, rangeLines, sameContent, textLines, wholeFileRanges, withContext,
-} from '../dist/react/diff/context.js'
+} from '@miorin/workbench-ui/diff'
 import {
   cachedContent, canFillGaps, clearContentCache, contentKey, contentTarget, isFileContent, rememberContent,
 } from '../dist/react/detail/content.js'

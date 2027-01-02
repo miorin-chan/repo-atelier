@@ -1,15 +1,16 @@
 /** One confirmation for a pinned revision and its freshly inspected rewrite options. */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
 import type { RevisionImpact, RevisionPoint, RevisionQuery, RevisionWrite } from '../core/revision.js'
-import { failureOf, type Api, type ApiFailure, type CommitNode } from './api.js'
-import { Dialog, DialogTextInput } from './Dialog.jsx'
+import type { Api, ApiFailure, CommitNode } from './api.js'
+import { Dialog, DialogRevision, DialogTextInput } from './Dialog.jsx'
 import { formatCount, shortChangeId, shortSha } from './format.js'
 import { Checkbox, Tooltip } from './primitives.js'
 import type { Translate } from './translate.js'
 import { Button } from './ui.jsx'
+import { usePreflightInspection } from './usePreflightInspection.js'
 import type { RevisionRequest } from './useRepoActions.js'
-import { withSnapshot } from './writeProtection.js'
+import { commonJujutsuFailure, formatWorkspaceList, sharedWorkspaceRefusal, withSnapshot } from './writeProtection.js'
 
 interface Props {
   request: RevisionRequest
@@ -25,34 +26,15 @@ interface Props {
   locale?: string
 }
 
-function keepComposition(event: KeyboardEvent) {
-  if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.stopPropagation()
-}
-
-/** Keep the source visible as options change, but never submit a previous answer, even after toggling back. */
-function useInspection(api: Api, repo: string, query: RevisionQuery) {
-  const [answer, setAnswer] = useState<{ query: RevisionQuery; impact?: RevisionImpact; failure?: ApiFailure }>()
-  useEffect(() => {
-    const controller = new AbortController()
-    void api.revisionImpact(repo, query, controller.signal).then(impact => {
-      if (!controller.signal.aborted) setAnswer({ query, impact })
-    }, reason => {
-      if (!controller.signal.aborted) setAnswer({ query, failure: failureOf(reason) })
-    })
-    return () => controller.abort()
-  }, [api, repo, query])
-  return { previous: answer?.impact, current: answer?.query === query ? answer : undefined }
-}
-
 function Revision({ label, point, t }: { label: string; point: RevisionPoint; t: Translate }) {
   return (
-    <details className="vcs-dialog-text">
-      <summary tabIndex={0}>{label}{' '}<code>{shortChangeId(point.changeId)} · {shortSha(point.sha)}</code>
-        {point.conflict && ` · ${t('status.conflict')}`}
-        <bdi className="vcs-change-subject">{point.description.split('\n', 1)[0].trim() || t('commit.noDescription')}</bdi>
-      </summary>
-      <code>{point.changeId}</code><br /><code>{point.sha}</code>
-    </details>
+    <DialogRevision
+      label={label}
+      id={point.changeId}
+      sha={point.sha}
+      conflict={point.conflict ? t('status.conflict') : undefined}
+      subject={point.description.split('\n', 1)[0].trim() || t('commit.noDescription')}
+    />
   )
 }
 
@@ -84,7 +66,7 @@ function Destination({ commits, query, source, value, onChange, disabled, t }: {
     <>
       <label className="vcs-dialog-label" htmlFor="vcs-revision-destination">{t('revision.destination')}</label>
       <DialogTextInput id="vcs-revision-destination" ref={input} autoFocusTarget value={value} readOnly={disabled}
-        placeholder={t('revision.search')} onKeyDown={keepComposition}
+        placeholder={t('revision.search')}
         onChange={event => { setLimit(PAGE_SIZE); onChange(event.currentTarget.value) }} />
       {!destination && (matches.length ? (
         <ul className="vcs-revision-candidates" aria-label={t('revision.destination')}>
@@ -111,7 +93,6 @@ function Destination({ commits, query, source, value, onChange, disabled, t }: {
 function Effects({ query, impact, t, locale }: { query: RevisionQuery; impact: RevisionImpact; t: Translate; locale?: string }) {
   const { source, destination, affected, mayAbandon } = impact
   const { action, retainBookmarks } = query
-  const names = new Intl.ListFormat(locale)
   const sourceNote = impact.blocked && impact.blocked !== 'destination' ? 'revision.bookmarks'
     : action === 'abandon' ? (retainBookmarks ? 'revision.moveBookmarks' : 'revision.deleteBookmarks')
     : action === 'squash' ? 'revision.squashBookmarks' : action === 'split' ? 'revision.splitBookmarks' : 'revision.bookmarks'
@@ -123,8 +104,8 @@ function Effects({ query, impact, t, locale }: { query: RevisionQuery; impact: R
       {query.target === query.head && (action === 'abandon' || action === 'squash') &&
         <p className="vcs-dialog-text">{t('revision.replaceHead')}</p>}
       {query.target === query.head && action === 'split' && <p className="vcs-dialog-text">{t('revision.splitHead')}</p>}
-      {source.bookmarks.length > 0 && <p className="vcs-dialog-text">{t(sourceNote, { names: names.format(source.bookmarks) })}</p>}
-      {others.size > 0 && <p className="vcs-dialog-text">{t('revision.bookmarks', { names: names.format(others) })}</p>}
+      {source.bookmarks.length > 0 && <p className="vcs-dialog-text">{t(sourceNote, { names: formatWorkspaceList(source.bookmarks, locale) })}</p>}
+      {others.size > 0 && <p className="vcs-dialog-text">{t('revision.bookmarks', { names: formatWorkspaceList(others, locale) })}</p>}
       <p className="vcs-dialog-text">{t('revision.affected', { number: formatCount(affected, locale) })}
         {affected > 0 && ` ${t('revision.tags')}`} {t('revision.conflicts')}</p>
     </>
@@ -132,12 +113,9 @@ function Effects({ query, impact, t, locale }: { query: RevisionQuery; impact: R
 }
 
 function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale?: string) {
-  if (error.code === 'diverged') return t('snapshot.diverged')
-  if (error.code === 'worktree-dirty') return t('revision.blocked.gitIndex')
   if (error.code === 'worktree-stale') return t('revision.expired')
-  if (error.code === 'worktree-protected') return error.affectedWorkspaces?.length
-    ? t('revision.blocked.shared', { names: new Intl.ListFormat(locale).format(error.affectedWorkspaces) }) : t('change.unsafe')
-  if (error.code === 'busy') return t('error.busy')
+  const shared = commonJujutsuFailure(t, error, 'revision.blocked.shared', locale)
+  if (shared !== null) return shared
   if (submitted && error.code !== 'worktree-failed') return t('change.unknown')
   return t('change.error')
 }
@@ -145,8 +123,7 @@ function failureText(error: ApiFailure, submitted: boolean, t: Translate, locale
 function blockReason(query: RevisionQuery, impact: RevisionImpact, t: Translate, locale?: string) {
   const { blocked, source, affectedWorkspaces } = impact
   if (blocked === 'unknown') return t('change.unsafe')
-  if (blocked === 'shared' || affectedWorkspaces.length) return affectedWorkspaces.length
-    ? t('revision.blocked.shared', { names: new Intl.ListFormat(locale).format(affectedWorkspaces) }) : t('change.unsafe')
+  if (blocked === 'shared' || affectedWorkspaces.length) return sharedWorkspaceRefusal(t, 'revision.blocked.shared', affectedWorkspaces, locale)
   if (blocked === 'conflict' && source.bookmarks.length && source.parents.length > 1
     && (query.action === 'squash' || query.retainBookmarks)) return t('revision.multipleParents')
   if (blocked) return t(`revision.blocked.${blocked}`)
@@ -182,14 +159,16 @@ export function RevisionDialog({ request, api, commits, error, busy, blocked, on
   const query = useMemo(() => ({ action, head, target, ...(destination && { destination }),
     ...(descendants && { descendants }), ...(retainBookmarks && { retainBookmarks }),
   }), [action, head, target, destination, descendants, retainBookmarks])
-  const { current, previous } = useInspection(api, repo, query)
+  const inspect = useCallback((next: RevisionQuery, signal: AbortSignal) => api.revisionImpact(repo, next, signal), [api, repo])
+  const { current, previous } = usePreflightInspection({ scopeKey: repo, query, inspect })
+  const impact = current?.status === 'ready' ? current.data : undefined
+  const inspectFailure = current?.status === 'error' ? current.error : undefined
   useEffect(() => {
-    if (current?.failure) onRefusal?.(current.failure)
-    else if (current?.impact?.blocked === 'gitIndex') onRefusal?.({ code: 'worktree-dirty' })
-    else if (current?.impact?.blocked === 'unknown') onRefusal?.({ code: 'worktree-protected' })
-  }, [current, onRefusal])
-  const impact = current?.impact
-  const failure = error ?? current?.failure
+    if (inspectFailure) onRefusal?.(inspectFailure)
+    else if (impact?.blocked === 'gitIndex') onRefusal?.({ code: 'worktree-dirty' })
+    else if (impact?.blocked === 'unknown') onRefusal?.({ code: 'worktree-protected' })
+  }, [impact, inspectFailure, onRefusal])
+  const failure = error ?? inspectFailure
   const locked = busy || !!error || failure?.code === 'worktree-stale'
   const reason = failure ? failureText(failure, !!error, t, locale) : impact ? blockReason(query, impact, t, locale) : null
   const choosing = !failure && impact?.blocked === 'destination' && !destination && pickDestination
@@ -245,7 +224,7 @@ export function RevisionDialog({ request, api, commits, error, busy, blocked, on
           {t(split ? 'revision.splitDescription' : 'revision.combinedDescription')}
         </label>
         <textarea className="vcs-dialog-input" id="vcs-revision-description" rows={split ? 3 : 5} readOnly={locked}
-          value={description} aria-invalid={tooLong || undefined} onKeyDown={keepComposition}
+          value={description} aria-invalid={tooLong || undefined}
           onChange={event => setDrafts({ ...drafts, [draftKey]: event.currentTarget.value })} />
       </>}
       {!current && <p className="vcs-dialog-busy" role="status">{t('change.inspect')}</p>}

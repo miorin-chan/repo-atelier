@@ -7,6 +7,11 @@
  * every reference resolves against that subtree's variables.
  */
 
+import {
+  normalizeTokenPrefix as normalizePrefix,
+  tokenVar as formatTokenVar,
+  withTokenPrefix as rewriteTokenPrefix,
+} from '@miorin/workbench-ui/theme'
 import { createContext, useCallback, useContext } from 'react'
 
 /** The prefix the panel's sources write token references with. */
@@ -14,9 +19,7 @@ export const ATELIER_TOKEN_PREFIX = '--atelier-'
 
 /** Normalize a host token prefix so it ends with `-`, falling back to {@link ATELIER_TOKEN_PREFIX} when empty. */
 export function normalizeTokenPrefix(prefix: string): string {
-  const trimmed = prefix.trim()
-  if (trimmed === '') return ATELIER_TOKEN_PREFIX
-  return trimmed.endsWith('-') ? trimmed : `${trimmed}-`
+  return normalizePrefix(prefix, ATELIER_TOKEN_PREFIX)
 }
 
 /** Active CSS custom property prefix for the enclosing React subtree. */
@@ -35,10 +38,10 @@ export function useTokenVar(): (name: string) => string {
 
 /** A `var()` reference to one token, such as `alias-bg-base`. */
 export function tokenVar(name: string, prefix: string = ATELIER_TOKEN_PREFIX): string {
-  return `var(${normalizeTokenPrefix(prefix)}${name})`
+  return formatTokenVar(name, prefix, ATELIER_TOKEN_PREFIX)
 }
 
 /** Rewrite a stylesheet's token references to another prefix. */
 export function withTokenPrefix(css: string, prefix: string): string {
-  return css.replaceAll(ATELIER_TOKEN_PREFIX, normalizeTokenPrefix(prefix))
+  return rewriteTokenPrefix(css, prefix, ATELIER_TOKEN_PREFIX, ATELIER_TOKEN_PREFIX)
 }

@@ -36,7 +36,7 @@ import {
   commitBranchRelation, authorChanges, indexCommits, messageBody, reachableCommits,
 } from '../dist/react/history/commits.js'
 import { fakeStorage } from './.helpers/keyboard-harness.mts'
-import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX } from '../dist/react/diff/context.js'
+import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX } from '@miorin/workbench-ui/diff'
 
 test('defaultState is fresh each time', () => {
   const first = defaultState()

@@ -1,20 +1,15 @@
 /**
- * The modal shell shared by branch and tag action dialogs.
- *
- * It sits over the panel, labels itself with the caller's heading, moves focus
- * to the marked control on mount, keeps Tab inside, and closes on Escape or a
- * backdrop press unless a write is already running. The caller supplies the
- * heading, body, and buttons; this component owns only the focus, dismissal,
- * and form semantics those dialogs share.
+ * The modal shell shared by action dialogs, wrapping
+ * `@miorin/workbench-ui/dialog`'s focus-trapped, IME-safe `ModalDialog`.
  */
 
-import { forwardRef, useEffect, useRef } from 'react'
-import type { InputHTMLAttributes, KeyboardEvent, PointerEvent, ReactNode, Ref, SelectHTMLAttributes } from 'react'
-import type { Translate } from './translate.js'
-
+import { ModalDialog } from '@miorin/workbench-ui/dialog'
+import { forwardRef } from 'react'
+import type { InputHTMLAttributes, ReactNode, Ref, SelectHTMLAttributes } from 'react'
 import type { ApiFailure } from './api.js'
-import { errorMessage } from './format.js'
+import { errorMessage, shortChangeId, shortSha } from './format.js'
 import { Input, StateDot, Tooltip } from './primitives.js'
+import type { Translate } from './translate.js'
 import { Button, Chevron } from './ui.jsx'
 
 /** Show the same source commit wherever a history action opens. */
@@ -26,12 +21,45 @@ export function DialogCommit({ id, subject }: { id: string; subject: string }) {
   )
 }
 
-/** Elements a Tab press may land on inside the dialog. */
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+/** Expandable revision summary showing short change id, SHA, optional conflict marker, and subject. */
+export function DialogRevision({
+  label, id, sha, subject, conflict,
+}: {
+  label: string
+  id: string
+  sha: string
+  subject?: string | undefined
+  conflict?: string | undefined
+}) {
+  return (
+    <details className="vcs-dialog-text">
+      <summary tabIndex={0}>
+        {label}{' '}<code>{shortChangeId(id)} · {shortSha(sha)}</code>
+        {conflict ? ` · ${conflict}` : null}
+        {subject !== undefined ? <bdi className="vcs-change-subject">{subject}</bdi> : null}
+      </summary>
+      <code>{id}</code><br /><code>{sha}</code>
+    </details>
+  )
+}
 
-/** An autofocus target that may also be a text input, which can select its text. */
-interface FocusTarget extends HTMLElement {
-  select?: () => void
+/** Collapsible list of commit SHAs used inside Jujutsu preflight dialogs. */
+export function DialogCommitList({ label, commits }: { label: string; commits: readonly string[] }) {
+  return (
+    <div className="vcs-dialog-text">
+      {label}
+      <ul className="vcs-name-commits">
+        {commits.map(sha => (
+          <li key={sha}>
+            <details>
+              <summary tabIndex={0}><code>{shortSha(sha)}</code></summary>
+              <code>{sha}</code>
+            </details>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 /** One modal dialog: its identity, dismissal, and submit handlers. */
@@ -58,104 +86,64 @@ export interface DialogProps {
   className?: string
 }
 
-/** Render one modal dialog. */
+/** Render one modal dialog backed by `ModalDialog`. */
 export function Dialog({
   titleId, title, repo, busy, blocked = false, error, busyLabel, t, extraAction,
   cancelRef, cancelAutofocus = false, cancelAriaDisabled = false, canSubmit = false, danger = false, confirmLabel,
   onCancel, onSubmit, children, className = '',
 }: DialogProps) {
-  const rootRef = useRef<HTMLFormElement | null>(null)
-
-  useEffect(() => {
-    const root = rootRef.current
-    if (root === null) return
-    const target = root.querySelector<FocusTarget>('[data-autofocus]') ?? root.querySelector<FocusTarget>(FOCUSABLE)
-    target?.focus()
-    if (target?.tagName === 'INPUT') target.select?.()
-  }, [])
-
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      if (!busy) onCancel()
-      return
-    }
-    if (event.key !== 'Tab') return
-    const items = Array.from(rootRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [])
-    if (items.length === 0) return
-    const index = items.findIndex(item => item === document.activeElement)
-    if (event.shiftKey && index <= 0) {
-      event.preventDefault()
-      items[items.length - 1]?.focus()
-    } else if (!event.shiftKey && (index < 0 || index === items.length - 1)) {
-      event.preventDefault()
-      items[0]?.focus()
-    }
-  }
-
   return (
-    <div
-      className="vcs-dialog-layer"
-      onPointerDown={(event: PointerEvent<HTMLDivElement>) => {
-        if (event.target === event.currentTarget && !busy) onCancel()
-      }}
-      onKeyDown={onKeyDown}
+    <ModalDialog
+      titleId={titleId}
+      busy={busy}
+      layerClassName="vcs-dialog-layer"
+      dialogClassName="vcs-dialog"
+      className={className}
+      onCancel={onCancel}
+      onSubmit={onSubmit}
     >
-      <form
-        ref={rootRef}
-        className={className ? `vcs-dialog ${className}` : 'vcs-dialog'}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        onSubmit={event => {
-          event.preventDefault()
-          if (!busy) onSubmit()
-        }}
-      >
-        {title !== undefined ? <h2 className="vcs-dialog-title" id={titleId}>{title}</h2> : null}
-        {repo !== undefined ? <p className="vcs-dialog-text"><code>{repo}</code></p> : null}
-        {children}
-        {confirmLabel !== undefined && t !== undefined ? (
-          <>
-            {error !== null && error !== undefined ? (
-              <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p>
-            ) : null}
-            {busy && busyLabel !== undefined ? (
-              <p className="vcs-dialog-busy" role="status">
-                <StateDot state="ongoing" size={12} />
-                {busyLabel}
-              </p>
-            ) : null}
-            {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
-            <div className="vcs-dialog-actions">
-              {extraAction}
-              <Button
-                ref={cancelRef}
-                variant="outline"
-                size="sm"
-                data-autofocus={cancelAutofocus ? '' : undefined}
-                disabled={cancelAriaDisabled ? undefined : busy}
-                aria-disabled={cancelAriaDisabled && busy ? true : undefined}
-                onClick={cancelAriaDisabled ? () => { if (!busy) onCancel() } : onCancel}
-              >
-                {t('branch.cancel')}
-              </Button>
-              <Button
-                type="submit"
-                variant={danger ? 'outline' : 'primary'}
-                size="sm"
-                className={danger ? 'vcs-button-danger' : undefined}
-                aria-disabled={!canSubmit || undefined}
-                aria-busy={busy || undefined}
-              >
-                {confirmLabel}
-              </Button>
-            </div>
-          </>
-        ) : null}
-      </form>
-    </div>
+      {title !== undefined ? <h2 className="vcs-dialog-title" id={titleId}>{title}</h2> : null}
+      {repo !== undefined ? <p className="vcs-dialog-text"><code>{repo}</code></p> : null}
+      {children}
+      {confirmLabel !== undefined && t !== undefined ? (
+        <>
+          {error !== null && error !== undefined ? (
+            <p className="vcs-dialog-error" role="alert">{errorMessage(t, error)}</p>
+          ) : null}
+          {busy && busyLabel !== undefined ? (
+            <p className="vcs-dialog-busy" role="status">
+              <StateDot state="ongoing" size={12} />
+              {busyLabel}
+            </p>
+          ) : null}
+          {!busy && blocked ? <p className="vcs-dialog-busy" role="status">{t('error.busy')}</p> : null}
+          <div className="vcs-dialog-actions">
+            {extraAction}
+            <Button
+              ref={cancelRef}
+              variant="outline"
+              size="sm"
+              data-autofocus={cancelAutofocus ? '' : undefined}
+              disabled={cancelAriaDisabled ? undefined : busy}
+              aria-disabled={cancelAriaDisabled && busy ? true : undefined}
+              onClick={cancelAriaDisabled ? () => { if (!busy) onCancel() } : onCancel}
+            >
+              {t('branch.cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant={danger ? 'outline' : 'primary'}
+              size="sm"
+              className={danger ? 'vcs-button-danger' : undefined}
+              aria-disabled={!canSubmit || undefined}
+              aria-busy={busy || undefined}
+            >
+              {confirmLabel}
+            </Button>
+          </div>
+        </>
+      ) : null}
+    </ModalDialog>
   )
 }
 

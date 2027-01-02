@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { compareLine, isDiffStyle, isLocalChange, pairRewrites, sliceSpans } from '../dist/react/diff/inline.js'
+import { compareLine, isDiffStyle, isLocalChange, pairRewrites, sliceSpans } from '@miorin/workbench-ui/diff'
 
 /** A comparison as text: `[-old-]` and `{+new+}` around the parts one side alone has. */
 function marked(segments) {

@@ -1,8 +1,8 @@
 /** One modal for saving, applying, recovering, or discarding a Git stash. */
 
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import type { Translate } from './translate.js'
-import type { StashCheck, StashDetail, StashRequest } from '../core/stash-types.js'
+import type { StashDetail, StashRequest } from '../core/stash-types.js'
 import { STASH_MESSAGE_MAX } from '../core/stash-types.js'
 import type { Api, ApiFailure } from './api.js'
 import { failureOf } from './api.js'
@@ -12,6 +12,7 @@ import { formatPlural, shortSha } from './format.js'
 import { Checkbox, Tooltip } from './primitives.js'
 import { STASH_BLOCK_COPY, stashCheckView } from './stash.js'
 import { Button, CheckIcon, LineStat, RefBadge } from './ui.jsx'
+import { usePreflightInspection } from './usePreflightInspection.js'
 import type { StashDialogRequest } from './useRepoActions.js'
 
 const COPY = {
@@ -78,8 +79,7 @@ export function StashDialog({
   const [restoreIndex, setRestoreIndex] = useState(true)
   const [dropAfter, setDropAfter] = useState(true)
   const [name, setName] = useState('')
-  const [preview, setPreview] = useState<StashCheck | null>(null)
-  const [previewError, setPreviewError] = useState<ApiFailure | null>(null)
+  const [detailError, setDetailError] = useState<ApiFailure | null>(null)
   const sha = target?.sha
   const canRestoreIndex = kind === 'apply' && (detail?.staged ?? 0) > 0
   const index = canRestoreIndex && restoreIndex
@@ -90,30 +90,30 @@ export function StashDialog({
     const controller = new AbortController()
     api.stash(repo, sha, controller.signal).then(({ stash }) => {
       if (!controller.signal.aborted) setDetail(stash)
-    }).catch(error => {
+    }).catch(err => {
       if (controller.signal.aborted) return
-      const failure = failureOf(error)
-      setPreviewError(failure)
+      const failure = failureOf(err)
+      setDetailError(failure)
       if (failure.code === 'stash-missing') onMissing(repo)
     })
     return () => { controller.abort() }
   }, [api, cachedDetail, kind, onMissing, repo, sha])
 
-  useEffect(() => {
-    if (mode === null || sha === undefined) return undefined
-    const controller = new AbortController()
-    setPreview(null)
-    setPreviewError(null)
-    api.stashCheck(repo, sha, mode, index, controller.signal).then(result => {
-      if (!controller.signal.aborted) setPreview(result)
-    }).catch(error => {
-      if (controller.signal.aborted) return
-      const failure = failureOf(error)
-      setPreviewError(failure)
-      if (failure.code === 'stash-missing') onMissing(repo)
-    })
-    return () => { controller.abort() }
-  }, [api, index, mode, onMissing, repo, sha])
+  const checkKey = mode !== null && sha !== undefined ? `${mode}:${sha}:${index}` : null
+  const inspectCheck = useCallback((_key: string, signal: AbortSignal) => (
+    api.stashCheck(repo, sha!, mode!, index, signal)
+  ), [api, index, mode, repo, sha])
+  const onCheckError = useCallback((failure: ApiFailure) => {
+    if (failure.code === 'stash-missing') onMissing(repo)
+  }, [onMissing, repo])
+  const { current: checkOutcome } = usePreflightInspection({
+    scopeKey: `${repo}:${sha ?? ''}`,
+    query: checkKey,
+    inspect: inspectCheck,
+    onError: onCheckError,
+  })
+  const preview = checkOutcome?.status === 'ready' ? checkOutcome.data : null
+  const previewError = detailError ?? (checkOutcome?.status === 'error' ? checkOutcome.error : null)
 
   const view = stashCheckView(preview, error?.stashBlock)
   const failure = previewError ?? (error?.stashBlock === undefined ? error : null)
@@ -218,7 +218,6 @@ export function StashDialog({
                   label={t('stash.restoreIndex')}
                   onChange={next => {
                     onClearError()
-                    setPreview(null)
                     setRestoreIndex(next)
                   }}
                 />

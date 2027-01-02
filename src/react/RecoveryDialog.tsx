@@ -185,8 +185,6 @@ export function RecoveryDialog({ api, repo, request, blocked, t, onCancel, onBus
             invalidate()
             setName(event.currentTarget.value)
             setStep({ kind: 'edit' })
-          }} onKeyDown={event => {
-            if (event.key === 'Escape' && (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)) event.stopPropagation()
           }} />
         {invalid && <p className="vcs-dialog-error" role="alert">{t('error.branchInvalid')}</p>}
       </>}

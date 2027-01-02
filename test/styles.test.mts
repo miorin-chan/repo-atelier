@@ -17,7 +17,7 @@ const SHELL_STYLES = [
 
 const PANEL_STYLES = [
   ...SHELL_STYLES,
-  'diff/FileDiff.css',
+  'diff/staging.css',
   'history/graph.css',
   'RefBrowser.css',
   'RefOperationDialog.css',
@@ -178,7 +178,7 @@ test('a long branch list leaves the worktree list its height in the checkout men
 
 test('sizes set on host buttons outrank the single class of the host button', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
-  assert.match(read('diff/FileDiff.css'), /\.vcs-diff-selection-bar \.vcs-diff-selection-btn \{[^}]*height: 24px;/u)
+  assert.match(read('diff/staging.css'), /\.vcs-diff-selection-bar \.vcs-diff-selection-btn \{[^}]*height: 24px;/u)
 })
 
 test('long refs, menu items, and dialog selects keep single-line ellipsis and stay readable', () => {
@@ -248,10 +248,11 @@ test('every column header has the same two rows: a title row that yields its nam
   assert.doesNotMatch(css, /\.vcs-topbar|data-overview|data-single-column/u)
 })
 
-test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, and hover-only horizontal scrollbars', () => {
+test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, and hover-only horizontal scrollbars', async () => {
+  const { diffStyles } = await import('@miorin/workbench-ui/diff')
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const shellCss = readShellStyles()
-  const diffCss = read('diff/FileDiff.css')
+  const diffCss = `${diffStyles('--atelier-', 'vcs-diff')}\n${read('diff/staging.css')}`
   const tree = read('detail/ChangeTree.tsx')
 
   // Card sticky wrapper stays opaque over base background; non-sticky body clips bottom corners.
@@ -272,19 +273,20 @@ test('expanded file card keeps opaque sticky wrapper, solid/dashed merged bars, 
   assert.match(diffCss, /\[data-stage-state='unstaged'\] > \.vcs-diff-number:first-of-type[\s\S]*?repeating-linear-gradient/u)
 
   // Diff horizontal scrollbars stay overflow-x: auto (no layout jump) and reveal thumb only on hover or scroll.
-  assert.match(diffCss, /\.vcs-diff-column \{[\s\S]*?overflow-x: auto;/u)
-  assert.doesNotMatch(diffCss, /\.vcs-diff-column \{[\s\S]*?overflow-x: scroll;/u)
-  assert.match(diffCss, /--atelier-scrollbar-thumb: transparent;/u)
+  assert.match(diffCss, /\.vcs-diff-column\{[^}]*overflow-x:auto/u)
+  assert.doesNotMatch(diffCss, /\.vcs-diff-column\{[^}]*overflow-x:scroll/u)
+  assert.match(diffCss, /--atelier-scrollbar-thumb:\s*transparent/u)
   assert.match(diffCss, /\.vcs-diff-body\[data-h-scrolling\]/u)
 
   // Hunk headers stay pinned to the visible card width so focusing a wide diff never scrolls off-gutter.
-  assert.match(diffCss, /\.vcs-diff-surface \{\s*container-type: inline-size;/u)
-  assert.match(diffCss, /\.vcs-diff-hunk-header \{\s*position: sticky;\s*left: 0;\s*width: 100cqi;/u)
+  assert.match(diffCss, /\.vcs-diff-surface\{container-type:inline-size;/u)
+  assert.match(diffCss, /\.vcs-diff-hunk-header\{position:sticky;left:0;width:100cqi/u)
 })
 
-test('styles avoid elevation shadows and round every circle and pill', () => {
+test('styles avoid elevation shadows and round every circle and pill', async () => {
+  const { diffStyles } = await import('@miorin/workbench-ui/diff')
   const shellCss = readShellStyles()
-  const diffCss = readFileSync(new URL('../src/react/diff/FileDiff.css', import.meta.url), 'utf8')
+  const diffCss = `${diffStyles('--atelier-', 'vcs-diff')}\n${readFileSync(new URL('../src/react/diff/staging.css', import.meta.url), 'utf8')}`
   assert.doesNotMatch(shellCss, /--atelier-alias-shadow/u)
   assert.doesNotMatch(diffCss, /--atelier-alias-shadow/u)
 
@@ -301,23 +303,29 @@ test('the stylesheet and inline colors resolve tokens under the host prefix', as
   const reactEntry = await import('../dist/react/index.js')
   const { ATELIER_TOKEN_PREFIX, atelierStyles, tokenVar } = reactEntry
   const { workspaceRepositoriesStyles } = await import('@miorin/workspace-repositories/react')
+  const { diffStyles } = await import('@miorin/workbench-ui/diff')
   assert.equal('DICTIONARIES' in reactEntry, false, './react must not re-export DICTIONARIES')
   assert.equal('provideAtelierTokenPrefix' in reactEntry, false)
   assert.equal('provideAtelierPrimitives' in reactEntry, false)
   const sources = panelSources()
   for (const css of sources) {
     assert.doesNotMatch(css, /--dsw-/u)
+    assert.doesNotMatch(css, /--wb-/u)
     assert.doesNotMatch(css, /--(?:dsh|ds|shiki)-/u)
   }
-  const expected = sources
-    .map(css => transformSync(css, { loader: 'css', minify: true, target: 'es2022' }).code.trimEnd())
-    .join('\n')
+  const renderPanel = prefix => PANEL_STYLES.map(path => (
+    path === 'diff/staging.css'
+      ? `${diffStyles(prefix, 'vcs-diff')}\n${transformSync(readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8'), { loader: 'css', minify: true, target: 'es2022' }).code.trimEnd()}`
+      : transformSync(readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8'), { loader: 'css', minify: true, target: 'es2022' }).code.trimEnd()
+  )).join('\n')
+  const expected = renderPanel(ATELIER_TOKEN_PREFIX)
   assert.equal(atelierStyles(), `${workspaceRepositoriesStyles(ATELIER_TOKEN_PREFIX)}\n${expected}`)
   assert.equal(atelierStyles(''), atelierStyles())
   const hosted = atelierStyles('--dsw-')
   assert.doesNotMatch(hosted, /--atelier-/u)
   assert.doesNotMatch(hosted, /--ws-repo-/u)
-  assert.equal(hosted, `${workspaceRepositoriesStyles('--dsw-')}\n${expected.replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-')}`)
+  assert.doesNotMatch(hosted, /--wb-/u)
+  assert.equal(hosted, `${workspaceRepositoriesStyles('--dsw-')}\n${renderPanel('--dsw-').replaceAll(ATELIER_TOKEN_PREFIX, '--dsw-')}`)
   assert.equal(atelierStyles('--dsw'), hosted)
 
   for (const path of PANEL_STYLES) {

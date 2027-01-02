@@ -32,9 +32,8 @@ import type {
   ContextBlock, DiffContext, DiffSide, HunkHandler, InteractionChange, LineCommands, LineDirection, LineRangeChange, LineRangeEvent,
   RegisterHunks, RegisterLines, RegisterSelectionClear, RowSpan, SpanSide, StageLines, StageMeta, StageSource, VcsFileDiff, VcsTextDiff,
 } from '../diff/FileDiff.js'
-import { diffGaps, expandRange, knownLineCount, lastHunkLine, rangeLines, sameContent, textLines, wholeFileRanges } from '../diff/context.js'
-import type { Gap, LineRange } from '../diff/context.js'
-import type { DiffStyle } from '../diff/inline.js'
+import { diffGaps, expandRange, knownLineCount, lastHunkLine, rangeLines, sameContent, textLines, wholeFileRanges } from '@miorin/workbench-ui/diff'
+import type { DiffStyle, Gap, LineRange } from '@miorin/workbench-ui/diff'
 import { mergeDiffs } from '../diff/merge.js'
 import { Tooltip } from '../primitives.js'
 import { formatPlural, lineCounts, splitPath, statusKey } from '../format.js'

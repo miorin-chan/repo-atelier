@@ -1,13 +1,12 @@
 /** Browse Jujutsu names attached to the loaded history, keeping each conflicted target separate. */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { CommitNode } from './api.js'
+import { BrowserRow, moveInList } from './BrowserList.jsx'
 import { Dialog } from './Dialog.jsx'
 import { shortSha } from './format.js'
-import { anchorMenuPoint, isContextMenuKey } from './keys.js'
-import { Input, SearchIcon, Tooltip } from './primitives.js'
-import { moveInList } from './RefBrowser.jsx'
+import { Input, SearchIcon } from './primitives.js'
 import type { Translate } from './translate.js'
-import { Button, IconButton, MoreIcon, RemoveIcon } from './ui.jsx'
+import { Button, IconButton, RemoveIcon } from './ui.jsx'
 import type { RepoActions } from './useRepoActions.js'
 
 interface Props {
@@ -65,40 +64,26 @@ export function NameBrowser({ repo, commits, t, onCancel, suspended, open, onLoc
             <div key={kind}>
               <h3 className="vcs-dialog-label">{t(label)}</h3>
               {entries.map(row => {
-                const showMenu = (anchor: HTMLElement, point = anchorMenuPoint(anchor)) => {
-                  resume.current = anchor
-                  open(row.sha, point, anchor, { ...row, kind })
-                }
                 const actionsLabel = t('change.actions', { id: row.name })
                 return (
-                  <div key={`${row.sha}:${row.name}`} className="vcs-ref-row"
-                    onContextMenu={event => {
-                      event.preventDefault()
-                      event.stopPropagation()
-                      const anchor = (event.target as HTMLElement).closest('button') ?? event.currentTarget.querySelector('button')
-                      if (anchor) showMenu(anchor, event)
+                  <BrowserRow
+                    key={`${row.sha}:${row.name}`}
+                    label={row.name}
+                    tooltip={`${row.name}\n${row.sha}`}
+                    description={row.sha}
+                    menuLabel={actionsLabel}
+                    onActivate={() => onLocate(row.sha)}
+                    onOpenMenu={(anchor, point) => {
+                      resume.current = anchor
+                      open(row.sha, { clientX: point.x, clientY: point.y }, anchor, { ...row, kind })
                     }}
-                    onKeyDown={event => {
-                      if (!isContextMenuKey(event)) return
-                      event.preventDefault()
-                      event.stopPropagation()
-                      showMenu(event.target as HTMLElement)
-                    }}>
-                    <Tooltip label={`${row.name}\n${row.sha}`} side="top" maxWidth={380}>
-                      <button type="button" className="vcs-menu-item vcs-ref-name" aria-label={row.name} aria-keyshortcuts="Shift+F10"
-                        aria-description={row.sha} onClick={() => onLocate(row.sha)}>
-                        <span className="vcs-ref-row-name">{row.name}</span>
-                        <span className="vcs-ref-row-info">
-                          {row.conflict && <span data-different="true">{t('overview.operation.bookmarkConflict')}</span>}
-                          <code>{shortSha(row.sha)}</code>
-                        </span>
-                      </button>
-                    </Tooltip>
-                    <Tooltip label={actionsLabel} side="top">
-                      <button type="button" className="vcs-icon-button vcs-ref-more" aria-label={actionsLabel} aria-haspopup="menu"
-                        onClick={event => showMenu(event.currentTarget)}><MoreIcon /></button>
-                    </Tooltip>
-                  </div>
+                  >
+                    <span className="vcs-ref-row-name">{row.name}</span>
+                    <span className="vcs-ref-row-info">
+                      {row.conflict && <span data-different="true">{t('overview.operation.bookmarkConflict')}</span>}
+                      <code>{shortSha(row.sha)}</code>
+                    </span>
+                  </BrowserRow>
                 )
               })}
             </div>

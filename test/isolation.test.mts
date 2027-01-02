@@ -79,7 +79,20 @@ test('core and react load no Node module and no engine module at runtime', () =>
   const reactGraph = graphOf(join(ROOT, 'dist/react/index.js'))
   assert.deepEqual(
     [...reactGraph.bare].sort(),
-    ['@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime'],
+    [
+      '@miorin/workbench-ui/dialog',
+      '@miorin/workbench-ui/diff',
+      '@miorin/workbench-ui/layout',
+      '@miorin/workbench-ui/marks',
+      '@miorin/workbench-ui/menu',
+      '@miorin/workbench-ui/primitives',
+      '@miorin/workbench-ui/theme',
+      '@miorin/workbench-ui/tooltip',
+      '@miorin/workspace-repositories/core',
+      '@miorin/workspace-repositories/react',
+      'react',
+      'react/jsx-runtime',
+    ],
   )
   assert.deepEqual(
     [...reactGraph.bare].filter(specifier => specifier.startsWith('@codemirror/')),
@@ -120,7 +133,12 @@ test('core and react load no Node module and no engine module at runtime', () =>
   }
   assert.deepEqual(
     [...shell.bare].sort(),
-    ['@miorin/workspace-repositories/react', 'react'],
+    [
+      '@miorin/workbench-ui/theme',
+      '@miorin/workbench-ui/tooltip',
+      '@miorin/workspace-repositories/react',
+      'react',
+    ],
   )
 
   for (const locale of LOCALES) {
