@@ -2,56 +2,32 @@
  * The change tree: one node's files as collapsible rows, where a file row is
  * also the header of its comparison.
  *
- * A file asks for its comparison only when it comes near the viewport, and a
- * shared queue keeps a few requests in flight; a file that scrolls away before
- * its turn never reaches the Host. Until its comparison arrives the file holds
- * an estimated height, so the scroll height settles early. The group row and
- * the expanded file row stick above the body they belong to, so the reader
- * always knows which group and file own the next hunk.
- *
- * Keyboard and scroll share one cursor over a single vertical list: tree rows
- * and the hunk headers, lines, and gap rows of open comparisons. Up/down or
- * `j`/`k` move one stop; Shift with them, `J`/`K`, or the paging keys move
- * almost a page; brackets jump between hunk headers and braces move rows. The
- * wheel and trackpad leave the cursor where it is until the scroll would take
- * it out of view, then move it to the nearest edge; a setting keeps it put
- * instead. `v` holds one end of a line range while the cursor moves the other.
- *
- * What changes while the tree scrolls or the cursor moves is kept outside the
- * tree's state (see `marks.ts`), so that only the rows concerned render.
+ * Row staging lives in `./rowStaging.ts`, scroll/focus restoration in
+ * `./useTreeScrollAnchor.ts`, cursor/keyboard/range navigation in
+ * `./useChangeTreeNavigation.ts`, and per-card comparison loading in
+ * `./useFileComparison.ts` / `./FileCardBody.tsx`.
  */
 
-import { forwardRef, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type {
-  ButtonHTMLAttributes, CSSProperties, FocusEvent as ReactFocusEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, MutableRefObject, ReactNode,
-} from 'react'
+import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { ButtonHTMLAttributes, CSSProperties, FocusEvent as ReactFocusEvent, KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from 'react'
 import type { Translate } from '../translate.js'
-import type { Api, DiffTarget, StageRequest } from '../api.js'
-import { FileDiff, isValidDiff, MAX_RENDERED_LINES } from '../diff/FileDiff.js'
-import type {
-  ContextBlock, DiffContext, DiffSide, HunkHandler, InteractionChange, LineCommands, LineDirection, LineRangeChange, LineRangeEvent,
-  RegisterHunks, RegisterLines, RegisterSelectionClear, RowSpan, SpanSide, StageLines, StageMeta, StageSource, VcsFileDiff, VcsTextDiff,
-} from '../diff/FileDiff.js'
-import { diffGaps, expandRange, knownLineCount, lastHunkLine, rangeLines, sameContent, textLines, wholeFileRanges } from '@miorin/workbench-ui/diff'
-import type { DiffStyle, Gap, LineRange } from '@miorin/workbench-ui/diff'
-import { mergeDiffs } from '../diff/merge.js'
+import type { Api, StageRequest } from '../api.js'
+import { isValidDiff } from '../diff/FileDiff.js'
+import type { VcsFileDiff, VcsTextDiff } from '../diff/FileDiff.js'
+import type { DiffStyle, LineRange } from '@miorin/workbench-ui/diff'
 import { Tooltip } from '../primitives.js'
 import { formatPlural, lineCounts, splitPath, statusKey } from '../format.js'
-import {
-  BACK, changeStep, DOWN, findAncestor, FORWARD, hasAttr, hasClass, isDiscreteActionButton, isEditableTarget,
-  isNavigationStop, isOverlayOrMenuTarget, movement, pageStep, rowStep, unmodified, UP,
-} from '../keys.js'
+import { findAncestor, isNavigationStop } from '../keys.js'
 import type { ElementLike } from '../keys.js'
 import { Button, Chevron, LineStat, UntrackedStat } from '../ui.jsx'
 import { Bar, barWidth } from '../skeleton.jsx'
 import {
-  DIFF_CACHE_LIMIT, changedLines, diffCacheKey, diffTargets, estimateHeight, isFolded, rememberLru, rowAt, wholeStreamLimits,
+  DIFF_CACHE_LIMIT, diffCacheKey, isFolded, rememberLru, rowAt, wholeStreamLimits,
 } from './detail.js'
 import type { FoldReason } from './detail.js'
-import { adoptComparison, keepsActiveFiles } from './comparison.js'
-import { cachedContent, canFillGaps, contentKey, contentTarget, isFileContent, rememberContent } from './content.js'
-import type { ContentFetch, ContentFetchResult } from './content.js'
-import type { ComparisonAnswer } from './comparison.js'
+import { keepsActiveFiles } from './comparison.js'
+import { cachedContent, contentKey, isFileContent, rememberContent } from './content.js'
+import type { ContentFetch } from './content.js'
 import { CONCURRENCY, TaskPool } from '../../core/concurrency.js'
 import { StageAction } from './StageAction.js'
 import { StageCheckbox } from './StageCheckbox.js'
@@ -59,62 +35,32 @@ import { FileStageMenu } from './FileStageMenu.jsx'
 import { DraftDot } from './FileTree.jsx'
 import { createRowPointer, createRowSet, EVERY_ROW, useRowMark } from './marks.js'
 import type { RowMark } from './marks.js'
-import { counterpartKey, isStageable, mergedStageState, STAGE, stageFiles, UNSTAGE } from './stage.js'
-import type { StageDirection } from './stage.js'
+import { buildRowStaging, stageKeys } from './rowStaging.js'
+import type { RowStaging } from './rowStaging.js'
+import { counterpartKey, STAGE, UNSTAGE } from './stage.js'
 import { rowBodyId } from './tree.js'
 import type { DirRow, FileEntry, FileRow, GroupRow, LoadingRow, NavRow, TreeRow } from './tree.js'
-import { offsetWithin, revealSpan, treeView } from './tree-view.js'
+import { treeView } from './tree-view.js'
 import type { ReadingAnchor } from '../state.js'
+import {
+  ancestorKeys, dataValue, ROW_HEIGHT, stopLine, useElementMapRef, useTreeScrollAnchor,
+} from './useTreeScrollAnchor.js'
+import type { RestoreTo, StageSourceState } from './useTreeScrollAnchor.js'
+import { canOpen, useChangeTreeNavigation } from './useChangeTreeNavigation.js'
+import type { KeyEvent, OpenTarget } from './useChangeTreeNavigation.js'
+import { FileBody } from './FileCardBody.jsx'
+import type { DiffAnswer, DiffAnswerResult, DiffComparison, DiffFetch, DiffFetchResult, FileStage } from './useFileComparison.js'
+
+export type { DiffAnswer, DiffAnswerResult, DiffComparison, DiffFetch, DiffFetchResult, OpenTarget, RowStaging }
 
 /** Distance beyond the viewport at which a file starts loading. */
 const PRELOAD_MARGIN = '800px 0px'
 
-/** Height of one tree row and of one expanded file header, in CSS pixels. */
-const ROW_HEIGHT = 28
-
 /** A ready comparison. Line-staging metadata only rides a text comparison. */
 export type ReadyDiff = VcsFileDiff & Partial<Pick<VcsTextDiff, 'lineStaging' | 'fingerprint'>>
 
-/** One answer the queue gives for one comparison target. */
-export type DiffFetchResult =
-  | { status: 'ready'; diff: ReadyDiff }
-  | { status: 'missing' | 'error'; diff: null }
-
-/**
- * Ask for one target's comparison; the returned canceller drops it from the
- * queue. `fresh` skips the cached answer and replaces it.
- */
-export type DiffFetch = (
-  target: DiffTarget,
-  answerRevision: number,
-  worktreeRevision: number | undefined,
-  onAnswer: (result: DiffFetchResult) => void,
-  fresh?: boolean,
-) => (() => void) | undefined
-
-/** The identity of one comparison request; adopted into the next answer. */
-export interface DiffComparison {
-  load: DiffFetch
-  repo: string
-  revision: number
-  worktreeRevision: number | undefined
-  targetsKey: string
-  attempt: number
-}
-
-/** One source's settled comparison, with the target it was asked for. */
-export type DiffAnswerResult =
-  | { target: string; source: DiffTarget; status: 'ready'; diff: ReadyDiff }
-  | { target: string; source: DiffTarget; status: 'missing' | 'error'; diff: null }
-
-/** One complete answer for every source of a file. */
-export type DiffAnswer = ComparisonAnswer<DiffComparison, DiffAnswerResult>
-
 /** Run one staging write; resolves whether the write was accepted. */
-export type ChangeStage = (target: StageRequest, meta?: StageMeta) => Promise<boolean>
-
-/** Run one staging write from a file's comparison. */
-type FileStage = (fileKey: string, target: StageRequest, meta?: StageMeta) => Promise<boolean>
+export type ChangeStage = (target: StageRequest, meta?: { focusRow?: boolean; hunk?: number; restoreTo?: RestoreTo }) => Promise<boolean>
 
 /** How one row expands or collapses. */
 export interface RowExpansion {
@@ -124,28 +70,6 @@ export interface RowExpansion {
 
 /** Bulk fold direction the toolbar asks for. */
 export type BulkFoldMode = 'collapse' | 'expand'
-
-/**
- * The DOM stop a refresh restores focus to: the row, a hunk header, the hunk
- * of a pointer line write, or the line stop a keyboard line write started at.
- */
-type RestoreTo = 'row' | 'hunk' | 'line' | 'stop'
-
-/** A keyboard line write: the stop it started at, the direction it wrote, and the comparison it read. */
-interface LineWrite {
-  stop: number
-  direction: LineDirection
-  diff: object
-}
-
-/** Where a staging write left the cursor, restored after the refresh. */
-interface StageSourceState {
-  key: string
-  alternate: string | undefined
-  hunk: number
-  restoreTo: RestoreTo
-  line?: LineWrite | undefined
-}
 
 /** The tree rows one render showed, kept until an interaction can end. */
 interface DisplayedTree {
@@ -157,81 +81,16 @@ interface DisplayedTree {
   before: ReactNode
 }
 
-/** Where the next render restores the reading position. */
-interface RefreshedAnchor {
+/** A failed request's readable fields: the DOM abort name and the Host code. */
+interface RequestFailure {
+  name?: string
+  code?: string
+}
+
+/** A place in one card: a new-side line of its comparison, or null for the card itself. */
+interface CardTarget {
   key: string
-  alternate: string | undefined
-  hunk: number
-  restoreTo: RestoreTo
-  line: LineWrite | undefined
-  focused: boolean
-  offset: number
-  rows: readonly TreeRow[]
-}
-
-/**
- * The cursor stop: one tree row and, inside an open file, one diff stop (a
- * hunk header, a line, or a gap row), counted from the top of the file's comparison.
- */
-interface Cursor {
-  row: number
-  stop: number
-}
-
-/** What one keyboard stop inside a comparison is. */
-type DiffStopKind = 'hunk' | 'line' | 'gap'
-
-/** One keyboard stop inside a comparison. */
-interface DiffStop {
-  top: number
-  element: HTMLElement
-  kind: DiffStopKind
-}
-
-/**
- * How a move places its target: `reveal` scrolls only when the target is out
- * of view, `align` puts it right below the sticky heads.
- */
-type Placement = 'reveal' | 'align'
-
-/**
- * The line range of `v` mode: the file, the stop it started at, and the cells
- * it covers. The cursor stop is its moving end.
- */
-interface RangeMode {
-  key: string
-  anchor: number
-  side: SpanSide
-}
-
-/**
- * A keyboard line write waiting for its file's next comparison to put the
- * cursor back; it moves once a comparison other than the one written draws.
- */
-interface PendingLineFocus extends LineWrite {
-  key: string
-  focus: boolean
-  until: number
-}
-
-/** What one row's staging controls would write, or why they cannot. */
-export interface RowStaging {
-  merged: boolean
-  mixed?: boolean
-  conflict?: boolean
-  state?: boolean | 'mixed'
-  label: string
-  unstaging: boolean
-  stage?: () => Promise<boolean>
-  unstage?: () => Promise<boolean>
-  stagedWrite?: () => Promise<boolean>
-  primaryWrite?: () => Promise<boolean>
-  disabled: boolean
-}
-
-/** A React key event; React omits the native `isComposing` flag the handler reads. */
-interface KeyEvent extends ReactKeyboardEvent<HTMLElement> {
-  isComposing?: boolean
+  line: number | null
 }
 
 /** The tree controls the detail pane drives from outside the tree. */
@@ -248,528 +107,6 @@ export interface ChangeTreeControl {
   /** Put the cursor on one card once it is drawn, at a new-side line of its comparison when one is named. */
   reveal(key: string, line: number | null): void
 }
-
-/** A file to open, and the line of the node's version to open it at; null where no line is being read. */
-export interface OpenTarget {
-  path: string
-  line: number | null
-  /** The staged side of a temporary Git view opens the index, including index-only additions. */
-  index?: true
-}
-
-/** A place in one card: a new-side line of its comparison, or null for the card itself. */
-interface CardTarget {
-  key: string
-  line: number | null
-}
-
-/** A line names its new side, and a folded gap names its first hidden line. */
-function stopLine(element: HTMLElement | undefined): number | null {
-  if (element === undefined) return null
-  const number = Number(element.getAttribute('data-diff-new') ?? element.getAttribute('data-gap-start'))
-  return Number.isSafeInteger(number) && number > 0 ? number : null
-}
-
-/**
- * One drawn line of a comparison, to find again after the lines around it
- * change. A line that stays drawn keeps its element; a deletion that merges
- * into its rewritten line keeps its old number, and an expanded line or a gap
- * row keeps its new one.
- */
-interface HeldLine {
-  element: HTMLElement
-  /** The old-side number of a deletion. */
-  old: string | null
-  line: number | null
-}
-
-function holdLine(element: HTMLElement): HeldLine {
-  return { element, old: element.getAttribute('data-diff-old'), line: stopLine(element) }
-}
-
-/** The element that draws a held line now, among one comparison's lines and gap rows. */
-function findHeldLine(held: HeldLine, body: HTMLElement): HTMLElement | null {
-  if (held.element.isConnected) return held.element
-  if (held.line === null) return held.old === null ? null : body.querySelector<HTMLElement>(`[data-diff-old="${held.old}"]`)
-  const line = held.line
-  return body.querySelector<HTMLElement>(`[data-diff-new="${line}"]`)
-    ?? [...body.querySelectorAll<HTMLElement>('[data-diff-gap]')].find(gap => (
-      Number(gap.getAttribute('data-gap-start')) <= line && line <= Number(gap.getAttribute('data-gap-end'))))
-    ?? null
-}
-
-/** The diff line under the reading position, held across a change of the lines around it. */
-interface LineAnchor {
-  /** The line that holds the view, absent when no line is on screen. */
-  reading?: { key: string, held: HeldLine, screenTop: number }
-  /** The line the cursor is on, absent when it is on a row. */
-  cursor?: { key: string, held: HeldLine }
-}
-
-/** A failed request's readable fields: the DOM abort name and the Host code. */
-interface RequestFailure {
-  name?: string
-  code?: string
-}
-
-/**
- * Read one `data-` attribute. The DOM types an observer target and the active
- * element as `Element`, which does not declare `dataset`; the fake DOM used by
- * tests exposes the same dataset fields.
- */
-function dataValue(element: unknown, name: string): string | undefined {
-  if (element === null || typeof element !== 'object') return undefined
-  const dataset = (element as { dataset?: Record<string, string | undefined> }).dataset
-  return dataset?.[name]
-}
-
-/** The identity of one comparison request. */
-function targetKey(target: DiffTarget): string {
-  return JSON.stringify([target.scope, target.path, target.oldPath, target.rev])
-}
-
-/** Return an existing cached map value, or insert and return `create()`. */
-function getOrCreate<K, V>(map: Map<K, V>, key: K, create: () => V): V {
-  let value = map.get(key)
-  if (value === undefined) {
-    value = create()
-    map.set(key, value)
-  }
-  return value
-}
-
-/** Stable per-key DOM ref binders backed by one element map. */
-function useElementMapRef<K, E extends HTMLElement>(
-  onChange?: (previous: E | undefined, next: E | null) => void,
-): [MutableRefObject<Map<K, E>>, (key: K) => (element: E | null) => void] {
-  const mapRef = useRef(new Map<K, E>())
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
-  const bind = useMemo(() => {
-    const callbacks = new Map<K, (element: E | null) => void>()
-    return (key: K) => getOrCreate(callbacks, key, () => element => {
-      const previous = mapRef.current.get(key)
-      if (element === null) mapRef.current.delete(key)
-      else mapRef.current.set(key, element)
-      onChangeRef.current?.(previous, element)
-    })
-  }, [])
-  return [mapRef, bind]
-}
-
-/** The localized reason a folded file gives when the folding budget kept it closed. */
-function foldedText(reason: FoldReason, entry: FileEntry, t: Translate, locale: string | undefined): string {
-  if (reason === 'large') return formatPlural(t, 'stream.foldedLarge', changedLines(entry), locale)
-  return t('stream.foldedBudget')
-}
-
-/**
- * Keys a reading position may fall back to when its exact row is not rendered,
- * from the row itself up to its group row.
- */
-function ancestorKeys(key: string): string[] {
-  const candidates = [key]
-  const bar = key.indexOf('|')
-  if (bar < 0) return candidates
-  const group = key.startsWith('stash|') || key.startsWith('stash-untracked|') ? 'stash-dir|' : key.slice(0, bar + 1)
-  let path = key.slice(bar + 1)
-  while (path.includes('/')) {
-    path = path.slice(0, path.lastIndexOf('/'))
-    candidates.push(`${group}${path}`)
-  }
-  candidates.push(group)
-  return candidates
-}
-
-/** What one diff stop element is: a hunk header, a gap row, or a line. */
-function stopKind(element: unknown): DiffStopKind {
-  if (hasAttr(element, 'data-diff-hunk-header')) return 'hunk'
-  if (hasAttr(element, 'data-diff-gap')) return 'gap'
-  return 'line'
-}
-
-/** How long a keyboard line write waits for its file's next comparison to move the cursor. */
-const LINE_FOCUS_WAIT_MS = 4000
-
-/** Modifier keys pressed on their own, which start a shortcut rather than act. */
-const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph', 'CapsLock'])
-
-/** Named keys `v` mode holds back, since they would fold or leave the file and lose the range. */
-const RANGE_INERT_KEYS = new Set(['Enter', 'ArrowLeft', 'ArrowRight'])
-
-/** How far a range end moves: a line, to a hunk edge, almost a page, or to the comparison's end. */
-type RangeStride = 'line' | 'hunk' | 'page' | 'end'
-
-/** Props of one file's comparison body. */
-interface FileBodyProps {
-  fileKey: string
-  group: string
-  entry: FileEntry
-  repo: string
-  rev: string | null
-  nearFiles: RowMark
-  folded: boolean
-  foldReason: FoldReason | undefined
-  request: DiffFetch
-  revision: number
-  backgroundDiffRevision: number | undefined
-  split: boolean
-  wrap: boolean
-  diffStyle: DiffStyle
-  onStage: FileStage | undefined
-  stageDisabled: boolean
-  onRegisterHunks: ((fileKey: string, handlers: (HunkHandler | null)[]) => void) | undefined
-  onRegisterSelectionClear: ((fileKey: string, clear: (() => boolean) | null) => void) | undefined
-  /** Report the line commands of the file's comparisons, in source order. */
-  onRegisterLines: ((fileKey: string, commands: LineCommands[]) => void) | undefined
-  onLineRange: ((fileKey: string, event: LineRangeEvent) => void) | undefined
-  onInteractionChange: ((fileKey: string, interacting: boolean) => void) | undefined
-  interacting: boolean
-  /** Read the full texts that fill gaps; absent when the repository cannot. */
-  requestContent: ContentFetch | undefined
-  /** The unchanged lines this file expanded. */
-  contextRanges: readonly LineRange[] | undefined
-  onSetContext: ((fileKey: string, ranges: LineRange[]) => void) | undefined
-  /** Whether this file shows every gap its line cap allows. */
-  whole: boolean
-  /** Whether the file asked to be read whole but the node's line budget kept it to its changes. */
-  wholeLimited: boolean
-  /** Report the context lines a whole-file reading adds, or null when this file cannot be read whole. */
-  onReportWhole: ((fileKey: string, lines: number | null) => void) | undefined
-  onRendered?: () => void
-  t: Translate
-  locale: string | undefined
-}
-
-/** One file's full text as one answer gave it. */
-interface ContentAnswer {
-  key: string
-  result: ContentFetchResult
-}
-
-/** Ranges of a file that expanded nothing. */
-const NO_CONTEXT: readonly LineRange[] = Object.freeze([])
-
-/** Why one full-text answer cannot fill a comparison's gaps, or undefined when it can. */
-function contentBlock(result: ContentFetchResult, diff: VcsTextDiff & { newOid: string }): ContextBlock | undefined {
-  if (result.status === 'error') return 'error'
-  const { content } = result
-  if (content.kind === 'binary') return 'binary'
-  if (content.kind === 'oversized') return 'oversized'
-  if (content.kind !== 'text') return 'changed'
-  if (content.conflict === true) return 'conflict'
-  if (!sameContent(diff.newOid, content.oid) || content.lines < lastHunkLine(diff.hunks)) return 'changed'
-  return undefined
-}
-
-/**
- * One file's comparison, or the reason it is folded.
- *
- * The comparison is requested when the file is both unfolded and near the
- * viewport. A placeholder holds the estimated height until then, so rows below
- * do not jump when the answer arrives.
- */
-const FileBody = memo(function FileBody({
-  fileKey, group, entry, repo, rev, nearFiles, folded, foldReason, request, revision, backgroundDiffRevision,
-  split, wrap, diffStyle, onStage, stageDisabled, onRegisterHunks, onRegisterSelectionClear, onRegisterLines, onLineRange, onInteractionChange,
-  interacting, requestContent, contextRanges = NO_CONTEXT, onSetContext, whole, wholeLimited, onReportWhole, onRendered, t, locale,
-}: FileBodyProps) {
-  const near = useRowMark(nearFiles, fileKey)
-  const [shown, setShown] = useState<DiffAnswer | null>(null)
-  const [content, setContent] = useState<ContentAnswer | null>(null)
-  const [contentAttempt, setContentAttempt] = useState(0)
-  // The diff attempt that re-reads the comparison after its full text disagreed with it.
-  const [reread, setReread] = useState<number | null>(null)
-  const [loaded, setLoaded] = useState<DiffAnswer | null>(null)
-  const [attempt, setAttempt] = useState(0)
-  const targets = diffTargets(group, entry, rev)
-  const targetsKey = targets.map(targetKey).join('\0')
-  // A Jujutsu working copy uses commit targets. New snapshots have new SHAs,
-  // so these cache entries can be shared with the immutable commit details.
-  const worktreeRevision = rev === null ? backgroundDiffRevision : undefined
-  const comparison = useMemo(() => ({ load: request, repo, revision, worktreeRevision, targetsKey, attempt }),
-    [request, repo, revision, worktreeRevision, targetsKey, attempt])
-  const answer = shown?.request.repo === repo ? shown : null
-  const targetChanged = answer !== null && answer.request.targetsKey !== targetsKey
-  const backgroundUpdate = answer !== null && answer.request.load === request && answer.request.revision === revision && (
-    answer.request.worktreeRevision !== worktreeRevision
-    || (rev !== null && backgroundDiffRevision !== undefined && targetChanged)
-  )
-  const selectionTargets = backgroundUpdate ? answer.request.targetsKey : targetsKey
-  const selectionScope = useMemo(() => ({ request, revision, selectionTargets }), [request, revision, selectionTargets])
-  const hunksBySourceRef = useRef(new Map<number, (HunkHandler | null)[]>())
-  const clearBySourceRef = useRef(new Map<number, () => boolean>())
-  const linesBySourceRef = useRef(new Map<number, LineCommands>())
-
-  const publishHunks = useCallback(() => {
-    if (onRegisterHunks === undefined) return
-    const combinedList: (HunkHandler | null)[] = []
-    const keys = [...hunksBySourceRef.current.keys()].sort((a, b) => a - b)
-    for (const key of keys) combinedList.push(...(hunksBySourceRef.current.get(key) ?? []))
-    onRegisterHunks(fileKey, combinedList)
-  }, [fileKey, onRegisterHunks])
-
-  const registerSourceHunks = useMemo(() => {
-    const cache = new Map<number, RegisterHunks>()
-    return (sourceIndex: number): RegisterHunks => getOrCreate(cache, sourceIndex, () => handlers => {
-      if (handlers.length === 0) hunksBySourceRef.current.delete(sourceIndex)
-      else hunksBySourceRef.current.set(sourceIndex, handlers)
-      publishHunks()
-    })
-  }, [publishHunks])
-
-  const registerSourceClear = useMemo(() => {
-    const cache = new Map<number, RegisterSelectionClear>()
-    return (sourceIndex: number): RegisterSelectionClear => getOrCreate(cache, sourceIndex, () => clearer => {
-      if (clearer === null) clearBySourceRef.current.delete(sourceIndex)
-      else clearBySourceRef.current.set(sourceIndex, clearer)
-      if (onRegisterSelectionClear === undefined) return
-      if (clearBySourceRef.current.size === 0) {
-        onRegisterSelectionClear(fileKey, null)
-      } else {
-        onRegisterSelectionClear(fileKey, () => {
-          let cleared = false
-          for (const clear of clearBySourceRef.current.values()) {
-            if (clear()) cleared = true
-          }
-          return cleared
-        })
-      }
-    })
-  }, [fileKey, onRegisterSelectionClear])
-
-  const registerSourceLines = useMemo(() => {
-    const cache = new Map<number, RegisterLines>()
-    return (sourceIndex: number): RegisterLines => getOrCreate(cache, sourceIndex, () => commands => {
-      if (commands === null) linesBySourceRef.current.delete(sourceIndex)
-      else linesBySourceRef.current.set(sourceIndex, commands)
-      const ordered = [...linesBySourceRef.current].sort((a, b) => a[0] - b[0]).map(([, entry]) => entry)
-      onRegisterLines?.(fileKey, ordered)
-    })
-  }, [fileKey, onRegisterLines])
-
-  const reportLineRange = useMemo<LineRangeChange | undefined>(
-    () => (onLineRange === undefined ? undefined : event => { onLineRange(fileKey, event) }),
-    [fileKey, onLineRange],
-  )
-
-  const reportSourceInteraction = useMemo<(sourceIndex: number) => InteractionChange | undefined>(() => {
-    if (onInteractionChange === undefined) return () => undefined
-    const active = new Set<number>()
-    const callbacks = new Map<number, InteractionChange>()
-    return (sourceIndex: number): InteractionChange => getOrCreate(callbacks, sourceIndex, () => interacting => {
-      if (interacting) active.add(sourceIndex)
-      else active.delete(sourceIndex)
-      onInteractionChange(fileKey, active.size > 0)
-    })
-  }, [fileKey, onInteractionChange])
-
-  useLayoutEffect(() => {
-    if (!folded) return undefined
-    hunksBySourceRef.current.clear()
-    clearBySourceRef.current.clear()
-    linesBySourceRef.current.clear()
-    onRegisterHunks?.(fileKey, [])
-    onRegisterSelectionClear?.(fileKey, null)
-    onRegisterLines?.(fileKey, [])
-    return undefined
-  }, [fileKey, folded, onRegisterHunks, onRegisterLines, onRegisterSelectionClear])
-
-  useLayoutEffect(() => () => {
-    hunksBySourceRef.current.clear()
-    clearBySourceRef.current.clear()
-    linesBySourceRef.current.clear()
-    onRegisterHunks?.(fileKey, [])
-    onRegisterSelectionClear?.(fileKey, null)
-    onRegisterLines?.(fileKey, [])
-  }, [fileKey, onRegisterHunks, onRegisterLines, onRegisterSelectionClear])
-
-  useEffect(() => {
-    if (folded || !near || loaded?.request === comparison) return undefined
-    // Settle both sources together so a merged file cannot mix revisions.
-    const results = new Map<string, DiffAnswerResult>()
-    const fresh = reread === attempt
-    const cancel = targets.map(target => request(target, revision, worktreeRevision, result => {
-      results.set(target.scope, { ...result, target: targetKey(target), source: target })
-      if (results.size === targets.length) {
-        setLoaded({ results: targets.map(source => results.get(source.scope)!), request: comparison })
-      }
-    }, fresh))
-    return () => { for (const stop of cancel) stop?.() }
-    // `comparison` keys both `targets` and `loaded`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folded, near, comparison])
-
-  useLayoutEffect(() => {
-    const next = adoptComparison(shown, loaded, comparison, backgroundUpdate && interacting)
-    if (next !== shown) setShown(next)
-  }, [shown, loaded, comparison, backgroundUpdate, interacting])
-
-  const results = answer?.results ?? []
-  const combined = useMemo(() => {
-    const [staged, unstaged] = results
-    if (group !== 'merged' || staged?.diff?.kind !== 'text' || unstaged?.diff?.kind !== 'text'
-      || staged.diff.indexOid === undefined || staged.diff.indexOid !== unstaged.diff.indexOid
-      || staged.diff.hunks.length === 0 || unstaged.diff.hunks.length === 0 || staged.diff.coarse || unstaged.diff.coarse) return null
-    // The combined comparison ends at the working tree, as the unstaged one does.
-    const diff = { ...mergeDiffs(staged.diff, unstaged.diff), newOid: unstaged.diff.newOid }
-    const length = diff.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0)
-    return length <= MAX_RENDERED_LINES ? diff : null
-  }, [results, group])
-
-  // The one comparison whose gaps a full text fills: the combined one, or a
-  // file's only source. Separate staged and unstaged comparisons keep their gaps.
-  const single = combined === null && results.length === 1 && results[0].status === 'ready' ? results[0] : null
-  const fillable = combined ?? single?.diff ?? null
-  const fillSource = combined !== null ? results[1]?.source : single?.source
-  const fillTarget = requestContent === undefined || fillSource === undefined || !canFillGaps(fillable)
-    ? null
-    : contentTarget(fillSource)
-  const conflicted = entry.conflict === true || (entry.status === 'U' && entry.untracked !== true)
-  const fillOid = canFillGaps(fillable) ? fillable.newOid : ''
-  // Hunks that reach both ends of the file leave nothing for a full text to fill.
-  const known = canFillGaps(fillable) ? knownLineCount(fillable.hunks) : undefined
-  const hasGaps = canFillGaps(fillable) && (known === undefined || diffGaps(fillable.hunks, known).length > 0)
-  const readable = fillTarget !== null
-  const fillKey = fillTarget === null || conflicted || !hasGaps ? null : contentKey(repo, fillTarget, fillOid)
-  const currentContent = content !== null && content.key === fillKey ? content : null
-
-  useEffect(() => {
-    if (folded || !near || fillKey === null || fillTarget === null || requestContent === undefined) return undefined
-    if (content?.key === fillKey && content.result.status === 'ready' && contentAttempt === 0) return undefined
-    return requestContent(fillTarget, fillOid, result => { setContent({ key: fillKey, result }) })
-    // `fillKey` names the target and the object id.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folded, near, fillKey, contentAttempt, requestContent])
-
-  // A full text that disagrees with its comparison means the file changed
-  // between the two reads. Read the comparison once more, bypassing its cache;
-  // only a second disagreement says the file changed.
-  const block = currentContent !== null && canFillGaps(fillable) ? contentBlock(currentContent.result, fillable) : undefined
-  const mismatch = block === 'changed'
-  const matched = currentContent !== null && block === undefined
-  const rereading = reread !== null && (answer?.request.attempt ?? attempt) < reread
-  useEffect(() => {
-    if (matched && reread !== null) setReread(null)
-    if (!mismatch || reread !== null) return
-    const next = attempt + 1
-    setReread(next)
-    setAttempt(next)
-    setContentAttempt(value => value + 1)
-  }, [attempt, matched, mismatch, reread])
-
-  const fullLines = useMemo(() => {
-    if (currentContent === null || block !== undefined) return null
-    const { result } = currentContent
-    return result.status === 'ready' && result.content.kind === 'text' ? textLines(result.content.text) : null
-  }, [block, currentContent])
-
-  const diffContext = useMemo((): DiffContext | undefined => {
-    if (!canFillGaps(fillable) || !hasGaps || !readable || onSetContext === undefined) return undefined
-    const onExpand = (range: LineRange, gaps: readonly Gap[]) => {
-      onSetContext(fileKey, expandRange(contextRanges, gaps, range))
-    }
-    const shared = { ranges: contextRanges, onExpand, whole, limited: wholeLimited ? 'stream' as const : undefined }
-    if (conflicted) return { ...shared, lines: null, total: undefined, blocked: 'conflict' }
-    if (currentContent === null || rereading) return { ...shared, lines: null, total: undefined }
-    if (fullLines === null) {
-      return {
-        ...shared, lines: null, total: undefined, blocked: contentBlock(currentContent.result, fillable) ?? 'error',
-        onRetry: () => { setContentAttempt(value => value + 1) },
-      }
-    }
-    return { ...shared, lines: fullLines, total: fullLines.length }
-  }, [conflicted, contextRanges, currentContent, fileKey, fillable, fullLines, hasGaps, onSetContext, readable, rereading,
-    whole, wholeLimited])
-
-  // What a whole-file reading of this file would add, which the node's line
-  // budget counts. Middle gaps are known from the hunks alone; the gap after
-  // the last hunk counts once the full text gives the line count.
-  const wholeLines = useMemo(() => {
-    if (diffContext === undefined || diffContext.blocked !== undefined || !canFillGaps(fillable)) return null
-    const hunkLines = fillable.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0)
-    if (hunkLines >= MAX_RENDERED_LINES) return null
-    const gaps = diffGaps(fillable.hunks, fullLines?.length ?? known)
-    return rangeLines(wholeFileRanges(gaps, contextRanges, MAX_RENDERED_LINES - hunkLines).ranges)
-  }, [contextRanges, diffContext, fillable, fullLines, known])
-  useEffect(() => { onReportWhole?.(fileKey, folded ? null : wholeLines) }, [fileKey, folded, onReportWhole, wholeLines])
-  useEffect(() => () => { onReportWhole?.(fileKey, null) }, [fileKey, onReportWhole])
-
-  // The trailing gap is known only after the optional full text has arrived.
-  const drawn = !folded && answer !== null && (diffContext === undefined || diffContext.lines !== null || diffContext.blocked !== undefined)
-  useLayoutEffect(() => { if (drawn) onRendered?.() }, [drawn, onRendered])
-
-  // Separate staged and unstaged comparisons share one row and its expanded
-  // ranges, but number their new sides differently; their gaps say so.
-  const separateContext = useMemo((): DiffContext | undefined => (
-    combined !== null || requestContent === undefined || onSetContext === undefined || results.length < 2
-      ? undefined
-      : { lines: null, total: undefined, ranges: NO_CONTEXT, blocked: 'separate', onExpand: () => undefined }
-  ), [combined, onSetContext, requestContent, results.length])
-
-  if (folded) {
-    if (foldReason === undefined) return null
-    return <p className="vcs-tree-folded">{foldedText(foldReason, entry, t, locale)}</p>
-  }
-  if (answer === null) {
-    // A card far from the viewport waits for nothing yet, and its outline would keep pulsing out of sight.
-    return (
-      <div className="vcs-tree-placeholder" style={{ height: `${estimateHeight(entry)}px` }}>
-        {near
-          ? <FileDiff state="loading" split={split} wrap={wrap} diffStyle={diffStyle} retry={() => undefined} t={t} locale={locale} />
-          : null}
-      </div>
-    )
-  }
-  const busy = stageDisabled || answer.request.load !== request || answer.request.revision !== revision
-    || (targetChanged && !backgroundUpdate)
-  const retry = () => { setAttempt(value => value + 1) }
-  const stageLines = (target: DiffTarget): StageLines | undefined => onStage === undefined
-    ? undefined
-    : (fingerprint, lines, meta) => onStage(fileKey, { ...target, fingerprint, lines }, meta)
-  if (combined !== null) {
-    const stageSources: Partial<Record<DiffSide, StageSource>> = Object.fromEntries(results.map(({ source, diff }) => [source.scope, {
-      fingerprint: diff!.lineStaging === true ? diff!.fingerprint : undefined,
-      onStageLines: stageLines(source),
-    }]))
-    return <FileDiff state={combined} split={split} wrap={wrap} diffStyle={diffStyle} retry={retry} stageSources={stageSources}
-      stageDisabled={busy} showStageState={true} selectionScope={selectionScope} context={diffContext}
-      onRegisterHunks={registerSourceHunks(0)} onRegisterSelectionClear={registerSourceClear(0)}
-      onRegisterLines={registerSourceLines(0)} onLineRange={reportLineRange}
-      onInteractionChange={reportSourceInteraction(0)} t={t} locale={locale} />
-  }
-  const renderDiff = ({ status, diff, source }: DiffAnswerResult, sourceIndex: number) => (
-    <FileDiff
-      state={status === 'ready' ? diff : status}
-      split={split}
-      wrap={wrap}
-      diffStyle={diffStyle}
-      retry={retry}
-      onStageLines={stageLines(source)}
-      // Read-only scopes reach here too; FileDiff only reads the scope as a
-      // staging side when line staging is enabled.
-      stageScope={source.scope as DiffSide}
-      stageDisabled={busy}
-      showStageState={group === 'merged'}
-      selectionScope={selectionScope}
-      onRegisterHunks={registerSourceHunks(sourceIndex)}
-      onRegisterSelectionClear={registerSourceClear(sourceIndex)}
-      onRegisterLines={registerSourceLines(sourceIndex)}
-      onLineRange={reportLineRange}
-      onInteractionChange={reportSourceInteraction(sourceIndex)}
-      context={results.length === 1 ? diffContext : canFillGaps(diff) ? separateContext : undefined}
-      t={t}
-      locale={locale}
-    />
-  )
-  if (results.length === 1) return renderDiff(results[0], 0)
-  return results.map((result, sourceIndex) => (
-    <div className="vcs-diff-source" key={result.source.scope}>
-      <div className="vcs-diff-source-label">{t(result.source.scope === 'staged' ? 'changes.staged' : 'changes.unstaged')}</div>
-      {renderDiff(result, sourceIndex)}
-    </div>
-  ))
-})
 
 /** Props of one row's button. */
 interface RowButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -795,11 +132,6 @@ const RowButton = forwardRef<HTMLButtonElement, RowButtonProps>(function RowButt
     />
   )
 })
-
-/** Whether the node's version holds a file to open: a deleted file is gone, and a directory is not one. */
-function canOpen(entry: FileEntry): boolean {
-  return entry.status !== 'D' && entry.directory !== true
-}
 
 /** Props of the change tree of one node. */
 export interface ChangeTreeProps {
@@ -889,55 +221,34 @@ export function ChangeTree({
   useLayoutEffect(() => {
     if (!holdTree) displayedTree.current = { rows, rowExpansion, revision, api, repo, before }
   }, [holdTree, rows, rowExpansion, revision, api, repo, before])
+
   const observerRef = useRef<IntersectionObserver | null>(null)
   const [rowEls, bindRow] = useElementMapRef<string, HTMLElement>()
   const [bodyEls, bindBody] = useElementMapRef<string, HTMLElement>()
-  const [sectionEls, bindSection] = useElementMapRef<string, HTMLElement>((previous, next) => {
-    if (previous !== undefined) observerRef.current?.unobserve(previous)
+  const [sectionEls, bindSection] = useElementMapRef<string, HTMLElement>((prev, next) => {
+    if (prev !== undefined) observerRef.current?.unobserve(prev)
     if (next !== null) observerRef.current?.observe(next)
   })
-  const frameRef = useRef(0)
-  const pendingPreserve = useRef<{ key: string; screenTop: number } | null>(null)
-  const pendingLine = useRef<LineAnchor | null>(null)
-  const pendingAlign = useRef<{ key: string; alignment: number } | null>(null)
-  const refreshAnchor = useRef<RefreshedAnchor | null>(null)
-  const pendingHunkFocusRef = useRef<{ key: string; hunk: number } | null>(null)
-  const stageSource = useRef<StageSourceState | null>(null)
-  const hunkActionsRef = useRef(new Map<string, (HunkHandler | null)[]>())
-  const selectionClearersRef = useRef(new Map<string, () => boolean>())
   const restoredRef = useRef(false)
-  const lastInputRef = useRef<'scroll' | 'keyboard'>('scroll')
   const queue = useMemo(() => new TaskPool(CONCURRENCY.diff), [])
   // Scrolling and the cursor change these marks without rendering the tree.
   const [observedFiles] = useState(() => (typeof IntersectionObserver === 'undefined' ? null : createRowSet()))
   const nearFiles = observedFiles ?? EVERY_ROW
   const [cursorRow] = useState(() => createRowPointer(null))
   const [readingRow] = useState(() => createRowPointer(initialAnchor?.key ?? null))
-  const cursorRef = useRef<Cursor>({ row: 0, stop: -1 })
-  const pendingStopFocusRef = useRef<{ key: string; stop: number } | null>(null)
-  const lineCommandsRef = useRef(new Map<string, LineCommands[]>())
-  const rangeRef = useRef<RangeMode | null>(null)
-  const lineWriteRef = useRef<(LineWrite & { key: string }) | null>(null)
-  const pendingLineFocusRef = useRef<PendingLineFocus | null>(null)
+  const stagingRef = useRef<(row: NavRow) => RowStaging | null>(() => null)
 
   const navRows = useMemo(() => rows.filter((row): row is NavRow => row.kind !== 'loading'), [rows])
   const grouped = useMemo(() => rows.some(row => row.kind === 'group'), [rows])
-  // A working tree that can be staged draws a gutter; merged rows keep it to
-  // show their staged state even while writes are unavailable.
   const gutter = onStage !== undefined || rows.some(row => row.group === 'merged')
-  const stagingRef = useRef<(row: NavRow) => RowStaging | null>(() => null)
   const navIndexByKey = useMemo(() => {
     const index = new Map<string, number>()
     navRows.forEach((row, at) => index.set(row.key, at))
     return index
   }, [navRows])
 
-  /** Whether one file row is folded under the current rules. */
   const isRowFolded = useCallback((row: { key: string }) => isFolded(row.key, folds), [folds])
 
-  // Context lines each open file adds when read whole; absent for files that cannot be. Cards report
-  // them as they load, and the tree renders only when a report changes which files the node's line
-  // budget turns back to their changes.
   const wholeExtra = useRef<Record<string, number>>({})
   const findLimited = useCallback(() => wholeStreamLimits(
     rows.filter((row): row is FileRow => row.kind === 'file'),
@@ -958,10 +269,8 @@ export function ChangeTree({
     const after = find()
     if (after.size !== before.size || [...after].some(limited => !before.has(limited))) setLimitChanges(count => count + 1)
   }, [])
-  // Returning from the file layer and restoring a position share one lookup in the final rendered
-  // stops. Only the requested card wakes the tree when it is ready.
+
   const [revealed, setRevealed] = useState<CardTarget | null>(null)
-  // An expanded file may be taller than its placeholder, so its offset waits for its body.
   const [resume, setResume] = useState(() => (
     initialAnchor === null || initialAnchor.offset === 0 || isRowFolded(initialAnchor) ? null : { ...initialAnchor, line: null }
   ))
@@ -970,53 +279,21 @@ export function ChangeTree({
   const awaitingBody = resume !== null && target === resume && drawnTarget !== resume
     && navIndexByKey.has(resume.key) && !isRowFolded(resume) ? resume : null
   const onTargetDrawn = useCallback(() => { setDrawnTarget(target) }, [target])
-  // A new gesture supersedes a pending reveal or a slow restore.
-  // Otherwise, reopening a card later could still pull the cursor back.
   const cancelPending = revealed === null && resume === null ? undefined : () => {
     setRevealed(null)
     setResume(null)
   }
-  // Folding reasons describe why some files stay closed while diffs are being
-  // read; in the collapsed default they would only repeat the file list.
   const someUnfolded = useMemo(
     () => rows.some(row => row.kind === 'file' && !isRowFolded(row)),
     [isRowFolded, rows],
   )
 
-  const setCursorAt = useCallback((row: number, stop = -1) => {
-    cursorRef.current = { row, stop }
-    cursorRow.move(navRows[row]?.key ?? null)
-  }, [cursorRow, navRows])
-
-  /** The top offset of one element inside the tree, ignoring sticky displacement. */
-  const flowTop = useCallback((element: ElementLike | null | undefined): number => {
-    const root = treeRef.current
-    if (element === null || element === undefined || root === null) return 0
-    // Group and file heads stick while scrolling, shifting their own
-    // `offsetTop`; the static container around each head holds its layout
-    // position in the tree.
-    let node = element
-    if (hasClass(node, 'vcs-tree-file-head')) {
-      node = findAncestor(node, root, candidate => hasClass(candidate, 'vcs-tree-file')) ?? node
-    } else if (hasClass(node, 'vcs-tree-group-head')) {
-      node = findAncestor(node, root, candidate => hasClass(candidate, 'vcs-tree-group')) ?? node
-    }
-    return offsetWithin(node as HTMLElement, root)
-  }, [])
-
-  /** The tree top a row is aligned to, leaving the sticky rows in view. */
-  const alignmentTop = useCallback((row: NavRow) => {
-    if (!grouped) return 0
-    return row.kind === 'group' ? 0 : ROW_HEIGHT
-  }, [grouped])
-
   const cacheRef = useRef(cache)
   cacheRef.current = cache
 
-  /** Ask for one comparison through the cache and the queue; returns a canceller. */
-  const request = useCallback<DiffFetch>((target, answerRevision, worktreeRevision, onAnswer, fresh = false) => {
+  const request = useCallback<DiffFetch>((diffTarget, answerRevision, worktreeRevision, onAnswer, fresh = false) => {
     const requestCache = cacheRef.current
-    const key = diffCacheKey(repo, target, answerRevision, worktreeRevision)
+    const key = diffCacheKey(repo, diffTarget, answerRevision, worktreeRevision)
     const cached = fresh ? undefined : requestCache.get(key)
     if (cached !== undefined) {
       onAnswer(cached)
@@ -1025,7 +302,7 @@ export function ChangeTree({
     const controller = new AbortController()
     let settled = false
     const { signal } = controller
-    void queue.run(() => api.diff(repo, target, signal), signal).then(diff => {
+    void queue.run(() => api.diff(repo, diffTarget, signal), signal).then(diff => {
       if (signal.aborted) return
       settled = true
       if (!isValidDiff(diff)) {
@@ -1043,9 +320,8 @@ export function ChangeTree({
     return () => { if (!settled) controller.abort() }
   }, [api, queue, repo])
 
-  /** Ask for one full text through the shared cache and the queue; returns a canceller. */
-  const requestContent = useCallback<ContentFetch>((target, newOid, onAnswer) => {
-    const key = contentKey(repo, target, newOid)
+  const requestContent = useCallback<ContentFetch>((contentTarget, newOid, onAnswer) => {
+    const key = contentKey(repo, contentTarget, newOid)
     const cached = api.gitView ? undefined : cachedContent(key)
     if (cached !== undefined) {
       onAnswer({ status: 'ready', content: cached })
@@ -1054,14 +330,14 @@ export function ChangeTree({
     const controller = new AbortController()
     let settled = false
     const { signal } = controller
-    void queue.run(() => api.file(repo, target, signal), signal).then(content => {
+    void queue.run(() => api.file(repo, contentTarget, signal), signal).then(content => {
       if (signal.aborted) return
       settled = true
       if (!isFileContent(content)) {
         onAnswer({ status: 'error' })
         return
       }
-      if (!api.gitView) rememberContent(key, target, newOid, content)
+      if (!api.gitView) rememberContent(key, contentTarget, newOid, content)
       onAnswer({ status: 'ready', content })
     }, (error: RequestFailure) => {
       if (error?.name === 'AbortError' || signal.aborted) return
@@ -1071,12 +347,10 @@ export function ChangeTree({
     return () => { if (!settled) controller.abort() }
   }, [api, queue, repo])
 
-  // The parent's callback may change every render; FileBody keeps one.
   const setContextRef = useRef(onSetContext)
   setContextRef.current = onSetContext
   const setFileContext = useCallback((key: string, ranges: LineRange[]) => { setContextRef.current?.(key, ranges) }, [])
 
-  // Files near the viewport, as the browser reports them.
   useEffect(() => {
     const root = treeView(treeRef.current)?.scroller
     if (root === undefined || observedFiles === null) return undefined
@@ -1092,9 +366,8 @@ export function ChangeTree({
       observer.disconnect()
       observerRef.current = null
     }
-  }, [observedFiles])
+  }, [observedFiles, sectionEls])
 
-  /** The row index of one key, falling back to its nearest rendered ancestor. */
   const indexOfKey = useCallback((key: string | null) => {
     if (key === null) return -1
     for (const candidate of ancestorKeys(key)) {
@@ -1104,16 +377,17 @@ export function ChangeTree({
     return -1
   }, [navIndexByKey])
 
-  // On re-entry a temporary view reloads each untracked directory. Its first
-  // listing may still be several levels above the saved file.
   const awaitingFolder = api.gitView && initialAnchor !== null && rows.some(row =>
     row.kind === 'loading' && initialAnchor.key.startsWith(`${row.key}/`))
 
-  /** Report the row being read and the offset below its top. */
+  const anchor = useTreeScrollAnchor({
+    treeRef, rowEls, bodyEls, sectionEls, readingRow, restoredRef,
+    rows, navRows, navIndexByKey, grouped, revision, context, diffStyle, wholeFile,
+  })
+
   const report = useCallback((): ReadingAnchor | undefined => {
     const view = treeView(treeRef.current)
     if (view === null) return
-    // Switching away again during loading must not save a clamped position.
     if (!restoredRef.current && awaitingFolder) return
     if (awaitingBody !== null) return { key: awaitingBody.key, offset: awaitingBody.offset }
     const tops: number[] = []
@@ -1122,11 +396,9 @@ export function ChangeTree({
       const element = rowEls.current.get(row.key)
       if (element === undefined) continue
       keys.push(row.key)
-      tops.push(flowTop(element))
+      tops.push(anchor.flowTop(element))
     }
     if (keys.length === 0) {
-      // While the node is loading, its saved position still belongs to the
-      // rows about to arrive. An empty skeleton has no new position to save.
       if (!restoredRef.current) return
       readingRow.move(null)
       onReading(null)
@@ -1141,1184 +413,39 @@ export function ChangeTree({
     const index = rowAt(tops, offset)
     const key = keys[index]
     readingRow.move(key)
-    const anchor = { key, offset: Math.max(0, view.top - tops[index]) }
-    onReading(anchor)
-    return anchor
-  }, [awaitingBody, awaitingFolder, flowTop, navRows, onReading, readingRow])
+    const nextAnchor = { key, offset: Math.max(0, view.top - tops[index]) }
+    onReading(nextAnchor)
+    return nextAnchor
+  }, [anchor.flowTop, awaitingBody, awaitingFolder, navRows, onReading, readingRow, rowEls])
 
-  /** Align one row below the sticky rows, but only when it is out of view. */
-  const scrollRowIntoView = useCallback((index: number) => {
-    const view = treeView(treeRef.current)
-    const row = navRows[index]
-    if (view === null || row === undefined) return
-    const element = rowEls.current.get(row.key)
-    if (element === undefined) return
-    const top = flowTop(element)
-    const alignment = alignmentTop(row)
-    const aligned = Math.max(0, top - alignment)
-    if (top < view.top + alignment) view.top = Math.min(view.top, aligned)
-    else if (top + ROW_HEIGHT > view.top + view.height) view.top = aligned
-  }, [alignmentTop, flowTop, navRows])
-
-  /** Focus one row without letting the browser scroll it again. */
-  const focusRowElement = useCallback((key: string) => {
-    rowEls.current.get(key)?.focus({ preventScroll: true })
-  }, [])
-
-  const clearAnyDiffSelection = useCallback(() => {
-    let cleared = false
-    for (const clear of selectionClearersRef.current.values()) {
-      if (clear()) cleared = true
-    }
-    return cleared
-  }, [])
-
-  const registerSelectionClear = useCallback((fileKey: string, clearer: (() => boolean) | null) => {
-    if (clearer === null) selectionClearersRef.current.delete(fileKey)
-    else selectionClearersRef.current.set(fileKey, clearer)
-  }, [])
-
-  /**
-   * The keyboard stops inside one file's comparison in reading order: hunk
-   * headers, lines, and gap rows. A side-by-side comparison draws each stop in
-   * both columns; the left one stands for its row.
-   */
-  const stopElements = useCallback((key: string): HTMLElement[] => {
-    const body = bodyEls.current.get(key)
-    if (body === undefined) return []
-    const elements = [...body.querySelectorAll<HTMLElement>('[data-diff-stop]')]
-    return !split || wrap ? elements : elements.filter(element => (
-      findAncestor(element, body, node => hasClass(node, 'vcs-diff-column') && node.dataset?.diffSide === 'right') === null
-    ))
-  }, [split, wrap])
-  const diffStops = useCallback((key: string): DiffStop[] => (
-    stopElements(key).map(element => ({ top: flowTop(element), element, kind: stopKind(element) }))
-  ), [flowTop, stopElements])
-
-  /** The stop an element is or sits in, inside one file's comparison; a right-column cell maps to its row. */
-  const stopIndexOf = useCallback((key: string, element: unknown): number => {
-    const body = bodyEls.current.get(key)
-    if (body === undefined) return -1
-    const node = findAncestor(element, body, candidate => hasAttr(candidate, 'data-diff-stop'))
-    if (node === null) return -1
-    const stops = diffStops(key)
-    const exact = stops.findIndex(stop => stop.element === node)
-    if (exact >= 0) return exact
-    const top = flowTop(node)
-    const kind = stopKind(node)
-    return stops.findIndex(stop => stop.top === top && stop.kind === kind)
-  }, [diffStops, flowTop])
-
-  /** The stop of one hunk header, clamped to the hunks shown; -1 when the file shows none. */
-  const hunkStop = useCallback((key: string, hunk: number) => {
-    const headers = diffStops(key).flatMap((stop, at) => (stop.kind === 'hunk' ? [at] : []))
-    return headers.length === 0 ? -1 : headers[Math.max(0, Math.min(hunk, headers.length - 1))]
-  }, [diffStops])
-
-  /** The hunk one stop heads, or -1 for a line or a gap row. */
-  const stopHunk = useCallback((key: string, stop: number) => {
-    const stops = diffStops(key)
-    return stops[stop]?.kind === 'hunk' ? stops.slice(0, stop).filter(other => other.kind === 'hunk').length : -1
-  }, [diffStops])
-
-  /** The line commands of the comparison that drew one stop. */
-  const commandsFor = useCallback((key: string, element: unknown): LineCommands | undefined => (
-    lineCommandsRef.current.get(key)?.find(commands => commands.owns(element))
-  ), [])
-
-  /** Focus one diff stop without letting the browser scroll it again. */
-  const focusStopElement = useCallback((key: string, stop: number) => {
-    diffStops(key)[stop]?.element.focus?.({ preventScroll: true })
-  }, [diffStops])
-
-  const cancelStageRestore = useCallback(() => {
-    stageSource.current = null
-    pendingHunkFocusRef.current = null
-    pendingLineFocusRef.current = null
-    if (refreshAnchor.current !== null && refreshAnchor.current.restoreTo !== 'row') {
-      refreshAnchor.current = {
-        ...refreshAnchor.current,
-        hunk: -1,
-        restoreTo: 'row',
-        line: undefined,
-        focused: false,
-      }
-    }
-  }, [])
-
-  const registerHunks = useCallback((fileKey: string, handlers: (HunkHandler | null)[]) => {
-    if (handlers.length === 0) hunkActionsRef.current.delete(fileKey)
-    else hunkActionsRef.current.set(fileKey, handlers)
-    const pending = pendingHunkFocusRef.current
-    if (pending === null || pending.key !== fileKey) return
-    const index = navIndexByKey.get(fileKey)
-    if (index === undefined) return
-    const doc = treeRef.current?.ownerDocument
-    const active = doc?.activeElement
-    const section = sectionEls.current.get(fileKey)
-    const canMoveFocus = active === doc?.body || (section !== undefined && section.contains?.(active ?? null) === true)
-    if (!canMoveFocus) {
-      pendingHunkFocusRef.current = null
-      return
-    }
-    const stop = handlers.length > 0 ? hunkStop(fileKey, pending.hunk) : -1
-    if (stop >= 0) {
-      pendingHunkFocusRef.current = null
-      setCursorAt(index, stop)
-      focusStopElement(fileKey, stop)
-    }
-  }, [focusStopElement, hunkStop, navIndexByKey, setCursorAt])
-
-  /**
-   * Put the cursor back after a keyboard line write: on the first line from
-   * the written stop on that the same direction can still write, so repeated
-   * `s` walks down the lines; on the written stop when none is left.
-   */
-  const placeLineCursor = useCallback((pending: PendingLineFocus) => {
-    const index = navIndexByKey.get(pending.key)
-    const row = index === undefined ? undefined : navRows[index]
-    if (index === undefined || row?.kind !== 'file' || isRowFolded(row)) return
-    const stops = diffStops(pending.key)
-    if (stops.length === 0) return
-    const writable = (stop: DiffStop) => {
-      if (stop.kind !== 'line') return false
-      const commands = commandsFor(pending.key, stop.element)
-      const line = commands?.rowOf(stop.element)
-      return commands !== undefined && line !== undefined
-        && commands.writable(pending.direction, { from: line, to: line, side: commands.side })
-    }
-    const next = stops.findIndex((stop, at) => at >= pending.stop && writable(stop))
-    const target = next >= 0 ? next : Math.min(pending.stop, stops.length - 1)
-    setCursorAt(index, target)
-    if (pending.focus) stops[target].element.focus?.({ preventScroll: true })
-  }, [commandsFor, diffStops, isRowFolded, navIndexByKey, navRows, setCursorAt])
-  const placeLineCursorRef = useRef(placeLineCursor)
-  placeLineCursorRef.current = placeLineCursor
-
-  /**
-   * Keep one file's line commands; a waiting line write moves the cursor once
-   * a new comparison draws. A comparison re-registers on every selection
-   * change, so an empty list here is not the end of a range: the range checks
-   * that its comparison is still drawn before each key instead.
-   */
-  const registerLines = useCallback((fileKey: string, list: LineCommands[]) => {
-    if (list.length === 0) lineCommandsRef.current.delete(fileKey)
-    else lineCommandsRef.current.set(fileKey, list)
-    const pending = pendingLineFocusRef.current
-    if (pending === null || pending.key !== fileKey) return
-    if (Date.now() > pending.until) {
-      pendingLineFocusRef.current = null
-      return
-    }
-    if (!list.some(commands => commands.diff !== pending.diff)) return
-    pendingLineFocusRef.current = null
-    placeLineCursorRef.current(pending)
-  }, [])
-
-  /**
-   * A pointer range drawn in the number column enters `v` mode with the row it
-   * pressed as the anchor and the row it reached as the cursor; the end of a
-   * selection ends the mode.
-   */
-  const lineRangeRef = useRef<(key: string, event: LineRangeEvent) => void>(() => undefined)
-  const onLineRange = useCallback((key: string, event: LineRangeEvent) => { lineRangeRef.current(key, event) }, [])
-
-  /** Report a row as the reading position while leaving the scroll offset explicit. */
   const markReading = useCallback((row: NavRow, offset = 0) => {
     readingRow.move(row.key)
     onReading({ key: row.key, offset })
   }, [onReading, readingRow])
 
-  /** Move the keyboard cursor to one row, without entering its diff. */
-  const focusRowAt = useCallback((index: number) => {
-    const row = navRows[index]
-    if (row === undefined) return
-    setCursorAt(index, -1)
-    scrollRowIntoView(index)
-    focusRowElement(row.key)
-    markReading(row, 0)
-  }, [focusRowElement, markReading, navRows, scrollRowIntoView, setCursorAt])
+  const nav = useChangeTreeNavigation({
+    api, treeRef, rowEls, bodyEls, sectionEls, cursorRow, navRows, navIndexByKey,
+    grouped, split, wrap, cursorInView, stageDisabled, isRowFolded,
+    flowTop: anchor.flowTop, alignmentTop: anchor.alignmentTop,
+    restoreIntentRef: anchor.restoreIntentRef, cancelStageRestore: anchor.cancelStageRestore,
+    onToggleRow, onOpenFile, onLeave, report, markReading, stagingRef,
+  })
 
-  /** Whether one row currently shows the content below it. */
-  const isExpanded = useCallback((row: NavRow) => (row.kind === 'file' ? !isRowFolded(row) : row.expanded), [isRowFolded])
-
-  /**
-   * Collapse or expand one row. A file head that has already scrolled past its
-   * sticky slot keeps that slot when it collapses, so the next file takes over
-   * right below it instead of the reader being pushed back up.
-   */
-  const toggle = useCallback((row: NavRow, expanded: boolean) => {
-    lastInputRef.current = 'keyboard'
-    if (row.kind === 'file' && expanded) {
-      const view = treeView(treeRef.current)
-      const element = rowEls.current.get(row.key)
-      if (view !== null && element !== undefined && flowTop(element) <= view.top + alignmentTop(row)) {
-        pendingAlign.current = { key: row.key, alignment: alignmentTop(row) }
-      }
-    }
-    onToggleRow(row, !expanded)
-  }, [alignmentTop, flowTop, onToggleRow])
-
-  /** Top offsets of the diff stops inside one file's comparison. */
-  const stopOffsets = useCallback((row: NavRow) => diffStops(row.key).map(stop => stop.top), [diffStops])
-
-  /** Align one row directly below the sticky rows. */
-  const alignRow = useCallback((index: number) => {
-    const view = treeView(treeRef.current)
-    const row = navRows[index]
-    if (view === null || row === undefined) return
-    const element = rowEls.current.get(row.key)
-    if (element === undefined) return
-    view.top = Math.max(0, flowTop(element) - alignmentTop(row))
-  }, [alignmentTop, flowTop, navRows])
-
-  /** The diff stop a scroll line is reading inside one row: the lowest one at or above it, or -1 for the row itself. */
-  const hunkAtLine = useCallback((row: NavRow, line: number) => {
-    if (row.kind !== 'file' || isRowFolded(row)) return -1
-    let found = -1
-    let best = Number.NEGATIVE_INFINITY
-    stopOffsets(row).forEach((top, at) => {
-      if (top <= line && top >= best) {
-        best = top
-        found = at
-      }
-    })
-    return found
-  }, [stopOffsets, isRowFolded])
-
-  /** The tops of one row's diff stops while its comparison is open, else none. */
-  const openStops = useCallback((row: NavRow) => (
-    row.kind === 'file' && !isRowFolded(row) ? stopOffsets(row) : []
-  ), [isRowFolded, stopOffsets])
-
-  /**
-   * The vertical stop at one scroll line: the last stop at or above it, or
-   * with `below`, the first stop at or below it.
-   */
-  const stopAtLine = useCallback((line: number, below: boolean): Cursor => {
-    let index = 0
-    navRows.forEach((candidate, position) => {
-      const element = rowEls.current.get(candidate.key)
-      if (element !== undefined && flowTop(element) <= line) index = position
-    })
-    const row = navRows[index]
-    const stop = hunkAtLine(row, line)
-    const offsets = openStops(row)
-    const head = rowEls.current.get(row.key)
-    const top = stop >= 0 ? offsets[stop] : head === undefined ? line : flowTop(head)
-    if (!below || top >= line) return { row: index, stop }
-    if (stop + 1 < offsets.length) return { row: index, stop: stop + 1 }
-    if (index + 1 < navRows.length) return { row: index + 1, stop: -1 }
-    return { row: index, stop }
-  }, [flowTop, hunkAtLine, navRows, openStops])
-
-  // The cursor follows its row when rows arrive above it, as an untracked directory lists its files;
-  // when its row is gone it takes the row now in that place.
-  useLayoutEffect(() => {
-    const index = cursorRow.current === null ? undefined : navIndexByKey.get(cursorRow.current)
-    setCursorAt(index ?? cursorRef.current.row, cursorRef.current.stop)
-  }, [cursorRow, navIndexByKey, setCursorAt])
-
-  // The cursor stays inside the rendered rows and their loaded hunks.
-  useLayoutEffect(() => {
-    if (navRows.length === 0) {
-      const current = cursorRef.current
-      if (current.row !== 0 || current.stop !== -1) setCursorAt(0, -1)
-      return
-    }
-    const row = Math.min(cursorRef.current.row, navRows.length - 1)
-    if (row !== cursorRef.current.row) {
-      setCursorAt(row, -1)
-      return
-    }
-    if (cursorRef.current.stop < 0) return
-    const target = navRows[row]
-    const offsets = target.kind === 'file' && !isRowFolded(target) ? stopOffsets(target) : []
-    if (cursorRef.current.stop >= offsets.length) setCursorAt(row, -1)
-  }, [stopOffsets, isRowFolded, navRows, setCursorAt])
-
-  /**
-   * Focus one vertical stop: a tree row or one diff stop of an open file.
-   * `reveal` scrolls only as far as the stop needs, so reading line by line
-   * does not move the view each step; `align` puts it below the sticky heads,
-   * which a hunk jump and a cross-row move use so focus, reading state, and
-   * the visible position describe the same place.
-   */
-  const focusStop = useCallback((index: number, stop = -1, placement: Placement = 'reveal') => {
-    const view = treeView(treeRef.current)
-    const row = navRows[index]
-    if (row === undefined) return
-    const stickyBottom = (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-    const stops = stop >= 0 && row.kind === 'file' && !isRowFolded(row) ? diffStops(row.key) : []
-    const target = stop >= 0 && stop < stops.length ? stop : -1
-    setCursorAt(index, target)
-    lastInputRef.current = 'keyboard'
-    if (target >= 0) {
-      const { top, element } = stops[target]
-      if (view !== null) {
-        if (placement === 'align') view.top = Math.max(0, top - stickyBottom)
-        else revealSpan(view, top, element.offsetHeight || ROW_HEIGHT, stickyBottom)
-      }
-      element.focus?.({ preventScroll: true })
-      const head = rowEls.current.get(row.key)
-      const offset = view !== null && head !== undefined ? Math.max(0, view.top - flowTop(head)) : 0
-      markReading(row, offset)
-      return
-    }
-    if (placement === 'align') alignRow(index)
-    else scrollRowIntoView(index)
-    focusRowElement(row.key)
-    markReading(row, 0)
-  }, [alignRow, diffStops, flowTop, focusRowElement, grouped, isRowFolded, markReading, navRows, scrollRowIntoView, setCursorAt])
-
-  /** Restore DOM focus to the current stop without scrolling. */
-  const restoreFocus = useCallback(() => {
-    if (navRows.length === 0) return false
-    const rowIndex = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[rowIndex]
-    if (row === undefined) return false
-    const offsets = cursorRef.current.stop >= 0 && row.kind === 'file' && !isRowFolded(row)
-      ? stopOffsets(row)
-      : []
-    if (cursorRef.current.stop >= 0 && cursorRef.current.stop < offsets.length) {
-      focusStopElement(row.key, cursorRef.current.stop)
-    } else {
-      focusRowElement(row.key)
-    }
-    return true
-  }, [focusStopElement, focusRowElement, stopOffsets, isRowFolded, navRows])
-
-  /** Show what precedes the first row, such as the commit's message; false when it is on show. */
-  const scrollToStart = useCallback(() => {
-    const view = treeView(treeRef.current)
-    if (view === null || view.top <= 0) return false
-    lastInputRef.current = 'keyboard'
-    view.top = 0
-    return true
-  }, [])
-
-  /** `→` / `l`: expand a collapsed row, enter an open file's first stop, or step into an expanded group or directory. */
-  const forward = useCallback(() => {
-    const index = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[index]
-    if (row === undefined) return
-    lastInputRef.current = 'keyboard'
-    if (!isExpanded(row)) {
-      onToggleRow(row, true)
-      return
-    }
-    if (row.kind === 'file') {
-      if (cursorRef.current.stop < 0) {
-        const offsets = stopOffsets(row)
-        if (offsets.length > 0) focusStop(index, 0)
-      }
-      return
-    }
-    if (row.kind !== 'group' && row.kind !== 'dir') return
-    const child = navRows[index + 1]
-    if (child === undefined) return
-    const inside = row.kind === 'group' ? child.kind !== 'group' : child.depth > row.depth
-    if (inside) focusRowAt(index + 1)
-  }, [focusRowAt, focusStop, stopOffsets, isExpanded, navRows, onToggleRow])
-
-  /**
-   * `←` / `h`: close the focused file when it is open, so the first back
-   * step leaves the diff level. A closed file row has nothing below it, so the
-   * same key then leaves the tree. Returns `'left'` when it exits the tree.
-   */
-  const back = useCallback((): 'collapsed' | 'left' => {
-    const index = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[index]
-    if (row?.kind === 'file' && isExpanded(row)) {
-      setCursorAt(index, -1)
-      toggle(row, true)
-      focusRowElement(row.key)
-      markReading(row, 0)
-      return 'collapsed'
-    }
-    onLeave()
-    return 'left'
-  }, [focusRowElement, isExpanded, markReading, navRows, onLeave, setCursorAt, toggle])
-
-  /** Move the cursor through rows and the diff stops of open files as one list. */
-  const moveStop = useCallback((direction: number) => {
-    if (navRows.length === 0) return
-    const rowIndex = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[rowIndex]
-    if (row === undefined) return
-    const offsets = row.kind === 'file' && !isRowFolded(row) ? stopOffsets(row) : []
-    const hunk = cursorRef.current.stop >= 0 && cursorRef.current.stop < offsets.length ? cursorRef.current.stop : -1
-    if (hunk >= 0) {
-      const next = hunk + direction
-      if (next >= 0 && next < offsets.length) {
-        focusStop(rowIndex, next)
-        return
-      }
-      if (direction < 0) {
-        focusStop(rowIndex, -1)
-        return
-      }
-      if (rowIndex + 1 < navRows.length) focusStop(rowIndex + 1, -1, 'align')
-      return
-    }
-    if (direction > 0) {
-      if (offsets.length > 0) {
-        focusStop(rowIndex, 0)
-        return
-      }
-      if (rowIndex + 1 < navRows.length) focusStop(rowIndex + 1, -1)
-      return
-    }
-    if (rowIndex > 0) {
-      const previous = navRows[rowIndex - 1]
-      const previousOffsets = previous.kind === 'file' && !isRowFolded(previous) ? stopOffsets(previous) : []
-      focusStop(rowIndex - 1, previousOffsets.length > 0 ? previousOffsets.length - 1 : -1)
-      return
-    }
-    if (scrollToStart()) {
-      focusRowElement(row.key)
-      report()
-    }
-  }, [focusRowElement, focusStop, stopOffsets, isRowFolded, navRows, report, scrollToStart])
-
-  /** Move one tree row, skipping the hunk level. */
-  const moveRow = useCallback((direction: number) => {
-    if (navRows.length === 0) return
-    const current = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const target = Math.max(0, Math.min(current + direction, navRows.length - 1))
-    if (target === current) {
-      if (direction < 0 && current === 0 && cursorRef.current.stop < 0 && scrollToStart()) {
-        focusRowElement(navRows[0].key)
-        report()
-      }
-      return
-    }
-    focusStop(target, -1, cursorRef.current.stop >= 0 ? 'align' : 'reveal')
-  }, [focusRowElement, focusStop, navRows, report, scrollToStart])
-
-  /**
-   * `]` / `[`: jump to the next or previous hunk header in the flow, across
-   * files. Folded files hold none; inside a hunk `[` first reaches its header.
-   */
-  const moveChange = useCallback((direction: number) => {
-    if (navRows.length === 0) return
-    const rowIndex = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    for (let at = rowIndex; at >= 0 && at < navRows.length; at += direction) {
-      const row = navRows[at]
-      if (row.kind !== 'file' || isRowFolded(row)) continue
-      const stops = diffStops(row.key)
-      const current = at === rowIndex ? Math.min(cursorRef.current.stop, stops.length - 1) : -1
-      const from = at === rowIndex ? current + direction : (direction > 0 ? 0 : stops.length - 1)
-      for (let stop = from; stop >= 0 && stop < stops.length; stop += direction) {
-        if (stops[stop].kind !== 'hunk') continue
-        focusStop(at, stop, 'align')
-        return
-      }
-    }
-  }, [diffStops, focusStop, isRowFolded, navRows])
-
-  /** The distance one page move scrolls: the view less two rows, so the rows at its edge stay in sight. */
-  const pageDistance = useCallback(() => {
-    const height = treeView(treeRef.current)?.height ?? 0
-    return height <= 0 ? 0 : Math.max(ROW_HEIGHT, height - ROW_HEIGHT * 2)
-  }, [])
-
-  /** Scroll the view by a distance, as far as the tree's ends. */
-  const scrollBy = useCallback((delta: number) => {
-    const tree = treeRef.current
-    const view = treeView(tree)
-    if (tree === null || view === null) return
-    const from = view.top
-    lastInputRef.current = 'keyboard'
-    // The timeline goes on above and below the tree; paging through the tree stays in it.
-    view.top = delta > 0
-      ? Math.max(from, Math.min(tree.offsetHeight - view.height, from + delta))
-      : Math.min(from, Math.max(0, from + delta))
-  }, [])
-
-  /**
-   * `J` / `K` and the paging keys: scroll almost a page and move the cursor as
-   * far, so it keeps its place on screen and `K` undoes `J`. Where the view
-   * cannot scroll further the cursor goes the rest of the way, to the first or
-   * last stop; a cursor out of view starts from the line being read.
-   */
-  const movePage = useCallback((direction: number) => {
-    const view = treeView(treeRef.current)
-    const distance = pageDistance()
-    if (view === null || navRows.length === 0 || distance === 0) return
-    const stickyBottom = (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-    const current = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[current]
-    const stop = cursorRef.current.stop >= 0 && row.kind === 'file' && !isRowFolded(row)
-      ? diffStops(row.key)[cursorRef.current.stop]
-      : undefined
-    const head = rowEls.current.get(row.key)
-    const at = stop?.top ?? (head === undefined ? undefined : flowTop(head))
-    const shown = at !== undefined && at >= view.top + stickyBottom && at < view.top + view.height
-    const target = (shown ? at : view.top + stickyBottom) + distance * direction
-    scrollBy(distance * direction)
-    // Going down, the last stop at or above the target; going up, the first at
-    // or below it. Evenly spaced lines then make `K` land where `J` started.
-    const landed = stopAtLine(target, direction < 0)
-    if (landed.row === current && landed.stop === cursorRef.current.stop) {
-      // The page held no other stop, as at either end of the list: step once instead.
-      const last = landed.row === navRows.length - 1 && landed.stop === openStops(navRows[landed.row]).length - 1
-      const first = landed.row === 0 && landed.stop < 0
-      if (direction > 0 ? !last : !first) moveStop(direction)
-      return
-    }
-    focusStop(landed.row, landed.stop)
-  }, [diffStops, flowTop, focusStop, grouped, isRowFolded, moveStop, navRows, openStops, pageDistance, scrollBy, stopAtLine])
-
-  /** Clear the range's selection and leave `v` mode; false when no range was open. */
-  const exitRange = useCallback(() => {
-    const range = rangeRef.current
-    if (range === null) return false
-    rangeRef.current = null
-    for (const commands of lineCommandsRef.current.get(range.key) ?? []) commands.select(null)
-    return true
-  }, [])
-
-  /**
-   * The range's comparison and the rows between its anchor and the cursor;
-   * the span is null when those stops hold no hunk line.
-   */
-  const rangeSpan = useCallback((range: RangeMode): { commands: LineCommands; span: RowSpan | null } | null => {
-    const stops = diffStops(range.key)
-    const anchor = stops[range.anchor]
-    const commands = anchor === undefined ? undefined : commandsFor(range.key, anchor.element)
-    if (commands === undefined) return null
-    const low = Math.min(range.anchor, cursorRef.current.stop)
-    const high = Math.max(range.anchor, cursorRef.current.stop)
-    const rows = stops.slice(low, high + 1)
-      .filter(stop => commands.owns(stop.element))
-      .map(stop => commands.rowOf(stop.element))
-      .filter((row): row is number => row !== undefined)
-    if (rows.length === 0) return { commands, span: null }
-    return { commands, span: { from: Math.min(...rows), to: Math.max(...rows), side: range.side } }
-  }, [commandsFor, diffStops])
-
-  /** Draw the range as its comparison's line selection. */
-  const showRange = useCallback(() => {
-    const range = rangeRef.current
-    if (range === null) return
-    const found = rangeSpan(range)
-    if (found === null) {
-      exitRange()
-      return
-    }
-    found.commands.select(found.span)
-  }, [exitRange, rangeSpan])
-
-  /**
-   * `v`: start a range at the line under the cursor, or at the first line of
-   * the hunk whose header it is on. Only a comparison that selects lines has one.
-   */
-  const enterRange = useCallback(() => {
-    const index = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[index]
-    if (row?.kind !== 'file' || isRowFolded(row)) return false
-    const stops = diffStops(row.key)
-    const current = stops[cursorRef.current.stop]
-    if (current === undefined || current.kind === 'gap') return false
-    const anchor = current.kind === 'hunk' ? cursorRef.current.stop + 1 : cursorRef.current.stop
-    const first = stops[anchor]
-    const commands = first?.kind === 'line' ? commandsFor(row.key, first.element) : undefined
-    if (commands === undefined || !commands.selectable) return false
-    if (anchor !== cursorRef.current.stop) focusStop(index, anchor)
-    rangeRef.current = { key: row.key, anchor, side: commands.side }
-    showRange()
-    return true
-  }, [commandsFor, diffStops, focusStop, isRowFolded, navRows, showRange])
-
-  /**
-   * Move the range's free end inside its comparison: one line; to the next
-   * hunk edge, which is a hunk's last line going down and its first going up;
-   * almost a page, scrolling the view as far; or to the comparison's end.
-   */
-  const extendRange = useCallback((direction: number, stride: RangeStride) => {
-    const range = rangeRef.current
-    if (range === null) return
-    const index = navIndexByKey.get(range.key)
-    const stops = diffStops(range.key)
-    const anchor = stops[range.anchor]
-    const commands = anchor === undefined ? undefined : commandsFor(range.key, anchor.element)
-    if (index === undefined || commands === undefined) {
-      exitRange()
-      return
-    }
-    const body = bodyEls.current.get(range.key)
-    const isLine = (at: number) => stops[at]?.kind === 'line' && commands.owns(stops[at].element)
-    const hunkOf = (at: number) => findAncestor(stops[at].element, body, node => hasClass(node, 'vcs-diff-hunk'))
-    const isEdge = (at: number) => {
-      const hunk = hunkOf(at)
-      return hunk !== null && (!isLine(at + direction) || hunkOf(at + direction) !== hunk)
-    }
-    const from = cursorRef.current.stop
-    const lines = stops.flatMap((_, at) => (isLine(at) ? [at] : []))
-    const ahead = lines.filter(at => (direction > 0 ? at > from : at < from))
-    if (ahead.length === 0) return
-    const ordered = direction > 0 ? ahead : [...ahead].reverse()
-    let target = ordered[0]
-    if (stride === 'hunk') target = ordered.find(isEdge) ?? ordered[ordered.length - 1]
-    if (stride === 'end') target = ordered[ordered.length - 1]
-    if (stride === 'page') {
-      const distance = pageDistance() * direction
-      const goal = stops[from].top + distance
-      // The farthest line the page reaches, and at least the next one.
-      target = ordered.filter(at => (direction > 0 ? stops[at].top <= goal : stops[at].top >= goal)).at(-1) ?? ordered[0]
-      scrollBy(distance)
-    }
-    focusStop(index, target)
-    showRange()
-  }, [commandsFor, diffStops, exitRange, focusStop, navIndexByKey, pageDistance, scrollBy, showRange])
-
-  /**
-   * Write the lines of a span in one direction from a keyboard key, keeping
-   * the stop it started at so the refresh can move on to the next line.
-   */
-  const writeLines = useCallback((key: string, stop: number, commands: LineCommands, direction: LineDirection, span: RowSpan) => {
-    lineWriteRef.current = { key, stop, direction, diff: commands.diff }
-    try {
-      void commands.write(direction, span)
-    } finally {
-      lineWriteRef.current = null
-    }
-  }, [])
-
-  /** The keys of `v` mode: extend, write, or leave; other keys stay inert so the range is not lost. */
-  const runRangeKey = useCallback((event: KeyEvent): boolean => {
-    const range = rangeRef.current
-    if (range === null || !unmodified(event)) return false
-    // Every vertical move extends the range; it stops at its comparison's edge.
-    const change = changeStep(event)
-    const page = pageStep(event)
-    const direction = movement(event)
-    const edge = event.key === 'End' ? 1 : event.key === 'Home' ? -1 : 0
-    if (change !== 0 || page !== 0 || edge !== 0 || direction === DOWN || direction === UP) {
-      event.preventDefault()
-      if (change !== 0) extendRange(change, 'hunk')
-      else if (page !== 0) extendRange(page, 'page')
-      else if (edge !== 0) extendRange(edge, 'end')
-      else extendRange(direction === DOWN ? 1 : -1, 'line')
-      return true
-    }
-    if (event.key === 's' || event.key === 'u') {
-      event.preventDefault()
-      const found = rangeSpan(range)
-      const write: LineDirection = event.key === 's' ? 'stage' : 'unstage'
-      if (found?.span == null || !found.commands.writable(write, found.span)) return true
-      rangeRef.current = null
-      writeLines(range.key, Math.min(range.anchor, cursorRef.current.stop), found.commands, write, found.span)
-      return true
-    }
-    if (event.key === 'v' || event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
-      exitRange()
-      return true
-    }
-    if (event.key.length === 1 || RANGE_INERT_KEYS.has(event.key)) {
-      event.preventDefault()
-      return true
-    }
-    return false
-  }, [exitRange, extendRange, rangeSpan, writeLines])
-
-  /**
-   * After a scroll the user made, move the cursor only when the scroll would
-   * take it out of view: to the first stop below the sticky heads, or to the
-   * last one above the bottom edge. Tree focus moves with it when inside. A
-   * range keeps its end, and with the setting off the cursor stays put.
-   */
-  const keepCursorInView = useCallback(() => {
-    const root = treeRef.current
-    const view = treeView(root)
-    if (root === null || view === null || !cursorInView || rangeRef.current !== null || navRows.length === 0) return
-    const index = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-    const row = navRows[index]
-    const stop = cursorRef.current.stop >= 0 && row.kind === 'file' && !isRowFolded(row)
-      ? diffStops(row.key)[cursorRef.current.stop]
-      : undefined
-    const head = rowEls.current.get(row.key)
-    const element = stop?.element ?? head
-    const at = stop?.top ?? (head === undefined ? undefined : flowTop(head))
-    if (element === undefined || at === undefined) return
-    // A wrapped line counts as shown while its first row is.
-    const height = Math.min(ROW_HEIGHT, element.offsetHeight || ROW_HEIGHT)
-    const viewTop = view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-    const viewBottom = view.top + view.height
-    let next: Cursor
-    if (at < viewTop) next = stopAtLine(viewTop, true)
-    else if (at + height > viewBottom) next = stopAtLine(viewBottom - ROW_HEIGHT, false)
-    else return
-    if (next.row === index && next.stop === cursorRef.current.stop) return
-    setCursorAt(next.row, next.stop)
-    const active = typeof document === 'undefined' ? null : document.activeElement
-    const focusInside = active !== null
-      && root.contains(active)
-      && (hasClass(active, 'vcs-tree-row') || hasAttr(active, 'data-diff-stop'))
-    if (!focusInside) return
-    const key = navRows[next.row].key
-    if (next.stop >= 0) focusStopElement(key, next.stop)
-    else focusRowElement(key)
-  }, [cursorInView, diffStops, flowTop, focusRowElement, focusStopElement, grouped, isRowFolded, navRows, setCursorAt, stopAtLine])
-
-  /**
-   * Clicks on diff stops adopt that stop, a line included; header and empty
-   * clicks keep focus ready. A click elsewhere ends `v` mode.
-   */
-  const onTreeClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    // The number column's clicks are the comparison's own line gestures.
-    if (findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-line-stageable')) !== null) return
-    exitRange()
-    cancelStageRestore()
-    const hunkNode = findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-diff-stop'))
-    const selection = typeof window === 'undefined' ? null : window.getSelection?.()
-    const selecting = selection !== null && selection !== undefined && selection.isCollapsed === false && String(selection) !== ''
-    // A line holding a text selection keeps it for copying.
-    if (hunkNode !== null && selecting && stopKind(hunkNode) === 'line') return
-    if (hunkNode !== null) {
-      const file = findAncestor(hunkNode, event.currentTarget, node => node?.dataset?.fileKey !== undefined)
-      const key = dataValue(file, 'fileKey')
-      if (key === undefined) return
-      const index = navIndexByKey.get(key)
-      if (index === undefined) return
-      const row = navRows[index]
-      const hunk = stopIndexOf(key, hunkNode)
-      if (hunk < 0) return
-      setCursorAt(index, hunk)
-      lastInputRef.current = 'keyboard'
-      hunkNode.focus?.({ preventScroll: true })
-      // An expanded gap row may move or close; focus stays on the stop it held.
-      if (findAncestor(event.target, hunkNode, node => hasAttr(node, 'data-gap-action')) !== null) {
-        pendingStopFocusRef.current = { key, stop: hunk }
-      }
-      const element = rowEls.current.get(key)
-      const view = treeView(treeRef.current)
-      const offset = view === null || element === undefined ? 0 : Math.max(0, view.top - flowTop(element))
-      markReading(row, offset)
-      return
-    }
-    if (isEditableTarget(event.target)) return
-    const interactive = findAncestor(event.target, event.currentTarget, node => {
-      const tag = typeof node?.tagName === 'string' ? node.tagName.toUpperCase() : ''
-      return tag === 'BUTTON' || tag === 'A'
-    })
-    if (interactive !== null) return
-    if (selecting) return
-    const file = findAncestor(event.target, event.currentTarget, node => node?.dataset?.fileKey !== undefined)
-    if (file === null) {
-      restoreFocus()
-      return
-    }
-    const key = dataValue(file, 'fileKey')
-    if (key === undefined) {
-      restoreFocus()
-      return
-    }
-    const index = navIndexByKey.get(key)
-    if (index === undefined) {
-      restoreFocus()
-      return
-    }
-    const row = navRows[index]
-    const hunkSection = findAncestor(event.target, file, node => hasClass(node, 'vcs-diff-hunk'))
-    const hunkHeaderEl = hunkSection?.querySelector?.('[data-diff-hunk-header]') ?? null
-    const hunk = hunkHeaderEl === null ? -1 : stopIndexOf(key, hunkHeaderEl)
-    setCursorAt(index, hunk)
-    lastInputRef.current = 'keyboard'
-    if (hunk >= 0) focusStopElement(key, hunk)
-    else focusRowElement(key)
-    const element = rowEls.current.get(key)
-    const view = treeView(treeRef.current)
-    const offset = view === null || element === undefined ? 0 : Math.max(0, view.top - flowTop(element))
-    markReading(row, offset)
+  anchor.navBridgeRef.current = {
+    cursorRef: nav.cursorRef,
+    stopElements: nav.stopElements,
+    diffStops: nav.diffStops,
+    stopIndexOf: nav.stopIndexOf,
+    hunkStop: nav.hunkStop,
+    hunkAtLine: nav.hunkAtLine,
+    setCursorAt: nav.setCursorAt,
+    focusRowElement: nav.focusRowElement,
+    focusStopElement: nav.focusStopElement,
+    placeLineCursor: nav.placeLineCursor,
+    report,
+    indexOfKey,
+    isRowFolded,
   }
-
-  /**
-   * The new-side line one stop names. A deleted line names the nearest line
-   * above it that the version still has, and a hunk header its first line.
-   */
-  const lineAtStop = useCallback((key: string, stop: number): number | null => {
-    const stops = stopElements(key)
-    const start = stops.slice(0, stop + 1).map(element => stopKind(element) === 'hunk').lastIndexOf(true)
-    const above = stops.slice(start + 1, stop + 1).map(stopLine).filter(line => line !== null).at(-1)
-    if (above !== undefined) return above
-    // Nothing drawn above it: the line above the next one is the line above the deletion.
-    const below = stops.slice(stop + 1).map(stopLine).find(line => line !== null)
-    if (below === undefined || below === null) return null
-    return stops[stop] !== undefined && stopKind(stops[stop]) === 'hunk' ? below : Math.max(1, below - 1)
-  }, [stopElements])
-
-  /**
-   * The new-side line being read in one card: the cursor's line when it is on
-   * one, else the first line of the card in view below the sticky heads.
-   */
-  const readingLine = useCallback((row: FileRow): number | null => {
-    if (isRowFolded(row)) return null
-    if (navRows[cursorRef.current.row] === row && cursorRef.current.stop >= 0) return lineAtStop(row.key, cursorRef.current.stop)
-    const view = treeView(treeRef.current)?.edges()
-    const body = bodyEls.current.get(row.key)
-    if (view === undefined || body === undefined) return null
-    const box = body.getBoundingClientRect()
-    const top = Math.max(view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT, box.top)
-    if (box.bottom <= top || box.top >= view.bottom) return null
-    const line = [...body.querySelectorAll<HTMLElement>('[data-diff-new], [data-diff-gap]')].find(element => {
-      const rect = element.getBoundingClientRect()
-      return rect.bottom > top && rect.top < view.bottom
-    })
-    return stopLine(line)
-  }, [grouped, isRowFolded, lineAtStop, navRows])
-
-  const fileTarget = useCallback((row: FileRow, line = readingLine(row)): OpenTarget => (
-    api.gitView && row.group === 'staged' ? { path: row.path, line, index: true } : { path: row.path, line }
-  ), [api.gitView, readingLine])
-
-  /** A double click on a diff line opens the file at it. The number column's clicks select lines instead. */
-  const onTreeDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-line-stageable')) !== null) return
-    const line = findAncestor(event.target, event.currentTarget, node => hasAttr(node, 'data-diff-stop'))
-    if (line === null || stopKind(line) !== 'line') return
-    const key = dataValue(findAncestor(line, event.currentTarget, node => node?.dataset?.fileKey !== undefined), 'fileKey')
-    const row = key === undefined ? undefined : navRows[navIndexByKey.get(key) ?? -1]
-    if (row?.kind !== 'file' || !canOpen(row.entry)) return
-    // The browser has selected the word under the pointer.
-    window.getSelection?.()?.removeAllRanges()
-    onOpenFile?.(fileTarget(row, lineAtStop(row.key, stopIndexOf(row.key, line))))
-  }
-
-  const runKeyDown = useCallback((event: KeyEvent, { fromOutside = false } = {}): boolean | 'collapsed' | 'left' => {
-    if (isEditableTarget(event.target) || isOverlayOrMenuTarget(event.target, treeRef.current)) return false
-    if (event.isComposing === true) return false
-    // A range whose comparison is gone (folded, or redrawn) ends before the key acts.
-    if (rangeRef.current !== null && rangeSpan(rangeRef.current) === null) exitRange()
-    if (rangeRef.current !== null) return runRangeKey(event)
-    // A key other than a staging key moves on from a pending hunk or line write.
-    if (!fromOutside && event.key !== 's' && event.key !== 'u' && !MODIFIER_KEYS.has(event.key)) cancelStageRestore()
-    if ((event.key === 'Enter' || event.key === ' ') && !fromOutside && isDiscreteActionButton(event.target, treeRef.current)) {
-      return false
-    }
-    // Diff stops are not buttons. Space/Enter on a gap row expands the whole
-    // run; on a hunk header or a line they act on the owning file.
-    if (cursorRef.current.stop >= 0 && (event.key === 'Enter' || event.key === ' ')) {
-      event.preventDefault()
-      const current = navRows[Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))]
-      const stop = current === undefined ? undefined : diffStops(current.key)[cursorRef.current.stop]
-      if (current !== undefined && stop !== undefined && stop.kind === 'gap') {
-        const expand = stop.element.querySelector<HTMLElement>('[data-gap-action="all"]')
-        if (expand !== null) {
-          pendingStopFocusRef.current = { key: current.key, stop: cursorRef.current.stop }
-          expand.click()
-        }
-        return true
-      }
-      return back()
-    }
-    if (fromOutside && (event.key === 'Enter' || event.key === ' ') && navRows.length > 0) {
-      event.preventDefault()
-      const rowIndex = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-      const row = navRows[rowIndex]
-      if (row !== undefined) {
-        toggle(row, isExpanded(row))
-        focusRowElement(row.key)
-      }
-      return true
-    }
-    // `s` stages and `u` unstages the row, hunk, or line under the cursor.
-    if (!fromOutside && (event.key === 's' || event.key === 'u') && unmodified(event)) {
-      const current = navRows[Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))]
-      if (current === undefined) return false
-      const stop = cursorRef.current.stop >= 0 ? diffStops(current.key)[cursorRef.current.stop] : undefined
-      if (stop?.kind === 'line') {
-        const commands = commandsFor(current.key, stop.element)
-        const row = commands?.rowOf(stop.element)
-        if (commands === undefined || row === undefined) return false
-        const direction: LineDirection = event.key === 's' ? 'stage' : 'unstage'
-        const span: RowSpan = { from: row, to: row, side: commands.side }
-        if (!commands.writable(direction, span)) return false
-        event.preventDefault()
-        writeLines(current.key, cursorRef.current.stop, commands, direction, span)
-        return true
-      }
-      let run
-      if (cursorRef.current.stop >= 0) {
-        const hunkAction = hunkActionsRef.current.get(current.key)?.[stopHunk(current.key, cursorRef.current.stop)]
-        run = event.key === 's' ? hunkAction?.stage : hunkAction?.unstage
-      } else {
-        const staging = stagingRef.current(current)
-        run = event.key === 's' ? staging?.stage : staging?.unstage
-      }
-      if (run === undefined) return false
-      event.preventDefault()
-      if (!stageDisabled) void run()
-      return true
-    }
-    // `v` starts a line range at the cursor.
-    if (!fromOutside && event.key === 'v' && unmodified(event) && event.shiftKey !== true && enterRange()) {
-      event.preventDefault()
-      return true
-    }
-    const row = rowStep(event)
-    if (row !== 0) {
-      event.preventDefault()
-      moveRow(row)
-      return true
-    }
-    const change = changeStep(event)
-    if (change !== 0) {
-      event.preventDefault()
-      moveChange(change)
-      return true
-    }
-    const page = pageStep(event)
-    if (page !== 0 && navRows.length > 0 && pageDistance() > 0) {
-      event.preventDefault()
-      movePage(page)
-      return true
-    }
-    if (unmodified(event) && navRows.length > 0) {
-      if (event.key === 'Home') {
-        event.preventDefault()
-        lastInputRef.current = 'keyboard'
-        scrollToStart()
-        setCursorAt(0, -1)
-        focusRowElement(navRows[0].key)
-        report()
-        return true
-      }
-      if (event.key === 'End') {
-        event.preventDefault()
-        const last = navRows.length - 1
-        const lastRow = navRows[last]
-        const lastOffsets = lastRow.kind === 'file' && !isRowFolded(lastRow) ? stopOffsets(lastRow) : []
-        focusStop(last, lastOffsets.length > 0 ? lastOffsets.length - 1 : -1, 'align')
-        return true
-      }
-    }
-    const direction = movement(event)
-    if (direction === DOWN) {
-      event.preventDefault()
-      moveStop(1)
-      return true
-    }
-    if (direction === UP) {
-      event.preventDefault()
-      moveStop(-1)
-      return true
-    }
-    if (direction === FORWARD) {
-      event.preventDefault()
-      forward()
-      return true
-    }
-    if (direction === BACK) {
-      event.preventDefault()
-      event.stopPropagation()
-      return back()
-    }
-    if (event.key === 'Escape') {
-      if (clearAnyDiffSelection()) {
-        event.preventDefault()
-        event.stopPropagation()
-        return true
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      onLeave()
-      return 'left'
-    }
-    return false
-  }, [
-    back, cancelStageRestore, clearAnyDiffSelection, commandsFor, diffStops, enterRange, exitRange, focusRowElement, focusStop, forward, stopOffsets,
-    isExpanded, isRowFolded, moveChange, movePage, moveRow, moveStop, navRows, onLeave, rangeSpan, report, runRangeKey, setCursorAt,
-    stageDisabled, stopHunk,
-    toggle, writeLines,
-  ])
-
-  const onKeyDown = (event: KeyEvent) => {
-    runKeyDown(event)
-  }
-
-  lineRangeRef.current = (key, event) => {
-    if (event.kind === 'end') {
-      if (rangeRef.current?.key === key) rangeRef.current = null
-      return
-    }
-    const index = navIndexByKey.get(key)
-    const anchor = stopIndexOf(key, event.anchor)
-    const end = stopIndexOf(key, event.end)
-    if (index === undefined || anchor < 0 || end < 0) return
-    rangeRef.current = { key, anchor, side: event.side }
-    pendingLineFocusRef.current = null
-    setCursorAt(index, end)
-    lastInputRef.current = 'keyboard'
-    diffStops(key)[end]?.element.focus?.({ preventScroll: true })
-  }
-
-  const scrollFrameStepRef = useRef<() => void>(() => undefined)
-  scrollFrameStepRef.current = () => {
-    report()
-    if (lastInputRef.current !== 'scroll') return
-    keepCursorInView()
-  }
-
-  useEffect(() => {
-    const scroller = treeView(treeRef.current)?.scroller
-    if (scroller === undefined) return undefined
-    // Wheel and trackpad scrolling is the user moving the reading position.
-    const markScrolled = () => { lastInputRef.current = 'scroll' }
-    const onScroll = () => {
-      if (frameRef.current !== 0) return
-      frameRef.current = requestAnimationFrame(() => {
-        frameRef.current = 0
-        scrollFrameStepRef.current()
-      })
-    }
-    scroller.addEventListener('wheel', markScrolled, { passive: true })
-    scroller.addEventListener('touchmove', markScrolled, { passive: true })
-    scroller.addEventListener('scroll', onScroll, { passive: true })
-    return () => {
-      scroller.removeEventListener('wheel', markScrolled)
-      scroller.removeEventListener('touchmove', markScrolled)
-      scroller.removeEventListener('scroll', onScroll)
-    }
-  }, [])
-
-  const lastRevisionRef = useRef(revision)
-  // A refresh reloads the node's data; remember the reading row so the same
-  // row can be shown again once the new rows arrive.
-  useEffect(() => {
-    if (lastRevisionRef.current === revision) return
-    lastRevisionRef.current = revision
-    if (!restoredRef.current) return
-    const root = treeRef.current
-    const view = treeView(root)
-    const staging = stageSource.current
-    stageSource.current = null
-    const key = staging?.key ?? readingRow.current
-    if (root === null || view === null || key === null) return
-    const element = rowEls.current.get(key)
-    const rowHeadWrap = element === undefined
-      ? null
-      : findAncestor(element, root, candidate => hasClass(candidate, 'vcs-tree-head'))
-    const container = sectionEls.current.get(key) ?? rowHeadWrap
-    const active = root.ownerDocument.activeElement
-    refreshAnchor.current = {
-      key,
-      alternate: staging?.alternate,
-      hunk: staging?.hunk ?? -1,
-      restoreTo: staging?.restoreTo ?? 'row',
-      line: staging?.line,
-      focused: staging !== null && (
-        container?.contains?.(active) === true
-        || ((staging.restoreTo === 'hunk' || staging.restoreTo === 'stop') && active === root.ownerDocument.body)
-      ),
-      offset: element === undefined ? 0 : Math.max(0, view.top - flowTop(element)),
-      rows,
-    }
-  }, [revision, flowTop]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useLayoutEffect(() => {
-    const pending = refreshAnchor.current
-    if (pending === null || rows === pending.rows) return
-    refreshAnchor.current = null
-    pendingHunkFocusRef.current = null
-    const root = treeRef.current
-    const view = treeView(root)
-    if (root === null || view === null) return
-    const alternateIndex = pending.alternate === undefined ? undefined : navIndexByKey.get(pending.alternate)
-    const index = navIndexByKey.get(pending.key) ?? alternateIndex ?? indexOfKey(pending.key)
-    const row = navRows[index < 0 && pending.focused ? 0 : index]
-    const element = row === undefined ? undefined : rowEls.current.get(row.key)
-    // While the revision's row is still below the top, its rows are where they were.
-    if (element !== undefined && view.top >= 0) {
-      view.top = flowTop(element) + (row.key === pending.key ? pending.offset : 0)
-    }
-    report()
-    const doc = root.ownerDocument
-    const active = doc.activeElement
-    // Preserve hunk focus when a hunk write refreshes the same file; async
-    // diff reloads finish via `pendingHunkFocusRef` once updated hunks mount.
-    if (pending.restoreTo === 'hunk' && pending.hunk >= 0 && row !== undefined && row.key === pending.key) {
-      const canRestoreHunk = active === doc.body
-        || sectionEls.current.get(row.key)?.contains(active) === true
-        || (pending.focused && !root.contains(active))
-      if (canRestoreHunk) {
-        const stop = row.kind === 'file' && !isRowFolded(row) ? hunkStop(row.key, pending.hunk) : -1
-        pendingHunkFocusRef.current = { key: row.key, hunk: pending.hunk }
-        if (stop >= 0) {
-          setCursorAt(index, stop)
-          focusStopElement(row.key, stop)
-          return
-        }
-      }
-    }
-    // A keyboard line write moves on from the line it wrote once its file
-    // draws the next comparison; until then the cursor holds that stop.
-    if (pending.restoreTo === 'stop' && pending.line !== undefined && row !== undefined && row.key === pending.key && index >= 0) {
-      const focus = pending.focused || active === doc.body || sectionEls.current.get(row.key)?.contains(active) === true
-      const waiting = { key: row.key, ...pending.line, focus, until: Date.now() + LINE_FOCUS_WAIT_MS }
-      pendingLineFocusRef.current = waiting
-      placeLineCursor(waiting)
-      return
-    }
-    // Focus marks the stop keys act on, so a row or hunk that kept focus
-    // through the refresh stays the cursor even when the reading row is another one.
-    if (root.contains(active)) {
-      const focusedKey = dataValue(active, 'rowKey')
-      const focusedIndex = focusedKey === undefined ? undefined : navIndexByKey.get(focusedKey)
-      if (focusedIndex !== undefined) {
-        setCursorAt(focusedIndex, -1)
-        return
-      }
-      if (hasAttr(active, 'data-diff-stop')) {
-        const file = findAncestor(active, root, candidate => candidate?.dataset?.fileKey !== undefined)
-        const fileKey = dataValue(file, 'fileKey')
-        const fileIndex = fileKey === undefined ? undefined : navIndexByKey.get(fileKey)
-        if (fileKey !== undefined && fileIndex !== undefined) {
-          const focusedStop = stopIndexOf(fileKey, active)
-          if (focusedStop >= 0) {
-            setCursorAt(fileIndex, focusedStop)
-            return
-          }
-        }
-      }
-    }
-    const line = view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-    const hunk = row === undefined ? -1 : hunkAtLine(row, line)
-    setCursorAt(index >= 0 ? index : 0, hunk)
-    if (pending.focused && active === doc.body) {
-      if (pending.restoreTo === 'line' && pending.hunk >= 0 && row !== undefined && row.key === pending.key) {
-        const stop = row.kind === 'file' && !isRowFolded(row) ? hunkStop(row.key, pending.hunk) : -1
-        if (stop >= 0) {
-          setCursorAt(index, stop)
-          focusStopElement(row.key, stop)
-          return
-        }
-      }
-      if (row !== undefined) focusRowElement(row.key)
-      else root.focus({ preventScroll: true })
-    }
-  }, [
-    flowTop, focusStopElement, focusRowElement, grouped, hunkAtLine, hunkStop, indexOfKey, isRowFolded,
-    navIndexByKey, navRows, placeLineCursor, report, rows, setCursorAt, stopIndexOf,
-  ])
-
-  // Expanding a gap re-renders its file: the gap row moves down, shrinks, or
-  // closes. Focus stays on the stop it held, which is the next one once the
-  // gap closes.
-  useLayoutEffect(() => {
-    const pending = pendingStopFocusRef.current
-    if (pending === null) return
-    pendingStopFocusRef.current = null
-    const index = navIndexByKey.get(pending.key)
-    const stops = diffStops(pending.key)
-    if (index === undefined || stops.length === 0) return
-    const stop = Math.min(pending.stop, stops.length - 1)
-    setCursorAt(index, stop)
-    focusStopElement(pending.key, stop)
-  }, [context, diffStops, focusStopElement, navIndexByKey, setCursorAt])
 
   // Restore the reading position once the rows exist.
   useLayoutEffect(() => {
@@ -2334,21 +461,16 @@ export function ChangeTree({
     const element = row === undefined ? undefined : rowEls.current.get(row.key)
     if (element !== undefined) {
       const exact = row?.key === initialAnchor.key
-      // A large offset could move a short placeholder outside the lazy loading window.
-      view.top = flowTop(element) + (exact && awaitingBody === null ? initialAnchor.offset : 0)
+      view.top = anchor.flowTop(element) + (exact && awaitingBody === null ? initialAnchor.offset : 0)
     }
     const line = view.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-    const hunk = row === undefined ? -1 : hunkAtLine(row, line)
-    setCursorAt(index >= 0 ? index : 0, hunk)
+    const hunk = row === undefined ? -1 : nav.hunkAtLine(row, line)
+    nav.setCursorAt(index >= 0 ? index : 0, hunk)
     report()
-  }, [awaitingBody, awaitingFolder, flowTop, grouped, hunkAtLine, indexOfKey, initialAnchor, navRows, report, setCursorAt])
+  }, [anchor.flowTop, awaitingBody, awaitingFolder, grouped, indexOfKey, initialAnchor, nav.hunkAtLine, nav.setCursorAt, navRows, report, rowEls])
 
-  // Rows changed: re-report the reading row so folding never leaves it stale.
-  useLayoutEffect(() => {
-    report()
-  }, [report])
+  useLayoutEffect(() => { report() }, [report])
 
-  // The tree's own width can change without the rows changing (window resize).
   useEffect(() => {
     const root = treeRef.current
     if (root === null || typeof ResizeObserver === 'undefined') return undefined
@@ -2357,67 +479,17 @@ export function ChangeTree({
     return () => { observer.disconnect() }
   }, [report])
 
-  useEffect(() => () => { cancelAnimationFrame(frameRef.current) }, [])
-
-  /** Save the cursor row's screen position, run one change, then restore it. */
-  const preserve = useCallback((callback: () => void) => {
-    const view = treeView(treeRef.current)
-    const row = navRows[Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))]
-    const element = row === undefined ? undefined : rowEls.current.get(row.key)
-    pendingPreserve.current = view === null || element === undefined ? null
-      : { key: row.key, screenTop: element.getBoundingClientRect().top - view.edges().top }
-    callback()
-  }, [navRows])
-
-  /**
-   * Save the diff line under the reading position, run one change, and put
-   * the line back where it was once the change renders. Context that appears
-   * or disappears above the line would otherwise move it by thousands of
-   * pixels. The cursor keeps its line the same way: it is a position among the
-   * drawn lines, which the change renumbers.
-   */
-  const preserveLine = useCallback((callback: () => void) => {
-    const anchor: LineAnchor = {}
-    pendingLine.current = anchor
-    const cursorRow = navRows[cursorRef.current.row]
-    const cursorStop = cursorRow === undefined ? undefined : stopElements(cursorRow.key)[cursorRef.current.stop]
-    if (cursorStop !== undefined) anchor.cursor = { key: cursorRow.key, held: holdLine(cursorStop) }
-    const box = treeView(treeRef.current)?.edges()
-    if (box !== undefined) {
-      const reading = box.top + (grouped ? ROW_HEIGHT : 0) + ROW_HEIGHT
-      const onScreen = (rect: DOMRect) => rect.bottom > reading && rect.top < box.bottom && rect.height > 0
-      // Hunk lines keep their elements and their place in the change, so the
-      // first one on screen holds the view; without one, the first expanded
-      // line or gap row on screen does.
-      const visible = [...bodyEls.current]
-        .map(([fileKey, element]) => [fileKey, element, element.getBoundingClientRect()] as const)
-        .filter(([, , rect]) => onScreen(rect))
-        .sort((a, b) => a[2].top - b[2].top)
-        .map(([fileKey, element]) => [fileKey, [...element.querySelectorAll<HTMLElement>(
-          '[data-diff-line], [data-diff-gap], [data-diff-hunk-header]',
-        )].filter(candidate => onScreen(candidate.getBoundingClientRect()))] as const)
-      const survives = (candidate: HTMLElement) => !hasAttr(candidate, 'data-diff-context') && !hasAttr(candidate, 'data-diff-gap')
-      const held = visible.flatMap(([fileKey, elements]) => elements.filter(survives).map(element => [fileKey, element] as const))[0]
-        ?? visible.flatMap(([fileKey, elements]) => elements.map(element => [fileKey, element] as const))[0]
-      const [key, element] = held ?? []
-      if (key !== undefined && element !== undefined) {
-        anchor.reading = { key, held: holdLine(element), screenTop: element.getBoundingClientRect().top - box.top }
-      }
-    }
-    callback()
-  }, [grouped, navRows, stopElements])
-
   // Bring a revealed card into the lazy loading window before waiting for its body.
   useLayoutEffect(() => {
     if (revealed === null) return
     const index = navIndexByKey.get(revealed.key)
     if (index === undefined) return
-    lastInputRef.current = 'keyboard'
-    alignRow(index)
-    setCursorAt(index)
-    focusRowElement(revealed.key)
+    nav.lastInputRef.current = 'keyboard'
+    nav.alignRow(index)
+    nav.setCursorAt(index)
+    nav.focusRowElement(revealed.key)
     if (revealed.line === null) setRevealed(null)
-  }, [alignRow, focusRowElement, navIndexByKey, revealed, setCursorAt])
+  }, [nav.alignRow, nav.focusRowElement, nav.lastInputRef, nav.setCursorAt, navIndexByKey, revealed])
 
   useLayoutEffect(() => {
     if (target === null || target !== drawnTarget) return
@@ -2426,7 +498,7 @@ export function ChangeTree({
     const index = navIndexByKey.get(target.key)
     const head = rowEls.current.get(target.key)
     if (root === null || view === null || index === undefined || head === undefined) return
-    const stops = target.line === null ? [] : stopElements(target.key)
+    const stops = target.line === null ? [] : nav.stopElements(target.key)
     let stop = -1
     if (target.line !== null) {
       for (const [at, candidate] of stops.entries()) {
@@ -2438,14 +510,13 @@ export function ChangeTree({
       }
     }
     if (target === resume) {
-      // The saved pixel offset may have been clamped by the loading placeholder.
-      view.top = flowTop(head) + resume.offset
+      view.top = anchor.flowTop(head) + resume.offset
       setResume(null)
     } else if (stop >= 0) {
-      view.top = Math.max(0, flowTop(stops[stop]) - alignmentTop(navRows[index]) - ROW_HEIGHT)
-    } else alignRow(index)
-    setCursorAt(index, stop)
-    lastInputRef.current = 'keyboard'
+      view.top = Math.max(0, anchor.flowTop(stops[stop]) - anchor.alignmentTop(navRows[index]) - ROW_HEIGHT)
+    } else nav.alignRow(index)
+    nav.setCursorAt(index, stop)
+    nav.lastInputRef.current = 'keyboard'
     const active = root.ownerDocument.activeElement
     if (active === root || active === head) {
       const destination = stops[stop] ?? head
@@ -2456,200 +527,91 @@ export function ChangeTree({
   })
 
   useLayoutEffect(() => {
-    const anchor = pendingLine.current
-    if (anchor === null) return
-    pendingLine.current = null
-    if (anchor.cursor !== undefined) {
-      const { key, held } = anchor.cursor
-      const row = navIndexByKey.get(key)
-      const body = bodyEls.current.get(key)
-      const element = body === undefined ? null : findHeldLine(held, body)
-      const stop = element === null ? -1 : stopIndexOf(key, element)
-      if (row !== undefined && stop >= 0) setCursorAt(row, stop)
-    }
-    if (anchor.reading === undefined) return
-    const { key, held, screenTop } = anchor.reading
-    const view = treeView(treeRef.current)
-    const body = bodyEls.current.get(key)
-    const target = body === undefined ? null : findHeldLine(held, body)
-    if (view === null || target === null) return
-    view.top += target.getBoundingClientRect().top - view.edges().top - screenTop
-    report()
-  }, [diffStyle, navIndexByKey, report, setCursorAt, stopIndexOf, wholeFile])
-
-  useLayoutEffect(() => {
-    const pending = pendingPreserve.current
-    if (pending === null) return
-    pendingPreserve.current = null
-    const view = treeView(treeRef.current)
-    const element = rowEls.current.get(pending.key)
-    if (view === null || element === undefined) return
-    view.top = flowTop(element) - pending.screenTop
-  })
-
-  // Keep a just-collapsed file head in the slot it held while stuck.
-  useLayoutEffect(() => {
-    const pending = pendingAlign.current
-    if (pending === null) return
-    pendingAlign.current = null
-    const view = treeView(treeRef.current)
-    const element = rowEls.current.get(pending.key)
-    if (view === null || element === undefined) return
-    view.top = Math.max(0, flowTop(element) - pending.alignment)
-    report()
-  })
-
-  /** Expose the tree's focus, keyboard, and bulk-fold hooks to the detail pane. */
-  useLayoutEffect(() => {
     control.current = {
       readingAnchor() {
-        const anchor = report()
-        if (anchor !== undefined) return anchor
-        const row = navRows[cursorRef.current.row]
+        const currentAnchor = report()
+        if (currentAnchor !== undefined) return currentAnchor
+        const row = navRows[nav.cursorRef.current.row]
         return row === undefined ? null : { key: row.key, offset: 0 }
       },
       focusReading() {
         if (navRows.length === 0) return false
-        const row = Math.max(0, Math.min(cursorRef.current.row, navRows.length - 1))
-        focusStop(row, cursorRef.current.stop)
+        const row = Math.max(0, Math.min(nav.cursorRef.current.row, navRows.length - 1))
+        nav.focusStop(row, nav.cursorRef.current.stop)
         return true
       },
-      restoreFocus,
+      restoreFocus: nav.restoreFocus,
       handleKeyDown(event: KeyEvent) {
         const root: ElementLike | null = treeRef.current
         const fromOutside = !root?.contains?.(event.target)
-        const result = runKeyDown(event, { fromOutside })
+        const result = nav.runKeyDown(event, { fromOutside })
         if (result === false) return false
         if (result !== 'left') {
           const active = typeof document === 'undefined' ? null : document.activeElement
-          if (!isNavigationStop(active, treeRef.current)) restoreFocus()
+          if (!isNavigationStop(active, treeRef.current)) nav.restoreFocus()
         }
         return true
       },
       bulkFold(mode: BulkFoldMode) {
-        preserve(() => { onBulkFold(mode) })
+        anchor.preserve(() => { onBulkFold(mode) })
       },
-      preserveLine,
+      preserveLine: anchor.preserveLine,
       openTarget() {
-        const row = navRows[cursorRef.current.row]
-        return row?.kind === 'file' && canOpen(row.entry) ? fileTarget(row) : null
+        const row = navRows[nav.cursorRef.current.row]
+        return row?.kind === 'file' && canOpen(row.entry) ? nav.fileTarget(row) : null
       },
       reveal(key: string, line: number | null) { setRevealed({ key, line }) },
     }
     return () => { control.current = null }
-  }, [control, fileTarget, focusStop, navRows, onBulkFold, preserve, preserveLine, report, restoreFocus, runKeyDown])
+  }, [anchor.preserve, anchor.preserveLine, control, nav.cursorRef, nav.fileTarget, nav.focusStop, nav.restoreFocus, nav.runKeyDown, navRows, onBulkFold, report])
 
-  /** The click handler every row shares: move the cursor, focus it, and flip the row. */
   const activateRow = (row: NavRow, expanded: boolean) => {
     const index = navIndexByKey.get(row.key)
-    if (index !== undefined) setCursorAt(index)
-    focusRowElement(row.key)
-    toggle(row, expanded)
+    if (index !== undefined) nav.setCursorAt(index)
+    nav.focusRowElement(row.key)
+    nav.toggle(row, expanded)
   }
 
-  /**
-   * Run one staging write from a row, hunk, or line selection, keeping the
-   * owning row (and hunk stop, when applicable) as the anchor across refresh.
-   */
   const runStage = async (
     key: string,
-    target: StageRequest,
+    stageTarget: StageRequest,
     alternate: string | undefined,
     { focusRow = false, hunk = -1, restoreTo = 'row' }: { focusRow?: boolean; hunk?: number; restoreTo?: RestoreTo } = {},
   ): Promise<boolean> => {
-    // A keyboard line write keeps the cursor on the line stop it started at.
-    const keyed = lineWriteRef.current
-    lineWriteRef.current = null
+    const keyed = nav.lineWriteRef.current
+    nav.lineWriteRef.current = null
     const line = keyed !== null && keyed.key === key && restoreTo === 'line'
       ? { stop: keyed.stop, direction: keyed.direction, diff: keyed.diff }
       : undefined
     const source: StageSourceState = { key, alternate, hunk, restoreTo: line === undefined ? restoreTo : 'stop', line }
-    stageSource.current = source
+    anchor.stageSource.current = source
     const index = navIndexByKey.get(key)
     if (index !== undefined && line !== undefined) {
-      setCursorAt(index, line.stop)
-      focusStopElement(key, line.stop)
+      nav.setCursorAt(index, line.stop)
+      nav.focusStopElement(key, line.stop)
     } else if (index !== undefined) {
-      setCursorAt(index, hunk >= 0 ? hunkStop(key, hunk) : -1)
+      nav.setCursorAt(index, hunk >= 0 ? nav.hunkStop(key, hunk) : -1)
     }
-    if (focusRow) focusRowElement(key)
-    const accepted = await onStage!(target)
-    if (!accepted && stageSource.current === source) stageSource.current = null
+    if (focusRow) nav.focusRowElement(key)
+    const accepted = await onStage!(stageTarget)
+    if (!accepted && anchor.stageSource.current === source) anchor.stageSource.current = null
     return accepted
   }
-  // `runStage` reads the latest rows, while every card keeps one callback for its line and hunk writes.
-  // Such a write belongs to the displayed comparison: the Host validates its fingerprint even if
-  // newer status now reports a conflict.
   const runStageRef = useRef(runStage)
   runStageRef.current = runStage
-  const stageFile = useCallback<FileStage>((key, target, meta) => runStageRef.current(key, target, counterpartKey(key), meta), [])
+  const stageFile = useCallback<FileStage>((key, stageTarget, meta) => runStageRef.current(key, stageTarget, counterpartKey(key), meta), [])
 
-  /**
-   * One row's staging: the writes `s` and `u` run, and the gutter control.
-   * Separate groups give each row one direction; merged rows have both.
-   */
-  const rowStaging = (row: NavRow): RowStaging | null => {
-    if (!gutter) return null
-    const merged = row.group === 'merged'
-    if (row.kind === 'file') {
-      const targets = diffTargets(row.group, row.entry, rev)
-      const stagedTarget = targets.find(target => target.scope === 'staged')
-      const unstagedTarget = targets.find(target => target.scope !== 'staged')
-      const primary = unstagedTarget ?? stagedTarget
-      const mixed = row.entry.partiallyStaged === true || partiallyStaged?.has(row.entry.path) === true
-      const unstaging = primary!.scope === 'staged' && (!merged || !mixed)
-      const conflict = !isStageable(row.entry)
-      const writable = onStage !== undefined && !conflict
-      const alternate = merged ? undefined : counterpartKey(row.key)
-      const write = (target: DiffTarget | undefined) => (writable && target !== undefined
-        ? () => runStage(row.key, target, alternate, { focusRow: true })
-        : undefined)
-      const label = t(mixed
-        ? (unstaging ? 'stage.unstageAllFileChanges' : 'stage.stageRemainingFileChanges')
-        : (unstaging ? 'stage.unstageFile' : 'stage.stageFile'))
-      return {
-        merged, mixed, conflict, label: `${label} · ${row.entry.path}`, unstaging,
-        stagedWrite: write(stagedTarget),
-        primaryWrite: write(primary),
-        stage: merged ? write(unstagedTarget) : (unstaging ? undefined : write(primary)),
-        unstage: merged ? write(stagedTarget) : (unstaging ? write(primary) : undefined),
-        disabled: stageDisabled || !writable || (merged && mixed && unstagedTarget === undefined),
-      }
-    }
-    if (row.kind !== 'dir' && row.kind !== 'group') return null
-    const entries = row.entries ?? []
-    const write = (direction: StageDirection) => {
-      const files = stageFiles(row.group, entries, direction)
-      if (onStage === undefined || files.length === 0) return undefined
-      const scope = direction === STAGE ? 'unstaged' : 'staged'
-      return () => runStage(row.key, { scope, files }, merged ? undefined : counterpartKey(row.key), { focusRow: true })
-    }
-    const stage = write(STAGE)
-    const unstage = write(UNSTAGE)
-    const state = merged ? mergedStageState(entries) : undefined
-    const unstaging = merged ? state === true : row.group === 'staged'
-    const key = row.kind === 'group'
-      ? (unstaging ? 'stage.unstageAll' : 'stage.stageAll')
-      : (unstaging ? 'stage.unstageFolder' : 'stage.stageFolder')
-    const target = row.kind === 'group' ? '' : ` · ${row.path}`
-    return {
-      merged, state, unstaging, stage, unstage, label: `${t(key)}${target}`,
-      disabled: stageDisabled || (unstaging ? unstage : stage) === undefined,
-    }
-  }
+  const rowStaging = (row: NavRow): RowStaging | null => buildRowStaging(row, {
+    gutter, rev, onStage, partiallyStaged, stageDisabled, t, runStage,
+  })
   stagingRef.current = rowStaging
 
-  /** The keys a row's staging answers to, for assistive technology. */
-  const stageKeys = (staging: RowStaging | null) => [staging?.stage === undefined ? null : 's', staging?.unstage === undefined ? null : 'u']
-    .filter(key => key !== null).join(' ') || undefined
-
-  /** The gutter cell of one row: a command under separate groups, a tri-state mark when merged. */
   const renderGutter = (row: NavRow, staging: RowStaging | null) => {
     if (!gutter) return null
-    let control = null
+    let gutterControl = null
     if (staging !== null && !(row.kind === 'file' && staging.conflict)) {
       const className = row.kind === 'file' ? 'vcs-stage-file' : 'vcs-stage-folder'
-      control = staging.merged
+      gutterControl = staging.merged
         ? (
           <StageCheckbox
             className={className}
@@ -2671,14 +633,9 @@ export function ChangeTree({
           />
         )
     }
-    return <span className="vcs-stage-gutter">{control}</span>
+    return <span className="vcs-stage-gutter">{gutterControl}</span>
   }
 
-  /**
-   * The tree level of a directory, file, or loading row, for the stylesheet:
-   * the row's content, cursor pill, and open file card all start at its indent.
-   * Group rows stay at the tree's root level.
-   */
   const levelStyle = (row: DirRow | FileRow | LoadingRow) => ({ '--vcs-level': row.depth + (grouped ? 1 : 0) }) as CSSProperties
   const fileStat = (entry: FileEntry) => {
     if (entry.untracked === true) return null
@@ -2819,7 +776,7 @@ export function ChangeTree({
                   variant="ghost"
                   className="vcs-card-open"
                   aria-label={`${t('file.open')} · ${row.path}`}
-                  onClick={() => { onOpenFile(fileTarget(row)) }}
+                  onClick={() => { onOpenFile(nav.fileTarget(row)) }}
                 >
                   {t('file.open')}
                 </Button>
@@ -2827,14 +784,13 @@ export function ChangeTree({
             ) : null}
             {staging?.merged && staging.mixed && staging.stagedWrite !== undefined ? (
               <FileStageMenu path={row.entry.path} disabled={stageDisabled} t={t} onUnstage={() => {
-                focusRowElement(row.key)
+                nav.focusRowElement(row.key)
                 void staging.stagedWrite?.()
               }} />
             ) : null}
           </div>
         </div>
         <div className={expanded ? 'vcs-tree-file-body vcs-card-body' : 'vcs-tree-file-body'} id={bodyId} ref={bindBody(row.key)}>
-          {/* Retire both sides of the old index together, leaving the tree and its scroll position mounted. */}
           <FileBody
             key={api.gitView && rev === null ? revision : undefined}
             fileKey={row.key}
@@ -2856,10 +812,10 @@ export function ChangeTree({
             diffStyle={diffStyle}
             onStage={onStage === undefined ? undefined : stageFile}
             stageDisabled={stageDisabled}
-            onRegisterHunks={registerHunks}
-            onRegisterSelectionClear={registerSelectionClear}
-            onRegisterLines={registerLines}
-            onLineRange={onLineRange}
+            onRegisterHunks={nav.registerHunks}
+            onRegisterSelectionClear={nav.registerSelectionClear}
+            onRegisterLines={nav.registerLines}
+            onLineRange={nav.onLineRange}
             requestContent={canReadContent ? requestContent : undefined}
             contextRanges={context?.[row.key]}
             onSetContext={onSetContext === undefined ? undefined : setFileContext}
@@ -2874,7 +830,6 @@ export function ChangeTree({
     )
   }
 
-  /** Render the flat row list as nested row groups. */
   const renderRows = () => {
     const renderRange = (from: number, to: number): ReactNode[] => {
       const elements: ReactNode[] = []
@@ -2907,14 +862,11 @@ export function ChangeTree({
   }
 
   const onTreeFocusCapture = (event: ReactFocusEvent<HTMLDivElement>) => {
-    const pendingKey = stageSource.current?.key
-      ?? pendingHunkFocusRef.current?.key
-      ?? pendingLineFocusRef.current?.key
-      ?? (refreshAnchor.current !== null && refreshAnchor.current.restoreTo !== 'row' ? refreshAnchor.current.key : undefined)
+    const pendingKey = anchor.pendingRestoreKey()
     if (pendingKey === undefined) return
     const file = findAncestor(event.target, event.currentTarget, node => node?.dataset?.fileKey !== undefined)
     const targetKey = dataValue(file, 'fileKey') ?? dataValue(event.target, 'rowKey')
-    if (targetKey !== undefined && targetKey !== pendingKey) cancelStageRestore()
+    if (targetKey !== undefined && targetKey !== pendingKey) anchor.cancelStageRestore()
   }
 
   return (
@@ -2931,9 +883,9 @@ export function ChangeTree({
       onKeyDownCapture={cancelPending}
       onWheelCapture={cancelPending}
       onFocusCapture={onTreeFocusCapture}
-      onClick={onTreeClick}
-      onDoubleClick={onOpenFile === undefined ? undefined : onTreeDoubleClick}
-      onKeyDown={onKeyDown}
+      onClick={nav.onTreeClick}
+      onDoubleClick={onOpenFile === undefined ? undefined : nav.onTreeDoubleClick}
+      onKeyDown={nav.onKeyDown}
     >
       {holdTree && previous !== null ? previous.before : before}
       {renderRows()}

@@ -55,6 +55,8 @@ Other hosts can embed it in an editor extension.
   API validator, CodeMirror, stylesheet, or dictionary dependency.
 - `@miorin/repo-atelier/react/editor`: standalone CodeMirror adapter (`createEditor`) for lazy loading
   via `RepoAtelierProps.loadEditor`.
+- `@miorin/repo-atelier/react/diff`: VCS staging-aware `FileDiff` wrapper and stylesheet built
+  on `@miorin/workbench-ui/diff`.
 - `@miorin/repo-atelier/react/locales` and `@miorin/repo-atelier/react/locales/<lang>`:
   all eight merged dictionaries (`DICTIONARIES`) or one language (`en`, `zh`, `ja`, `de`,
   `es`, `fr`, `pt`, `ru`) without bundling the other seven.

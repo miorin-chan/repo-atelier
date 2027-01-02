@@ -10,7 +10,7 @@
  */
 
 import { forwardRef, useEffect, useRef, useState } from 'react'
-import type { MouseEventHandler, PointerEvent as ReactPointerEvent, ReactNode, SVGProps } from 'react'
+import type { MouseEventHandler, ReactNode, SVGProps } from 'react'
 import type { Translate } from './translate.js'
 import type { VcsRef } from '../core/protocol.js'
 import type { PanelLayout } from './columns.js'
@@ -541,63 +541,6 @@ export function RefBadgeList({
         </Tooltip>
       ) : null}
     </>
-  )
-}
-
-/** Vertical drag and keyboard divider between adjacent panel columns. */
-export function PaneResizer({
-  className, label, value, min, max, onResize, stopKeyPropagation = false,
-}: {
-  className: string
-  label: string
-  value: number
-  min: number
-  max: number
-  onResize: (width: number) => void
-  stopKeyPropagation?: boolean
-}) {
-  const [dragging, setDragging] = useState(false)
-  const dragRef = useRef<{ x: number; width: number } | null>(null)
-  const clamp = (next: number) => Math.min(max, Math.max(min, Math.round(next)))
-  const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    try {
-      event.currentTarget.setPointerCapture?.(event.pointerId)
-    } catch {
-      // A synthetic or already-released pointer simply skips capture.
-    }
-    dragRef.current = { x: event.clientX, width: value }
-    setDragging(true)
-  }
-  const stopResize = (): void => {
-    dragRef.current = null
-    setDragging(false)
-  }
-  return (
-    <div
-      className={className}
-      role="separator"
-      aria-orientation="vertical"
-      aria-label={label}
-      aria-valuenow={value}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      data-dragging={dragging ? '' : undefined}
-      tabIndex={0}
-      onPointerDown={startResize}
-      onPointerMove={event => {
-        if (dragRef.current !== null) onResize(clamp(dragRef.current.width + event.clientX - dragRef.current.x))
-      }}
-      onPointerUp={stopResize}
-      onPointerCancel={stopResize}
-      onLostPointerCapture={stopResize}
-      onKeyDown={event => {
-        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
-        event.preventDefault()
-        if (stopKeyPropagation) event.stopPropagation()
-        onResize(clamp(value + (event.key === 'ArrowLeft' ? -16 : 16)))
-      }}
-    />
   )
 }
 

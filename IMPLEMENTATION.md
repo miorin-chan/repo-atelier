@@ -49,6 +49,13 @@
 
 - **请求客户端。** `createApi(scope, { base, fetchImpl, EventSourceImpl, clientId })` 发出下文路由表的请求；
   非浏览器宿主（如编辑器 webview）可用消息通道实现 `fetch` 与 `EventSource`。
+- **共享宿主无关组件。** 通用主题工具、提示、对话框、浮层菜单、行标记、
+  布局与差异视图核心来自 `@miorin/workbench-ui`（`./theme`、`./tooltip`、`./primitives`、`./dialog`、`./menu`、
+  `./marks`、`./layout`、`./diff`）；本包保留 VCS 暂存包装（`./react/diff`，由 `src/react/diff/FileDiff.ts`、
+  `useDiffLineSelection.ts` 与 `staging.css` 组成），并按模块拆解了 `RepoAtelier`（`useRepositoryData`、
+  `usePanelFocus`、`useTileController`、`useUntrackedDirectories`、`RepoDialogs`）、
+  `ChangeTree`（`rowStaging`、`useTreeScrollAnchor`、`useChangeTreeNavigation`、`useFileComparison`、
+  `FileCardBody`）与 `useRepoActions`（`actions/*`）。
 - **原语。** `<AtelierProvider primitives={primitives}>`（或 `RepoAtelierProps.primitives`）通过 React Context
   向子树提供宿主的控件（含 `Tooltip`）、`HostIconName` 列出的宿主产品图标（搜索与「渲染」菜单的暂存层、左右对比、
   自动换行）、`languageForPath` 与 `useCodeHighlighter`，并同步透传给 `<WorkspaceRepositoriesProvider>`；
@@ -1957,7 +1964,9 @@ Jujutsu 按工作树路径索引工作副本节点，将多个指向同一提交
   `languageForPath`、`useCodeHighlighter`；DSH 插件装入 `@deepseek-ai/dsh-client-ui-primitives`），
   用于两栏头部、仓库管理弹窗、共享操作弹窗、仓库栏与平铺控件、时间线、变更树与 diff 视图，
   并在缺少对应成员时退回至 `[data-vcs-fallback]` 的 `--atelier-*` token 样式实现（`Tooltip` 退回原生 `title`）。
-- **diff 与语法高亮**：源码内嵌并适配 DSH 的 `FileDiff`（`src/react/diff/`）以承接本地 `VcsHunk` 与行级暂存交互，
+- **diff 与语法高亮**：通用 `FileDiff` 核心渲染与基础样式位于 `@miorin/workbench-ui/diff`（改编自 DSH
+  `FileDiff.tsx` / `FileDiff.module.css`）；本包在 `src/react/diff/`（导出为 `./react/diff`）叠加本地 `VcsHunk`、
+  行级选区暂存（`useDiffLineSelection.ts`）与 `staging.css`，
   字号/行高对齐宿主 `FileDiff.module.css`（`--atelier-font-markdown-code-block`，
   DSH 中解析为 `--dsw-` 前缀，11px/22px，`detail.ts` 中 `LINE_HEIGHT = 22`），
   语法高亮直接复用宿主的 `languageForPath` 与懒加载 Shiki `useCodeHighlighter`（输出 `--shiki-*` 样式，

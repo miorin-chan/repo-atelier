@@ -157,7 +157,11 @@ test('focus marks use the host focus color and leave sticky rows opaque', () => 
 test('the change tree exposes disclosure semantics and one tab stop', () => {
   const read = path => readFileSync(new URL(`../src/react/${path}`, import.meta.url), 'utf8')
   const css = readShellStyles()
-  const tree = read('detail/ChangeTree.tsx')
+  const tree = [
+    read('detail/ChangeTree.tsx'),
+    read('detail/useTreeScrollAnchor.ts'),
+    read('detail/useChangeTreeNavigation.ts'),
+  ].join('\n')
 
   // Every expandable row announces its state and controls its content.
   assert.match(tree, /aria-expanded=\{row\.expanded\}/u)

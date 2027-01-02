@@ -27,7 +27,7 @@ export function worktreeNeedsRefresh(code: string | undefined): boolean {
 export interface WorktreeChoice extends WorktreeInfo {
   status?: {
     total?: number
-  }
+  } | null
 }
 
 /**
@@ -87,18 +87,25 @@ export function worktreeRefLabel(
 }
 
 /** Name each checked working copy on its real commit, without cloning rows. */
-export function attachWorkingCopies(commits: readonly CommitNode[], worktrees: readonly WorktreeInfo[]): CommitNode[] {
-  const byHead = new Map<string, WorktreeInfo[]>()
+export function attachWorkingCopies<
+  TCommit extends CommitNode = CommitNode,
+  TWorktree extends WorktreeInfo = WorktreeInfo,
+>(
+  commits: readonly TCommit[],
+  worktrees: readonly TWorktree[],
+): (Omit<TCommit, 'workingCopies'> & { workingCopies?: TWorktree[] })[] {
+  const byHead = new Map<string, TWorktree[]>()
   for (const tree of worktrees) {
     if (tree.head === null) continue
     const copies = byHead.get(tree.head)
     if (copies === undefined) byHead.set(tree.head, [tree])
     else copies.push(tree)
   }
-  return commits.map(commit => {
+  return commits.map((commit): Omit<TCommit, 'workingCopies'> & { workingCopies?: TWorktree[] } => {
     const workingCopies = byHead.get(commit.sha)
     if (workingCopies !== undefined) return { ...commit, workingCopy: true, workingCopies }
-    return commit.workingCopy === true ? { ...commit, workingCopy: false } : commit
+    const { workingCopies: _dropped, ...rest } = commit
+    return commit.workingCopy === true ? { ...rest, workingCopy: false } : rest
   })
 }
 

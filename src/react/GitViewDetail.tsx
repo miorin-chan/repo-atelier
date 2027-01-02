@@ -1,9 +1,8 @@
 /** A temporary checkout keeps reading positions, never the answers from a previous visit. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MutableRefObject } from 'react'
 import { GIT_VIEW_CAPABILITIES } from '../core/capabilities.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
-import { failureOf } from './api.js'
 import type { Api, ApiFailure, StatusData } from './api.js'
 import type { CodeFrameSlot } from './detail/CodeFrame.jsx'
 import type { CreateEditor } from './editor/editor.js'
@@ -11,9 +10,8 @@ import { DetailPane } from './detail/DetailPane.jsx'
 import type { DetailPaneControl, DetailPaneProps, FileLayer } from './detail/DetailPane.jsx'
 import type { DiffDisplay } from './detail/DiffRenderMenu.jsx'
 import type { DiffFetchResult } from './detail/ChangeTree.jsx'
-import { CONCURRENCY } from '../core/concurrency.js'
+import { useRevisionUntrackedDirectories } from './useUntrackedDirectories.js'
 import { buildRows, dirKey } from './detail/tree.js'
-import type { UntrackedChild } from './detail/tree.js'
 import { withContext } from '@miorin/workbench-ui/diff'
 import { errorMessage, formatPlural } from './format.js'
 import { TreeSkeleton } from './skeleton.jsx'
@@ -53,62 +51,6 @@ interface Props extends Pick<DetailPaneProps, 'display' | 'onToggleWrap' | 'onSp
   loadEditor?: (() => Promise<CreateEditor>) | undefined
   memory: GitDetailMemory
   showStaged: number
-}
-
-interface Listings {
-  revision: number
-  children: Record<string, readonly UntrackedChild[]>
-  notices: Record<string, { error: ApiFailure } | { count: number }>
-}
-
-/** Only re-open a nested folder after its parent confirms it still exists. */
-function useUntracked(api: Api, root: string, status: StatusData | null, revision: number, reading: Reading) {
-  const { dirs, collapsed } = reading
-  const empty = useMemo<Listings>(() => ({ revision, children: {}, notices: {} }), [revision])
-  const [loaded, setLoaded] = useState(empty)
-  const current = loaded.revision === revision ? loaded : empty
-  const requests = useRef(new Map<string, AbortController>())
-  useEffect(() => {
-    const pending = requests.current
-    return () => {
-      for (const request of pending.values()) request.abort()
-      pending.clear()
-    }
-  }, [api, root, revision])
-  useEffect(() => {
-    const entries = status?.groups.untracked
-    if (!entries?.length || !Object.values(dirs).some(Boolean)) return
-    const rows = buildRows('untracked', entries, { dirs, collapsed, dirChildren: current.children }, { header: true })
-    for (const row of rows) {
-      if (requests.current.size >= CONCURRENCY.diff) break
-      if (row.kind !== 'dir' || !row.loadable || !row.expanded || current.children[row.key] !== undefined) continue
-      const { key, path } = row
-      if (requests.current.has(key)) continue
-      const controller = new AbortController()
-      requests.current.set(key, controller)
-      const finish = (children: readonly UntrackedChild[], notice?: Listings['notices'][string]) => {
-        if (controller.signal.aborted) return
-        requests.current.delete(key)
-        setLoaded(previous => {
-          const base = previous.revision === revision ? previous : empty
-          const notices = notice ? { ...base.notices, [key]: notice } : base.notices
-          return { revision, children: { ...base.children, [key]: children }, notices }
-        })
-      }
-      api.untracked(root, path, controller.signal).then(answer => {
-        finish(answer.entries, answer.truncated ? { count: answer.entries.length } : undefined)
-      }, error => { finish([], { error: failureOf(error) }) })
-    }
-  }, [api, collapsed, current.children, dirs, empty, revision, root, status])
-  function retry(key: string) {
-    if (!current.notices[key] || !('error' in current.notices[key])) return
-    setLoaded(previous => {
-      const { [key]: failed, ...children } = previous.children
-      const { [key]: error, ...notices } = previous.notices
-      return { revision, children, notices }
-    })
-  }
-  return { ...current, retry }
 }
 
 function startReading({ memory, node, showStaged, status }: Props): Reading {
@@ -170,7 +112,7 @@ function GitNode(props: Props) {
     onOpen: next => { remember({ open: next, reviewPath: next?.path ?? live.current.reviewPath }) },
     onDirs: next => { remember({ treeDirs: next }) },
   }), [lines, node, open, props.loadEditor, remember, search, treeDirs])
-  const { children, notices, retry } = useUntracked(api, root, status, revision, reading)
+  const { children, notices, retry } = useRevisionUntrackedDirectories(api, root, status, revision, reading.dirs, reading.collapsed)
   const notes = Object.entries(notices).map(([key, notice]) => reading.dirs[key] && (
     <p key={key} className="vcs-note" role="alert">
       <code>{key.slice('untracked|'.length)}/</code>{' '}

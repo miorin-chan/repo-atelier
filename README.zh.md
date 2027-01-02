@@ -47,6 +47,7 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
   页签标题与回合摘要存储、阅读交接、面板命令与工作区缓存辅助），不含面板本体、API 校验器、CodeMirror、样式表与词条。
 - `@miorin/repo-atelier/react/editor`：独立的 CodeMirror 适配器（`createEditor`），
   配合 `RepoAtelierProps.loadEditor` 按需加载。
+- `@miorin/repo-atelier/react/diff`：基于 `@miorin/workbench-ui/diff` 封装的暂存感知 `FileDiff` 视图与样式。
 - `@miorin/repo-atelier/react/locales` 与 `@miorin/repo-atelier/react/locales/<lang>`：
   八语合并词条表（`DICTIONARIES`）或单语言默认导出（`en`、`zh`、`ja`、`de`、`es`、`fr`、
   `pt`、`ru`），避免把其余七语打入同一包。
