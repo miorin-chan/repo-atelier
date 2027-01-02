@@ -134,7 +134,7 @@ if (check) {
     const stale = [...new Set([...expected.keys(), ...actual.keys()])]
       .sort()
       .filter(key => !(actual.has(key) && expected.get(key)?.equals(actual.get(key) ?? Buffer.alloc(0))))
-    for (const key of stale) console.error(`dist/${key} is missing, extra, or stale. Run npm run build.`)
+    for (const key of stale) console.error(`dist/${key} is missing, extra, or stale. Run pnpm run build.`)
     if (stale.length > 0) process.exitCode = 1
   } finally {
     await rm(stage, { recursive: true, force: true })

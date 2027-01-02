@@ -39,8 +39,8 @@ such as `plugins/dsh-repo-atelier` in the workspace.
 
 ## Build, check, and format
 
-- `npm run build` compiles `src/` file by file into `dist/`, which Git ignores.
-  `npm run check` builds, checks types, runs the tests, and compares the artifacts.
+- `pnpm run build` compiles `src/` file by file into `dist/`, which Git ignores.
+  `pnpm run check` builds, checks types, runs the tests, and compares the artifacts.
 - Tests that rely on real file events are skipped, with the reason,
   where files cannot be watched (such as the Claude Code sandbox).
   Run them outside the sandbox after changing watcher code.

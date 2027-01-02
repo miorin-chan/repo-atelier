@@ -104,8 +104,8 @@ DeepSeek Harness 适配层 `dsh-repo-atelier` 是参考宿主。 宿主契约、
 
 ```sh
 pnpm install --frozen-lockfile # 安装依赖并构建 dist/
-npm run check                  # 构建、类型检查、测试与 dist 新鲜度
-npm pack --dry-run             # 预览打包内容
+pnpm run check                  # 构建、类型检查、测试与 dist 新鲜度
+pnpm pack --dry-run             # 预览打包内容
 ```
 
 变更日志：[CHANGELOG.md](CHANGELOG.md) · 许可：MIT（[LICENSE](LICENSE)、

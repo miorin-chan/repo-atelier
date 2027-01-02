@@ -125,8 +125,8 @@ Use Node.js 22.18 or later.
 
 ```sh
 pnpm install --frozen-lockfile # install dependencies and build dist/
-npm run check                  # build, typecheck, tests, and dist freshness
-npm pack --dry-run             # preview package contents
+pnpm run check                  # build, typecheck, tests, and dist freshness
+pnpm pack --dry-run             # preview package contents
 ```
 
 Changelog: [CHANGELOG.md](CHANGELOG.md) · License: MIT ([LICENSE](LICENSE),
