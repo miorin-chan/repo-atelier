@@ -1,5 +1,16 @@
 # 变更日志
 
+## 0.1.13 — 2027-01-02
+
+- Node 引擎重整与并发加固：新增有界 `Jujutsu` 读作业池、全景单次 DAG 计数与临时 Git 视图过滤器请求级记忆化；
+  拆出 `src/node/{git,jj}/` 与 `handlers-{git,operations}.ts`、
+  声明式路由策略 `HANDLER_POLICIES` 与统一 SHA-256 指纹摘要；
+  `worktree-files` 与 `watch-repository` 收口至 `AtelierFileSystem`，
+  并为直接宿主 FS 操作补齐 `requireDirectHostFs` 守卫。
+- 类型与协议收口：清除 `VcsBackend` 的 `unknown` 擦除，`VcsError` 统一序列化 `fields`，
+  上移共享协议与客户端判别联合类型；拆分 5 层 `tsconfig.{core,node,react,scripts,test}.json` 开启全量测试严格类型检查；
+  升级 `@miorin/workbench-ui` 至 `0.1.1`。
+
 ## 0.1.12 — 2027-01-02
 
 - 拆分 `./react/shell`、`./react/editor`、`./react/diff` 与 `./react/locales/{en,zh,ja,de,es,fr,pt,ru}` 子路径，
