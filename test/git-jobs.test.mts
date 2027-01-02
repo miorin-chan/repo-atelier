@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
 import { GitRunner } from '../dist/node/git.js'
+import { isJjRead, JujutsuRunner } from '../dist/node/jujutsu.js'
 
 const limit = 8
 
@@ -272,3 +273,79 @@ function createMissingRunner(resolveExecutable: () => Promise<string>) {
     },
   } as never)
 }
+
+test('JujutsuRunner shares an 8-slot pool independently of GitRunner and guards read exit', async () => {
+  const { subprocess, warnings, run: runGit, fill: fillGit } = fixture()
+  const jjJobs: Array<{
+    cwd: string, argv: string[], signal: AbortSignal, stopped: number, waits: number,
+    result: ReturnType<typeof Promise.withResolvers<{ exitCode: number }>>,
+    exit: ReturnType<typeof Promise.withResolvers<boolean>>,
+  }> = []
+  const jjSubprocess = {
+    resolveExecutable: async () => '/jj',
+    spawn({ cwd, signal, argv }: { cwd: string, signal: AbortSignal, argv: string[] }) {
+      const result = Promise.withResolvers<{ exitCode: number }>()
+      const exit = Promise.withResolvers<boolean>()
+      const job = { cwd, argv, signal, result, exit, stopped: 0, waits: 0 }
+      jjJobs.push(job)
+      if (!cwd.startsWith('pending')) result.resolve({ exitCode: 0 })
+      return {
+        collected: {}, done: result.promise,
+        terminate() { job.stopped++ },
+        waitForExit() { job.waits++; return exit.promise },
+      }
+    },
+  }
+  const sharedSubprocess = {
+    resolveExecutable: async (name: string) => (name === 'git' ? '/git' : '/jj'),
+    spawn: (spec: { cwd: string, signal: AbortSignal, argv: string[] }) =>
+      spec.argv[0] === '/git' ? subprocess.spawn(spec) : jjSubprocess.spawn(spec),
+  }
+  const makeJj = () => new JujutsuRunner({
+    subprocess: sharedSubprocess,
+    logger: { warn: (message: string) => warnings.push(message) },
+  } as never)
+
+  assert.equal(isJjRead(['--ignore-working-copy', '--at-op=@', 'log']), true)
+  assert.equal(isJjRead(['--ignore-working-copy', '--at-op=@', 'git', 'remote', 'list']), true)
+  assert.equal(isJjRead(['--ignore-working-copy', '--at-op=@', 'op', 'integrate', '0'.repeat(128)]), false)
+  assert.equal(isJjRead(['--ignore-working-copy', '--at-op=@', '--no-integrate-operation', 'bookmark', 'set', 'main']), false)
+  assert.equal(isJjRead(['log']), false)
+
+  // Fill all 8 Git slots first: JujutsuRunner must still run immediately on its own pool.
+  const gitFilled = fillGit()
+  await gitFilled
+  const jjReads = Array.from({ length: limit }, (_, i) =>
+    makeJj().run(['--ignore-working-copy', '--at-op=@', 'log'], { cwd: `jj-${i}` }))
+  await Promise.all(jjReads)
+  assert.equal(jjJobs.length, limit)
+
+  // Excess queued callers abort or hit capacity; read abort returns immediately while keeping slot until exit proof.
+  const abortController = new AbortController()
+  const blocked = makeJj().run(['--ignore-working-copy', '--at-op=@', 'log'], { cwd: 'jj-queued', signal: abortController.signal })
+  const writeCall = makeJj().run(['--ignore-working-copy', '--at-op=@', 'op', 'integrate', '0'.repeat(128)], { cwd: 'jj-write', signal: abortController.signal })
+  await turn()
+  assert.equal(jjJobs.length, limit)
+  abortController.abort()
+  await assert.rejects(blocked, { name: 'AbortError' })
+  await assert.rejects(writeCall, { name: 'AbortError' })
+
+  const activeRead = new AbortController()
+  const pendingRead = makeJj().run(['--ignore-working-copy', '--at-op=@', 'log'], { cwd: 'pending-read', signal: activeRead.signal })
+  const pendingWrite = makeJj().run(['--ignore-working-copy', '--at-op=@', 'op', 'integrate', '0'.repeat(128)], { cwd: 'pending-write' })
+  jjJobs[0].exit.resolve(true)
+  jjJobs[1].exit.resolve(false)
+  await turn()
+  assert.equal(jjJobs.length, limit + 1)
+  assert.equal(jjJobs[1].stopped, 1)
+  activeRead.abort()
+  await assert.rejects(pendingRead, { name: 'AbortError' })
+  jjJobs[limit].exit.resolve(true)
+  await turn()
+  assert.equal(jjJobs.length, limit + 2)
+  assert.equal(jjJobs.at(-1)?.cwd, 'pending-write')
+  jjJobs.at(-1)!.result.resolve({ exitCode: 0 })
+  await pendingWrite
+  for (const job of jjJobs) job.exit.resolve(true)
+  await runGit('still-ok').catch(() => {})
+})

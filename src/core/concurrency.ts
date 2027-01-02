@@ -1,8 +1,10 @@
 /** Limits count different units. A request may hold a repository slot while waiting for a Git job. */
 export const CONCURRENCY = {
-  // Shared by Git runners on one subprocess provider.
+  // Shared by Git or Jujutsu runners on one subprocess provider.
   gitJobs: 8,
   gitWaiting: 256,
+  jjJobs: 8,
+  jjWaiting: 256,
   // Per fetch scheduler. Batch sync has its own workspace preference in repository-config-limits.
   autoFetch: 2,
   // Per request.

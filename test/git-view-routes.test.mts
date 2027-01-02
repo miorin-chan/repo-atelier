@@ -266,3 +266,22 @@ test('a standalone Jujutsu workspace cannot expose its internal Git store', { sk
   rejected(await get('status', { view }), 400, 'not-a-repo', 'standalone Jujutsu')
   assert.equal(op(), before)
 })
+
+test('temporary Git view memoizes disableFilters per status request and rechecks on the next request', { skip: !HAS_JJ }, async t => {
+  const { put, jj, git, read, commands } = fixture(t)
+  put('10')
+  jj('describe', '-m', 'base')
+  jj('new')
+  put('20')
+  git('add', 'story')
+  put('30')
+  const isFilterQuery = (argv: string[]) => argv.includes('config') && argv.includes('--get-regexp')
+
+  await read('status')
+  const firstCount = commands.filter(isFilterQuery).length
+  assert.equal(firstCount, 1, `expected 1 filter lookup in one status request, got ${firstCount}`)
+
+  await read('status')
+  const secondCount = commands.filter(isFilterQuery).length - firstCount
+  assert.equal(secondCount, 1, `expected a fresh filter lookup on the next status request, got ${secondCount}`)
+})

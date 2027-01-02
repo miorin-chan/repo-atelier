@@ -1,23 +1,36 @@
-/** Share Git admission across requests, backend instances and temporary views on one provider. */
+/** Share Git and Jujutsu admission across requests, backend instances and temporary views on one provider. */
 import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
 import { VcsError } from '../core/errors.js'
 import { untilAbort } from './command.js'
 import type { AtelierHost, AtelierLogger, AtelierSpawnSpec, AtelierSubprocess, AtelierSubprocessHandle } from './host.js'
 
-const { gitJobs, gitWaiting } = CONCURRENCY
-const providers = new WeakMap<AtelierSubprocess, GitJobs>()
+const { gitJobs, gitWaiting, jjJobs, jjWaiting } = CONCURRENCY
+const gitProviders = new WeakMap<AtelierSubprocess, ProcessJobs>()
+const jjProviders = new WeakMap<AtelierSubprocess, ProcessJobs>()
 
-function busy(): VcsError {
-  return new VcsError('git-capacity', 'Git is waiting for previous jobs to exit.')
-}
-
-class GitJobs {
-  readonly #pool = new TaskPool(gitJobs)
+class ProcessJobs {
+  readonly #pool: TaskPool
+  readonly #label: string
+  readonly #maxJobs: number
+  readonly #maxWaiting: number
+  readonly #busyMessage: string
   #unconfirmed = 0
+
+  constructor(label: string, maxJobs: number, maxWaiting: number, busyMessage: string) {
+    this.#label = label
+    this.#maxJobs = maxJobs
+    this.#maxWaiting = maxWaiting
+    this.#busyMessage = busyMessage
+    this.#pool = new TaskPool(maxJobs)
+  }
+
+  #busy(): VcsError {
+    return new VcsError('git-capacity', this.#busyMessage)
+  }
 
   acquire(signal: AbortSignal) {
     signal.throwIfAborted()
-    if (this.#unconfirmed === gitJobs || this.#pool.waiting >= gitWaiting) throw busy()
+    if (this.#unconfirmed === this.#maxJobs || this.#pool.waiting >= this.#maxWaiting) throw this.#busy()
     return this.#pool.acquire(signal)
   }
 
@@ -32,8 +45,8 @@ class GitJobs {
       if (overdue) return
       overdue = true
       this.#unconfirmed++
-      if (this.#unconfirmed === gitJobs) this.#pool.rejectWaiting(busy())
-      logger?.warn?.(`Git exit unconfirmed. ${this.#unconfirmed}/${gitJobs} slots unavailable.`)
+      if (this.#unconfirmed === this.#maxJobs) this.#pool.rejectWaiting(this.#busy())
+      logger?.warn?.(`${this.#label} exit unconfirmed. ${this.#unconfirmed}/${this.#maxJobs} slots unavailable.`)
     }
     // The provider receives the same abort signal. Do not cancel our own proof of exit with it.
     const onAbort = () => { grace = setTimeout(quarantine, graceMs).unref() }
@@ -64,12 +77,17 @@ async function confirmed(handle: AtelierSubprocessHandle): Promise<boolean> {
   try { return await handle.waitForExit() === true } catch { return false }
 }
 
-/** Reads may stop waiting before cleanup. Writes retain their route lock until the direct outcome. */
-export async function spawnGit(ctx: AtelierHost, spec: AtelierSpawnSpec, mode: 'read' | 'command') {
+async function spawnManaged(
+  providers: WeakMap<AtelierSubprocess, ProcessJobs>,
+  createJobs: () => ProcessJobs,
+  ctx: AtelierHost,
+  spec: AtelierSpawnSpec,
+  mode: 'read' | 'command',
+) {
   const { subprocess } = ctx
   let jobs = providers.get(subprocess)
   if (!jobs) {
-    jobs = new GitJobs()
+    jobs = createJobs()
     providers.set(subprocess, jobs)
   }
   const release = await jobs.acquire(spec.signal)
@@ -84,4 +102,22 @@ export async function spawnGit(ctx: AtelierHost, spec: AtelierSpawnSpec, mode: '
   const done = mode === 'read' ? untilAbort(handle.done, spec.signal) : handle.done
   jobs.track(handle, done, spec, release, ctx.logger)
   return { collected: handle.collected, done }
+}
+
+/** Reads may stop waiting before cleanup. Writes retain their route lock until the direct outcome. */
+export function spawnGit(ctx: AtelierHost, spec: AtelierSpawnSpec, mode: 'read' | 'command') {
+  return spawnManaged(
+    gitProviders,
+    () => new ProcessJobs('Git', gitJobs, gitWaiting, 'Git is waiting for previous jobs to exit.'),
+    ctx, spec, mode,
+  )
+}
+
+/** Separate admission pool for Jujutsu so slow Git reads cannot starve Jujutsu or vice versa. */
+export function spawnJj(ctx: AtelierHost, spec: AtelierSpawnSpec, mode: 'read' | 'command') {
+  return spawnManaged(
+    jjProviders,
+    () => new ProcessJobs('Jujutsu', jjJobs, jjWaiting, 'Jujutsu is waiting for previous jobs to exit.'),
+    ctx, spec, mode,
+  )
 }

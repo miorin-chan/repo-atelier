@@ -10,7 +10,9 @@
 import type { AtelierHost } from './host.js'
 
 import { CommandRunner } from './command.js'
+import type { CommandResult, RunOptions } from './command.js'
 import type { GitRunner } from './git.js'
+import { spawnJj } from './git-jobs.js'
 import { isBinaryDiff } from '../core/diff.js'
 import { isRecord, VcsError } from '../core/errors.js'
 import type { RawHit } from '../core/content-search.js'
@@ -146,6 +148,41 @@ export const JJ_SNAPSHOT_TEMPLATE = 'commit_id'
  * `--ignore-working-copy` themselves so only the explicit snapshot command
  * writes the working-copy commit.
  */
+const JJ_VALUE_FLAGS = new Set(['--config', '--at-op', '--at-operation', '--repository', '-R', '--color'])
+const JJ_BOOL_FLAGS = new Set(['--ignore-working-copy', '--no-pager', '--quiet', '--debug', '--ignore-immutable'])
+
+/** Classify passive Jujutsu invocations so reads release callers promptly while still proving exit. */
+export function isJjRead(args: readonly string[]): boolean {
+  if (!args.includes('--ignore-working-copy') || args.includes('--no-integrate-operation')) return false
+  const positionals: string[] = []
+  for (let i = 0; i < args.length && positionals.length < 3; i += 1) {
+    const arg = args[i]
+    if (arg === '--') break
+    if (JJ_VALUE_FLAGS.has(arg)) {
+      i += 1
+      continue
+    }
+    if (
+      JJ_BOOL_FLAGS.has(arg)
+      || arg.startsWith('--at-op=')
+      || arg.startsWith('--at-operation=')
+      || arg.startsWith('--color=')
+      || arg.startsWith('--repository=')
+      || arg.startsWith('--config=')
+    ) continue
+    if (arg.startsWith('-')) break
+    positionals.push(arg)
+  }
+  const [cmd, sub1, sub2] = positionals
+  if (cmd === 'log' || cmd === 'show' || cmd === 'diff' || cmd === 'evolog' || cmd === 'root' || cmd === 'version') return true
+  if (cmd === 'file') return sub1 === 'list' || sub1 === 'show'
+  if (cmd === 'bookmark' || cmd === 'tag') return sub1 === 'list'
+  if (cmd === 'workspace') return sub1 === 'list' || args.includes('-h') || args.includes('--help')
+  if (cmd === 'op') return sub1 === 'log' || sub1 === 'show' || sub1 === 'diff'
+  if (cmd === 'git') return sub1 === 'root' || (sub1 === 'remote' && sub2 === 'list')
+  return false
+}
+
 export class JujutsuRunner extends CommandRunner {
   /** A temporary reader also restricts the Git commands used by checkout checks. */
   declare readonly localGit?: GitRunner
@@ -161,6 +198,10 @@ export class JujutsuRunner extends CommandRunner {
       },
     })
     this.localGit = localGit
+  }
+
+  override run(args: string[], options: RunOptions): Promise<CommandResult> {
+    return this.execute(args, options, spec => spawnJj(this.ctx, spec, isJjRead(args) ? 'read' : 'command'))
   }
 }
 

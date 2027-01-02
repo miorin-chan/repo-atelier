@@ -1,9 +1,17 @@
 /** Restrictions shared by every Git command in the temporary Jujutsu view. */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { devNull } from 'node:os'
 import { VcsError } from '../core/errors.js'
 import type { CommandResult, RunOptions } from './command.js'
 
 type Run = (args: string[], options: RunOptions) => Promise<CommandResult>
+
+const filterCache = new AsyncLocalStorage<Map<string, Promise<string[]>>>()
+
+/** Memoize filter discovery strictly for the duration of one clamped temporary-view read. */
+export function withGitViewFilterCache<T>(fn: () => Promise<T>): Promise<T> {
+  return filterCache.run(new Map(), fn)
+}
 
 // Require Git to understand --no-lazy-fetch even on a host where an unknown
 // environment variable would be silently ignored. Disallow all transports too.
@@ -54,7 +62,7 @@ function readCommand(command: string, args: string[]): boolean {
  * Recheck on every conversion so one checkout cannot inherit another's drivers.
  * Keep the rest of the configuration (in particular global ignore rules) intact.
  */
-async function disableFilters(run: Run, { cwd, signal }: RunOptions): Promise<string[]> {
+async function queryDisableFilters(run: Run, { cwd, signal }: RunOptions): Promise<string[]> {
   const result = await run([...LOCAL, 'config', '--includes', '-z', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process)$'],
     { cwd, signal, env: ENV, maxBytes: 8192 })
   if (!result.lossy && result.exitCode === 1 && !result.stdout) return []
@@ -68,6 +76,20 @@ async function disableFilters(run: Run, { cwd, signal }: RunOptions): Promise<st
     drivers.add(driver)
   }
   return [...drivers].flatMap(name => ['-c', `${name}.clean=`, '-c', `${name}.smudge=`, '-c', `${name}.process=`, '-c', `${name}.required=false`])
+}
+
+async function disableFilters(run: Run, options: RunOptions): Promise<string[]> {
+  const cache = filterCache.getStore()
+  if (cache === undefined) return queryDisableFilters(run, options)
+  options.signal?.throwIfAborted()
+  const cached = cache.get(options.cwd)
+  if (cached !== undefined) return cached
+  const pending = queryDisableFilters(run, options).catch(error => {
+    if (cache.get(options.cwd) === pending) cache.delete(options.cwd)
+    throw error
+  })
+  cache.set(options.cwd, pending)
+  return pending
 }
 
 /** Recognize the engine's read forms without mistaking a branch or path for the command. */

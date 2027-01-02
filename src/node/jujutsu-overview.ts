@@ -40,6 +40,13 @@ const SUMMARY_FIELDS = [
   '"subject" => description.first_line()',
 ].join(', ')
 const SUMMARY_TEMPLATE = `json({${SUMMARY_FIELDS}}) ++ "\\n"`
+const DAG_TEMPLATE = [
+  'json({',
+  '"sha" => commit_id,',
+  '"parents" => parents.map(|p| p.commit_id()),',
+  '"placeholder" => empty && description == "" && parents.len() <= 1',
+  '}) ++ "\\n"',
+].join(' ')
 const UNSAVED = 'description == "" && parents.len() == 1'
 const WORKSPACE_TEMPLATE = [
   `json({${SUMMARY_FIELDS},`,
@@ -168,6 +175,56 @@ function revision(sha: string): string {
 
 function log(read: Read, revset: string, template: string, limit?: number, maxBytes?: number): Promise<string> {
   return read(['log', '--no-graph', '-r', revset, ...(limit === undefined ? [] : ['-n', String(limit)]), '-T', template], maxBytes)
+}
+
+/** Parsed commit graph entry used for single-pass Jujutsu overview distance counts. */
+export interface JjDagNode {
+  sha: string
+  parents: string[]
+  placeholder: boolean
+}
+
+/** Parse bounded `DAG_TEMPLATE` lines, rejecting malformed entries. */
+export function parseJjDag(stdout: string): Map<string, JjDagNode> {
+  const dag = new Map<string, JjDagNode>()
+  for (const record of parseJjRecords(stdout)) {
+    const { sha, parents, placeholder } = record
+    if (!isFullSha(sha) || !Array.isArray(parents) || !parents.every(isFullSha) || typeof placeholder !== 'boolean') {
+      throw new VcsError('internal', 'The Jujutsu commit graph could not be parsed.')
+    }
+    dag.set(sha, { sha, parents, placeholder })
+  }
+  return dag
+}
+
+/** Count non-placeholder nodes reachable inside `dag` from `startShas`, collecting boundary parents outside `dag`. */
+export function analyzeJjDagTip(
+  dag: ReadonlyMap<string, JjDagNode>,
+  startShas: readonly string[],
+): { count: number; boundaryParents: Set<string> } {
+  const seen = new Set<string>()
+  const boundaryParents = new Set<string>()
+  const stack: string[] = []
+  let count = 0
+  for (const sha of startShas) {
+    if (!dag.has(sha)) boundaryParents.add(sha)
+    else if (!seen.has(sha)) {
+      seen.add(sha)
+      stack.push(sha)
+    }
+  }
+  while (stack.length > 0) {
+    const node = dag.get(stack.pop()!)!
+    if (!node.placeholder) count += 1
+    for (const parent of node.parents) {
+      if (!dag.has(parent)) boundaryParents.add(parent)
+      else if (!seen.has(parent)) {
+        seen.add(parent)
+        stack.push(parent)
+      }
+    }
+  }
+  return { count, boundaryParents }
 }
 
 function countDots(stdout: string): number {
@@ -325,22 +382,83 @@ export async function readJjOverview(options: JjOverviewOptions): Promise<Overvi
     return from === to ? Promise.resolve(0) : count(`${revision(from)}..${revision(to)}`)
   }
 
+  const seedShas = [...new Set(seeds.map(seed => seed.sha))]
+  const uniqueTips = [...new Set(seeds.filter(seed => seed.kind !== 'remote').map(seed => seed.sha))]
+  const aheadBySha = new Map<string, number>()
+  const behindBySha = new Map<string, number>()
+  const uniqueBySha = new Map<string, number>()
+  async function readDag(revset: string): Promise<Map<string, JjDagNode> | null> {
+    const result = await runner.run(
+      [...argsAtOperation, 'log', '--no-graph', '-r', revset, '-n', String(OVERVIEW_GRAPH_MAX + 1), '-T', DAG_TEMPLATE],
+      runOptions,
+    )
+    if (result.exitCode !== 0 || result.lossy) return null
+    const dag = parseJjDag(result.stdout)
+    return dag.size > OVERVIEW_GRAPH_MAX ? null : dag
+  }
+
+  await Promise.all([
+    (async () => {
+      if (base === null || seedShas.length === 0 || seedShas.length > BATCH_SIZE) return
+      aheadBySha.set(base.sha, 0)
+      behindBySha.set(base.sha, 0)
+      const compareShas = seedShas.filter(sha => sha !== base.sha)
+      if (compareShas.length === 0) return
+      const aheadDag = await readDag(`::(${compareShas.map(revision).join(' | ')}) ~ ::${revision(base.sha)}`)
+      if (aheadDag === null) return
+      const behindEntries = new Map<string, string[]>()
+      for (const sha of compareShas) {
+        if (!aheadDag.has(sha)) {
+          aheadBySha.set(sha, 0)
+          behindEntries.set(sha, [sha])
+          continue
+        }
+        const { count: aheadCount, boundaryParents } = analyzeJjDagTip(aheadDag, [sha])
+        aheadBySha.set(sha, aheadCount)
+        if (boundaryParents.has(base.sha)) behindBySha.set(sha, 0)
+        else behindEntries.set(sha, [...boundaryParents])
+      }
+      if (behindEntries.size === 0 || behindEntries.size > BATCH_SIZE) return
+      const behindTips = [...behindEntries.keys()]
+      const behindDag = await readDag(`::${revision(base.sha)} ~ (${behindTips.map(sha => `::${revision(sha)}`).join(' & ')})`)
+      if (behindDag === null) return
+      let totalNonPlaceholder = 0
+      for (const node of behindDag.values()) {
+        if (!node.placeholder) totalNonPlaceholder += 1
+      }
+      for (const [sha, entries] of behindEntries) {
+        const { count: sharedInBehind } = analyzeJjDagTip(behindDag, entries)
+        behindBySha.set(sha, totalNonPlaceholder - sharedInBehind)
+      }
+    })(),
+    (async () => {
+      if (remotes.length === 0 || uniqueTips.length === 0 || uniqueTips.length > BATCH_SIZE) return
+      const uniqueDag = await readDag(`::(${uniqueTips.map(revision).join(' | ')}) ~ ::remote_bookmarks()`)
+      if (uniqueDag === null) return
+      for (const sha of uniqueTips) {
+        uniqueBySha.set(sha, analyzeJjDagTip(uniqueDag, [sha]).count)
+      }
+    })(),
+  ])
+
   const pointers = await mapLimited(seeds, COUNT_CONCURRENCY, async (seed): Promise<OverviewPointer> => {
     const { kind, name, sha, bookmark, workspace } = seed
     const summary = summaries.get(sha)
     if (summary === undefined) throw new VcsError('internal', 'A Jujutsu pointer commit could not be read.')
     const upstream = kind === 'branch' ? upstreams.get(name) : undefined
-    const [ahead, behind, track] = await Promise.all([
-      base === null ? null : distance(base.sha, sha),
-      base === null ? null : distance(sha, base.sha),
-      upstream === undefined ? null : upstream.target === null ? { ahead: 0, behind: 0, gone: true as const }
-        : Promise.all([distance(upstream.target, sha), distance(sha, upstream.target)])
-          .then(([ahead, behind]) => ({ ahead, behind })),
+    const [ahead, behind] = await Promise.all([
+      base === null ? null : (aheadBySha.get(sha) ?? distance(base.sha, sha)),
+      base === null ? null : (behindBySha.get(sha) ?? distance(sha, base.sha)),
     ])
+    const track = upstream === undefined ? null : upstream.target === null ? { ahead: 0, behind: 0, gone: true as const }
+      : base !== null && upstream.target === base.sha && ahead !== null && behind !== null
+        ? { ahead, behind }
+        : await Promise.all([distance(upstream.target, sha), distance(sha, upstream.target)])
+          .then(([trackAhead, trackBehind]) => ({ ahead: trackAhead, behind: trackBehind }))
     // Unique work does not depend on a base: without one, a repository with
     // remotes still counts what no remote bookmark reaches.
     const unique = kind === 'remote' || ahead === 0 ? 0
-      : remotes.length === 0 ? ahead ?? 0 : await count(`::${revision(sha)} ~ ::remote_bookmarks()`)
+      : remotes.length === 0 ? ahead ?? 0 : (uniqueBySha.get(sha) ?? await count(`::${revision(sha)} ~ ::remote_bookmarks()`))
     return {
       kind, name, sha, subject: summary.subject, time: summary.time,
       base: base?.name ?? null, isBase: bookmark !== undefined && bookmark === base?.bookmark,

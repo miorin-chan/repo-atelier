@@ -8,6 +8,7 @@ import { badRequest, json, VcsError } from '../core/errors.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { canonicalDirectory } from './contain.js'
 import { GitRunner } from './git.js'
+import { withGitViewFilterCache } from './git-view-runner.js'
 import { hasGitOperation } from './git-utils.js'
 import { gitViewFiles, indexVersion, workingFiles } from './git-view-files.js'
 import { gitViewCommit, gitViewLog, gitViewRefs } from './git-view-history.js'
@@ -134,12 +135,14 @@ export function createGitView(ctx: AtelierHost, watchHub: WatchHub, requireScope
         default: return gitViewFiles(backend, root, key, query, signal)
       }
     }
-    const working = key === 'status' || key === 'untracked' || query.has('scope') && query.get('scope') !== 'commit'
-    const version = working ? await indexVersion(backend, root, gitDir, signal) : undefined
-    if (working && query.has('indexVersion') && query.get('indexVersion') !== version) throw staleDiff()
-    const page = await readPage()
-    await recheck(signal)
-    if (working && version !== await indexVersion(backend, root, gitDir, signal)) throw staleDiff()
-    return json({ ...page, viewKey, indexVersion: version })
+    return withGitViewFilterCache(async () => {
+      const working = key === 'status' || key === 'untracked' || query.has('scope') && query.get('scope') !== 'commit'
+      const version = working ? await indexVersion(backend, root, gitDir, signal) : undefined
+      if (working && query.has('indexVersion') && query.get('indexVersion') !== version) throw staleDiff()
+      const page = await readPage()
+      await recheck(signal)
+      if (working && version !== await indexVersion(backend, root, gitDir, signal)) throw staleDiff()
+      return json({ ...page, viewKey, indexVersion: version })
+    })
   }
 }

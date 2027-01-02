@@ -6099,8 +6099,9 @@ test('Jujutsu overview bounds count output and skips a bookmark with an invalid 
     const revset = revisionIndex < 0 ? '' : spec.argv[revisionIndex + 1]
     if (revset !== '') seenRevsets.push(revset)
     const bigCount = spec.argv.at(-1) === '"."' && revset.startsWith(begins)
+    const isOversizedDag = Boolean(spec.argv.at(-1)?.includes('"placeholder"'))
     const isBookmarkList = spec.argv.includes('bookmark')
-    if (!bigCount && !isBookmarkList) return handle
+    if (!bigCount && !isOversizedDag && !isBookmarkList) return handle
     if (bigCount) {
       assert.equal(spec.argv[spec.argv.indexOf('-n') + 1], String(OVERVIEW_GRAPH_MAX + 1))
       assert.equal(spec.stdio.stdout.maxBytes, OVERVIEW_GRAPH_MAX + 1)
@@ -6108,6 +6109,7 @@ test('Jujutsu overview bounds count output and skips a bookmark with an invalid 
     const { stdout } = handle.collected
     return { ...handle, collected: { ...handle.collected, stdout: { ...stdout, readFrom(offset) {
       const received = stdout.readFrom(offset)
+      if (isOversizedDag) return { ...received, text: '', lossy: true }
       const text = bigCount ? oversized : received.text + JSON.stringify({
         name: 'bad', remote: null, tracked: false, conflict: false, targets: [injectedTarget],
       }) + '\n'

@@ -24,6 +24,7 @@ async function loadProviderSuite(harness) {
     format: 'cjs',
     platform: 'browser',
     target: 'es2020',
+    jsx: 'automatic',
     external: ['react', 'react/jsx-runtime', 'react-dom'],
   })
   const mod = { exports: {} }

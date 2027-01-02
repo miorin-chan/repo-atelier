@@ -7,10 +7,14 @@ import { tmpdir } from 'node:os'
 import { UNLISTED_SCAN_REPOSITORY_MAX } from '@miorin/workspace-repositories/core'
 import { createHandlers, testHost } from './.helpers/fake-host.mts'
 import { createBackends } from '../dist/node/index.js'
+import { JujutsuRunner } from '../dist/node/jujutsu.js'
+import { analyzeJjDagTip, parseJjDag, readJjOverview } from '../dist/node/jujutsu-overview.js'
 import {
   countStatusEntries, parseGitVersion, parseRefRecords, parseTrack, unpublishedCounts, versionAtLeast,
 } from '../dist/node/overview.js'
 import { parseStashList } from '../dist/node/stash.js'
+import { jujutsuFixture } from './.helpers/jujutsu.mts'
+import { HAS_JJ } from './.helpers/working-tree.mts'
 import {
   applyGitTestEnv,
   createFakeFs,
@@ -585,4 +589,85 @@ test('overview parsers read git output and reject malformed records', () => {
   // a → b → c, with d published; b reaches b and c only.
   const graph = `${a} ${b}\n${b} ${c} ${d}\n${c}\n`
   assert.deepEqual([...unpublishedCounts(graph, [a, b, d])], [[a, 3], [b, 2], [d, 0]])
+})
+
+test('parseJjDag and analyzeJjDagTip validate entries, exclude placeholders, and report boundary parents', () => {
+  const [base, p1, f1, f2, merge] = ['0', '1', '2', '3', '4'].map(ch => ch.repeat(40))
+  const lines = [
+    JSON.stringify({ sha: f1, parents: [base], placeholder: false }),
+    JSON.stringify({ sha: p1, parents: [f1], placeholder: true }),
+    JSON.stringify({ sha: f2, parents: [p1], placeholder: false }),
+    JSON.stringify({ sha: merge, parents: [f2, base], placeholder: false }),
+  ].join('\n')
+  const dag = parseJjDag(lines)
+  assert.equal(dag.size, 4)
+  const ff = analyzeJjDagTip(dag, [merge])
+  assert.equal(ff.count, 3)
+  assert.deepEqual([...ff.boundaryParents], [base])
+  assert.equal(analyzeJjDagTip(dag, [base]).count, 0)
+  assert.deepEqual([...analyzeJjDagTip(dag, [base]).boundaryParents], [base])
+  assert.throws(() => parseJjDag(JSON.stringify({ sha: 'bad', parents: [], placeholder: false })), { code: 'internal' })
+})
+
+test('readJjOverview computes multi-bookmark ahead/behind/unique/track without dot-count jj log calls', { skip: !HAS_JJ }, async t => {
+  const commands: string[][] = []
+  const { home, repo, env, jj, field } = jujutsuFixture(t, 'clone', ({ argv }) => {
+    commands.push(argv)
+  })
+  // Detach the non-bare origin fixture so pushing main forward succeeds.
+  git(join(home, 'origin'), ['checkout', '--detach'], env)
+  const baseSha = field('commit_id', 'main')
+  // Create a strictly behind-only bookmark pointing directly at the old main commit.
+  jj('bookmark', 'create', 'old-main', '-r', baseSha)
+  // Create a behind-and-ahead bookmark off root() relative to main.
+  jj('new', 'root()', '-m', 'behind-base')
+  writeFileSync(join(repo, 'behind.txt'), 'b\n')
+  jj('bookmark', 'create', 'behind', '-r', '@')
+  // Advance main by one commit (so `old-main` is strictly behind main).
+  jj('new', 'main', '-m', 'main-1')
+  writeFileSync(join(repo, 'main1.txt'), 'm1\n')
+  jj('bookmark', 'set', 'main', '-r', '@')
+  jj('git', 'push', '--bookmark', 'main')
+  // Create fast-forward bookmark with a real commit + empty placeholder commit.
+  jj('new', 'main', '-m', 'ff-1')
+  writeFileSync(join(repo, 'ff1.txt'), 'f1\n')
+  jj('new', '@')
+  jj('bookmark', 'create', 'ff', '-r', '@')
+  // Create diverged bookmark off old baseSha.
+  jj('new', baseSha, '-m', 'div-1')
+  writeFileSync(join(repo, 'div1.txt'), 'd1\n')
+  jj('bookmark', 'create', 'diverged', '-r', '@')
+
+  commands.length = 0
+  const host = { fs: createFakeFs(), subprocess: createFakeSubprocess({ env, beforeSpawn: ({ argv }) => commands.push(argv) }) } as never
+  const result = await readJjOverview({
+    ctx: host,
+    runner: new JujutsuRunner(host),
+    root: repo,
+    registered: true,
+    signal: new AbortController().signal,
+  })
+  const byName = new Map(result.pointers.filter(p => p.kind === 'branch').map(p => [p.name, p]))
+  assert.deepEqual(
+    [byName.get('main')?.ahead, byName.get('main')?.behind, byName.get('main')?.unique, byName.get('main')?.track],
+    [0, 0, 0, { ahead: 0, behind: 0 }],
+  )
+  assert.deepEqual(
+    [byName.get('old-main')?.ahead, byName.get('old-main')?.behind, byName.get('old-main')?.unique],
+    [0, 1, 0],
+  )
+  assert.deepEqual(
+    [byName.get('ff')?.ahead, byName.get('ff')?.behind, byName.get('ff')?.unique],
+    [1, 0, 1],
+  )
+  assert.deepEqual(
+    [byName.get('diverged')?.ahead, byName.get('diverged')?.behind, byName.get('diverged')?.unique],
+    [1, 1, 1],
+  )
+  assert.deepEqual(
+    [byName.get('behind')?.ahead, byName.get('behind')?.behind, byName.get('behind')?.unique],
+    [1, 2, 1],
+  )
+  const dotLogCalls = commands.filter(argv => argv.includes('log') && argv.includes('"."'))
+  assert.equal(dotLogCalls.length, 0, `expected 0 dot-count jj log calls, got ${dotLogCalls.length}`)
 })
