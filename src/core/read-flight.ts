@@ -43,26 +43,43 @@ export function createReadFlight<T>(): ReadFlight<T> {
     })
   }
 
+  function waitSettled(flight: Flight<T>, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(abortError())
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        signal.removeEventListener('abort', onAbort)
+        reject(abortError())
+      }
+      const onSettled = () => {
+        signal.removeEventListener('abort', onAbort)
+        resolve()
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      flight.result.then(onSettled, onSettled)
+    })
+  }
+
   async function read(root: string, run: (signal: AbortSignal) => Promise<T>, signal: AbortSignal): Promise<T> {
     signal.throwIfAborted()
     let flight = byRoot.get(root)
     if (flight?.stale || flight?.controller.signal.aborted) {
-      try {
-        await wait(flight, signal)
-      } catch {
-        // A superseded read can fail or abort while the next read is waiting.
-      }
+      await waitSettled(flight, signal)
       return read(root, run, signal)
     }
     if (flight === undefined) {
       const controller = new AbortController()
-      flight = {
+      const created: Flight<T> = {
         controller,
         waiters: 0,
         stale: false,
-        result: Promise.resolve().then(() => run(controller.signal)).finally(() => byRoot.delete(root)),
+        result: Promise.resolve()
+          .then(() => run(controller.signal))
+          .finally(() => {
+            if (byRoot.get(root) === created) byRoot.delete(root)
+          }),
       }
-      byRoot.set(root, flight)
+      flight = created
+      byRoot.set(root, created)
     }
     return wait(flight, signal)
   }

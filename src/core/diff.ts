@@ -49,7 +49,13 @@ export function parseUnifiedDiff(
 ): DiffComparison {
   const hunks: DiffHunk[] = []
   let current: DiffHunk | null = null
+  let before = true
+  let after = true
   for (const line of text.split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      current = null
+      continue
+    }
     const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u.exec(line)
     if (header !== null) {
       current = {
@@ -62,7 +68,11 @@ export function parseUnifiedDiff(
       hunks.push(current)
       continue
     }
-    if (current === null) continue
+    if (current === null) {
+      if (line === '--- /dev/null') before = false
+      else if (line === '+++ /dev/null') after = false
+      continue
+    }
     if (line === '\\ No newline at end of file' && current.lines.length > 0) {
       markNoNewline?.(hunks.length - 1, current.lines.length - 1)
     }
@@ -71,11 +81,7 @@ export function parseUnifiedDiff(
     if (prefix !== ' ' && prefix !== '+' && prefix !== '-') continue
     current.lines.push(line)
   }
-  return {
-    hunks,
-    before: !/^--- \/dev\/null$/mu.test(text),
-    after: !/^\+\+\+ \/dev\/null$/mu.test(text),
-  }
+  return { hunks, before, after }
 }
 
 /**
@@ -116,17 +122,20 @@ export function countRenderedLines(hunks: { lines: string[] }[]): number {
   return total
 }
 
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 /**
  * Decode a file's bytes as text, or report it as binary.
  *
- * A file is binary when it contains NUL or when decoding and re-encoding does
- * not reproduce the bytes; replacement characters must never be shown as if
- * they were the file.
+ * A file is binary when it contains NUL or is not valid UTF-8; replacement
+ * characters must never be shown as if they were the file.
  */
 export function decodeFileContent(bytes: Uint8Array): { binary: true } | { binary: false, text: string } {
-  const buffer = Buffer.from(bytes)
-  if (buffer.includes(0)) return { binary: true }
-  const text = buffer.toString('utf8')
-  if (!Buffer.from(text, 'utf8').equals(buffer)) return { binary: true }
-  return { binary: false, text }
+  if (bytes.includes(0)) return { binary: true }
+  try {
+    return { binary: false, text: UTF8_DECODER.decode(bytes) }
+  } catch (error) {
+    if (error instanceof TypeError) return { binary: true }
+    throw error
+  }
 }

@@ -140,13 +140,13 @@ test('buildStatusGroups splits sides, marks conflict and untracked directories, 
     { path: 'staged.txt', status: 'M', added: 3, deleted: 1 },
     { path: 'both.txt', status: 'M', added: 5, deleted: 0, partiallyStaged: true },
     { path: 'renamed.txt', status: 'R', origPath: 'old-name.txt', added: 0, deleted: 0, partiallyStaged: true },
-    { path: 'conflict.txt', status: 'U', added: 0, deleted: 0 },
+    { path: 'conflict.txt', status: 'U', conflict: true, added: 0, deleted: 0 },
   ])
   assert.deepEqual(grouped.groups.unstaged, [
     { path: 'unstaged.txt', status: 'M', added: 0, deleted: 0, binary: true },
     { path: 'both.txt', status: 'M', added: 2, deleted: 2, partiallyStaged: true },
     { path: 'renamed.txt', status: 'M', added: 1, deleted: 1, partiallyStaged: true },
-    { path: 'conflict.txt', status: 'U', added: 0, deleted: 0 },
+    { path: 'conflict.txt', status: 'U', conflict: true, added: 0, deleted: 0 },
   ])
   assert.deepEqual(grouped.groups.untracked, [
     { path: 'untracked.txt', status: 'U', untracked: true, added: 0, deleted: 0 },
@@ -253,6 +253,32 @@ test('parseUnifiedDiff reports created and deleted files from /dev/null headers'
   assert.equal(unchanged.after, true)
 })
 
+test('parseUnifiedDiff ignores /dev/null lines inside hunks and resets at the next file header', () => {
+  const modified = parseUnifiedDiff([
+    'diff --git a/notes.txt b/notes.txt',
+    'index 1111111..2222222 100644',
+    '--- a/notes.txt',
+    '+++ b/notes.txt',
+    '@@ -1,2 +1,2 @@',
+    ' keep',
+    '--- /dev/null',
+    '+++ /dev/null',
+    'diff --git a/second.txt b/second.txt',
+    'index 3333333..4444444 100644',
+    '--- a/second.txt',
+    '+++ b/second.txt',
+  ].join('\n'))
+  assert.equal(modified.before, true)
+  assert.equal(modified.after, true)
+  assert.deepEqual(modified.hunks, [{
+    oldStart: 1,
+    oldLines: 2,
+    newStart: 1,
+    newLines: 2,
+    lines: [' keep', '--- /dev/null', '+++ /dev/null'],
+  }])
+})
+
 test('fileHeaderCount and isBinaryDiff separate multi-file and binary output', () => {
   const two = 'diff --git a/a b/a\ndiff --git a/b b/b\n'
   assert.equal(fileHeaderCount(two), 2)
@@ -275,10 +301,15 @@ test('syntheticNewFile presents a whole file as additions', () => {
   assert.deepEqual(syntheticNewFile(''), { before: false, after: true, hunks: [] })
 })
 
-test('decodeFileContent distinguishes text, NUL, and invalid UTF-8', () => {
-  assert.deepEqual(decodeFileContent(Buffer.from('hello\n')), { binary: false, text: 'hello\n' })
-  assert.deepEqual(decodeFileContent(Buffer.from([0x00, 0x01])), { binary: true })
-  assert.deepEqual(decodeFileContent(Buffer.from([0xff, 0xfe])), { binary: true })
+test('decodeFileContent distinguishes text, BOM, NUL, and invalid UTF-8 without Node globals', () => {
+  const encode = (text: string) => new TextEncoder().encode(text)
+  assert.deepEqual(decodeFileContent(encode('hello\n')), { binary: false, text: 'hello\n' })
+  assert.deepEqual(decodeFileContent(encode('中文😀\n')), { binary: false, text: '中文😀\n' })
+  assert.deepEqual(decodeFileContent(new Uint8Array([0xef, 0xbb, 0xbf, 0x68, 0x69])), { binary: false, text: '\uFEFFhi' })
+  assert.deepEqual(decodeFileContent(new Uint8Array([0x00, 0x01])), { binary: true })
+  assert.deepEqual(decodeFileContent(new Uint8Array([0xff, 0xfe])), { binary: true })
+  assert.deepEqual(decodeFileContent(new Uint8Array([0xe2, 0x82])), { binary: true })
+  assert.deepEqual(decodeFileContent(new Uint8Array([0xc0, 0xaf])), { binary: true })
 })
 
 test('annotateRemoteRefs splits remote refs with the longest configured remote and drops its symbolic HEAD', () => {

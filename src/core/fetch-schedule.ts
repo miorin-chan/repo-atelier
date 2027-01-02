@@ -61,10 +61,10 @@ export function createFetchSchedule(now = Date.now) {
     const { keys, remote } = target
     const id = identity(target)
     const conflicting = matching(keys)
-    const state = freshness.get(id)
+    const prior = freshness.get(id)
     if (mode === 'auto') {
-      if (state !== undefined && state.nextEligibleAt > now()) {
-        return { outcome: 'skipped', remote, nextEligibleAt: state.nextEligibleAt }
+      if (prior !== undefined && prior.nextEligibleAt > now()) {
+        return { outcome: 'skipped', remote, nextEligibleAt: prior.nextEligibleAt }
       }
       if (writing(keys) || conflicting.length > 0 || [...flights].filter(flight => flight.mode === 'auto').length >= CONCURRENCY.autoFetch) {
         return { outcome: 'skipped', remote }
@@ -83,12 +83,20 @@ export function createFetchSchedule(now = Date.now) {
     const done = (async (): Promise<FetchAnswer> => {
       // Yield once to publish the flight, including explicit fetches waiting on another remote.
       await Promise.allSettled(conflicting.map(flight => flight.done))
+      if (writing(keys)) {
+        if (mode === 'auto') return { outcome: 'skipped', remote }
+        busy()
+      }
       try {
         await run()
         return { outcome: 'fetched', remote, nextEligibleAt: markFetched(target) }
       } catch (error) {
         if (mode === 'manual') throw error
-        const failures = Math.min((state?.failures ?? 0) + 1, BACKOFF_MS.length)
+        const latest = freshness.get(id)
+        if (latest !== prior && latest !== undefined && latest.failures === 0 && latest.nextEligibleAt > now()) {
+          return { outcome: 'skipped', remote, nextEligibleAt: latest.nextEligibleAt }
+        }
+        const failures = Math.min((latest?.failures ?? prior?.failures ?? 0) + 1, BACKOFF_MS.length)
         const nextEligibleAt = now() + BACKOFF_MS[failures - 1]
         freshness.set(id, { failures, nextEligibleAt })
         return { outcome: 'skipped', remote, nextEligibleAt }

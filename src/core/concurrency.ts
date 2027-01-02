@@ -47,19 +47,27 @@ export class TaskPool {
   async acquire(signal?: AbortSignal): Promise<() => void> {
     signal?.throwIfAborted()
     if (this.#running < this.#limit) this.#running++
-    else await new Promise<void>((resolve, reject) => {
-      const remove = () => {
-        this.#waiting.delete(waiter)
-        signal?.removeEventListener('abort', cancel)
+    else {
+      await new Promise<void>((resolve, reject) => {
+        const remove = () => {
+          this.#waiting.delete(waiter)
+          signal?.removeEventListener('abort', cancel)
+        }
+        const cancel = () => waiter.reject(signal?.reason)
+        const waiter: Waiter = {
+          admit: () => { remove(); resolve() },
+          reject: error => { remove(); reject(error) },
+        }
+        this.#waiting.add(waiter)
+        signal?.addEventListener('abort', cancel, { once: true })
+      })
+      if (signal?.aborted) {
+        const next = this.#waiting.values().next().value
+        if (next) next.admit()
+        else this.#running--
+        signal.throwIfAborted()
       }
-      const cancel = () => waiter.reject(signal?.reason)
-      const waiter: Waiter = {
-        admit: () => { remove(); resolve() },
-        reject: error => { remove(); reject(error) },
-      }
-      this.#waiting.add(waiter)
-      signal?.addEventListener('abort', cancel, { once: true })
-    })
+    }
 
     let released = false
     return () => {

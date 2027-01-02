@@ -67,6 +67,8 @@ test('sources, tests, dist, and the manifest import nothing from @deepseek-ai', 
   assert.deepEqual(dependencies.filter(name => name.startsWith('@deepseek-ai/')), [])
 })
 
+const NODE_LEAK = /\bNodeJS\.|\bBuffer\b|<reference types="node"|\bprocess\./u
+
 test('core and react load no Node module and no engine module at runtime', () => {
   for (const entry of ['dist/core/index.js', 'dist/react/index.js']) {
     const { files, bare } = graphOf(join(ROOT, entry))
@@ -81,6 +83,20 @@ test('core and react load no Node module and no engine module at runtime', () =>
       '@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime',
     ],
   )
+  for (const dir of ['dist/core', 'dist/react']) {
+    const jsFiles = filesUnder(dir).filter(file => file.endsWith('.js'))
+    assert.ok(jsFiles.length > 0, dir)
+    for (const file of jsFiles) {
+      const text = readFileSync(file, 'utf8')
+      for (const specifier of specifiersOf(text)) {
+        assert.ok(!specifier.startsWith('node:'), `${file} imports ${specifier}`)
+        if (specifier.startsWith('.')) {
+          assert.ok(!resolve(dirname(file), specifier).includes(`${join('dist', 'node')}`), `${file} imports ${specifier}`)
+        }
+      }
+      assert.doesNotMatch(text, NODE_LEAK, file)
+    }
+  }
 })
 
 test('core and react declarations stay independent of node and expose no Node ambient type', () => {
@@ -88,9 +104,19 @@ test('core and react declarations stay independent of node and expose no Node am
     const { files, bare } = graphOf(join(ROOT, entry))
     assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
     assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
-    for (const file of files) {
+  }
+  for (const dir of ['dist/core', 'dist/react']) {
+    const dtsFiles = filesUnder(dir).filter(file => file.endsWith('.d.ts'))
+    assert.ok(dtsFiles.length > 0, dir)
+    for (const file of dtsFiles) {
       const text = readFileSync(file, 'utf8')
-      assert.doesNotMatch(text, /\bNodeJS\.|\bBuffer\b|<reference types="node"/u, file)
+      for (const specifier of specifiersOf(text)) {
+        assert.ok(!specifier.startsWith('node:'), `${file} imports ${specifier}`)
+        if (specifier.startsWith('.')) {
+          assert.ok(!resolve(dirname(file), specifier).includes(`${join('dist', 'node')}`), `${file} imports ${specifier}`)
+        }
+      }
+      assert.doesNotMatch(text, NODE_LEAK, file)
     }
   }
 })

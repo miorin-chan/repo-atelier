@@ -296,8 +296,8 @@ export function buildStatusGroups(
       continue
     }
     if (entry.conflict === true) {
-      staged.push({ path: entry.path, status: 'U', added: 0, deleted: 0 })
-      unstaged.push({ path: entry.path, status: 'U', added: 0, deleted: 0 })
+      staged.push({ path: entry.path, status: 'U', conflict: true, added: 0, deleted: 0 })
+      unstaged.push({ path: entry.path, status: 'U', conflict: true, added: 0, deleted: 0 })
       continue
     }
     if (entry.index !== null && entry.index !== undefined) staged.push(fileEntry(entry, entry.index, stagedCounts))
