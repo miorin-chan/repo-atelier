@@ -875,11 +875,9 @@ Git 工作树预览保留 Git 的读取能力。
   单选入口时读取 `::@ ~ root()`，其他选择用已验证的提交 ID 构造祖先并集；`all` 始终读取 `all() ~ root()`。
   历史不会启动快照；客户端按共享存储中的确切提交 ID 读取详情与 `jj diff --git -r <rev>`，也不触发快照。
   轮末 `head` 仅读取记录的 `change_id`。 `diff` 输出含 NUL 或 `U+FFFD` 时按二进制处理。
-- **每轮摘要与头指针记录**：`createTurnTracker`（`node/turns.js`）监听活跃会话的 `session/event`、
-  `agent/turn-stopping`、`tools/pre-execute` 与 `session/disposed`，
-  在有工具执行或 `workspace/changes` 的轮次结束时串行读取外围仓库的 `head`（下一轮工具执行前等待上一轮完成，
-  防止跨轮切分支串台）。
-  `vcs.turn` 通过 `ctx.get('workspaceChanges')` 读取会话和轮次对应的记录，校验 `turn` 与 `seq` 的归属并返回统计。
+- **每轮摘要与头指针记录**：轮次跟踪与变化摘要读取位于各宿主适配器内，
+  通过 `src/node/host.ts` 定义的 `AtelierTurns` 宿主端口（可选 `head` 与 `summary` 方法）接入引擎。
+  `vcs.turn` 通过 `ctx.turns` 读取会话和轮次对应的记录，校验 `turn` 与 `seq` 的归属并返回统计。
   改动文件在 Host 侧匹配面板发现的最深仓库，已验证的工作树映射到共享提交图，未登记的嵌套仓库不归给父仓库。
   记录中的相对路径以宿主记录时的目录为基准解析。
   既不在作用域目录内、也不在任何已列出的仓库或工作树内的文件归入 `outside`；外围仓库与已登记的兄弟工作树仍算在内，
