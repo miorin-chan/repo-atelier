@@ -1140,9 +1140,9 @@ Repo Atelier 经共享包 `@miorin/workspace-repositories` 从当前作用域的
 工作区可以额外指定集中存放仓库的目录，也可以逐个登记更深的仓库。
 Git 和 Jujutsu 共用这套发现规则。
 
-**配置归属。** 作用域目录下的 `.dsh/repositories.json` 与冰山一角等其他工作区插件共享，
+**配置归属。** 作用域目录下的 `.kanon/repositories.json` 与冰山一角等其他工作区插件共享，
 保存 `scanDirectories`、`repositories` 和 `repositoryLimit`。
-Repo Atelier 专属的批量选项（`batchScope` 与 `batchConcurrency`）保存在同目录下的 `.dsh/repo-atelier.json`。
+Repo Atelier 专属的批量选项（`batchScope` 与 `batchConcurrency`）保存在 `.dsh/repo-atelier.json`。
 两条路径均由插件层定义，DSH 不负责发现或加载它们。
 Git、Jujutsu 和普通目录都可以持有这两份配置。
 路径以作用域目录为基准，所以配置可以随目录移动，也可以提交给团队或留在本地。
@@ -1150,7 +1150,7 @@ Git、Jujutsu 和普通目录都可以持有这两份配置。
 同一目录的会话与全局工作台共用这两份配置。
 仓库选择、勾选的工作树和阅读位置仍按作用域保存。
 
-`.dsh/repositories.json`：
+`.kanon/repositories.json`：
 
 ```json
 {

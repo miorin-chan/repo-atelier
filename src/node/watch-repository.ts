@@ -375,10 +375,16 @@ export async function watchDiscovery(
   signal: AbortSignal,
   keep: WatchKeep,
 ): Promise<void> {
-  const onConfig: FileListener = (_event, path) => {
-    if (path === null || path === 'repositories.json' || path === 'repo-atelier.json') receive([REPOSITORIES])
+  const onRepositoriesConfig: FileListener = (_event, path) => {
+    if (path === null || path === 'repositories.json') receive([REPOSITORIES])
   }
-  await watchChildTree(files, cwd, '.dsh', onConfig, signal, { depth: 0 }).then(keep)
+  const onPanelConfig: FileListener = (_event, path) => {
+    if (path === null || path === 'repo-atelier.json') receive([REPOSITORIES])
+  }
+  await Promise.all([
+    watchChildTree(files, cwd, '.kanon', onRepositoriesConfig, signal, { depth: 0 }).then(keep),
+    watchChildTree(files, cwd, '.dsh', onPanelConfig, signal, { depth: 0 }).then(keep),
+  ])
   if (!empty || signal.aborted) return
   const parent = dirname(cwd)
   keep(files.directory(parent, (event, path) => {

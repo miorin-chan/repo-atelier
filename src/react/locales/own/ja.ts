@@ -273,7 +273,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.notFound": "そのファイルまたはコミットは利用できません。",
   "error.network": "バージョン管理パネルからホストに接続できませんでした。",
   "error.badRequest": "リクエストが無効です。",
-  "error.repositoryConfigInvalid": "リポジトリ設定が無効です。セッションフォルダーの .dsh/repositories.json を確認してください。",
+  "error.repositoryConfigInvalid": "リポジトリ設定が無効です。セッションフォルダーの .kanon/repositories.json を確認してください。",
   "error.repositoryConfigConflict": "ディスク上のリポジトリ設定が更新されました。再読み込みしてから保存してください。",
   "error.repositoryConfigWriteFailed": "リポジトリ設定を保存できませんでした。",
   "error.repositoryPathUnavailable": "このパスは利用できないか、選択したルールの種類に一致しません。",

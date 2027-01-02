@@ -1,7 +1,7 @@
 /**
  * Repository discovery and configuration bridge for Repo Atelier.
  *
- * Delegates shared repository discovery, `.dsh/repositories.json` persistence,
+ * Delegates shared repository discovery, `.kanon/repositories.json` persistence,
  * rule previews, and recursive depth-1 resolution to `@miorin/workspace-repositories/node`,
  * and pairs them with `.dsh/repo-atelier.json` (`batchScope`, `batchConcurrency`).
  */
@@ -187,7 +187,7 @@ export function previewRepositoryConfig(
   return asVcsError(() => previewRepositoryRule(ctx.fs, cwd, kind, path, signal))
 }
 
-/** Save the shared `.dsh/repositories.json` and, when changed, `.dsh/repo-atelier.json`. */
+/** Save the shared `.kanon/repositories.json` and, when changed, `.dsh/repo-atelier.json`. */
 export function saveRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
@@ -240,7 +240,7 @@ export function saveRepositoryConfig(
   })
 }
 
-/** Save the batch scope into `.dsh/repo-atelier.json` without touching `.dsh/repositories.json`. */
+/** Save the batch scope into `.dsh/repo-atelier.json` without touching `.kanon/repositories.json`. */
 export function saveBatchScope(
   ctx: AtelierHost,
   cwd: string,

@@ -285,7 +285,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.notFound": "Этот файл или коммит больше недоступен.",
   "error.network": "Панель контроля версий не смогла связаться с хостом.",
   "error.badRequest": "Запрос недействителен.",
-  "error.repositoryConfigInvalid": "Настройки репозиториев недействительны. Проверьте .dsh/repositories.json в каталоге сеанса.",
+  "error.repositoryConfigInvalid": "Настройки репозиториев недействительны. Проверьте .kanon/repositories.json в каталоге сеанса.",
   "error.repositoryConfigConflict": "Настройки репозиториев изменились на диске. Загрузите их заново перед сохранением.",
   "error.repositoryConfigWriteFailed": "Не удалось сохранить настройки репозиториев.",
   "error.repositoryPathUnavailable": "Этот путь недоступен или не соответствует выбранному типу правила.",

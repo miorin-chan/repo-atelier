@@ -619,7 +619,7 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'vcs-discovery-')))
   t.after(() => rmSync(scratch, { recursive: true, force: true }))
   const workspace = join(scratch, 'workspace')
-  const configPath = join(workspace, '.dsh', 'repositories.json')
+  const configPath = join(workspace, '.kanon', 'repositories.json')
   const panelConfigPath = join(workspace, '.dsh', 'repo-atelier.json')
   const gitRepo = join(workspace, 'plugins', 'one')
   const deeperRepo = join(workspace, 'plugins', 'archive', 'two')
@@ -667,7 +667,7 @@ function repositoryDiscoveryFixture(t, { jujutsu = false } = {}) {
         const cwd = sessionDirectories.get(callerPolicy.scope)
         assert.deepEqual(callerPolicy, { mode: 'workspace-write', workspaceRoot: cwd, scope: callerPolicy.scope })
         assert.ok(
-          target.displayPath === join(cwd, '.dsh', 'repositories.json')
+          target.displayPath === join(cwd, '.kanon', 'repositories.json')
           || target.displayPath === join(cwd, '.dsh', 'repo-atelier.json'),
           `unexpected config write target: ${target.displayPath}`,
         )
@@ -3535,8 +3535,8 @@ test('vcs.turn ranks recorded files by openable graphs and groups verified workt
   for (const path of [cwd, alpha, nested, unlisted, beta, foreign]) initRepo(path)
   git(beta, ['commit', '--allow-empty', '-qm', 'base'])
   git(beta, ['worktree', 'add', '-qb', 'sibling', betaTree])
-  mkdirSync(join(cwd, '.dsh'))
-  writeFileSync(join(cwd, '.dsh', 'repositories.json'), JSON.stringify({ repositories: ['alpha/sub/nested'] }))
+  mkdirSync(join(cwd, '.kanon'))
+  writeFileSync(join(cwd, '.kanon', 'repositories.json'), JSON.stringify({ repositories: ['alpha/sub/nested'] }))
   writeFileSync(join(cwd, 'unrelated-dirty.txt'), 'already dirty')
   const entries = ['beta/a', join(betaTree, 'deleted/folder/file'), 'alpha/sub/nested/a', 'alpha/sub/nested/b',
     'alpha/sub/nested/a', 'alpha/own', 'alpha/sub/unlisted/other', join(foreign, 'file'), '../foreign/file']

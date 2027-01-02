@@ -1,7 +1,7 @@
 /**
  * Repo Atelier's repository management dialog.
  *
- * Delegates shared `.dsh/repositories.json` editing, preview, discovered-list
+ * Delegates shared `.kanon/repositories.json` editing, preview, discovered-list
  * display, legacy config migration, and container-grouped unlisted scan
  * to `@miorin/workspace-repositories/react`, while appending Repo Atelier's
  * `batchConcurrency` slider.
@@ -34,7 +34,7 @@ export interface RepositoryConfigDialogProps {
   locale?: string
 }
 
-/** Edit `.dsh/repositories.json` and `.dsh/repo-atelier.json`'s `batchConcurrency`. */
+/** Edit `.kanon/repositories.json` and `.dsh/repo-atelier.json`'s `batchConcurrency`. */
 export function RepositoryConfigDialog({
   api,
   cwd,

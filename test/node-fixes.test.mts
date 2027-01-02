@@ -393,10 +393,12 @@ test('parseJjRecords and parseJjStats fail fast on malformed JSON entries', () =
 
 test('saveRepositoryConfig rejects malformed composite revisions with 400 without touching disk', async t => {
   const cwd = scratch(t, 'atelier-repo-cfg-')
-  const configDir = join(cwd, '.dsh')
-  mkdirSync(configDir, { recursive: true })
-  const reposPath = join(configDir, 'repositories.json')
-  const panelPath = join(configDir, 'repo-atelier.json')
+  const reposDir = join(cwd, '.kanon')
+  const panelDir = join(cwd, '.dsh')
+  mkdirSync(reposDir, { recursive: true })
+  mkdirSync(panelDir, { recursive: true })
+  const reposPath = join(reposDir, 'repositories.json')
+  const panelPath = join(panelDir, 'repo-atelier.json')
   const reposBefore = '{"scanDirectories":[]}\n'
   const panelBefore = '{"batchScope":"active"}\n'
   writeFileSync(reposPath, reposBefore)

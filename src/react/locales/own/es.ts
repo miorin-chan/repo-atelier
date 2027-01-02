@@ -277,7 +277,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.notFound": "Ese archivo o commit ya no está disponible.",
   "error.network": "El panel de control de versiones no pudo contactar con el Host.",
   "error.badRequest": "La solicitud no era válida.",
-  "error.repositoryConfigInvalid": "La configuración de repositorios no es válida. Revise .dsh/repositories.json en el directorio de la sesión.",
+  "error.repositoryConfigInvalid": "La configuración de repositorios no es válida. Revise .kanon/repositories.json en el directorio de la sesión.",
   "error.repositoryConfigConflict": "La configuración de repositorios cambió en el disco. Vuelva a cargarla antes de guardar.",
   "error.repositoryConfigWriteFailed": "No se pudo guardar la configuración de repositorios.",
   "error.repositoryPathUnavailable": "Esta ruta no está disponible o no coincide con el tipo de regla seleccionado.",

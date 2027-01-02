@@ -136,8 +136,8 @@ for (const when of ['rehearsal', 'after snapshot', 'discovery configuration chan
       if (!injected && (when === 'after snapshot' ? snapshot : candidate)) {
         injected = true
         if (when === 'discovery configuration change') {
-          mkdirSync(join(repo, '.dsh'), { recursive: true })
-          put('.dsh/repositories.json', JSON.stringify({ repositoryLimit: 42 }))
+          mkdirSync(join(repo, '.kanon'), { recursive: true })
+          put('.kanon/repositories.json', JSON.stringify({ repositoryLimit: 42 }))
         } else put('story', 'late')
       }
       if (argv.includes('log') && argv.includes('snapshot.auto-update-stale=false')) snapshot = true

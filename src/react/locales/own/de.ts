@@ -277,7 +277,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.notFound": "Diese Datei oder dieser Commit ist nicht mehr verfügbar.",
   "error.network": "Das Versionsverwaltungs-Panel konnte den Host nicht erreichen.",
   "error.badRequest": "Die Anfrage war ungültig.",
-  "error.repositoryConfigInvalid": "Die Repository-Einstellungen sind ungültig. Prüfen Sie .dsh/repositories.json im Sitzungsordner.",
+  "error.repositoryConfigInvalid": "Die Repository-Einstellungen sind ungültig. Prüfen Sie .kanon/repositories.json im Sitzungsordner.",
   "error.repositoryConfigConflict": "Die Repository-Einstellungen wurden auf dem Datenträger geändert. Laden Sie sie vor dem Speichern neu.",
   "error.repositoryConfigWriteFailed": "Die Repository-Einstellungen konnten nicht gespeichert werden.",
   "error.repositoryPathUnavailable": "Dieser Pfad ist nicht verfügbar oder passt nicht zum gewählten Regeltyp.",

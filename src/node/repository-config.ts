@@ -2,7 +2,7 @@
  * Repo Atelier workspace preferences stored in `<workspace>/.dsh/repo-atelier.json`.
  *
  * Shared repository discovery rules (`scanDirectories`, `repositories`,
- * `repositoryLimit`) live in `<workspace>/.dsh/repositories.json`
+ * `repositoryLimit`) live in `<workspace>/.kanon/repositories.json`
  * via `@miorin/workspace-repositories/node`. This module owns only the panel's
  * batch-sync preferences (`batchScope` and `batchConcurrency`).
  */
@@ -21,6 +21,7 @@ import { isBatchScope } from '../core/batch-scope.js'
 import type { BatchScope } from '../core/batch-scope.js'
 import { isRecord, VcsError } from '../core/errors.js'
 
+const PANEL_CONFIG_DIR = '.dsh'
 const CONFIG_FILE = 'repo-atelier.json'
 const CONFIG_INVALID = 'repository-config-invalid'
 
@@ -65,7 +66,7 @@ export async function loadPanelConfig(
   cwd: AtelierFsTarget,
   signal?: AbortSignal,
 ): Promise<PanelConfig> {
-  const loaded = await loadWorkspaceJson(fs, cwd, CONFIG_FILE, DEFAULT_PANEL_PREFERENCES, readPanelPreferences, signal)
+  const loaded = await loadWorkspaceJson(fs, cwd, CONFIG_FILE, DEFAULT_PANEL_PREFERENCES, readPanelPreferences, signal, PANEL_CONFIG_DIR)
   return {
     preferences: loaded.value,
     revision: loaded.revision,
@@ -87,7 +88,7 @@ export async function writePanelConfig(
     await writeWorkspaceJson(fs, cwd, CONFIG_FILE, current.version, {
       ...(preferences.batchScope === 'all' ? {} : { batchScope: preferences.batchScope }),
       ...(preferences.batchConcurrency === BATCH_CONCURRENCY_DEFAULT ? {} : { batchConcurrency: preferences.batchConcurrency }),
-    }, scopeId, signal)
+    }, scopeId, signal, PANEL_CONFIG_DIR)
   } catch (error) {
     if (error instanceof RepositoryConfigError) throw new VcsError(error.code, error.message)
     throw error

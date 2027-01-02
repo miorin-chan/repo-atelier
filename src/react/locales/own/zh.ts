@@ -273,7 +273,7 @@ const dictionary: LocaleDict = Object.freeze({
   "error.notFound": "该文件或提交已不可用。",
   "error.network": "版本工作台无法连接到 Host。",
   "error.badRequest": "请求无效。",
-  "error.repositoryConfigInvalid": "仓库配置无效。请检查会话目录下的 .dsh/repositories.json。",
+  "error.repositoryConfigInvalid": "仓库配置无效。请检查会话目录下的 .kanon/repositories.json。",
   "error.repositoryConfigConflict": "磁盘上的仓库配置已更改。请重新加载后再保存。",
   "error.repositoryConfigWriteFailed": "无法保存仓库配置。",
   "error.repositoryPathUnavailable": "此路径不可用，或与所选规则类型不符。",

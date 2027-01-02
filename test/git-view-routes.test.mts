@@ -72,8 +72,8 @@ test('viewing staged, unstaged and untracked versions preserves the recorded Juj
   put('60')
   mkdirSync(join(repo, 'drafts'))
   writeFileSync(join(repo, 'drafts/note'), 'draft\n')
-  mkdirSync(join(repo, '.dsh'))
-  const config = join(repo, '.dsh/repositories.json')
+  mkdirSync(join(repo, '.kanon'))
+  const config = join(repo, '.kanon/repositories.json')
   writeFileSync(config, JSON.stringify({ backends: [{ path: '.', vcs: 'jujutsu' }] }))
   const state = () => ({
     head: git('rev-parse', 'HEAD').trim(), refs: git('show-ref'), index: readFileSync(join(repo, '.git/index')),
@@ -191,8 +191,8 @@ test('legacy Git preferences invalidate an old view without enabling Git writes'
   const { repo, get, read, jj, git, put, target, endpoint, commands } = fixture(t, 'colocated', argv => {
     if (!changeConfig || !argv.includes('status')) return
     changeConfig = false
-    mkdirSync(join(repo, '.dsh'))
-    writeFileSync(join(repo, '.dsh/repositories.json'), JSON.stringify({ backends: [{ path: '.', vcs: 'git' }] }))
+    mkdirSync(join(repo, '.kanon'))
+    writeFileSync(join(repo, '.kanon/repositories.json'), JSON.stringify({ backends: [{ path: '.', vcs: 'git' }] }))
   })
   put('base')
   jj('describe', '-m', 'base')
