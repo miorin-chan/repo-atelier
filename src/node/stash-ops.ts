@@ -10,6 +10,7 @@ import type { AtelierHost } from './host.js'
 
 import type { RunOptions } from './command.js'
 import { outputTooLarge, StashWriteError, VcsError } from '../core/errors.js'
+import { requireDirectHostFs } from './direct-fs.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory, hasGitOperation, redactDetail } from './git-utils.js'
 import { snapshotIndex } from './index-transaction.js'
@@ -102,12 +103,14 @@ async function incomingObstructions(
   return obstructions
 }
 
-async function withIndexCopy<T>(dir: string, signal: AbortSignal, run: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+async function withIndexCopy<T>(ctx: AtelierHost, dir: string, signal: AbortSignal, run: (env: NodeJS.ProcessEnv) => Promise<T>): Promise<T> {
+  const indexPath = join(dir, 'index')
+  requireDirectHostFs(ctx.fs, indexPath, () => { throw checkFailed() })
   const temporary = await mkdtemp(join(tmpdir(), 'dsh-vcs-stash-'))
   try {
     const index = join(temporary, 'index')
     try {
-      await snapshotIndex(join(dir, 'index'), index, signal)
+      await snapshotIndex(indexPath, index, signal)
     } catch {
       signal.throwIfAborted()
       throw checkFailed()
@@ -150,7 +153,7 @@ export async function checkStash(
     if (paths.length > 0) return blocked('overwrite', paths)
   }
 
-  return withIndexCopy(dir, signal, async env => {
+  return withIndexCopy(ctx, dir, signal, async env => {
     const scratch = { ...options, env }
     const config = ['-c', 'core.splitIndex=false', '-c', 'core.fsmonitor=false']
     const currentTree = (await read(git, [...config, 'write-tree'], scratch)).trim()

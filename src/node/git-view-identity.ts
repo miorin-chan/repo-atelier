@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { abortError, VcsError } from '../core/errors.js'
 import { canonicalDirectory } from './contain.js'
+import { requireDirectHostFs } from './direct-fs.js'
 import type { GitRunner } from './git.js'
 import { gitDirectory } from './git-utils.js'
 import { gitWorktreeRegistrations } from './git-worktree-ops.js'
@@ -19,7 +20,8 @@ function unavailable() {
 
 // The directories change contents as the user edits, stages and switches HEAD.
 // Bind to the directory entries themselves so a replacement at the same path is detected.
-async function directoryIdentity(path: string): Promise<string> {
+async function directoryIdentity(ctx: AtelierHost, path: string): Promise<string> {
+  requireDirectHostFs(ctx.fs, path, () => { throw unavailable() })
   const info = await lstat(path, { bigint: true })
   if (!info.isDirectory()) throw unavailable()
   return `${path}\0${info.dev}:${info.ino}:${info.birthtimeNs}`
@@ -55,7 +57,7 @@ async function workspace(ctx: AtelierHost, path: string, signal: AbortSignal) {
   if (await canonicalDirectory(ctx, path, signal) !== path) throw unavailable()
   const marker = join(path, '.jj')
   const [dir, jj, repo] = await Promise.all([
-    directoryIdentity(path), directoryIdentity(marker), ctx.fs.lstat(join(marker, 'repo'), undefined, signal),
+    directoryIdentity(ctx, path), directoryIdentity(ctx, marker), ctx.fs.lstat(join(marker, 'repo'), undefined, signal),
   ])
   if (repo?.type !== 'file' && repo?.type !== 'directory') throw unavailable()
   const common = await jjCommonDirAt(ctx, path, signal)
@@ -83,7 +85,9 @@ export async function gitViewIdentity(ctx: AtelierHost, git: GitRunner, anchor: 
     const jj = new JujutsuRunner(ctx, git)
     // Never ask jj to reconcile divergent operations. The selected workspace
     // must be registered under the same name on every live operation head.
-    const entries = (await readdir(join(jjCommon, 'op_heads', 'heads'), { withFileTypes: true }))
+    const opHeadsDir = join(jjCommon, 'op_heads', 'heads')
+    requireDirectHostFs(ctx.fs, opHeadsDir, () => { throw unavailable() })
+    const entries = (await readdir(opHeadsDir, { withFileTypes: true }))
       .filter(entry => /^[a-f0-9]{128}$/u.test(entry.name))
     if (!entries.length || entries.some(entry => !entry.isFile())) throw unavailable()
     const heads = entries.map(entry => entry.name)
@@ -118,7 +122,7 @@ export async function gitViewIdentity(ctx: AtelierHost, git: GitRunner, anchor: 
       if (info.type !== 'file') throw unavailable()
       await verifyBacklink(ctx, marker, common, gitDir, signal)
     }
-    const stores = await Promise.all([...new Set([jjCommon, common, gitDir])].map(directoryIdentity))
+    const stores = await Promise.all([...new Set([jjCommon, common, gitDir])].map(path => directoryIdentity(ctx, path)))
     signal.throwIfAborted()
     const identity = JSON.stringify([source, target, first, stores])
     return { common, jjCommon, gitDir, identity }

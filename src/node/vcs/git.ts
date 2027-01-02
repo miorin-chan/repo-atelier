@@ -108,6 +108,7 @@ import type {
   SyncAnswer,
   UntrackedEntry,
   UntrackedListing,
+  VcsBackend,
   VcsHead,
   VcsStatus,
 } from './index.js'
@@ -183,7 +184,7 @@ async function ignoredPaths(
 }
 
 /** The Git backend. */
-export class GitBackend {
+export class GitBackend implements VcsBackend {
   /** The Host context. */
   declare readonly ctx: AtelierHost
   /** The `git` runner with its fixed safety flags. */

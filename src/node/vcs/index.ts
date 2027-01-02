@@ -24,6 +24,8 @@ import type {
   BranchListing,
   ChangeImpact,
   ChangeWrite,
+  CommitFile,
+  CommitNode,
   ContentTarget,
   FetchMode,
   FileContent,
@@ -42,6 +44,7 @@ import type {
   SnapshotWrite,
   SyncAnswer,
   UntrackedListing,
+  VcsBackendId,
   WorkingCopySummary,
 } from '../../core/protocol.js'
 export type {
@@ -50,13 +53,26 @@ export type {
   SyncAnswer,
   UntrackedEntry,
   UntrackedListing,
+  VcsBackendId,
   WorkingCopySummary,
 } from '../../core/protocol.js'
 import type { ContentSearchAnswer } from '../../core/content-search.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { DiffComparison } from '../../core/diff.js'
 import type { SyncMode } from '../sync.js'
-import type { RefIdentity, RefListing, RefQuery, RemoteTagListing } from '../../core/refs.js'
+import type {
+  BranchManagementRequest,
+  BranchManagementResult,
+  RefIdentity,
+  RefListing,
+  RefQuery,
+  RemoteTagListing,
+  TagRequest,
+  TagResult,
+} from '../../core/refs.js'
+import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
+import type { GitCommitOpResult, GitCommitRequest } from '../commit-ops.js'
+import type { StageHistoryTips, StageReplayResult, StageResult } from '../stage-history.js'
 import type { FileFacts } from '../file-ops.js'
 import type { OverviewReadOptions } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
@@ -114,7 +130,7 @@ export interface LogPage {
 /** One history page answer. */
 export interface LogPageAnswer {
   /** The commits, newest first. */
-  commits: unknown[]
+  commits: CommitNode[]
   /** True when the walk reached the offset cap. */
   truncated: boolean
   /** Offset for the next page, or null when the walk ended. */
@@ -167,10 +183,17 @@ export interface TextDiffAnswer extends DiffComparison {
 /** One comparison answer. */
 export type DiffAnswer = ClosedDiffAnswer | TextDiffAnswer
 
+/** One commit's full metadata and changed files. */
+export interface CommitDetail extends CommitNode {
+  message: string
+  files: CommitFile[]
+  conflictFiles?: string[]
+}
+
 /** One commit-detail answer. */
 export interface CommitAnswer {
   /** The commit metadata and files. */
-  commit: unknown
+  commit: CommitDetail
   /** True when the file list was capped. */
   truncated: boolean
 }
@@ -269,11 +292,11 @@ export interface VcsBackend {
   /** The main remote, and the author's newest commit that was pushed to it. */
   authorOrigin?(root: string, email: string, signal: AbortSignal): Promise<AuthorOrigin | null>
   /** The staging history's undo and redo tips. */
-  stageHistoryTips?(root: string): unknown
+  stageHistoryTips?(root: string): StageHistoryTips
   /** Move files or selected lines into the index, or out of it. */
-  stage?(root: string, target: GitStageTarget, signal: AbortSignal): Promise<unknown>
+  stage?(root: string, target: GitStageTarget, signal: AbortSignal): Promise<StageResult>
   /** Replay one staging-history entry. */
-  replayStage?(root: string, operation: ReplayOperation, signal: AbortSignal): Promise<unknown>
+  replayStage?(root: string, operation: ReplayOperation, signal: AbortSignal): Promise<StageReplayResult>
   /** Run one index write with history recording around it. */
   aroundHistoryWrite?<T>(root: string, signal: AbortSignal, write: () => Promise<T>): Promise<T>
   /** Sync, pull, pull-rebase, or push the checked-out branch with its upstream. */
@@ -293,11 +316,11 @@ export interface VcsBackend {
   /** Check out one local branch without forcing anything. */
   switchBranch?(root: string, branch: string, signal: AbortSignal): Promise<{ branch: string }>
   /** Dispatch one branch action. */
-  branchOp?(root: string, request: unknown, signal: AbortSignal): Promise<unknown>
+  branchOp?(root: string, request: GitBranchRequest | BranchManagementRequest, signal: AbortSignal): Promise<GitBranchOpResult | BranchManagementResult>
   /** Dispatch one tag action. */
-  tagOp?(root: string, request: unknown, signal: AbortSignal): Promise<unknown>
+  tagOp?(root: string, request: TagRequest, signal: AbortSignal): Promise<TagResult>
   /** Dispatch one commit action. */
-  commitOp?(root: string, request: unknown, signal: AbortSignal): Promise<unknown>
+  commitOp?(root: string, request: GitCommitRequest & { source?: RefIdentity }, signal: AbortSignal): Promise<GitCommitOpResult>
   stash?(root: string, sha: string, signal: AbortSignal): Promise<StashDetailAnswer>
   stashCheck?(root: string, sha: string, mode: StashMode, index: boolean, signal: AbortSignal): Promise<StashCheck>
   stashOp?(root: string, request: StashRequest, signal: AbortSignal): Promise<StashResult>
@@ -315,12 +338,12 @@ export interface BackendRegistry {
 
 /** Instantiate every backend once for one Host context. */
 export function createBackends(ctx: AtelierHost): BackendRegistry {
-  const instances = new Map<string, VcsBackend>([
+  const instances = new Map<VcsBackendId, VcsBackend>([
     ['jujutsu', new JujutsuBackend(ctx)],
     ['git', new GitBackend(ctx)],
   ])
   return {
-    get: (id: string) => instances.get(id),
+    get: (id: string) => instances.get(id as VcsBackendId),
     list: () => [...instances.values()],
   }
 }

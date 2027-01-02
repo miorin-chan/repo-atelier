@@ -24,11 +24,10 @@ import type { AtelierHost } from './host.js'
 
 import { ACTIVITY_PAGE_MAX, ACTIVITY_PAGE_SIZE, mergeActivity } from '../core/activity.js'
 import type { ActivityFailure, ActivityRepositoryAnswer } from '../core/activity.js'
-import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
-import type { ChangeWrite, NameQuery, PublishTarget } from '../core/protocol.js'
+import type { PublishTarget } from '../core/protocol.js'
 import { parseRevisionQuery, parseRevisionWrite } from './revision-request.js'
 import { operationQuery, operationView, recoveryRequest } from './operation-request.js'
-import { branchRequest, expectedCheckout, isRefName, mergeChoice, refIdentity, refQuery, tagRequest } from './ref-requests.js'
+import { branchRequest, isRefName, refIdentity, refQuery, tagRequest } from './ref-requests.js'
 import { canonicalDirectory } from './contain.js'
 import { abortError, badRequest, errorCode, errorMessage, errorResponse, isAbortError, isRecord, json, notFound, VcsError } from '../core/errors.js'
 import { AUTO_FETCH_TIMEOUT_MS } from './fetch.js'
@@ -37,24 +36,25 @@ import type { FetchAnswer } from '../core/fetch-schedule.js'
 import type { SyncMode } from './sync.js'
 import { createBackends } from './vcs/index.js'
 import type { BackendRegistry, VcsBackend, VcsCapabilities } from './vcs/index.js'
-import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './log.js'
 import { CONCURRENCY, TaskPool } from '../core/concurrency.js'
 import { unsupportedOverview } from './overview.js'
 import type { GitOverviewWorktrees, OverviewRepository } from './overview.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { createAvatars } from './avatars.js'
 import { isFullSha, repositoryName, sameRepoPath, validateRelPath, validateSha } from './paths.js'
-import { RESET_MODES } from './ref-utils.js'
 import { requireStashSha } from './stash.js'
-import { STASH_MESSAGE_MAX } from '../core/stash-types.js'
-import type { StashRequest } from '../core/stash-types.js'
 import {
   discoverRepositories, findEnclosingRepository, previewRepositoryConfig,
   repositoryConfig as readRepositoryConfig, resolveSessionRepository,
   saveBatchScope as persistBatchScope, saveRepositoryConfig as persistRepositoryConfig,
 } from './repositories.js'
-import type { DiscoveredRepository } from './repositories.js'
-import { DIFF_MAX_LINES } from '../core/diff.js'
+import { groupRepositories } from './repository-grouping.js'
+import {
+  changeRequest, logPage, nameQuery, parseCommitOpTarget, parseStageTarget,
+  parseStashOpTarget, readInteger, readNonNegativeInteger, treeTarget,
+  treeVersion, validateWorktreeSelection,
+} from './request-parsers.js'
+import { HANDLER_POLICIES } from './routes.js'
 import { CONTENT_SCOPES } from './content.js'
 import { CONTENT_QUERY_MIN } from '../core/content-search.js'
 import { isLineEnding } from '../core/edit.js'
@@ -63,10 +63,8 @@ import { runFileAction } from './file-ops.js'
 import { readEditableFile, writeEditableFile } from './edit.js'
 import type { EditPlace } from './worktree-place.js'
 import type { ContentScope } from './content.js'
-import { parseTreeDir, SEARCH_QUERY_MAX, TREE_SCOPES } from '../core/tree.js'
-import type { TreeScope, TreeTarget, TreeVersion } from '../core/tree.js'
-import { STAGING_FILES_MAX, STAGING_FILES_SCOPES, STAGING_SCOPES, stagingUnsupported } from './staging.js'
-import type { StagedLineAddress, StagingFileRequest, StagingFilesScope, StagingScope } from './staging.js'
+import { SEARCH_QUERY_MAX } from '../core/tree.js'
+import { stagingUnsupported } from './staging.js'
 import { stageHistoryError } from './index-transaction.js'
 import { EMPTY_STAGE_HISTORY } from './stage-history.js'
 import { attributeTurnChanges, type TurnAttribution } from './turn-repositories.js'
@@ -81,15 +79,7 @@ import type { Worktree } from './worktrees.js'
 
 const BRANCH_HISTORY_ACTIONS = new Set(['rename', 'merge', 'rebase', 'checkout-remote', 'merge-remote', 'pull-remote'])
 
-/** Most related worktrees the repository picker shows for one session. */
-const WORKTREE_MAX = 50
-
 const SYNC_MODES = new Set<SyncMode>(['sync', 'pull', 'pull-rebase', 'push'])
-
-/** The actions the commit menu can run. */
-const COMMIT_ACTIONS = new Set([
-  'tag', 'branch', 'checkout', 'cherry-pick', 'revert', 'drop', 'merge', 'rebase', 'reset',
-])
 
 /** One route handler: one authenticated request in, one JSON response out. */
 export type RouteHandler = (request: Request) => Promise<Response>
@@ -180,19 +170,6 @@ interface BrowseTarget extends RepositoryTarget {
   preview: boolean
 }
 
-/** One discovered repository as the picker answer groups it. */
-interface GroupedRepository {
-  path: string
-  name: string
-  enclosing: boolean
-  vcs: string | undefined
-  availableVcs: string[]
-  sources: DiscoveredRepository['sources']
-  commonDir?: string
-  capabilities: VcsCapabilities | undefined
-  worktrees?: Worktree[]
-}
-
 /** One selected worktree's path and head, as the log route answers. */
 interface WorktreeHead {
   path: string
@@ -218,78 +195,6 @@ interface RunWriteOptions {
   common?: string
   /** Override the usual success rule for partial writes and verified no-ops. */
   changed?: (succeeded: boolean) => boolean
-}
-
-/** Whether a parsed value is a changed line address. */
-function isLineAddress(value: unknown): value is StagedLineAddress {
-  if (value === null || typeof value !== 'object') return false
-  if (!('hunk' in value) || !('line' in value)) return false
-  return typeof value.hunk === 'number' && Number.isSafeInteger(value.hunk) && value.hunk >= 0
-    && typeof value.line === 'number' && Number.isSafeInteger(value.line) && value.line >= 0
-}
-
-/** Read an optional boolean field from a JSON write body. */
-function optionalBoolean(body: Record<string, unknown>, key: string): boolean {
-  const value = body[key]
-  if (value !== undefined && typeof value !== 'boolean') throw badRequest(`${key} must be a boolean.`)
-  return value === true
-}
-
-/** Clamp a number into a range. */
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max)
-}
-
-/** Read an optional integer query value. */
-function readInteger(value: string | null, fallback: number): number | undefined {
-  if (value === null) return fallback
-  if (!/^-?\d+$/u.test(value)) return undefined
-  return Number(value)
-}
-
-/** Read a non-negative safe integer query value. */
-function readNonNegativeInteger(value: string | null): number | undefined {
-  if (value === null || !/^\d+$/u.test(value)) return undefined
-  const parsed = Number(value)
-  return Number.isSafeInteger(parsed) ? parsed : undefined
-}
-
-/**
- * Validate the files of a group or folder write. Each names a repository-relative
- * file, or with a trailing slash an untracked directory to stage; a rename may
- * name its original path.
- */
-function readStagingFiles(body: Record<string, unknown>): { scope: StagingFilesScope; files: StagingFileRequest[] } {
-  const { scope, files } = body
-  if (typeof scope !== 'string' || !STAGING_FILES_SCOPES.has(scope)) throw badRequest('scope is staged or unstaged for several files.')
-  if (body.path !== undefined || body.oldPath !== undefined || body.fingerprint !== undefined || body.lines !== undefined) {
-    throw badRequest('files replaces path, oldPath, fingerprint, and lines.')
-  }
-  if (!Array.isArray(files) || files.length === 0 || files.length > STAGING_FILES_MAX) {
-    throw badRequest(`files lists 1 to ${STAGING_FILES_MAX} files.`)
-  }
-  const entries: readonly unknown[] = files
-  const seen = new Set<string>()
-  return {
-    scope: scope as StagingFilesScope,
-    files: entries.map(file => {
-      if (!isRecord(file) || typeof file.path !== 'string') {
-        throw badRequest('Each file names a repository-relative path.')
-      }
-      const directory = file.path.endsWith('/')
-      const path = validateRelPath(directory ? file.path.slice(0, -1) : file.path)
-      if (path === undefined || (directory && scope !== 'unstaged')) {
-        throw badRequest('Each file names a repository-relative path; only staging names an untracked directory.')
-      }
-      const oldPath = validateRelPath(file.oldPath)
-      if (file.oldPath != null && (oldPath === undefined || oldPath === path || directory)) {
-        throw badRequest('oldPath must name a different repository-relative file.')
-      }
-      if (seen.has(path)) throw badRequest('Each file appears once.')
-      seen.add(path)
-      return { path, ...(oldPath === undefined ? {} : { oldPath }), ...(directory ? { directory: true as const } : {}) }
-    }),
-  }
 }
 
 /** Build the route handlers bound to one host context. */
@@ -364,92 +269,6 @@ export function createHandlers(ctx: AtelierHost, {
     throw new VcsError('not-a-repo', 'That worktree is not available from the selected repository.')
   }
 
-  /** Group checkouts of the same backend and store under a session-allowed anchor. */
-  async function groupRepositories(roots: DiscoveredRepository[], signal: AbortSignal) {
-    // Keep complete backend results separate from the picker's synthetic anchors and shared sibling budget.
-    const gitWorktrees = new Map<string, GitOverviewWorktrees>()
-    const probed = await mapLimited(roots, CONCURRENCY.discovery, async repo => {
-      const backend = repo.vcs === undefined ? undefined : backends.get(repo.vcs)
-      if (typeof backend?.worktrees !== 'function') return { repo, entry: { ...repo, capabilities: backend?.capabilities } as GroupedRepository, trees: null as Worktree[] | null, forgotten: false, truncated: false }
-      const entry: GroupedRepository = { ...repo, capabilities: backend.capabilities }
-      const trees: Worktree[] = []
-      let truncated = false
-      try {
-        const lifecycle = await backend.lifecycleInfo?.(repo.path, signal)
-        if (lifecycle?.forgotten === true) return { repo, entry, trees: null, forgotten: true, truncated: false }
-        entry.capabilities = lifecycle?.capabilities ?? backend.capabilities
-        const commonDir = await backend.commonDir(repo.path, signal)
-        if (commonDir !== null) {
-          for await (const tree of backend.worktrees(repo.path, signal, { commonDir })) {
-            trees.push(tree)
-            if (trees.length > WORKTREE_MAX + 1) {
-              truncated = true
-              break
-            }
-          }
-          if (repo.vcs === 'git' && !truncated && trees.length > 0 && sameRepoPath(trees[0].path, repo.path)) {
-            gitWorktrees.set(repo.path, { commonDir, trees })
-          }
-        }
-      } catch (error) {
-        if (signal?.aborted || isAbortError(error)) throw error
-        if (errorCode(error) === 'output-too-large') truncated = true
-      }
-      return { repo, entry, trees, forgotten: false, truncated }
-    })
-
-    const hasSiblings = probed.some(item => item.trees?.some(tree => !sameRepoPath(tree.path, item.repo.path)) === true)
-    const sessionDirectories = hasSiblings
-      ? await worktreeSessionDirectories(ctx, signal).catch(error => {
-        if (signal.aborted || isAbortError(error)) throw error
-        return null
-      })
-      : null
-
-    const repositories: GroupedRepository[] = []
-    let siblings = 0
-    let worktreesTruncated = false
-    for (const { repo, entry, trees, forgotten, truncated } of probed) {
-      if (trees === null) {
-        if (!forgotten) repositories.push(entry)
-        continue
-      }
-      // Keep independently discovered roots when their store cannot supply a
-      // verified path for them (for example an old Jujutsu registration).
-      const group = repositories.find(item => item.vcs === repo.vcs
-        && item.worktrees?.some(tree => sameRepoPath(tree.path, repo.path)))
-      if (group !== undefined) {
-        for (const source of repo.sources) {
-          if (!group.sources.some(item => item.kind === source.kind && item.path === source.path)) group.sources.push(source)
-        }
-        continue
-      }
-      const worktrees: Worktree[] = [{ path: repo.path, name: repo.name, branch: null, head: null }]
-      worktreesTruncated ||= truncated
-      for (const tree of trees) {
-        if (sameRepoPath(tree.path, repo.path)) {
-          worktrees[0] = { ...tree, name: tree.name ?? repo.name, canRemove: false, canForget: false }
-        } else if (!worktrees.some(existing => sameRepoPath(existing.path, tree.path))) {
-          if (siblings === WORKTREE_MAX) {
-            worktreesTruncated = true
-            break
-          }
-          siblings += 1
-          const inUse = sessionDirectories === null ? undefined : await worktreeInUse(ctx, tree.path, sessionDirectories, signal).catch(error => {
-            if (signal.aborted || isAbortError(error)) throw error
-            return undefined
-          })
-          const eligible = tree.primary === false && !tree.locked && inUse === false
-          worktrees.push({ ...tree, name: tree.name ?? repositoryName(tree.path), inUse,
-            canRemove: eligible && entry.capabilities?.worktreeRemove === true,
-            canForget: eligible && entry.capabilities?.worktreeForget === true })
-        }
-      }
-      repositories.push({ ...entry, worktrees })
-    }
-    return { repositories, worktreesTruncated, gitWorktrees }
-  }
-
   async function runFindRepositories(cwd: string, signal: AbortSignal) {
     let topEntries: readonly WorkspaceFsDirEntry[] | undefined
     try {
@@ -458,7 +277,7 @@ export function createHandlers(ctx: AtelierHost, {
       if (signal.aborted || isAbortError(error)) throw error
     }
     const found = await discoverRepositories(ctx, cwd, signal, topEntries)
-    const { gitWorktrees, ...grouped } = await groupRepositories(found.repositories, signal)
+    const { gitWorktrees, ...grouped } = await groupRepositories(ctx, backends, found.repositories, signal)
     return {
       listing: { ...found, ...grouped },
       gitWorktrees,
@@ -864,24 +683,6 @@ export function createHandlers(ctx: AtelierHost, {
     }, { domains: editDomains(repo) })
   }
 
-  /** Read a version a tree route names: `scope` and `rev`, or another pair of names. */
-  function treeVersion(
-    query: URLSearchParams, repo: { capabilities: VcsCapabilities }, names = { scope: 'scope', rev: 'rev' },
-  ): TreeVersion {
-    const scope = query.get(names.scope)
-    if (scope === null || !TREE_SCOPES.has(scope)) throw badRequest(`${names.scope} is worktree, commit, or stash.`)
-    if (scope === 'stash' && !repo.capabilities.stashOps) throw badRequest('This repository has no stash detail.')
-    return { scope: scope as TreeScope, rev: query.get(names.rev) }
-  }
-
-  /** Read the version a tree route names: its scope, directory, and revision. */
-  function treeTarget(query: URLSearchParams, repo: { capabilities: VcsCapabilities }, path: unknown): TreeTarget {
-    const version = treeVersion(query, repo)
-    const dir = parseTreeDir(path, validateRelPath)
-    if (dir === undefined) throw badRequest('path is empty for the root, or a repository-relative directory ending with /.')
-    return { ...version, path: dir === '' ? '' : `${dir}/` }
-  }
-
   /** Handle `GET /api/vcs.compare`: one file between the `base` version and the `scope` version. */
   async function compare(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
@@ -962,21 +763,6 @@ export function createHandlers(ctx: AtelierHost, {
     return json(await backend.operationDetail(root, input, request.signal))
   }
 
-  function logPage(query: URLSearchParams, { ranges, defaultRange }: VcsCapabilities) {
-    const ref = query.get('ref') ?? defaultRange
-    if (!ranges.some(range => range.value === ref)) {
-      const values = ranges.map(range => range.value).join(', ')
-      throw badRequest(`ref is ${values}.`)
-    }
-    const limitValue = readInteger(query.get('limit'), LOG_PAGE_MAX)
-    const skipValue = readInteger(query.get('skip'), 0)
-    if (limitValue === undefined) throw badRequest('limit must be an integer.')
-    if (skipValue === undefined) throw badRequest('skip must be an integer.')
-    const limit = clamp(limitValue, 1, LOG_PAGE_MAX)
-    const skip = clamp(skipValue, 0, LOG_SKIP_MAX)
-    return { ref, limit, skip }
-  }
-
   /** Handle `GET /api/vcs.log`. */
   async function log(request: Request): Promise<Response> {
     const query = new URL(request.url).searchParams
@@ -991,14 +777,6 @@ export function createHandlers(ctx: AtelierHost, {
     const heads = worktreeHeads.flatMap(tree => tree.head === null ? [] : [tree.head])
     const page = await repo.backend.log(repo.root, { ref, limit, skip, heads, operation }, request.signal)
     return json({ ...page, worktreeHeads })
-  }
-
-  function validateWorktreeSelection(paths: string[]): void {
-    if (paths.length > WORKTREE_MAX + 1 || paths.some((path, index) => (
-      !isAbsolute(path) || paths.slice(0, index).some(other => sameRepoPath(path, other))
-    ))) {
-      throw badRequest('The worktree selection is invalid.')
-    }
   }
 
   async function requireWorktrees(repo: RepositoryTarget, paths: string[], signal: AbortSignal, operation?: string): Promise<WorktreeHead[]> {
@@ -1394,62 +1172,12 @@ export function createHandlers(ctx: AtelierHost, {
     if (backend.capabilities.commitOps !== true || typeof backend.commitOp !== 'function') {
       throw badRequest('This repository has no commit actions.')
     }
-    const action = body.action
-    if (typeof action !== 'string' || !COMMIT_ACTIONS.has(action)) {
-      throw badRequest('action must be tag, branch, checkout, cherry-pick, revert, drop, merge, rebase, or reset.')
-    }
-    const sha = validateSha(body.sha)
-    if (sha === undefined) throw badRequest('sha must be a hexadecimal commit id.')
-
-    let name: string | undefined
-    if (action === 'tag' || action === 'branch') {
-      if (!isRefName(body.name)) throw badRequest('name must name the new ref.')
-      name = body.name
-    }
-    let message = ''
-    if (action === 'tag' && body.message !== undefined) {
-      if (typeof body.message !== 'string' || body.message.length > 4000) {
-        throw badRequest('message must be text of at most 4000 characters.')
-      }
-      message = body.message
-    }
-    const tagType = action === 'tag' ? body.tagType : undefined
-    if (action === 'tag' && ['key', 'privateKey', 'signingKey', 'password', 'passphrase'].some(key => key in body)) {
-      throw badRequest('Git uses its configured signer. Do not send keys or credentials.')
-    }
-    if (tagType !== undefined && tagType !== 'lightweight' && tagType !== 'annotated' && tagType !== 'signed') {
-      throw badRequest('Unknown tag type.')
-    }
-    if (tagType === 'lightweight' && message !== '') throw badRequest('A lightweight tag has no annotation.')
-    const source = body.source === undefined ? undefined : refIdentity(body.source)
-    const checkout = action === 'branch' ? optionalBoolean(body, 'checkout') : false
-    const strategy = action === 'merge' ? mergeChoice(body.strategy) : undefined
-    const expected = action === 'tag' || action === 'branch' || action === 'checkout' ? undefined : expectedCheckout(body.expected)
-    if (expected !== undefined && !isFullSha(sha)) throw badRequest('A history change needs a full target commit id.')
-    let mode: string | undefined
-    if (action === 'reset') {
-      if (typeof body.mode !== 'string' || !RESET_MODES.has(body.mode)) {
-        throw badRequest('mode must be soft, mixed, or hard.')
-      }
-      mode = body.mode
-    }
-
+    const target = parseCommitOpTarget(body)
     await backend.require(request.signal)
     const runCommitOp = backend.commitOp
-    return runWrite(repo, request, () => runCommitOp.call(backend, repo.root, {
-      action,
-      sha,
-      name,
-      message,
-      tagType,
-      source,
-      checkout,
-      strategy,
-      mode,
-      expected,
-    }, request.signal), {
-      considerHistory: action !== 'tag' && (action !== 'branch' || checkout),
-      domains: action === 'tag' || (action === 'branch' && !checkout) ? [HISTORY] : REFS,
+    return runWrite(repo, request, () => runCommitOp.call(backend, repo.root, target, request.signal), {
+      considerHistory: target.action !== 'tag' && (target.action !== 'branch' || target.checkout),
+      domains: target.action === 'tag' || (target.action === 'branch' && !target.checkout) ? [HISTORY] : REFS,
     })
   }
 
@@ -1461,36 +1189,18 @@ export function createHandlers(ctx: AtelierHost, {
     const run = backend.stashOp
     if (!backend.capabilities.stashOps || run === undefined) throw badRequest('This repository has no stash actions.')
 
-    const { action, message, untracked, index, drop, name } = body
-    let target: StashRequest
-    if (action === 'push') {
-      if (typeof untracked !== 'boolean') throw badRequest('untracked must be a boolean.')
-      if (message !== undefined && (typeof message !== 'string' || message.length > STASH_MESSAGE_MAX
-        || /[\0\r\n\u2028\u2029]/u.test(message))) {
-        throw badRequest('message must be a single line of at most 1000 characters.')
-      }
-      target = { action, message, untracked }
-    } else if (action === 'apply') {
-      if (typeof index !== 'boolean' || typeof drop !== 'boolean') throw badRequest('index and drop must be booleans.')
-      target = { action, sha: requireStashSha(body.sha), index, drop }
-    } else if (action === 'branch') {
-      if (!isRefName(name)) throw new VcsError('branch-invalid', 'That name is not a valid branch name.')
-      target = { action, sha: requireStashSha(body.sha), name }
-    } else if (action === 'drop') {
-      target = { action, sha: requireStashSha(body.sha) }
-    } else throw badRequest('action must be push, apply, branch, or drop.')
-
+    const target = parseStashOpTarget(body)
     await backend.require(request.signal)
     let changed = false
     return runWrite(repo, request, async () => {
       try {
         return await run.call(backend, root, target, request.signal)
       } catch (error) {
-        changed = action !== 'drop' && error instanceof VcsError
+        changed = target.action !== 'drop' && error instanceof VcsError
           && (error.code === 'stash-conflict' || error.code === 'stash-failed')
         throw error
       }
-    }, { domains: action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: succeeded => succeeded || changed })
+    }, { domains: target.action === 'drop' ? [HISTORY] : REFS, considerHistory: true, changed: succeeded => succeeded || changed })
   }
 
   /** Resolve an operation only at the exact repository entry authorized by the host. */
@@ -1574,34 +1284,6 @@ export function createHandlers(ctx: AtelierHost, {
       { root, head, context: operation.context, workspace, fingerprint }, signal, changed, changed.recheck), result => result.changed)
   }
 
-  function changeRequest(body: Record<string, unknown>): ChangeWrite {
-    const { action, target, fingerprint, description, reference } = body
-    const fields = ['scopeId', 'repo', 'selected', 'head', 'workspace', 'action']
-    if (target !== undefined) fields.push('target', 'fingerprint')
-    if (action === 'describe') fields.push('description')
-    if (action === 'merge') fields.push('reference')
-    if (Object.keys(body).some(key => !fields.includes(key))) throw badRequest('Unexpected change fields.')
-    if (action === 'new' && target === undefined) return { action }
-    if (!isFullSha(target) || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) {
-      throw badRequest('Review one target revision first.')
-    }
-    if (action === 'new' || action === 'edit') return { action, target, fingerprint }
-    if (action === 'merge') {
-      if (reference === undefined) return { action, target, fingerprint }
-      if (!isRecord(reference) || Object.keys(reference).length !== 2
-        || (reference.kind !== 'bookmark' && reference.kind !== 'tag') || !isRefName(reference.name)
-        || reference.name.includes('@') || Buffer.from(reference.name).toString() !== reference.name) {
-        throw badRequest('Choose one local bookmark or tag.')
-      }
-      return { action, target, fingerprint, reference: { kind: reference.kind, name: reference.name } }
-    }
-    if (action === 'describe' && typeof description === 'string' && !description.includes('\0')
-      && Buffer.byteLength(description) <= CHANGE_DESCRIPTION_BYTES && Buffer.from(description).toString() === description) {
-      return { action, target, fingerprint, description }
-    }
-    throw badRequest('Choose a change action and a valid description.')
-  }
-
   async function changeOp(request: Request): Promise<Response> {
     const { body, query } = await readWrite(request, 'Change operation')
     const { workspace, selected } = body
@@ -1647,14 +1329,6 @@ export function createHandlers(ctx: AtelierHost, {
     const { repo } = operation
     if (!repo.backend.revisionOp) throw badRequest('Revision actions are not available here.')
     return operationWrite(request, query, operation, changed => repo.backend.revisionOp!(repo.root, input, request.signal, changed, operation.context))
-  }
-
-  function nameQuery(action: unknown, target: unknown, selected: unknown, name: unknown): NameQuery {
-    if ((action !== 'bookmark' && action !== 'advance' && action !== 'tag') || !isFullSha(target)
-      || !Array.isArray(selected) || !selected.length || !selected.every(path => typeof path === 'string')
-      || typeof name !== 'string' || name.length > 1024) throw badRequest('Specify a name action, target and workspace selection.')
-    validateWorktreeSelection(selected)
-    return { action, target, selected, name }
   }
 
   async function nameImpact(request: Request): Promise<Response> {
@@ -1834,34 +1508,7 @@ export function createHandlers(ctx: AtelierHost, {
       throw stagingUnsupported()
     }
     const runStage = backend.stage
-    const { scope, fingerprint, lines } = body
-    if (body.files !== undefined) {
-      const target = readStagingFiles(body)
-      await backend.require(request.signal)
-      return runWrite(repo, request, () => runStage.call(backend, repo.root, target, request.signal))
-    }
-    if (typeof scope !== 'string' || !STAGING_SCOPES.has(scope)) throw badRequest('scope is staged, unstaged, or untracked.')
-    const path = validateRelPath(body.path)
-    if (path === undefined) throw badRequest('path must be a repository-relative file path.')
-    const oldPath = validateRelPath(body.oldPath)
-    if (body.oldPath != null && (oldPath === undefined || oldPath === path || scope === 'untracked')) {
-      throw badRequest('oldPath must name a different repository-relative file.')
-    }
-    if ((fingerprint !== undefined || lines !== undefined)
-      && (typeof fingerprint !== 'string' || !/^[\da-f]{64}$/u.test(fingerprint))) {
-      throw badRequest('A valid comparison fingerprint is required for selected lines.')
-    }
-    if (lines !== undefined && (!Array.isArray(lines) || lines.length === 0 || lines.length > DIFF_MAX_LINES
-      || !lines.every(isLineAddress))) {
-      throw badRequest('lines must contain changed line addresses with non-negative hunk and line indexes.')
-    }
-    const target = {
-      scope: scope as StagingScope,
-      path,
-      oldPath,
-      fingerprint: fingerprint as string | undefined,
-      lines: lines as StagedLineAddress[] | undefined,
-    }
+    const target = parseStageTarget(body)
     await backend.require(request.signal)
     return runWrite(repo, request, () => runStage.call(backend, repo.root, target, request.signal))
   }
@@ -1960,16 +1607,17 @@ export function createHandlers(ctx: AtelierHost, {
    * Turn a thrown route failure into its JSON answer, except for a cancelled
    * request, which keeps its abort so the transport can drop it.
    */
-  function wrap(key: string, handler: RouteHandler): RouteHandler {
+  function wrap(key: keyof VcsRouteHandlers, handler: RouteHandler): RouteHandler {
+    const policy = HANDLER_POLICIES[key]
     return async function route(request: Request): Promise<Response> {
       try {
         const query = new URL(request.url).searchParams
-        // Operation history already uses `view` for its before/after selector.
-        const operation = key === 'operationDetail' && query.getAll('view').length === 1 && query.get('view') !== 'git-readonly'
-        if (query.has('viewKey') || (query.has('view') && !operation)) return await gitView(key, request, query)
+        const ownView = 'ownViewParam' in policy && policy.ownViewParam === true
+          && query.getAll('view').length === 1 && query.get('view') !== 'git-readonly'
+        if (query.has('viewKey') || (query.has('view') && !ownView)) return await gitView(key, request, query)
         return await handler(request)
       } catch (error) {
-        if (isAbortError(error) || key !== 'fetch' && request.signal.aborted) throw error
+        if (isAbortError(error) || (policy.lifetime !== 'managed' && request.signal.aborted)) throw error
         if (error instanceof VcsError) {
           if (error.detail !== undefined) warn(`${error.code}: ${error.detail}`)
           return errorResponse(error)
@@ -1990,6 +1638,6 @@ export function createHandlers(ctx: AtelierHost, {
     stage, stageHistory,
   }
   return Object.fromEntries(
-    Object.entries(raw).map(([key, handler]) => [key, wrap(key, handler)]),
+    (Object.entries(raw) as [keyof VcsRouteHandlers, RouteHandler][]).map(([key, handler]) => [key, wrap(key, handler)]),
   ) as unknown as VcsRouteHandlers
 }

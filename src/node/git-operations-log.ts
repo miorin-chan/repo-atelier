@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { badRequest, notFound, outputTooLarge, VcsError } from '../core/errors.js'
 import type { OperationEntry, OperationPage, OperationQuery, OperationSelection } from '../core/operations.js'
+import { requireDirectHostFs } from './direct-fs.js'
 import type { GitRunner } from './git.js'
 import { isFullSha, sameRepoPath } from './paths.js'
 import { refStale } from './ref-utils.js'
@@ -38,8 +39,7 @@ function supported(ref: string): boolean {
  * host-only path to Node, follow a log symlink, or open a substituted FIFO. */
 async function readTail(git: GitRunner, path: string, max: number, signal: AbortSignal) {
   signal.throwIfAborted()
-  const fs = git.ctx.fs
-  if (fs.processPathFromHostPath && fs.processPathFromHostPath(path) !== path) throw invalidLog()
+  requireDirectHostFs(git.ctx.fs, path, () => { throw invalidLog() })
   const info = await lstat(path, { bigint: true })
   if (!info.isFile() || info.nlink !== 1n || !sameRepoPath(await realpath(path), path)) throw invalidLog()
   const version = (stat: typeof info) => `${stat.dev}:${stat.ino}:${stat.size}:${stat.ctimeNs}:${stat.mtimeNs}`

@@ -123,6 +123,8 @@ export class VcsError extends Error {
   readonly code: VcsErrorCode
   /** The redacted diagnostic for the Host log; never sent to the browser. */
   readonly detail?: string
+  /** Optional structured fields safe to serialize to the browser. */
+  readonly fields?: object
 
   constructor(code: string, message: string, detail?: string) {
     super(message)
@@ -286,10 +288,7 @@ export function json(value: unknown, status = 200): Response {
 
 /** Only fields intended for the client may survive wrapping or serialization. */
 function errorFields(error: unknown) {
-  return error instanceof StashWriteError || error instanceof FileActionError || error instanceof CheckoutStaleError
-    || error instanceof WorktreeTrashError || error instanceof MergeBlockedError || error instanceof PullMergeError
-    || error instanceof SharedChangeError || error instanceof SnapshotRecordedError
-    ? error.fields : {}
+  return error instanceof VcsError && error.fields !== undefined ? error.fields : {}
 }
 
 /**

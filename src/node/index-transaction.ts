@@ -5,6 +5,7 @@ import type { FileHandle } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
 import type { AtelierHost } from './host.js'
+import { requireDirectHostFs } from './direct-fs.js'
 import type { GitRunner } from './git.js'
 import { abortError, errorCode, VcsError } from '../core/errors.js'
 import { isFullSha, sameRepoPath } from './paths.js'
@@ -147,10 +148,7 @@ async function indexLocation(
   if (extra.length !== 0 || !top || !dir || !common || ![top, dir, common].every(isAbsolute)
     || !sameRepoPath(top, root)) throw stageHistoryError('unavailable')
   const indexPath = join(dir, 'index')
-  if (typeof ctx.fs.processPathFromHostPath === 'function') {
-    const mapped = ctx.fs.processPathFromHostPath(indexPath)
-    if (mapped === undefined || !sameRepoPath(mapped, indexPath)) throw stageHistoryError('unavailable')
-  }
+  requireDirectHostFs(ctx.fs, indexPath, () => { throw stageHistoryError('unavailable') })
   const [rootPath, dirPath, commonPath, adminStat, marker] = await Promise.all([
     realpath(root), realpath(dir), realpath(common), optionalStat(dir), optionalStat(join(root, '.git')),
   ])

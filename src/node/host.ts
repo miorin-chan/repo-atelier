@@ -8,6 +8,8 @@
  * engine. The subprocess port owns process creation, termination and exit observation.
  */
 
+import type { WorkspaceFileSystem } from '@miorin/workspace-repositories/node'
+
 import type { VcsHead } from './vcs/index.js'
 
 /** A resolved filesystem location. The engine treats it as opaque apart from these fields. */
@@ -65,7 +67,7 @@ export interface AtelierFsWritePolicy {
  * `FS_STALE_VERSION`, `FS_NOT_OBSERVED`, or `FS_ALREADY_EXISTS` when the guard
  * rejected it.
  */
-export interface AtelierFileSystem {
+export interface AtelierFileSystem extends WorkspaceFileSystem {
   /** Resolve a path, following symbolic links, into a stable target. */
   resolve(path: string, opts?: { cwd?: string; signal?: AbortSignal }): Promise<AtelierFsTarget>
   /** The canonical absolute path a subprocess sees for one target. */

@@ -1,6 +1,6 @@
-import { opendir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
+import type { AtelierFileSystem } from './host.js'
 import { sameRepoPath } from './paths.js'
 import type { VcsBackend } from './vcs/index.js'
 import type { FileListener, FileWatches } from './watch-files.js'
@@ -38,6 +38,8 @@ export type WatchKeep = (stop: (() => void) | null) => void
 
 /** What one repository watch arms. */
 export interface RepositoryWatchTarget {
+  /** Host filesystem port for bounded metadata reads. */
+  fs: AtelierFileSystem
   /** The selected repository. */
   repo: WatchedRepository
   /** Selected checkout roots, anchor first. */
@@ -276,36 +278,41 @@ async function gitMetadata(
 }
 
 /** Read a bounded operation-head signature only when arming or signalled. */
-async function operationHeads(common: string, signal: AbortSignal): Promise<string | null> {
-  let visited = 0
-  const heads: string[] = []
+async function operationHeads(fs: AtelierFileSystem, common: string, signal: AbortSignal): Promise<string | null> {
+  const headsDir = join(common, 'op_heads', 'heads')
   try {
-    const dir = await opendir(join(common, 'op_heads', 'heads'))
-    for await (const entry of dir) {
-      if (signal.aborted || visited++ >= OP_HEADS_MAX) return null
-      if (entry.isFile() && OP_ID.test(entry.name)) heads.push(entry.name)
+    const info = await fs.lstat(headsDir, undefined, signal)
+    if (info?.type !== 'directory') return null
+    const target = await fs.resolve(headsDir, { signal })
+    const entries = await fs.listDir(target, signal)
+    if (signal.aborted || entries.length > OP_HEADS_MAX) return null
+    const heads: string[] = []
+    for (const entry of entries) {
+      if (signal.aborted) return null
+      if (entry.type === 'file' && OP_ID.test(entry.name)) heads.push(entry.name)
     }
+    return heads.sort().join(':')
   } catch {
     return null
   }
-  return heads.sort().join(':')
 }
 
 /** Watch Jujutsu's operation store and report a changed head signature. */
 async function watchJujutsu(
   files: FileWatches,
+  fs: AtelierFileSystem,
   common: string,
   receive: WatchReceive,
   signal: AbortSignal,
   keep: WatchKeep,
 ): Promise<() => Promise<void>> {
-  let signature = await operationHeads(common, signal)
+  let signature = await operationHeads(fs, common, signal)
   let pending: Promise<void> | undefined
   async function check(): Promise<void> {
     if (pending !== undefined) await pending
     if (signal.aborted) return
     if (pending !== undefined) return pending
-    pending = operationHeads(common, signal).then(next => {
+    pending = operationHeads(fs, common, signal).then(next => {
       if (!signal.aborted && (next === null || signature !== next)) receive([WORKING, HISTORY, REPOSITORIES])
       signature = next
     }).finally(() => { pending = undefined })
@@ -346,7 +353,7 @@ function watchGitViewIdentity(
 /** Arm the selected checkout paths and their shared metadata. */
 export async function watchRepository(
   files: FileWatches,
-  { repo, roots, common, receive, signal, keep, gitView }: RepositoryWatchTarget,
+  { fs, repo, roots, common, receive, signal, keep, gitView }: RepositoryWatchTarget,
 ): Promise<(() => Promise<void>) | undefined> {
   if (repo.vcs === 'git') {
     const targets = await Promise.all(roots.map(async root => ({ root, gitDir: await repo.backend.gitDir?.(root, signal) ?? null })))
@@ -358,11 +365,11 @@ export async function watchRepository(
     const metadata = common === null ? null : gitMetadata(files, common, targets, repo.backend, receive, signal, keep, gitView)
     await Promise.all([
       metadata,
-      gitView && watchJujutsu(files, gitView.jjCommon, receive, signal, keep),
+      gitView && watchJujutsu(files, fs, gitView.jjCommon, receive, signal, keep),
       ...targets.map(({ root }) => gitWorktree(files, root, repo.backend, receive, signal, keep).then(keep)),
     ])
   } else if (repo.vcs === 'jujutsu' && common !== null) {
-    return await watchJujutsu(files, common, receive, signal, keep)
+    return await watchJujutsu(files, fs, common, receive, signal, keep)
   }
 }
 

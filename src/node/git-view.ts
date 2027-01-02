@@ -19,6 +19,8 @@ import { JujutsuRunner } from './jujutsu.js'
 import { repositoryName } from './paths.js'
 import { refQuery } from './ref-requests.js'
 import { resolveSessionRepository } from './repositories.js'
+import { HANDLER_POLICIES } from './routes.js'
+import type { VcsRouteHandlers } from './handlers.js'
 import { staleDiff } from './staging.js'
 import { GitBackend } from './vcs/git.js'
 import type { LogPage } from './vcs/index.js'
@@ -35,18 +37,14 @@ function gone() {
   return new VcsError('not-a-repo', 'The selected checkout is no longer available in this view.')
 }
 
-const fields = new Map<string, readonly string[]>([
-  ['watch', ['client']], ['status', ['probe', 'readOnly']], ['untracked', ['path']],
-  ['log', ['ref', 'limit', 'skip', 'historyVersion']], ['commit', ['sha']],
-  ['refs', ['kind', 'search', 'offset', 'name']],
-  ['diff', ['scope', 'path', 'oldPath', 'rev', 'fileVersion']], ['file', ['scope', 'path', 'rev', 'fileVersion']],
-  ['tree', ['scope', 'rev', 'path']], ['treeSearch', ['scope', 'rev', 'query']], ['contentSearch', ['scope', 'rev', 'query']],
-])
 const commonFields = new Set(['view', 'scopeId', 'repo', 'worktree', 'viewKey', 'indexVersion'])
 
 /** Reject other operations before even resolving an executable or inspecting a path. */
 function selection(key: string, request: Request, query: URLSearchParams) {
-  const allowed = fields.get(key)
+  const policy = Object.hasOwn(HANDLER_POLICIES, key)
+    ? HANDLER_POLICIES[key as keyof VcsRouteHandlers]
+    : undefined
+  const allowed: readonly string[] | undefined = policy && 'gitViewFields' in policy ? policy.gitViewFields : undefined
   if (request.method !== 'GET' || !allowed) throw rejectGitView()
   if (query.get('view') !== 'git-readonly' || !query.get('scopeId') || !query.get('repo')) throw badRequest('Choose one Git view.')
   for (const name of query.keys()) {

@@ -15,6 +15,9 @@ import type { ChangeCommand } from './change.js'
 
 export type { ConfigPathEntry, RepositorySource }
 
+/** Which version control backend owns a repository. */
+export type VcsBackendId = 'git' | 'jujutsu'
+
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'
 

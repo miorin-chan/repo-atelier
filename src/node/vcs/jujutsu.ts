@@ -93,6 +93,7 @@ import type {
   DiffTarget,
   LogPage,
   LogPageAnswer,
+  VcsBackend,
   VcsHead,
   VcsStatus,
 } from './index.js'
@@ -122,7 +123,7 @@ function validateRevision(value: unknown): string | undefined {
 }
 
 /** The Jujutsu backend. */
-export class JujutsuBackend {
+export class JujutsuBackend implements VcsBackend {
   #observed = new Map<string, ObservedSnapshot>()
   #workspaceRemove: boolean | undefined
 
@@ -668,7 +669,7 @@ export class JujutsuBackend {
       }]
     })
     const recorded = listFromFiles(dir, files)
-    const listing = rev === WORKING_COPY_NODE ? await withEmptyDirs(root, recorded, signal) : recorded
+    const listing = rev === WORKING_COPY_NODE ? await withEmptyDirs(this.ctx.fs, root, recorded, signal) : recorded
     if (listing.kind === 'missing' && dir === '') return { kind: 'dir', path: '', entries: [], total: 0, truncated: listed.lossy }
     return listed.lossy && listing.kind === 'dir' ? { ...listing, truncated: true } : listing
   }
@@ -766,7 +767,7 @@ export class JujutsuBackend {
       })
       await verifyFiles(this.runner, root, signal, files, 'before')
     }
-    const onDisk = await unrecordedOnDisk(root, paths, recorded.map(entry => entry.path), signal)
+    const onDisk = await unrecordedOnDisk(this.ctx.fs, root, paths, recorded.map(entry => entry.path), signal)
     await guard?.recheck()
     return {
       nested: recorded.find(entry => entry.fileType === 'git-submodule')?.path ?? onDisk.nested,

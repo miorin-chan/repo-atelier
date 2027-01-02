@@ -21,10 +21,20 @@ import { badRequest, errorCode, FileActionError, isAbortError, notFound, VcsErro
 import { isDirPath, plainPath, topmostPaths } from '../core/files.js'
 import type { DeleteAsk, FileAction, FileAnswer, FileMove, FileUndo, UnrecordedContent } from '../core/files.js'
 import { pruneTrash, trashDirectory } from './file-trash.js'
+import { requireDirectHostFs } from './direct-fs.js'
 import { isRepositoryMetadataPath } from './paths.js'
-import { entryAt } from './worktree-files.js'
 import { placeEntry } from './worktree-place.js'
 import type { EditPlace, PlacedEntry } from './worktree-place.js'
+
+/** The entry at one path, without following a link; undefined when there is none. */
+async function entryAt(file: string): Promise<Stats | undefined> {
+  try {
+    return await lstat(file)
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return undefined
+    throw error
+  }
+}
 
 /** What a backend knows about entries that are about to move or go. */
 export interface FileFacts {
@@ -65,9 +75,17 @@ function treePath({ path, info }: { path: string, info: Stats }): string {
   return info.isDirectory() ? `${path}/` : path
 }
 
+/** Refuse direct `node:fs` file actions when the host translates paths. */
+function requireDirect(ctx: AtelierHost, path: string): void {
+  requireDirectHostFs(ctx.fs, path, () => {
+    throw new VcsError('file-action-failed', 'Organizing files requires direct host filesystem access.')
+  })
+}
+
 /** Resolve an entry that must be on disk. */
 async function present({ ctx, place, signal }: Work, path: string): Promise<PresentEntry> {
   const entry = await placeEntry(ctx, place, plainPath(path), signal)
+  requireDirect(ctx, entry.file)
   const info = await entryAt(entry.file)
   if (info === undefined) throw notFound('The file is no longer in the working tree.')
   return { ...entry, info }
@@ -96,7 +114,9 @@ async function vacant({ ctx, place, signal }: Work, path: string): Promise<Place
     if (!ctx.fs.contains(workspace, target)) {
       throw new VcsError('file-outside-scope', 'The file is outside the working directory of this session.')
     }
-    const info = await stat(ctx.fs.processPath(target)).catch(() => undefined)
+    const parentPath = ctx.fs.processPath(target)
+    requireDirect(ctx, parentPath)
+    const info = await stat(parentPath).catch(() => undefined)
     if (info === undefined) break
     if (!info.isDirectory()) throw new FileActionError('file-exists', parent)
   }
@@ -249,8 +269,10 @@ async function move(work: Work, moves: readonly FileMove[]): Promise<FileUndo> {
 }
 
 /** Where deleted entries of one checkout wait. */
-async function trashDir({ backend, place, signal }: Work): Promise<string> {
-  return trashDirectory(await backend.metadataDir(place.root, signal))
+async function trashDir({ ctx, backend, place, signal }: Work): Promise<string> {
+  const dir = trashDirectory(await backend.metadataDir(place.root, signal))
+  requireDirect(ctx, dir)
+  return dir
 }
 
 /** Put entries away, or answer with what the user has to know first. */
@@ -340,6 +362,7 @@ export async function runFileAction(
 ): Promise<FileAnswer> {
   const work: Work = { ctx, place, backend, signal }
   try {
+    requireDirect(ctx, place.root)
     switch (request.action) {
       case 'create': return { outcome: 'done', undo: await create(work, request.path) }
       case 'move': return { outcome: 'done', undo: await move(work, request.moves) }

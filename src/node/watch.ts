@@ -543,7 +543,7 @@ export function createWatchHub(
       const [, checkOperation] = await Promise.all([
         watchDiscovery(files, cwd, repo === null, receive, active, keep),
         repo === null ? undefined : watchRepository(files, {
-          repo, roots, common, receive, signal: active, keep,
+          fs: ctx.fs, repo, roots, common, receive, signal: active, keep,
           gitView: gitView && { ...gitView, unavailable: () => { manual = true } },
         }),
         repo?.vcs === 'jujutsu' && Promise.all(roots.map(async root => {

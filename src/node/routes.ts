@@ -16,6 +16,73 @@ import type { WatchHub } from './watch.js'
 /** The methods a route can own. */
 export type RouteMethod = 'GET' | 'POST'
 
+/** How a route's abort signal and lifetime are scoped. */
+export type HandlerLifetime = 'request' | 'engine' | 'stream' | 'managed'
+
+/** Per-handler execution and temporary-Git-view policy. */
+export interface HandlerPolicy {
+  readonly lifetime: HandlerLifetime
+  /** Query parameters permitted by the temporary read-only Git view; omitted means disallowed. */
+  readonly gitViewFields?: readonly string[]
+  /** True when the route defines its own non-Git-view `view` query parameter. */
+  readonly ownViewParam?: true
+}
+
+/** Exhaustive per-handler policies matching every key of {@link VcsRouteHandlers}. */
+export const HANDLER_POLICIES = {
+  repositories: { lifetime: 'request' },
+  repositoryConfig: { lifetime: 'request' },
+  repositoryPreview: { lifetime: 'request' },
+  repositoryScan: { lifetime: 'request' },
+  saveRepositoryConfig: { lifetime: 'engine' },
+  saveBatchScope: { lifetime: 'engine' },
+  overview: { lifetime: 'request' },
+  activity: { lifetime: 'request' },
+  watch: { lifetime: 'stream', gitViewFields: ['client'] },
+  status: { lifetime: 'request', gitViewFields: ['probe', 'readOnly'] },
+  untracked: { lifetime: 'request', gitViewFields: ['path'] },
+  diff: { lifetime: 'request', gitViewFields: ['scope', 'path', 'oldPath', 'rev', 'fileVersion'] },
+  file: { lifetime: 'request', gitViewFields: ['scope', 'path', 'rev', 'fileVersion'] },
+  editFile: { lifetime: 'request' },
+  saveFile: { lifetime: 'engine' },
+  organizeFiles: { lifetime: 'engine' },
+  tree: { lifetime: 'request', gitViewFields: ['scope', 'rev', 'path'] },
+  treeSearch: { lifetime: 'request', gitViewFields: ['scope', 'rev', 'query'] },
+  contentSearch: { lifetime: 'request', gitViewFields: ['scope', 'rev', 'query'] },
+  compare: { lifetime: 'request' },
+  log: { lifetime: 'request', gitViewFields: ['ref', 'limit', 'skip', 'historyVersion'] },
+  operations: { lifetime: 'request' },
+  operationDetail: { lifetime: 'request', ownViewParam: true },
+  recovery: { lifetime: 'engine' },
+  commit: { lifetime: 'request', gitViewFields: ['sha'] },
+  avatar: { lifetime: 'request' },
+  stash: { lifetime: 'request' },
+  stashCheck: { lifetime: 'request' },
+  stashOp: { lifetime: 'engine' },
+  turn: { lifetime: 'request' },
+  fetch: { lifetime: 'managed' },
+  sync: { lifetime: 'engine' },
+  branches: { lifetime: 'request' },
+  refs: { lifetime: 'request', gitViewFields: ['kind', 'search', 'offset', 'name'] },
+  remoteTags: { lifetime: 'request' },
+  remotes: { lifetime: 'request' },
+  switchBranch: { lifetime: 'engine' },
+  branchOp: { lifetime: 'engine' },
+  tagOp: { lifetime: 'engine' },
+  commitOp: { lifetime: 'engine' },
+  changeImpact: { lifetime: 'request' },
+  changeOp: { lifetime: 'engine' },
+  snapshotImpact: { lifetime: 'request' },
+  recordSnapshot: { lifetime: 'engine' },
+  nameImpact: { lifetime: 'request' },
+  nameOp: { lifetime: 'engine' },
+  revisionImpact: { lifetime: 'request' },
+  revisionOp: { lifetime: 'engine' },
+  worktreeOp: { lifetime: 'engine' },
+  stage: { lifetime: 'engine' },
+  stageHistory: { lifetime: 'engine' },
+} as const satisfies Readonly<Record<keyof VcsRouteHandlers, HandlerPolicy>>
+
 /** Map each method on one path to its handler key. */
 type RouteHandlers = Readonly<Partial<Record<RouteMethod, keyof VcsRouteHandlers>>>
 
@@ -93,10 +160,10 @@ export function createAtelierRoutes(host: AtelierHost, { backends, signal, watch
     async fetch(request: Request): Promise<Response> {
       const key = byMethod[request.method as RouteMethod]
       if (key === undefined) throw new Error(`no handler for ${request.method}`)
-      // Watch owns the original request for its stream lifetime; fetch cancels
-      // preflight on tab leave while keeping an admitted flight shared.
-      if (key === 'watch' || key === 'fetch') return handlers[key](request)
-      const read = request.method === 'GET' || key === 'remoteTags'
+      // Stream and managed handlers own the original request lifetime.
+      const { lifetime } = HANDLER_POLICIES[key]
+      if (lifetime === 'stream' || lifetime === 'managed') return handlers[key](request)
+      const read = lifetime === 'request'
       const response = await handlers[key](new Request(request, {
         signal: read ? AbortSignal.any([request.signal, signal]) : signal,
       }))

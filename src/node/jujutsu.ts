@@ -16,10 +16,14 @@ import { spawnJj } from './git-jobs.js'
 import { isBinaryDiff } from '../core/diff.js'
 import { isRecord, VcsError } from '../core/errors.js'
 import type { RawHit } from '../core/content-search.js'
-import type { CommitNode, JjRef } from '../core/protocol.js'
+import type { CommitFile, CommitNode, JjRef } from '../core/protocol.js'
 export type { JjRef } from '../core/protocol.js'
 import { isFullSha } from './paths.js'
-import type { FileEntry } from '../core/status.js'
+
+/** One Jujutsu commit file entry with its conflict marker. */
+export interface JjCommitFile extends CommitFile {
+  conflict?: true
+}
 
 /** One decoded template record: its fields are the template's own names. */
 export type JjRecord = Record<string, unknown>
@@ -334,7 +338,7 @@ export function parseJjTreeEntry(record: unknown): JjTreeEntry | undefined {
 }
 
 /** Pair changed-file entries with their line counts. */
-export function mergeJjFiles(entries: JjEntry[], stats: Map<string, JjStats>): FileEntry[] {
+export function mergeJjFiles(entries: JjEntry[], stats: Map<string, JjStats>): JjCommitFile[] {
   return entries.map(entry => {
     const measured = stats.get(entry.path)
     const status = entry.conflict ? 'U' : entry.status
