@@ -3644,7 +3644,7 @@ test('the open row opens the menus of its refs, and its step takes the refs behi
 
     // Rejected: Enter on a badge is the badge's, not the timeline's.
     const enter = harness.keyDown(badges[0], 'Enter')
-    assert.notEqual((enter as any)?.defaultPrevented, true)
+    assert.equal(enter.prevented, false)
   })
 })
 

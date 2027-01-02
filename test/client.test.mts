@@ -29,8 +29,7 @@ import { buildGraph } from '../dist/react/history/layout.js'
 import { authorColor, authorInitials } from '../dist/react/history/AuthorAvatar.js'
 import { attachWorkingCopies, checkedWorktrees, preferredViewNode, sharedRefs, toggleWorktree, type WorktreeChoice } from '../dist/react/worktrees.js'
 import { type Api, ApiError, type CommitNode, createApi, queryString, type StatusData } from '../dist/react/api.js'
-import type { NameAction } from '../dist/core/protocol.js'
-import type { MergeOutcome, TagRequest, TagResult } from '../dist/core/refs.js'
+import type { MergeOutcome, TagRequest } from '../dist/core/refs.js'
 import type { Translate } from '../dist/react/translate.js'
 import type { RefView } from '../dist/react/ui.js'
 import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
@@ -1119,13 +1118,13 @@ test('tag publication binds the exact creation result and refuses to guess a mis
 
 test('tagOpMessage names the tag and the remote it reached', () => {
   const t: Translate = (key, vars) => `${key}:${JSON.stringify(vars ?? {})}`
-  assert.equal(tagOpMessage(t, 'delete', 'v1', { tag: 'v1' } as TagResult), 'tag.deleted:{"tag":"v1"}')
+  assert.equal(tagOpMessage(t, 'delete', 'v1', { tag: 'v1' }), 'tag.deleted:{"tag":"v1"}')
   assert.equal(
-    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: true } as TagResult),
+    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: true }),
     'tag.pushed:{"tag":"v1","remote":"origin"}',
   )
   assert.equal(
-    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: false } as TagResult),
+    tagOpMessage(t, 'push', 'v1', { tag: 'v1', remote: 'origin', pushed: false }),
     'tag.pushLevel:{"tag":"v1","remote":"origin"}',
   )
   assert.equal(
@@ -2132,8 +2131,8 @@ test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and
   assert.equal((await valid.changeTarget('/repo', changeImpact, { action: 'edit' })).head, target)
   assert.equal((await valid.revisionImpact('/repo', { action: 'abandon', target, head }, signal)).head, head)
   assert.equal((await valid.writeRevision('/repo', { action: 'abandon', target, head, workspace: 'default', fingerprint }, revisionImpact)).head, nextHead)
-  assert.equal((await valid.nameImpact('/repo', ['/repo'], target, 'create' as unknown as NameAction, 'topic', signal)).target, target)
-  assert.equal((await valid.writeName('/repo', ['/repo'], 'create' as unknown as NameAction, 'topic', nameImpact)).target, target)
+  assert.equal((await valid.nameImpact('/repo', ['/repo'], target, 'bookmark', 'topic', signal)).target, target)
+  assert.equal((await valid.writeName('/repo', ['/repo'], 'bookmark', 'topic', nameImpact)).target, target)
   assert.equal((await valid.snapshotImpact('/repo', head, signal)).head, head)
   assert.equal((await valid.writeSnapshot('/repo', { head, workspace: 'default', fingerprint, changeId })).head, nextHead)
   assert.equal((await valid.previewRecovery('/repo', { action: 'restore', id: '0'.repeat(128) }, signal)).to, target)
@@ -2147,7 +2146,7 @@ test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and
         : { ...changeResult, head: badId })
     await assert.rejects(invalid.changeTarget('/repo', changeImpact, { action: 'edit' }), { code: 'worktree-partial', status: 409 })
     await assert.rejects(invalid.revisionImpact('/repo', { action: 'abandon', target, head }, signal), { code: 'worktree-protected', status: 409 })
-    await assert.rejects(invalid.nameImpact('/repo', ['/repo'], target, 'create' as unknown as NameAction, 'topic', signal), { code: 'worktree-protected', status: 409 })
+    await assert.rejects(invalid.nameImpact('/repo', ['/repo'], target, 'bookmark', 'topic', signal), { code: 'worktree-protected', status: 409 })
   }
 })
 

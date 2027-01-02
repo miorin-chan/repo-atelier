@@ -230,7 +230,7 @@ export function createCollector(maxBytes: number) {
 export interface FakeSpawnSpec {
   argv: string[]
   cwd: string
-  env?: Record<string, string>
+  env?: Record<string, string | undefined>
   graceMs?: number
   signal?: AbortSignal
   stdio: {
@@ -244,7 +244,7 @@ export interface FakeSubprocessOptions {
   rewriteArgv?: (argv: string[]) => string[]
   beforeSpawn?: (spec: FakeSpawnSpec) => unknown
   env?: NodeJS.ProcessEnv
-  resolveExecutable?: (command: string) => Promise<string>
+  resolveExecutable?: (command: string, env?: Readonly<Record<string, string>>, signal?: AbortSignal) => Promise<string>
 }
 
 /** A subprocess adapter matching the `ctx.subprocess` contract. */
@@ -253,9 +253,13 @@ export function createFakeSubprocess(options: FakeSubprocessOptions = {}) {
 
   function startChild(spec: FakeSpawnSpec, stdout: ReturnType<typeof createCollector>, stderr: ReturnType<typeof createCollector>) {
     const [command, ...args] = rewriteArgv === undefined ? spec.argv : rewriteArgv(spec.argv)
+    const env = Object.fromEntries(
+      Object.entries({ ...process.env, ...baseEnv, ...spec.env })
+        .filter((entry): entry is [string, string] => entry[1] !== undefined),
+    )
     const child = spawnProcess(command, args, {
       cwd: spec.cwd,
-      env: { ...process.env, ...baseEnv, ...spec.env },
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     child.stdout.on('data', chunk => stdout.push(chunk))
@@ -299,7 +303,7 @@ export function createFakeSubprocess(options: FakeSubprocessOptions = {}) {
   }
 
   return {
-    resolveExecutable: resolveExecutable ?? (async (command: string) => resolveOnPath(command)),
+    resolveExecutable: resolveExecutable ?? (async (command: string, _env?: Readonly<Record<string, string>>, _signal?: AbortSignal) => resolveOnPath(command)),
     spawn(spec: FakeSpawnSpec) {
       const stdout = createCollector(spec.stdio.stdout.maxBytes)
       const stderr = createCollector(spec.stdio.stderr.maxBytes)

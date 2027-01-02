@@ -7,7 +7,7 @@
  */
 
 import type { Translate } from './translate.js'
-import type { MergeOutcome } from '../core/refs.js'
+import type { MergeOutcome, TagResult } from '../core/refs.js'
 import type { ApiFailure, BranchOpAnswer, CommitMenuAction, CommitOpAnswer, ResetMode } from './api.js'
 import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
@@ -334,7 +334,7 @@ export function branchOpMessage(t: Translate, action: BranchOpAction, branch: st
 }
 
 /** Localized outcome of one tag action: what changed and where. */
-export function tagOpMessage(t: Translate, action: 'delete' | 'push', tag: string, result: { remote?: string; pushed?: boolean } | null | undefined): string {
+export function tagOpMessage(t: Translate, action: 'delete' | 'push', tag: string, result: Partial<TagResult> | null | undefined): string {
   if (action === 'delete') return t('tag.deleted', { tag })
   const remote = typeof result?.remote === 'string' && result.remote !== '' ? result.remote : tag
   return result?.pushed === false

@@ -6,5 +6,5 @@
     "jsx": "react-jsx",
     "allowImportingTsExtensions": true
   },
-  "include": ["test/**/*.mts", "types/test-deps.d.ts"]
+  "include": ["test/**/*.mts", "types/testing.d.ts"]
 }

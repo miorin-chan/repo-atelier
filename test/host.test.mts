@@ -5336,7 +5336,7 @@ test('auto selects configured HEAD upstream, shares freshness across worktrees, 
   assert.deepEqual([first.status, first.body.outcome, first.body.remote], [200, 'fetched', 'other'])
   assert.equal(called.length, 1)
   assert.deepEqual(called[0].argv.slice(-4), ['--', 'other', '+refs/heads/never-fetched:refs/remotes/other/never-fetched', '^refs/heads/HEAD'])
-  assert.match(called[0].env!.GIT_SSH_COMMAND, /BatchMode=yes/u)
+  assert.match(called[0].env!.GIT_SSH_COMMAND!, /BatchMode=yes/u)
   assert.equal(called[0].env!.GIT_ALLOW_PROTOCOL, 'https:ssh')
   assert.deepEqual(await postFetch(handlers.fetch, { ...body, repo: realpathSync(sibling), scopeId: 's-fetch-sibling' }),
     { status: 200, body: { ...first.body, outcome: 'skipped' } })
@@ -6841,6 +6841,7 @@ test('concurrent repositories, overview, and activity coalesce discovery and inv
     async writeText(target: AtelierFsTarget, text: string) {
       await mkdir(dirname(target.displayPath), { recursive: true })
       await writeFile(target.displayPath, text)
+      return { version: 'fixture' }
     },
   }
   const sessions = new Map([
@@ -6848,14 +6849,14 @@ test('concurrent repositories, overview, and activity coalesce discovery and inv
     ['ws:main', { cwd }],
     ['s-other', { cwd: otherCwd }],
   ])
-  const host = {
+  const host: AtelierHost = {
     fs,
     subprocess: createFakeSubprocess(),
     scopes: {
       get: (id: string) => sessions.get(id),
       directories: () => [cwd, otherCwd],
     },
-  } as unknown as AtelierHost
+  }
   const lifetime = new AbortController()
   const watchHub = createWatchHub(host, { signal: lifetime.signal })
   const stopWatch = watchHub.attach()
@@ -6921,7 +6922,7 @@ test('watch routes session activity to sibling and workspace streams sharing can
     ['s-other', { cwd: otherCwd }],
   ])
   const listeners = new Set<(event: AtelierActivityEvent) => void>()
-  const host = {
+  const host: AtelierHost = {
     fs: createFakeFs(),
     subprocess: createFakeSubprocess(),
     scopes: {
@@ -6934,7 +6935,7 @@ test('watch routes session activity to sibling and workspace streams sharing can
         return () => listeners.delete(listener)
       },
     },
-  } as unknown as AtelierHost
+  }
   const emit = (event: AtelierActivityEvent) => { for (const listener of listeners) listener(event) }
   const lifetime = new AbortController()
   const watchHub = createWatchHub(host, { signal: lifetime.signal })
