@@ -1,6 +1,16 @@
 # 变更日志
 
-## 未发布
+## 0.1.12 — 2027-01-02
+
+- 拆分 `./react/shell`、`./react/editor`、`./react/diff` 与 `./react/locales/{en,zh,ja,de,es,fr,pt,ru}` 子路径，
+  改用 `<AtelierProvider>` 注入宿主原语与主题前缀，支持首屏轻量壳层、CodeMirror 与非基线语言按需加载。
+- 接入 `@miorin/workbench-ui`（`0.1.0`）与 `@miorin/workspace-repositories`（`0.1.3`），
+  共享对话框、浮层菜单、行标记、分栏拖拽与无暂存 `FileDiff` 核心，解耦 `RepoAtelier`、`ChangeTree`、
+  `useRepoActions` 与 14 类弹窗预检和 IME `Escape` 守卫。
+- 共享仓库配置迁至 `.kanon/repositories.json`；加固 `core`/`node`/`react` 的 UTF-8 解码、
+  `/dev/null` diff 解析、Git 冲突标记、单飞读取取消、抓取退避、SHA-256 校验与外部 Git 存储锁键。
+
+## 0.1.11 — 2027-01-01
 
 - 时间线与改动合成一栏：选中的一步在自己的行下展开变更树与 diff，图的 lane 从旁边继续，不再有单独的「这一步」栏。
   点一行展开它，再点一次、按 `←` 或 `Esc` 收起；键盘移动时展开与否保持不变，读长改动时展开的行吸在顶端，
