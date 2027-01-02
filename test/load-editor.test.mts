@@ -164,7 +164,7 @@ test('FileView uses globalThis.__TEST_EDITOR__ synchronously when loadEditor is 
       const fileApi = textApi(Promise.resolve({ kind: 'text', text: 'from test global\n', truncated: false }))
       harness.mount(react.createElement(FileView, baseProps(fileApi, undefined)))
       await harness.settle()
-      assert.equal(document.body.querySelector('[role="alert"]'), null)
+      assert.ok(document.body.querySelector('[role="alert"]') === null)
       assert.equal(mounted.length, 1)
       assert.equal(mounted[0].options.text, 'from test global\n')
     } finally {
@@ -184,11 +184,11 @@ test('FileView enters a clean error state when loadEditor is omitted and no test
       const fileApi = textApi(Promise.resolve({ kind: 'text', text: 'no editor\n', truncated: false }))
       harness.mount(react.createElement(FileView, baseProps(fileApi, undefined)))
       await harness.settle()
-      assert.equal(document.body.querySelector('.vcs-skeleton'), null)
+      assert.ok(document.body.querySelector('.vcs-skeleton') === null)
       const alert = document.body.querySelector('[role="alert"]')
       assert.ok(alert !== null, 'omitted loadEditor renders an alert')
       assert.ok(alert.textContent.includes(t('browse.fileError')))
-      assert.equal(alert.children.find(child => child.tagName === 'BUTTON'), undefined, 'unconfigured editor omits dead retry button')
+      assert.ok(alert.children.find(child => child.tagName === 'BUTTON') === undefined, 'unconfigured editor omits dead retry button')
 
       // Binary files still render normally without an editor factory.
       const binaryApi = textApi(Promise.resolve({ kind: 'binary' }))
@@ -198,7 +198,7 @@ test('FileView enters a clean error state when loadEditor is omitted and no test
         path: 'image.bin',
       }))
       await harness.settle()
-      assert.equal(document.body.querySelector('[role="alert"]'), null)
+      assert.ok(document.body.querySelector('[role="alert"]') === null)
       assert.ok(document.body.textContent.includes(t('browse.binary')))
     } finally {
       if (previous === undefined) delete globalThis.__TEST_EDITOR__
