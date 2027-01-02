@@ -8,27 +8,10 @@
  * header. A panel too narrow for both columns shows the one being read.
  */
 
-/** One column of the panel, in reading order. */
-export type ColumnId = 'repos' | 'history'
-
-/** The narrowest each column may be drawn; History holds the diffs. */
-export const COLUMN_MIN: Readonly<Record<ColumnId, number>> = Object.freeze({ repos: 280, history: 440 })
-
-/**
- * The column layouts the user chooses from: both columns, History alone, or
- * Repositories widened into tiles that fill the panel by themselves.
- */
-export type PanelLayout = 'repos' | 'history' | 'tiles'
-
-/** The columns each layout keeps open, in reading order; the keys are in the order the layout menu lists them. */
-export const LAYOUT_COLUMNS: Readonly<Record<PanelLayout, readonly ColumnId[]>> = Object.freeze({
-  repos: Object.freeze(['repos', 'history'] as const),
-  history: Object.freeze(['history'] as const),
-  tiles: Object.freeze(['repos'] as const),
-})
-
-/** The layouts in the order the layout menu lists them. */
-export const PANEL_LAYOUTS = Object.freeze(Object.keys(LAYOUT_COLUMNS)) as readonly PanelLayout[]
+import { COLUMN_MIN, LAYOUT_COLUMNS, PANEL_LAYOUTS } from './state-schema.js'
+import type { ColumnId, PanelLayout } from './state-schema.js'
+export { COLUMN_MIN, LAYOUT_COLUMNS, PANEL_LAYOUTS }
+export type { ColumnId, PanelLayout }
 
 /** The narrowest panel that shows every column of a layout side by side. */
 export function layoutWidth(layout: PanelLayout): number {

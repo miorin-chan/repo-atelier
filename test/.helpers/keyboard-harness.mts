@@ -341,8 +341,21 @@ export function createHarness({ width = 1000 } = {}) {
     return { type: element.type, key, ref, props }
   }
 
+  const CONTEXT_PROVIDER = Symbol('react.provider')
+  let forceContext = false
+
   const react = {
     Fragment,
+    createContext(defaultValue) {
+      const context = { _currentValue: defaultValue, Provider: null }
+      context.Provider = { $$typeof: CONTEXT_PROVIDER, _context: context }
+      return context
+    },
+    useContext(context) {
+      const value = context._currentValue
+      if (activeInstance !== null) activeInstance.contexts.push({ context, value })
+      return value
+    },
     createElement,
     cloneElement,
     memo(component) {
@@ -451,6 +464,7 @@ export function createHarness({ width = 1000 } = {}) {
     runs?.push({ component: inst.fn.name, props: inst.props })
     inst.dirty = false
     inst.hookIndex = 0
+    inst.contexts = []
     inst.localLayout = []
     inst.localPassive = []
     const saved = activeInstance
@@ -495,6 +509,9 @@ export function createHarness({ width = 1000 } = {}) {
     if (mounted.kind === 'list') {
       for (const child of mounted.items) unmountNode(child)
     }
+    if (mounted.kind === 'provider') {
+      for (const child of mounted.children) unmountNode(child)
+    }
   }
 
   function domNodesOf(mounted, out = []) {
@@ -504,6 +521,9 @@ export function createHarness({ width = 1000 } = {}) {
     else if (mounted.kind === 'list') {
       for (const item of mounted.items) domNodesOf(item, out)
     }
+    else if (mounted.kind === 'provider') {
+      for (const child of mounted.children) domNodesOf(child, out)
+    }
     return out
   }
 
@@ -512,6 +532,7 @@ export function createHarness({ width = 1000 } = {}) {
     if (mounted.kind === 'component') return mounted.dirty === true || hasDirty(mounted.child)
     if (mounted.kind === 'host') return mounted.children.some(hasDirty)
     if (mounted.kind === 'list') return mounted.items.some(hasDirty)
+    if (mounted.kind === 'provider') return mounted.children.some(hasDirty)
     return false
   }
 
@@ -533,6 +554,30 @@ export function createHarness({ width = 1000 } = {}) {
         : vnode.props.children === undefined ? [] : [vnode.props.children]
       return reconcileList(prev?.kind === 'list' ? prev : (unmountNode(prev), null), items)
     }
+    if (typeof vnode.type === 'object' && vnode.type?.$$typeof === CONTEXT_PROVIDER) {
+      const ctx = vnode.type._context
+      const saved = ctx._currentValue
+      const valueChanged = prev?.kind !== 'provider' || prev.context !== ctx || !Object.is(prev.value, vnode.props.value)
+      const prevForce = forceContext
+      ctx._currentValue = vnode.props.value
+      if (valueChanged) forceContext = true
+      try {
+        const items = Array.isArray(vnode.props.children)
+          ? vnode.props.children
+          : vnode.props.children === undefined ? [] : [vnode.props.children]
+        const prevItems = prev?.kind === 'provider' && prev.context === ctx ? prev.children : (unmountNode(prev), [])
+        return {
+          kind: 'provider',
+          key: vnode.key,
+          context: ctx,
+          value: vnode.props.value,
+          children: reconcileChildren(prevItems, items),
+        }
+      } finally {
+        forceContext = prevForce
+        ctx._currentValue = saved
+      }
+    }
     const isMemo = typeof vnode.type === 'object' && vnode.type?.$$typeof === MEMO
     const inner = isMemo ? vnode.type.type : vnode.type
     const isForwardRef = typeof inner === 'object' && inner?.$$typeof === FORWARD_REF
@@ -543,8 +588,9 @@ export function createHarness({ width = 1000 } = {}) {
         // below one that does not, only components with new state run.
         const sameProps = prev.vnode === vnode
           || (isMemo && shallowEqual(prev.props, vnode.props) && (!isForwardRef || Object.is(prev.ref, vnode.ref)))
+        const contextChanged = prev.contexts?.some(entry => !Object.is(entry.context._currentValue, entry.value)) === true
         prev.vnode = vnode
-        if (sameProps && prev.dirty !== true) {
+        if (sameProps && !forceContext && !contextChanged && prev.dirty !== true) {
           if (hasDirty(prev.child)) prev.child = reconcile(prev.child, prev.rendered)
           return prev
         }

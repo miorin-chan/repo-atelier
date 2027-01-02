@@ -31,6 +31,50 @@
     "./react": {
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
+    },
+    "./react/shell": {
+      "types": "./dist/react/shell.d.ts",
+      "default": "./dist/react/shell.js"
+    },
+    "./react/editor": {
+      "types": "./dist/react/editor/index.d.ts",
+      "default": "./dist/react/editor/index.js"
+    },
+    "./react/locales": {
+      "types": "./dist/react/locales.d.ts",
+      "default": "./dist/react/locales.js"
+    },
+    "./react/locales/en": {
+      "types": "./dist/react/locales/en.d.ts",
+      "default": "./dist/react/locales/en.js"
+    },
+    "./react/locales/zh": {
+      "types": "./dist/react/locales/zh.d.ts",
+      "default": "./dist/react/locales/zh.js"
+    },
+    "./react/locales/ja": {
+      "types": "./dist/react/locales/ja.d.ts",
+      "default": "./dist/react/locales/ja.js"
+    },
+    "./react/locales/de": {
+      "types": "./dist/react/locales/de.d.ts",
+      "default": "./dist/react/locales/de.js"
+    },
+    "./react/locales/es": {
+      "types": "./dist/react/locales/es.d.ts",
+      "default": "./dist/react/locales/es.js"
+    },
+    "./react/locales/fr": {
+      "types": "./dist/react/locales/fr.d.ts",
+      "default": "./dist/react/locales/fr.js"
+    },
+    "./react/locales/pt": {
+      "types": "./dist/react/locales/pt.d.ts",
+      "default": "./dist/react/locales/pt.js"
+    },
+    "./react/locales/ru": {
+      "types": "./dist/react/locales/ru.d.ts",
+      "default": "./dist/react/locales/ru.js"
     }
   },
   "files": [

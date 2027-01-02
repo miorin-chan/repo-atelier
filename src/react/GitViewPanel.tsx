@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import type { GitUpdate } from '../core/capabilities.js'
 import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { createGitViewApi, failureOf, type ApiFailure, type GitViewStatus } from './api.js'
+import type { CreateEditor } from './editor/editor.js'
 import { CodeFrame, createCodeFrame } from './detail/CodeFrame.jsx'
 import type { DetailPaneControl } from './detail/DetailPane.jsx'
 import { errorMessage } from './format.js'
@@ -71,6 +72,7 @@ interface Props {
   pictures: TimelineProps['pictures']
   /** The choice of pictures, where the host can look them up. */
   picturesChoice: DiffRenderMenuProps['pictures']
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   t: Translate
   locale?: string
   onBack: () => void
@@ -302,6 +304,7 @@ export function GitViewPanel(props: Props) {
     <GitViewDetail api={working ? workingApi : api} root={root} node={node} status={status} loading={loading}
       error={error} revision={revision} historyRevision={historyRevision} t={t} locale={locale}
       onBack={leaveStep} onMissing={onMissing} onSettled={onSettled} control={detail} frame={frame}
+      loadEditor={props.loadEditor}
       memory={memory.detail} showStaged={staged}
       display={display} onToggleWrap={wrap => { changeDisplay({ wrap }) }} onSplitFits={setSplitFits} onFacts={setFacts} />
   )

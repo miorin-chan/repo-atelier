@@ -33,21 +33,8 @@ export function activityNode(entry: ActivityEntry): string {
   return entry.kind === 'stash' ? stashNode(entry.stash.sha) : entry.commit.sha
 }
 
-export function isActivityEntryKey(value: unknown): value is string {
-  return typeof value === 'string' && /^(?:commit|stash)\0[^\0]+\0(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)
-}
-
-function isBatchKey(value: unknown): value is string {
-  return typeof value === 'string' && /^batch\0[^\0]+\0(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(value)
-}
-
-export function isActivityEventKey(value: unknown): value is string {
-  return isBatchKey(value) || (isActivityEntryKey(value) && value.startsWith('commit\0'))
-}
-
-export function isActivityStopKey(value: unknown): value is string {
-  return isActivityEntryKey(value) || isBatchKey(value)
-}
+import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from '../state-schema.js'
+export { isActivityEntryKey, isActivityEventKey, isActivityStopKey }
 
 const BATCH_SECONDS = 30 * 60
 const BURST_SECONDS = 45 * 60

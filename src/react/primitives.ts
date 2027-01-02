@@ -2,21 +2,21 @@
  * Host-provided UI primitives with local fallbacks.
  *
  * A host passes its own component and highlighter module through
- * {@link provideAtelierPrimitives}, so the panel shares the host's controls,
+ * `<AtelierProvider primitives={...}>`, so the panel shares the host's controls,
  * icon sprite, and code highlighter. Every export falls back to a
  * token-styled local implementation when the host provides nothing or a
  * member is missing.
  *
- * Written without JSX so `scripts/build.mjs` mirrors it to
- * `lib/client/primitives.js` alongside `FileDiff.ts`.
+ * Written without JSX so the panel harness can load it directly.
  */
 
-import { provideWorkspaceRepositoryPrimitives } from '@miorin/workspace-repositories/react'
 import {
   cloneElement,
+  createContext,
   createElement as h,
   forwardRef,
   useCallback,
+  useContext,
   useEffect,
   useRef,
 } from 'react'
@@ -130,19 +130,15 @@ interface GlobalWithTestPrimitives {
   __ATELIER_TEST_PRIMITIVES__?: AtelierPrimitives
 }
 
-let providedPrimitives: AtelierPrimitives | null = null
+/** Active host UI primitives for the enclosing React subtree. */
+export const PrimitivesContext = createContext<AtelierPrimitives | null>(null)
 
-/** Install the host's UI primitives before the panel renders; `null` restores the local fallbacks. */
-export function provideAtelierPrimitives(primitives: AtelierPrimitives | null): void {
-  providedPrimitives = primitives
-  provideWorkspaceRepositoryPrimitives(primitives)
-}
-
-/** The host's primitives, or a test override. */
-function resolvePrimitives(): AtelierPrimitives | null {
+/** Read the host's primitives from React Context, letting the test override take precedence. */
+export function useAtelierPrimitives(): AtelierPrimitives | null {
+  const fromContext = useContext(PrimitivesContext)
   const override = (globalThis as GlobalWithTestPrimitives).__ATELIER_TEST_PRIMITIVES__
   if (override !== undefined) return override
-  return providedPrimitives
+  return fromContext
 }
 
 /**
@@ -168,7 +164,7 @@ export const Button = forwardRef<HTMLButtonElement, PrimitiveButtonProps>(functi
   { variant = 'ghost', size = 'md', icon, className, children, ...rest },
   ref,
 ) {
-  const RuntimeButton = resolvePrimitives()?.Button
+  const RuntimeButton = useAtelierPrimitives()?.Button
   if (isComponent(RuntimeButton)) {
     const Component = RuntimeButton as ForwardRefExoticComponent<PrimitiveButtonProps & RefAttributes<HTMLButtonElement>>
     return h(Component, { ref, variant, size, icon, className, ...rest }, children)
@@ -199,7 +195,7 @@ export const Input = forwardRef<HTMLInputElement, PrimitiveInputProps>(function 
   { icon, className, ...rest },
   ref,
 ) {
-  const RuntimeInput = resolvePrimitives()?.Input
+  const RuntimeInput = useAtelierPrimitives()?.Input
   if (isComponent(RuntimeInput)) {
     const Component = RuntimeInput as ForwardRefExoticComponent<PrimitiveInputProps & RefAttributes<HTMLInputElement>>
     return h(Component, { ref, icon, className, ...rest })
@@ -304,7 +300,7 @@ function FallbackSegmentedControl<Value extends string>({
 
 /** Host `SegmentedControl` with a WAI-ARIA tablist fallback. */
 export function SegmentedControl<Value extends string>(props: PrimitiveSegmentedControlProps<Value>) {
-  const RuntimeControl = resolvePrimitives()?.SegmentedControl
+  const RuntimeControl = useAtelierPrimitives()?.SegmentedControl
   if (isComponent(RuntimeControl)) {
     const Component = RuntimeControl as ComponentType<PrimitiveSegmentedControlProps<Value>>
     return h(Component, props)
@@ -326,7 +322,7 @@ export interface PrimitiveCheckboxProps {
 export function Checkbox({
   checked, onChange, label, disabled = false, title, className, modalAutofocus = false,
 }: PrimitiveCheckboxProps) {
-  const RuntimeCheckbox = resolvePrimitives()?.Checkbox
+  const RuntimeCheckbox = useAtelierPrimitives()?.Checkbox
   if (isComponent(RuntimeCheckbox)) {
     const Component = RuntimeCheckbox as ComponentType<PrimitiveCheckboxProps>
     return h(Component, { checked, onChange, label, disabled, title, className, modalAutofocus })
@@ -360,7 +356,7 @@ export interface PrimitiveStateDotProps {
 
 /** Host `StateDot` with a lightweight inline indicator fallback. */
 export function StateDot({ state, size, className, appearance = 'dot' }: PrimitiveStateDotProps) {
-  const RuntimeDot = resolvePrimitives()?.StateDot
+  const RuntimeDot = useAtelierPrimitives()?.StateDot
   if (isComponent(RuntimeDot)) {
     const Component = RuntimeDot as ComponentType<PrimitiveStateDotProps>
     return h(Component, { state, size, className, appearance })
@@ -387,7 +383,7 @@ export interface HostIconProps {
 
 /** The host's product icon `name`, or the local `fallback` when the host draws none. */
 export function HostIcon({ name, size = 16, className, fallback }: HostIconProps): ReactElement {
-  const RuntimeIcon = resolvePrimitives()?.[name]
+  const RuntimeIcon = useAtelierPrimitives()?.[name]
   if (!isComponent(RuntimeIcon)) return fallback
   return h(RuntimeIcon as ComponentType<{ size?: number; className?: string | undefined }>, { size, className })
 }
@@ -414,9 +410,14 @@ export function SearchIcon({ size = 14, className }: { size?: number; className?
   })
 }
 
-/** Whether the active host provides a styled `Tooltip` primitive. */
-export function hasHostTooltip(): boolean {
-  return isComponent(resolvePrimitives()?.Tooltip)
+/** Whether the given primitives object provides a styled `Tooltip` primitive. */
+export function hasHostTooltip(primitives?: AtelierPrimitives | null): boolean {
+  return isComponent(primitives?.Tooltip)
+}
+
+/** Whether the active React subtree provides a styled `Tooltip` primitive. */
+export function useHasHostTooltip(): boolean {
+  return hasHostTooltip(useAtelierPrimitives())
 }
 
 interface HostTooltipProps {
@@ -467,7 +468,7 @@ export function Tooltip({
   children,
 }: PrimitiveTooltipProps): ReactElement | null {
   if (children === undefined) return null
-  const RuntimeTooltip = resolvePrimitives()?.Tooltip
+  const RuntimeTooltip = useAtelierPrimitives()?.Tooltip
   if (isComponent(RuntimeTooltip)) {
     const Component = RuntimeTooltip as ComponentType<HostTooltipProps>
     const hasContent = (label !== undefined && label !== '') || (shortcutKeys !== undefined && shortcutKeys.length > 0)
@@ -508,7 +509,7 @@ export function useDelegatedTooltip(
   delayMs = 250,
   enabled = true,
 ): void {
-  const active = enabled && hasHostTooltip()
+  const active = enabled && useHasHostTooltip()
   useEffect(() => {
     if (!active || typeof document === 'undefined' || typeof window === 'undefined') return undefined
     const container = containerRef.current
@@ -642,11 +643,17 @@ export function useDelegatedTooltip(
   }, [active, attribute, containerRef, delayMs])
 }
 
-/** Map a filename to the host's code-highlighting language id, or `undefined` in fallback mode. */
-export function languageForPath(path: unknown): string | undefined {
+/** Map a filename to a primitives object's code-highlighting language id, or `undefined` in fallback mode. */
+export function languageForPath(path: unknown, primitives?: AtelierPrimitives | null): string | undefined {
   if (typeof path !== 'string') return undefined
-  const fn = resolvePrimitives()?.languageForPath
+  const fn = primitives?.languageForPath
   return typeof fn === 'function' ? fn(path) : undefined
+}
+
+/** Return a path-to-language mapper bound to the active subtree's primitives. */
+export function useLanguageForPath(): (path: unknown) => string | undefined {
+  const primitives = useAtelierPrimitives()
+  return useCallback((path: unknown) => languageForPath(path, primitives), [primitives])
 }
 
 const NOOP_HIGHLIGHTER: CodeHighlighter = () => undefined
@@ -656,7 +663,7 @@ const NOOP_HIGHLIGHTER: CodeHighlighter = () => undefined
  * to plain monospace text when primitives are absent.
  */
 export function useCodeHighlighter(language: string | undefined): CodeHighlighter {
-  const hook = resolvePrimitives()?.useCodeHighlighter
+  const hook = useAtelierPrimitives()?.useCodeHighlighter
   const fallback = useCallback<CodeHighlighter>(() => undefined, [])
   if (typeof hook === 'function') return hook(language)
   return fallback ?? NOOP_HIGHLIGHTER

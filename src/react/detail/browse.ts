@@ -3,28 +3,14 @@
  * Everything here is pure.
  */
 
-/** Open directories of the file tree the stored state remembers, newest last. */
-export const TREE_DIRS_MAX = 500
+import { isBrowsePath, sanitizeTreeDirs, TREE_DIRS_MAX } from '../state-schema.js'
+export { isBrowsePath, sanitizeTreeDirs, TREE_DIRS_MAX }
 
 /** One version of the repository a file is read at. */
 export interface FileVersion {
   scope: 'worktree' | 'commit' | 'stash'
   /** The commit or stash; null for a working tree. */
   rev: string | null
-}
-
-/** Whether a value is a repository-relative path, a directory's ending with one slash. */
-export function isBrowsePath(value: unknown, dir: boolean): value is string {
-  if (typeof value !== 'string' || value === '' || value.length > 4096) return false
-  if (dir !== value.endsWith('/')) return false
-  const body = dir ? value.slice(0, -1) : value
-  return body !== '' && !body.startsWith('/') && body.split('/').every(part => part !== '' && part !== '.' && part !== '..')
-}
-
-/** Rebuild the stored open directories, keeping the newest well-formed ones. */
-export function sanitizeTreeDirs(value: unknown): string[] {
-  if (!Array.isArray(value)) return []
-  return [...new Set(value.filter((path): path is string => isBrowsePath(path, true)))].slice(-TREE_DIRS_MAX)
 }
 
 /** The directories above a path, outermost first, each with its slash. */

@@ -298,8 +298,12 @@ test('styles avoid elevation shadows and round every circle and pill', () => {
 })
 
 test('the stylesheet and inline colors resolve tokens under the host prefix', async () => {
-  const { ATELIER_TOKEN_PREFIX, atelierStyles, provideAtelierTokenPrefix, tokenVar } = await import('../dist/react/index.js')
+  const reactEntry = await import('../dist/react/index.js')
+  const { ATELIER_TOKEN_PREFIX, atelierStyles, tokenVar } = reactEntry
   const { workspaceRepositoriesStyles } = await import('@miorin/workspace-repositories/react')
+  assert.equal('DICTIONARIES' in reactEntry, false, './react must not re-export DICTIONARIES')
+  assert.equal('provideAtelierTokenPrefix' in reactEntry, false)
+  assert.equal('provideAtelierPrimitives' in reactEntry, false)
   const sources = panelSources()
   for (const css of sources) {
     assert.doesNotMatch(css, /--dsw-/u)
@@ -324,14 +328,7 @@ test('the stylesheet and inline colors resolve tokens under the host prefix', as
   }
 
   assert.equal(tokenVar('alias-bg-base'), 'var(--atelier-alias-bg-base)')
-  provideAtelierTokenPrefix('--dsw-')
-  try {
-    assert.equal(tokenVar('alias-bg-base'), 'var(--dsw-alias-bg-base)')
-    provideAtelierTokenPrefix('--dsw')
-    assert.equal(tokenVar('alias-bg-base'), 'var(--dsw-alias-bg-base)')
-    provideAtelierTokenPrefix('')
-    assert.equal(tokenVar('alias-bg-base'), 'var(--atelier-alias-bg-base)')
-  } finally {
-    provideAtelierTokenPrefix(ATELIER_TOKEN_PREFIX)
-  }
+  assert.equal(tokenVar('alias-bg-base', '--dsw-'), 'var(--dsw-alias-bg-base)')
+  assert.equal(tokenVar('alias-bg-base', '--dsw'), 'var(--dsw-alias-bg-base)')
+  assert.equal(tokenVar('alias-bg-base', ''), 'var(--atelier-alias-bg-base)')
 })

@@ -44,7 +44,7 @@ test('Tooltip primitive delegates to host Tooltip without native title and falls
 
     // Host mode: wraps in host Tooltip with portal=true, sets no native title, and keeps anchor mounted when disabled/empty.
     await withHostTooltip(harness, async () => {
-      assert.equal(hasHostTooltip(), true)
+      assert.equal(hasHostTooltip(globalThis.__ATELIER_TEST_PRIMITIVES__), true)
       harness.mount(react.createElement('div', null,
         react.createElement(Tooltip, { label: 'Copy hash', shortcutKeys: ['C'], side: 'top', align: 'end', onlyWhenClipped: true },
           react.createElement('button', { id: 'c' }, 'c')),

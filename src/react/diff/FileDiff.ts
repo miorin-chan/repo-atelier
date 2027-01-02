@@ -27,7 +27,7 @@ import type { Translate } from '../translate.js'
 import { formatCount, formatPlural } from '../format.js'
 import { findAncestor } from '../keys.js'
 import type { ElementLike } from '../keys.js'
-import { Button, hasHostTooltip, languageForPath, Tooltip, useCodeHighlighter, useDelegatedTooltip } from '../primitives.js'
+import { Button, Tooltip, useCodeHighlighter, useDelegatedTooltip, useHasHostTooltip, useLanguageForPath } from '../primitives.js'
 import type { CodeHighlighter, HighlightSpan } from '../primitives.js'
 import { CONTEXT_STEP, diffGaps, knownLineCount, layoutGaps, pieceActions, wholeFileRanges } from './context.js'
 import type { Gap, GapPiece, LineRange } from './context.js'
@@ -836,7 +836,8 @@ function TextDiff({
 }: TextDiffProps) {
   const note = noteOf(diff)
   const { hunks, truncated } = useMemo(() => renderedHunks(diff.hunks), [diff.hunks])
-  const highlight = useCodeHighlighter(languageForPath(diff.path))
+  const languageOf = useLanguageForPath()
+  const highlight = useCodeHighlighter(languageOf(diff.path))
   const highlights = useMemo(() => hunks.map(hunk => hunkHighlights(hunk, highlight)), [hunks, highlight])
 
   // Side by side, each version keeps its own column, so only one column merges lines.
@@ -875,7 +876,7 @@ function TextDiff({
   const bodyRef = useRef<HTMLDivElement>(null)
   const onHorizontalScroll = useHorizontalScrollFlag()
   useDelegatedTooltip(bodyRef)
-  const hostTooltip = hasHostTooltip()
+  const hostTooltip = useHasHostTooltip()
   const [selection, setSelection] = useState<DiffSelection | null>(null) // { mode: 'gutter' | 'text', side, keys: string[], top: number }
   const dragRef = useRef<GutterDrag | null>(null)
   const gutterReleaseRef = useRef<ReturnType<typeof setTimeout> | null>(null)

@@ -34,6 +34,11 @@ export const Fragment = Symbol('Fragment')
 export function forwardRef(render) {
   return { $$typeof: Symbol('forwardRef'), render }
 }
+export function createContext(defaultValue) {
+  const context = { _currentValue: defaultValue, Provider: ({ value, children }) => children }
+  return context
+}
+export function useContext(context) { return context._currentValue }
 export function useCallback(fn) { return fn }
 export function useEffect() {}
 export function useLayoutEffect() {}

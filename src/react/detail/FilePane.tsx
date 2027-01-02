@@ -25,6 +25,7 @@ import { DeleteFilesDialog } from './DeleteFilesDialog.jsx'
 import { FileFinder } from './FileFinder.jsx'
 import type { FileFinderControl } from './FileFinder.jsx'
 import { DraftDot } from './FileTree.jsx'
+import type { CreateEditor } from '../editor/editor.js'
 import { FileView } from './FileView.jsx'
 import type { FileFacts, FileViewControl, FileViewProps } from './FileView.jsx'
 import type { FileSteps, OrganizeOutcome } from './organize.js'
@@ -98,6 +99,7 @@ export interface FilePaneProps {
   /** Retire the old text and cancel its read while the index is rechecked. */
   checkingIndex?: boolean
   access: FileAccess
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   /** Conflicts in the recorded tree, including files absent from the diff. */
   conflictFiles?: ReadonlySet<string> | undefined
   freshness: string
@@ -129,7 +131,7 @@ const NO_DRAFTS: ReadonlySet<string> = new Set()
 
 /** Render the layer over the step's column. */
 export function FilePane({
-  api, repo, version, versionLabel, access, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, onToggleWrap, ignored, lines, search,
+  api, repo, version, versionLabel, access, loadEditor, freshness, file, onFile, dirs, onDirs, changeOf, targetsOf, changeSource, wrap, onToggleWrap, ignored, lines, search,
   onShowChange, onLeave, folded, layout, control, conflictFiles, checkingIndex, t, locale,
 }: FilePaneProps) {
   const { path } = file
@@ -404,6 +406,7 @@ export function FilePane({
               wrap={wrap}
               lines={lines}
               onSave={onSave}
+              loadEditor={loadEditor}
               onShowChange={line => { onShowChange(path, line) }}
               onLeave={onLeave}
               onFacts={setFacts}

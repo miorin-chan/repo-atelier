@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState } from 'react'
 import type { ActivityEntry } from '../../core/activity.js'
+import type { CreateEditor } from '../editor/editor.js'
 import { DetailPane } from '../detail/DetailPane.jsx'
 import type { DetailPaneProps, FileLayer } from '../detail/DetailPane.jsx'
 import type { OpenFile } from '../detail/FilePane.jsx'
@@ -29,13 +30,14 @@ type ActivityDetailProps = Pick<DetailPaneProps,
   row: ActivityStop
   repository: ActivityRepository
   memory: ActivityReading
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   onReveal: (entry: ActivityEntry, keyboard: boolean) => void
 }
 
 const EMPTY = Object.freeze({})
 const ignoreReading = () => {}
 
-export function ActivityDetail({ row, repository, memory, onReveal, ...props }: ActivityDetailProps) {
+export function ActivityDetail({ row, repository, memory, loadEditor, onReveal, ...props }: ActivityDetailProps) {
   const [reading, setReading] = useState<Reading>(() => memory.get(row.key) ?? { collapsed: {}, folds: {}, context: {}, treeDirs: [] })
   const live = useRef(reading)
   const remember = useCallback((patch: Partial<Reading>) => {
@@ -51,7 +53,8 @@ export function ActivityDetail({ row, repository, memory, onReveal, ...props }: 
   const files = useMemo<FileLayer>(() => ({
     open, onOpen: setOpen, node: row.key, dirs: reading.treeDirs, onDirs: treeDirs => { remember({ treeDirs }) }, lines, search,
     access: { kind: 'read' },
-  }), [lines, open, reading.treeDirs, remember, row.key])
+    loadEditor,
+  }), [lines, loadEditor, open, reading.treeDirs, remember, row.key])
   const { entry } = row
   const title = props.t('all.open', { repo: repository.name })
   return (

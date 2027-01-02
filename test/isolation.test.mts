@@ -31,8 +31,22 @@ test('module discovery distinguishes a quoted action from imports and re-exports
   `), ['one', 'two', 'three', 'four', 'five', 'six'])
 })
 
+/** Every module specifier statically imported or re-exported by `source` (excluding lazy `import()`). */
+function staticSpecifiersOf(source: string): string[] {
+  const sf = ts.createSourceFile('module.js', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+  const found: string[] = []
+  for (const statement of sf.statements) {
+    if ((ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
+      && statement.moduleSpecifier !== undefined
+      && ts.isStringLiteral(statement.moduleSpecifier)) {
+      found.push(statement.moduleSpecifier.text)
+    }
+  }
+  return found
+}
+
 /** Every file reachable from `entry` through relative specifiers, with the bare specifiers they name. */
-function graphOf(entry: string): { files: string[], bare: Set<string> } {
+function graphOf(entry: string, readSpecifiers: (source: string) => string[] = specifiersOf): { files: string[], bare: Set<string> } {
   const seen = new Set<string>()
   const bare = new Set<string>()
   const pending = [entry]
@@ -40,7 +54,7 @@ function graphOf(entry: string): { files: string[], bare: Set<string> } {
     const file = pending.pop() as string
     if (seen.has(file)) continue
     seen.add(file)
-    for (const specifier of specifiersOf(readFileSync(file, 'utf8'))) {
+    for (const specifier of readSpecifiers(readFileSync(file, 'utf8'))) {
       if (!specifier.startsWith('.')) {
         bare.add(specifier)
         continue
@@ -68,21 +82,71 @@ test('sources, tests, dist, and the manifest import nothing from @deepseek-ai', 
 })
 
 const NODE_LEAK = /\bNodeJS\.|\bBuffer\b|<reference types="node"|\bprocess\./u
+const LOCALES = ['en', 'zh', 'ja', 'de', 'es', 'fr', 'pt', 'ru']
 
 test('core and react load no Node module and no engine module at runtime', () => {
-  for (const entry of ['dist/core/index.js', 'dist/react/index.js']) {
+  for (const entry of ['dist/core/index.js', 'dist/react/index.js', 'dist/react/shell.js', 'dist/react/editor/index.js']) {
     const { files, bare } = graphOf(join(ROOT, entry))
     assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
     assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
   }
-  const { bare } = graphOf(join(ROOT, 'dist/react/index.js'))
+  const eagerReact = graphOf(join(ROOT, 'dist/react/index.js'), staticSpecifiersOf)
   assert.deepEqual(
-    [...bare].sort(),
-    [
-      ...['commands', 'language', 'merge', 'search', 'state', 'view'].map(name => `@codemirror/${name}`),
-      '@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime',
-    ],
+    [...eagerReact.bare].sort(),
+    ['@miorin/workspace-repositories/core', '@miorin/workspace-repositories/react', 'react', 'react/jsx-runtime'],
   )
+  assert.deepEqual(
+    [...eagerReact.bare].filter(specifier => specifier.startsWith('@codemirror/')),
+    [],
+    'dist/react/index.js must not statically import @codemirror/*',
+  )
+  assert.deepEqual(
+    eagerReact.files.filter(file => file.endsWith(join('dist', 'react', 'editor', 'codemirror.js'))),
+    [],
+    'dist/react/index.js must not statically import editor/codemirror.js',
+  )
+  assert.deepEqual(
+    eagerReact.files.filter(file => file.includes(join('dist', 'react', 'locales'))),
+    [],
+    'dist/react/index.js must not statically import locales/*',
+  )
+
+  const shell = graphOf(join(ROOT, 'dist/react/shell.js'))
+  const forbiddenInShell = [
+    join('dist', 'react', 'api.js'),
+    join('dist', 'react', 'RepoAtelier.js'),
+    join('dist', 'react', 'detail') + '/',
+    join('dist', 'react', 'diff') + '/',
+    join('dist', 'react', 'history') + '/',
+    join('dist', 'react', 'overview') + '/',
+    join('dist', 'react', 'editor') + '/',
+    join('dist', 'react', 'locales') + '/',
+    '.css.js',
+  ]
+  for (const file of shell.files) {
+    for (const pattern of forbiddenInShell) {
+      assert.ok(!file.includes(pattern), `shell.js must not reach ${file} (matched ${pattern})`)
+    }
+  }
+  assert.deepEqual(
+    [...shell.bare].sort(),
+    ['@miorin/workspace-repositories/react', 'react'],
+  )
+
+  for (const locale of LOCALES) {
+    const entry = join('dist', 'react', 'locales', `${locale}.js`)
+    const { files, bare } = graphOf(join(ROOT, entry))
+    assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
+    assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)
+    assert.deepEqual([...bare], [`@miorin/workspace-repositories/react/locales/${locale}`], entry)
+    const otherLocales = LOCALES.filter(other => other !== locale)
+    for (const file of files) {
+      for (const other of otherLocales) {
+        assert.ok(!file.endsWith(`${other}.js`), `${entry} must not reach ${file}`)
+      }
+    }
+  }
+
   for (const dir of ['dist/core', 'dist/react']) {
     const jsFiles = filesUnder(dir).filter(file => file.endsWith('.js'))
     assert.ok(jsFiles.length > 0, dir)
@@ -100,7 +164,13 @@ test('core and react load no Node module and no engine module at runtime', () =>
 })
 
 test('core and react declarations stay independent of node and expose no Node ambient type', () => {
-  for (const entry of ['dist/core/index.d.ts', 'dist/react/index.d.ts']) {
+  for (const entry of [
+    'dist/core/index.d.ts',
+    'dist/react/index.d.ts',
+    'dist/react/shell.d.ts',
+    'dist/react/editor/index.d.ts',
+    ...LOCALES.map(locale => `dist/react/locales/${locale}.d.ts`),
+  ]) {
     const { files, bare } = graphOf(join(ROOT, entry))
     assert.deepEqual([...bare].filter(specifier => specifier.startsWith('node:')), [], entry)
     assert.deepEqual(files.filter(file => file.includes(`${join('dist', 'node')}`)), [], entry)

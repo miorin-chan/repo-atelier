@@ -32,7 +32,7 @@ import {
 } from './primitives.js'
 import { motionAt, PERIOD, REDUCED_PERIOD, segmentEasing, slideFrames, startTurning, stopTurning } from './turning.js'
 import type { Motion } from './turning.js'
-import { tokenVar } from './theme.js'
+import { useTokenVar } from './theme.js'
 
 /** Added/deleted counts in the diff colors; zero sides are left out. */
 export function LineStat({ added, deleted, locale }: { added: number; deleted: number; locale?: string }) {
@@ -989,11 +989,12 @@ export function RepositoryIcon() {
 
 /** Stacked repositories: the overview's aggregate row, and the title of the history it opens. */
 export function AllRepositoriesIcon() {
+  const tv = useTokenVar()
   return (
     <Icon stroke="currentColor" strokeWidth="1.3">
       <rect x="5.5" y="2" width="8.5" height="7.5" rx="1.4" />
-      <rect x="3.8" y="4.2" width="8.5" height="7.5" rx="1.4" fill={tokenVar('alias-bg-base')} />
-      <rect x="2" y="6.5" width="8.5" height="7.5" rx="1.4" fill={tokenVar('alias-bg-base')} />
+      <rect x="3.8" y="4.2" width="8.5" height="7.5" rx="1.4" fill={tv('alias-bg-base')} />
+      <rect x="2" y="6.5" width="8.5" height="7.5" rx="1.4" fill={tv('alias-bg-base')} />
     </Icon>
   )
 }

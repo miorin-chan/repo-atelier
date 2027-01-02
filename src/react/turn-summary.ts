@@ -10,8 +10,8 @@
  * reopened conversation from before a Host restart never polls for gone data.
  */
 
-import { createApi, failureOf, type Api } from './api.js'
-import { isRecord } from './state.js'
+import { failureOf, getJson } from './transport.js'
+import { isRecord } from './state-schema.js'
 import type { TurnChangeGroup, TurnRepository } from '../core/protocol.js'
 
 export interface TurnGraphTarget {
@@ -179,8 +179,10 @@ interface SummaryRecord {
 
 /** Injection seams for the store. */
 export interface TurnSummaryStoreOptions {
-  /** Session API factory. */
-  createApiImpl?: typeof createApi
+  /** Fetch implementation used to request `/api/vcs.turn`. */
+  fetchImpl?: typeof fetch
+  /** URL prefix; empty means relative to the app. */
+  base?: string
   /** Idle record cap. */
   maxIdle?: number
 }
@@ -201,22 +203,12 @@ export interface TurnSummaryStore {
 
 /** Create a per-turn summary cache. */
 export function createTurnSummaryStore({
-  createApiImpl = createApi,
+  fetchImpl,
+  base = '',
   maxIdle = MAX_IDLE_TURN_SUMMARIES,
 }: TurnSummaryStoreOptions = {}): TurnSummaryStore {
   const records = new Map<string, SummaryRecord>()
-  const apis = new Map<string, Api>()
   let disposed = false
-
-  /** Reuse one API client per Session. */
-  function apiFor(scopeId: string): Api {
-    let api = apis.get(scopeId)
-    if (api === undefined) {
-      api = createApiImpl(scopeId)
-      apis.set(scopeId, api)
-    }
-    return api
-  }
 
   /** Touch or create the record for validated coordinates. */
   function ensure(key: string, scopeId: string, turn: number, seq: number | null | undefined): SummaryRecord {
@@ -268,10 +260,10 @@ export function createTurnSummaryStore({
     record.phase = 'awaitingSummary'
     record.awaitingSummary = controller
     try {
-      const answer = await apiFor(record.scopeId).turn(
-        record.turn,
-        record.seq ?? undefined,
-        controller.signal,
+      const answer = await getJson<unknown>(
+        '/api/vcs.turn',
+        { scopeId: record.scopeId, turn: record.turn, seq: record.seq ?? undefined },
+        { fetchImpl, base, signal: controller.signal },
       )
       if (disposed || controller.signal.aborted || records.get(key) !== record) return
       record.awaitingSummary = null
@@ -350,7 +342,6 @@ export function createTurnSummaryStore({
         record.awaitingSummary?.abort()
       }
       records.clear()
-      apis.clear()
     },
   }
 }

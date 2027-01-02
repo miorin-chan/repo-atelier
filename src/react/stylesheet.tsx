@@ -2,7 +2,7 @@
  * The panel's stylesheet text.
  *
  * `scripts/build.mts` emits each stylesheet as `dist/react/*.css.js`
- * default-exporting its source text, so Node and browser callers can load it
+ * default-exporting its minified stylesheet text, so Node and browser callers can load it
  * without a CSS loader.
  */
 

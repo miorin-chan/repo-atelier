@@ -72,7 +72,9 @@ import type { FoldedColumn } from './ColumnHeader.jsx'
 import { RepositoryPath } from './RepositoryName.jsx'
 import { LayoutMenu } from './LayoutMenu.jsx'
 import type { ViewJump } from './LayoutMenu.jsx'
-import type { ShortcutHint } from './primitives.js'
+import type { AtelierPrimitives, ShortcutHint } from './primitives.js'
+import { AtelierProvider } from './provider.js'
+import type { CreateEditor } from './editor/editor.js'
 import { columnLayout, isShown, LAYOUT_COLUMNS } from './columns.js'
 import type { ColumnId, PanelLayout } from './columns.js'
 import { RefActionsMenu } from './RefActionsMenu.jsx'
@@ -308,6 +310,12 @@ export interface RepoAtelierProps {
   activityAt?: number | null | undefined
   /** null opts into host-managed visibility and refresh. Background refreshes stay read-only. */
   refresh?: PanelRefresh | null
+  /** CSS custom property prefix supplied to the panel subtree (e.g. `'--dsw-'`). */
+  tokenPrefix?: string | undefined
+  /** Host UI primitives supplied to the panel subtree; `null` uses local fallbacks. */
+  primitives?: AtelierPrimitives | null | undefined
+  /** Lazy loader for the file-layer text editor factory; defaults to importing CodeMirror on demand. */
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   onTitleChange?: (snapshot: TabTitleSnapshot) => void
 }
 
@@ -483,7 +491,7 @@ const ALL_WATCH_DOMAINS: readonly WatchDomain[] = ['working', 'history', 'reposi
 /** Render the version control panel for one Session. */
 export function RepoAtelier({
   scopeId, sessionScope, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, refreshShortcut,
-  cache, workspaceKey, activityAt, refresh: hostRefresh, onTitleChange,
+  cache, workspaceKey, activityAt, refresh: hostRefresh, tokenPrefix, primitives, loadEditor, onTitleChange,
 }: RepoAtelierProps) {
   const initialGraphRevision = turnGraph?.scopeId === scopeId ? turnGraph.revision : 0
   const [initial] = useState(() => hydrateFromWorkspace(scopeId, cache, workspaceKey, initialGraphRevision))
@@ -2814,8 +2822,9 @@ export function RepoAtelier({
     lines: readingLines,
     search: fileSearch,
     access: fileAccess,
+    loadEditor,
     ignored: canIgnore ? { shown: showIgnored, onToggle: shown => { update({ showIgnored: shown }) } } : undefined,
-  }), [canIgnore, fileAccess, fileNode, fileRepo, openFile, readingLines, showIgnored, treeDirs, update])
+  }), [canIgnore, fileAccess, fileNode, fileRepo, loadEditor, openFile, readingLines, showIgnored, treeDirs, update])
 
   /** Load the next history page. */
   const loadMore = useCallback(async () => {
@@ -3371,6 +3380,7 @@ export function RepoAtelier({
     selectedActivity === null || activityRepo === undefined ? null
       : <ActivityDetail
         key={selectedActivity.key} row={selectedActivity} repository={activityRepo} memory={activityReading.current}
+        loadEditor={loadEditor}
         onReveal={revealActivity} api={api}
         display={state} onToggleWrap={wrap => { update({ wrap }) }} onSplitFits={setSplitFits} onFacts={setStepFacts}
         frame={codeFrame} folded={fileContext} layout={layoutMenu} onLeaveNav={leaveDetail}
@@ -3615,7 +3625,7 @@ export function RepoAtelier({
     </section>
   )
 
-  return (
+  const panel = (
     <div
       ref={rootRef}
       className="vcs-root"
@@ -3641,7 +3651,7 @@ export function RepoAtelier({
       {gitSelection && gitCurrent && (
         <GitViewPanel key={gitSelection.target.viewKey} selection={gitSelection} scopeId={scopeId}
           name={[...new Set([repoInfo?.name, checkedTrees[0].name])].filter(Boolean).join(' · ')}
-          initial={state} visible={visible} pictures={repoPictures} picturesChoice={picturesChoice} t={t} locale={locale}
+          initial={state} visible={visible} pictures={repoPictures} picturesChoice={picturesChoice} loadEditor={loadEditor} t={t} locale={locale}
           refresh={gitCurrent.refresh} hostRefresh={hostRefresh} confirming={confirmingGit} reviewStaged={gitCurrent.mode === 'review'}
           snapshotHead={actions.repoBusy || refreshing !== null ? null : snapshotHead}
           onBack={() => closeGitView(false)}
@@ -3839,4 +3849,8 @@ export function RepoAtelier({
       )}
     </div>
   )
+
+  return tokenPrefix !== undefined || primitives !== undefined
+    ? <AtelierProvider tokenPrefix={tokenPrefix} primitives={primitives}>{panel}</AtelierProvider>
+    : panel
 }

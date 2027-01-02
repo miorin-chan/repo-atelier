@@ -16,12 +16,10 @@ export const CONTEXT_STEP = 20
 /** Context lines Git and Jujutsu put around each change. */
 const DIFF_CONTEXT = 3
 
-/** Ranges kept per file, and files kept per node. */
-export const CONTEXT_RANGES_MAX = 64
-export const CONTEXT_FILES_MAX = 200
-
-/** A closed range of new-side line numbers. */
-export type LineRange = readonly [number, number]
+import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from '../state-schema.js'
+import type { LineRange } from '../state-schema.js'
+export { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges }
+export type { LineRange }
 
 /** The coordinates of one hunk a gap needs. */
 export interface HunkSpan {
@@ -92,22 +90,6 @@ export function diffGaps(hunks: readonly HunkSpan[], total: number | undefined):
 export function lastHunkLine(hunks: readonly HunkSpan[]): number {
   const last = hunks.at(-1)
   return last === undefined ? 0 : hunkBounds(last).newAfter - 1
-}
-
-/** Sort ranges and merge overlapping or adjacent ones. */
-export function normalizeRanges(ranges: readonly LineRange[]): LineRange[] {
-  const sorted = ranges
-    .filter(([start, end]) => Number.isInteger(start) && Number.isInteger(end) && start >= 1 && end >= start)
-    .sort((a, b) => a[0] - b[0])
-  return sorted.reduce<LineRange[]>((merged, range) => {
-    const previous = merged.at(-1)
-    if (previous !== undefined && range[0] <= previous[1] + 1) {
-      merged[merged.length - 1] = [previous[0], Math.max(previous[1], range[1])]
-    } else {
-      merged.push(range)
-    }
-    return merged
-  }, [])
 }
 
 /**

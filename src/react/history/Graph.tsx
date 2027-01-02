@@ -23,7 +23,7 @@ import {
 import type { GraphLayout, GraphLink } from './layout.js'
 import { rowTop, stretchLane } from './rows.js'
 import type { RowGap } from './rows.js'
-import { tokenVar } from '../theme.js'
+import { useTokenVar } from '../theme.js'
 
 // `graphWidth`, `buildPathD` and the lane constants are re-exported so the
 // history view can take its whole graph API from this module.
@@ -68,6 +68,7 @@ export function Graph({
   highlightStash = false,
   rowHeight = DEFAULT_ROW_HEIGHT,
 }: GraphProps) {
+  const tv = useTokenVar()
   const paths = layout?.paths ?? []
   const links = layout?.links ?? []
   const dots = layout?.dots ?? []
@@ -102,10 +103,10 @@ export function Graph({
       if (bounds.maxY < visibleStartRow - 1 || bounds.minY > visibleEndRow + 1) continue
       const path = paths[i]
       visible.push({ key: i, d: pathDs[i],
-        color: path.neutral ? tokenVar('alias-border-l2') : resolveColor(path.color), dashed: path.dashed === true })
+        color: path.neutral ? tv('alias-border-l2') : resolveColor(path.color), dashed: path.dashed === true })
     }
     return visible
-  }, [pathDs, pathBounds, paths, visibleStartRow, visibleEndRow])
+  }, [pathDs, pathBounds, paths, visibleStartRow, visibleEndRow, tv])
 
   const visibleLinks = useMemo(() => {
     const visible: {
@@ -136,11 +137,11 @@ export function Graph({
       index: visibleStartRow + offset,
       center: dot.center,
       color: dot.type === 'stash' && highlightStash ? 'var(--vcs-state-stash)'
-        : dot.neutral ? tokenVar('alias-label-tertiary') : resolveColor(dot.color),
+        : dot.neutral ? tv('alias-label-tertiary') : resolveColor(dot.color),
       type: dot.type,
       selected: visibleStartRow + offset === selectedIndex,
     }])
-  }, [dots, highlightStash, visibleStartRow, visibleEndRow, selectedIndex])
+  }, [dots, highlightStash, visibleStartRow, visibleEndRow, selectedIndex, tv])
 
   if (visibleEndRow <= visibleStartRow || width <= 0) return null
 
@@ -194,7 +195,7 @@ export function Graph({
               case 'working':
               case 'merge':
                 return <circle className={`vcs-graph-dot vcs-graph-dot-${dot.type}`} cx={cx} cy={cy}
-                  r={dot.type === 'merge' ? DOT_RADIUS : HEAD_DOT_RADIUS} fill={tokenVar('alias-bg-base')} stroke={dot.color} />
+                  r={dot.type === 'merge' ? DOT_RADIUS : HEAD_DOT_RADIUS} fill={tv('alias-bg-base')} stroke={dot.color} />
               case 'burst':
                 return <>
                   <circle className="vcs-graph-dot vcs-graph-dot-burst" cx={cx} cy={cy} r={DOT_RADIUS + 2.5} stroke={dot.color} />

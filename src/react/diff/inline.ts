@@ -11,18 +11,10 @@
 
 import type { HighlightSpan } from '../primitives.js'
 
-/**
- * How the one-column layout draws a rewritten line: `auto` merges it into one
- * line when the change is local, `lines` always keeps the deletion and the
- * addition apart, and `inline` merges every pair.
- */
-export const DIFF_STYLES = ['auto', 'lines', 'inline'] as const
-export type DiffStyle = typeof DIFF_STYLES[number]
-
-/** Whether a stored value names a diff style. */
-export function isDiffStyle(value: unknown): value is DiffStyle {
-  return (DIFF_STYLES as readonly unknown[]).includes(value)
-}
+import { DIFF_STYLES, isDiffStyle } from '../state-schema.js'
+import type { DiffStyle } from '../state-schema.js'
+export { DIFF_STYLES, isDiffStyle }
+export type { DiffStyle }
 
 /** A run of a rewritten line's text. */
 export interface InlineSegment {

@@ -151,45 +151,50 @@ async function settle() {
   for (let i = 0; i < 6; i += 1) await Promise.resolve()
 }
 
+/** Build a minimal JSON `Response` for mocked `fetchImpl` calls. */
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
 test('the turn-summary store caches resolved turns, remembers missing ones, and retries transient failures', async () => {
   const calls = []
   let failNetworkOnce = true
   const store = createTurnSummaryStore({
     maxIdle: 2,
-    createApiImpl: scopeId => ({
-      async turn(turn, seq) {
-        calls.push([scopeId, turn, seq])
-        if (turn === 1) {
-          return {
-            turn: 1,
-            head: { kind: 'branch', name: 'main' },
-            changed: 2,
-            added: 15,
-            deleted: 4,
-          }
-        }
-        if (turn === 2) {
-          const err = new Error('gone')
-          err.code = 'not-found'
-          err.status = 404
-          throw err
-        }
-        if (turn === 3 && failNetworkOnce) {
-          failNetworkOnce = false
-          const err = new Error('offline')
-          err.code = 'network'
-          err.status = 0
-          throw err
-        }
-        return {
-          turn,
-          head: { kind: 'branch', name: `branch-${turn}` },
-          changed: 1,
-          added: turn,
-          deleted: 0,
-        }
-      },
-    }),
+    fetchImpl: async url => {
+      const parsed = new URL(url, 'http://localhost')
+      assert.equal(parsed.pathname, '/api/vcs.turn')
+      const scopeId = parsed.searchParams.get('scopeId')
+      const turn = Number(parsed.searchParams.get('turn'))
+      const seq = parsed.searchParams.has('seq') ? Number(parsed.searchParams.get('seq')) : undefined
+      calls.push([scopeId, turn, seq])
+      if (turn === 1) {
+        return jsonResponse({
+          turn: 1,
+          head: { kind: 'branch', name: 'main' },
+          changed: 2,
+          added: 15,
+          deleted: 4,
+        })
+      }
+      if (turn === 2) {
+        return jsonResponse({ error: { code: 'not-found', message: 'gone' } }, 404)
+      }
+      if (turn === 3 && failNetworkOnce) {
+        failNetworkOnce = false
+        throw new TypeError('offline')
+      }
+      return jsonResponse({
+        turn,
+        head: { kind: 'branch', name: `branch-${turn}` },
+        changed: 1,
+        added: turn,
+        deleted: 0,
+      })
+    },
   })
 
   let notified = 0
@@ -252,28 +257,26 @@ test('the turn-summary store aborts an in-flight read when its last banner unmou
   let aborted = false
   let requests = 0
   const store = createTurnSummaryStore({
-    createApiImpl: () => ({
-      turn(_turn, _seq, signal) {
-        requests += 1
-        if (requests === 1) {
-          return new Promise((_, reject) => {
-            signal.addEventListener('abort', () => {
-              aborted = true
-              const err = new Error('aborted')
-              err.name = 'AbortError'
-              reject(err)
-            })
+    fetchImpl: (_url, init) => {
+      requests += 1
+      if (requests === 1) {
+        return new Promise((_, reject) => {
+          init.signal.addEventListener('abort', () => {
+            aborted = true
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
           })
-        }
-        return Promise.resolve({
-          turn: 5,
-          head: { kind: 'workingCopy', changeId: 'zyxw9876' },
-          changed: 1,
-          added: 6,
-          deleted: 2,
         })
-      },
-    }),
+      }
+      return Promise.resolve(jsonResponse({
+        turn: 5,
+        head: { kind: 'workingCopy', changeId: 'zyxw9876' },
+        changed: 1,
+        added: 6,
+        deleted: 2,
+      }))
+    },
   })
 
   const off = store.subscribe('s2', 5, 50, () => {})
@@ -308,15 +311,14 @@ test('the turn-summary store marks empty 200 payloads missing and malformed 200 
     { turn: 13, head: null, changed: null, added: null, deleted: null, graphs: 'bad' },
   ]
   const store = createTurnSummaryStore({
-    createApiImpl: () => ({
-      async turn(turn) {
-        const count = (attempts.get(turn) ?? 0) + 1
-        attempts.set(turn, count)
-        if (turn === 10) return { turn: 10, head: null, changed: null, added: null, deleted: null }
-        if (count === 1) return invalidPayloads[turn - 20]
-        return { turn, head: { kind: 'branch', name: `fixed-${turn}` }, changed: 1, added: 2, deleted: 0 }
-      },
-    }),
+    fetchImpl: async url => {
+      const turn = Number(new URL(url, 'http://localhost').searchParams.get('turn'))
+      const count = (attempts.get(turn) ?? 0) + 1
+      attempts.set(turn, count)
+      if (turn === 10) return jsonResponse({ turn: 10, head: null, changed: null, added: null, deleted: null })
+      if (count === 1) return jsonResponse(invalidPayloads[turn - 20])
+      return jsonResponse({ turn, head: { kind: 'branch', name: `fixed-${turn}` }, changed: 1, added: 2, deleted: 0 })
+    },
   })
 
   // Legitimate empty non-repo turn payload is permanent missing and not retried.

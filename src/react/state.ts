@@ -8,19 +8,27 @@
  * error. Row keys left over from the old file-list model are dropped on read.
  */
 
-import { isRowKey } from './detail/tree.js'
-import { sanitizeTreeDirs } from './detail/browse.js'
-import { CONTEXT_FILES_MAX, CONTEXT_RANGES_MAX, normalizeRanges } from './diff/context.js'
-import type { LineRange } from './diff/context.js'
-import { isDiffStyle } from './diff/inline.js'
-import type { DiffStyle } from './diff/inline.js'
-import { isActivityEntryKey, isActivityEventKey, isActivityStopKey } from './history/activity-model.js'
-import { stashSha } from './stash.js'
-import { isBatchSyncMode } from './sync.js'
-import type { BatchSyncMode } from './sync.js'
-import { COLUMN_MIN, PANEL_LAYOUTS } from './columns.js'
-import type { PanelLayout } from './columns.js'
-import { NO_LIST_FILTERS, restoreListFilters, type ListFilters } from './overview/filters.js'
+import {
+  COLUMN_MIN,
+  CONTEXT_FILES_MAX,
+  CONTEXT_RANGES_MAX,
+  isActivityEntryKey,
+  isActivityEventKey,
+  isActivityStopKey,
+  isBatchSyncMode,
+  isDiffStyle,
+  isRecord,
+  isRowKey,
+  NO_LIST_FILTERS,
+  normalizeRanges,
+  PANEL_LAYOUTS,
+  restoreListFilters,
+  sanitizeTreeDirs,
+  stashSha,
+} from './state-schema.js'
+import type { BatchSyncMode, DiffStyle, LineRange, ListFilters, PanelLayout } from './state-schema.js'
+
+export { isRecord }
 
 /** Prefix that keeps this plugin's keys apart from any other tab state. */
 const KEY_PREFIX = 'vcs:'
@@ -189,11 +197,6 @@ export function defaultState(): PanelState {
 /** Clamp a finite number into a range. */
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value))
-}
-
-/** Whether a value is a non-null object to read fields from. */
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object'
 }
 
 /** A non-empty string, or null. */

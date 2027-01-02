@@ -17,11 +17,10 @@ export type SyncMenuAction = 'fetch' | 'pull' | 'pull-rebase' | 'push'
 /** Any batch write started from the "All repositories" sync control. */
 export type BatchSyncAction = 'sync' | SyncMenuAction
 
-/**
- * The batch sync's remembered left-click action (DESIGN.md, 仓库行的同步与平铺列同步).
- * Rebase rewrites local commits, so it only ever runs once from the menu.
- */
-export type BatchSyncMode = 'sync' | 'fetch' | 'pull' | 'push'
+import { BATCH_SYNC_MODES, isBatchSyncMode } from './state-schema.js'
+import type { BatchSyncMode } from './state-schema.js'
+export { BATCH_SYNC_MODES, isBatchSyncMode }
+export type { BatchSyncMode }
 
 /** Locale keys of one narrowed scope. */
 export interface BatchRuleKeys {
@@ -46,14 +45,6 @@ export const BATCH_RULE_KEYS: Readonly<Record<RepositoryRule, BatchRuleKeys>> = 
     scope: 'all.scopeClean', choose: 'all.scopeToClean', result: 'all.cleanResult', menu: 'all.menuScopeClean', empty: 'all.noCleanTargets',
   },
 })
-
-/** The left-click actions in the batch menu's order. */
-export const BATCH_SYNC_MODES: readonly BatchSyncMode[] = Object.freeze(['sync', 'fetch', 'pull', 'push'])
-
-/** Whether a menu action is a left-click mode rather than a one-off command. */
-export function isBatchSyncMode(action: string): action is BatchSyncMode {
-  return (BATCH_SYNC_MODES as readonly string[]).includes(action)
-}
 
 /** Locale keys of one left-click mode: its menu item and its button's accessible name. */
 export const BATCH_MODE_KEYS: Readonly<Record<BatchSyncMode, { readonly menu: string, readonly button: string }>> = Object.freeze({

@@ -279,7 +279,7 @@ test('view labels stay short enough for the Sidebar chip', () => {
 })
 
 test('every locale module defines each key at most once', () => {
-  const dir = fileURLToPath(new URL('../src/react/locales', import.meta.url))
+  const dir = fileURLToPath(new URL('../src/react/locales/own', import.meta.url))
   for (const locale of LOCALES) {
     const source = readFileSync(join(dir, `${locale}.ts`), 'utf8')
     const seen = new Set()

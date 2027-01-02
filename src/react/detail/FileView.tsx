@@ -17,11 +17,10 @@ import { toLineFeeds, withLineEnding } from '../../core/edit.js'
 import type { EditableFile } from '../../core/edit.js'
 import type { Api, ApiFailure, DiffTarget } from '../api.js'
 import { diskChange, isDraftStored, readDraft, subscribeDrafts, useDraftPaths, writeDraft } from '../drafts.js'
-import { createEditor } from '../editor/codemirror.js'
-import type { TextEditor } from '../editor/editor.js'
+import type { CreateEditor, TextEditor } from '../editor/editor.js'
 import { errorMessage, shortSha } from '../format.js'
 import { checkoutFailure, retiredWrite } from '../writeProtection.js'
-import { languageForPath, useCodeHighlighter } from '../primitives.js'
+import { useCodeHighlighter, useLanguageForPath } from '../primitives.js'
 import type { Translate } from '../translate.js'
 import { Button } from '../ui.jsx'
 import { changeMarks } from './browse.js'
@@ -90,6 +89,8 @@ export interface FileViewProps {
   lines: ReadingLines
   /** Write the file on disk; absent where this node's file takes no edits. */
   onSave: ((file: EditableFile) => Promise<SaveOutcome>) | undefined
+  /** Lazy loader for the text editor factory; defaults to dynamically importing CodeMirror. */
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   /** Show the change at one line in the change tree. */
   onShowChange: (line: number) => void
   onLeave: () => void
@@ -105,6 +106,11 @@ type Conflict = { kind: 'changed', disk: EditableFile } | { kind: 'gone' }
 type Place = { line: number, top?: number | undefined } | 'none' | 'waiting'
 
 const NO_CHANGE: readonly VcsTextDiff['hunks'][number][] = []
+
+const defaultLoadEditor = (): Promise<CreateEditor> =>
+  import('../editor/codemirror.js').then(module => module.createEditor)
+
+const editorLoaders = new WeakMap<() => Promise<CreateEditor>, CreateEditor>()
 
 /** The editor's own strings, by the phrase it asks for. */
 function editorPhrases(t: Translate): Record<string, string> {
@@ -135,7 +141,7 @@ function editorPhrases(t: Translate): Record<string, string> {
 /** Render the opened file's text, or what stands in its place. */
 export function FileView({
   api, repo, version, path, freshness, refusal, allChanged, diffTargets, changeSource, wrap, lines,
-  onSave, onShowChange, onLeave, onFacts, control, focusHolder, t,
+  onSave, loadEditor, onShowChange, onLeave, onFacts, control, focusHolder, t,
 }: FileViewProps) {
   const writable = onSave !== undefined && version.scope !== 'index'
   const [opened, setOpened] = useState<OpenedFile | null>(null)
@@ -150,6 +156,36 @@ export function FileView({
   const editorRef = useRef<TextEditor | null>(null)
   /** The file on disk the text is an edit of. */
   const baseRef = useRef<EditableFile | null>(null)
+  const loader = loadEditor ?? defaultLoadEditor
+  const [editorState, setEditorState] = useState<{
+    loader: () => Promise<CreateEditor>
+    create: CreateEditor | null
+    error: boolean
+  }>(() => ({ loader, create: editorLoaders.get(loader) ?? null, error: false }))
+  const createEditorFn = editorState.loader === loader ? editorState.create : (editorLoaders.get(loader) ?? null)
+  const editorError = editorState.loader === loader ? editorState.error : false
+
+  useEffect(() => {
+    const cached = editorLoaders.get(loader)
+    if (cached !== undefined) {
+      setEditorState(prev => (prev.loader === loader && prev.create === cached && !prev.error
+        ? prev
+        : { loader, create: cached, error: false }))
+      return undefined
+    }
+    let active = true
+    setEditorState(prev => (prev.loader === loader && prev.create === null && !prev.error
+      ? prev
+      : { loader, create: null, error: false }))
+    loader().then(factory => {
+      if (typeof factory !== 'function') throw new TypeError('Editor loader did not return a function.')
+      editorLoaders.set(loader, factory)
+      if (active) setEditorState({ loader, create: factory, error: false })
+    }).catch(() => {
+      if (active) setEditorState({ loader, create: null, error: true })
+    })
+    return () => { active = false }
+  }, [attempt, loader])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -199,7 +235,8 @@ export function FileView({
     const count = diskText.split('\n').length - (diskText.endsWith('\n') ? 1 : 0)
     return { changed: new Set(Array.from({ length: count }, (_, at) => at + 1)), deletedBefore: new Set() }
   }, [allChanged, diskText, hunks])
-  const highlight = useCodeHighlighter(languageForPath(path))
+  const languageOf = useLanguageForPath()
+  const highlight = useCodeHighlighter(languageOf(path))
 
   // The line to open at: the one the file was last read at, carried to this version.
   const lineKey = readingLineKey(repo, path, version)
@@ -293,14 +330,14 @@ export function FileView({
 
   // One editor for as long as the text stays of one kind; a new reading updates it in place.
   useLayoutEffect(() => {
-    if (mode === null) return undefined
+    if (mode === null || createEditorFn === null) return undefined
     const { opened: current, ...settings } = latest.current
     if (hostRef.current === null || current === null) return undefined
     const draft = current.kind === 'edit' ? readDraft(repo, path) : undefined
     const base = current.kind === 'edit' ? draft?.file ?? current.file : null
     const text = base?.text ?? (current.kind === 'read' && current.content.kind === 'text' ? toLineFeeds(current.content.text) : '')
     baseRef.current = base
-    const editor = createEditor({
+    const editor = createEditorFn({
       parent: hostRef.current,
       text,
       readOnly: base === null,
@@ -339,7 +376,7 @@ export function FileView({
       baseRef.current = null
       editor.destroy()
     }
-  }, [focusHolder, lineKey, lines, mode, path, place, repo, showPlace, t])
+  }, [createEditorFn, focusHolder, lineKey, lines, mode, path, place, repo, showPlace, t])
 
   useLayoutEffect(() => { editorRef.current?.configure({ marks }) }, [marks])
   useLayoutEffect(() => { editorRef.current?.configure({ highlight }) }, [highlight])
@@ -468,6 +505,15 @@ export function FileView({
     }
     return <p className="vcs-file-status">{message}</p>
   }
+  if (editorError) {
+    return (
+      <p className="vcs-file-status" role="alert">
+        {t('browse.fileError')}
+        <Button onClick={retry}>{t('error.retry')}</Button>
+      </p>
+    )
+  }
+  if (createEditorFn === null) return <p className="vcs-file-status vcs-skeleton" aria-busy="true">{t('browse.loadingFile')}</p>
   return (
     <div className="vcs-file-view">
       {conflict === null ? null : (

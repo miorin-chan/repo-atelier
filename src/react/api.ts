@@ -17,7 +17,6 @@ import type { ChangeCommand } from '../core/change.js'
 import type {
   OperationDetail, OperationPage, OperationQuery, OperationView, RecoveryImpact, RecoveryQuery, RecoveryResult, RecoveryWrite,
 } from '../core/operations.js'
-import type { MergeReason } from '../core/errors.js'
 import { REVISION_BLOCKS, type RevisionImpact, type RevisionPoint, type RevisionQuery, type RevisionResult, type RevisionWrite } from '../core/revision.js'
 import type {
   BranchManagementRequest, BranchManagementResult, MergeChoice, MergeOutcome, RefIdentity, RefListing, RefQuery,
@@ -58,16 +57,27 @@ import type {
 import type { DiffHunk } from '../core/diff.js'
 import type { EditableFile, SavedFile } from '../core/edit.js'
 import type { FileAction, FileAnswer } from '../core/files.js'
-import { UNRECORDED_SAMPLE_MAX } from '../core/files.js'
+import {
+  ApiError,
+  decodeJsonResponse,
+  failureOf,
+  getJson,
+  isAborted,
+  queryString,
+  toAbortError,
+} from './transport.js'
+import type { ApiFailure, QueryParam, QueryParams } from './transport.js'
+import { isRecord } from './state-schema.js'
+
+export { ApiError, failureOf, queryString }
+export type { ApiFailure, QueryParam, QueryParams }
 import type { ContentSearchAnswer } from '../core/content-search.js'
 import type { FetchAnswer } from '../core/fetch-schedule.js'
 import type { OverviewRepository } from './overview/model.js'
 import type { DiscoveryTruncation } from '../core/repository-config-limits.js'
-import type { StashBlockInfo, StashCheck, StashDetailAnswer, StashEntry, StashMode, StashPaths, StashRequest, StashResult } from '../core/stash-types.js'
+import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../core/stash-types.js'
 import type { FileEntry, StatusBranch, StatusGroups as LibStatusGroups } from '../core/status.js'
 import type { GitUpdate, VcsCapabilities, VcsRange } from '../core/capabilities.js'
-import { stashFailureFields } from './stash.js'
-import { isRecord } from './state.js'
 
 export type {
   BranchesAnswer,
@@ -86,83 +96,6 @@ export type {
 }
 
 export type { ChangeCommand }
-
-/** The parts of a thrown failure the panel reads. */
-export interface ApiFailure {
-  readonly name?: string
-  readonly code?: string
-  readonly message?: string
-  readonly status?: number
-  readonly currentRef?: string | null
-  readonly currentHead?: string | null
-  readonly mergeReason?: MergeReason
-  /** Present when a targeted pull fetched the branch but did not confirm a successful merge. */
-  readonly fetched?: string | null
-  /** The file or directory the Host names as the reason. */
-  readonly path?: string
-  /** Original relative paths of retained deletions, when available. */
-  readonly paths?: string[]
-  readonly affectedWorkspaces?: string[]
-  /** The host verified a completed snapshot before a later step failed. */
-  readonly snapshotRecorded?: true
-  readonly stashBlock?: StashBlockInfo
-  readonly stashPaths?: StashPaths
-}
-
-/**
- * Read a caught value as a failure.
- *
- * The value is thrown by the transport, a JSON decode, or the Host's error
- * response; the panel only ever inspects these fields.
- */
-export function failureOf(error: unknown): ApiFailure {
-  return typeof error === 'object' && error !== null ? error as ApiFailure : {}
-}
-
-/** A failed Host request with its stable error code. */
-export class ApiError extends Error {
-  /** Host error code. */
-  readonly code: string
-  /** HTTP status. */
-  readonly status: number
-  readonly currentRef?: string | null
-  readonly currentHead?: string | null
-  readonly mergeReason?: MergeReason
-  readonly fetched?: string | null
-  readonly path?: string
-  readonly paths?: string[]
-  readonly affectedWorkspaces?: string[]
-  readonly snapshotRecorded?: true
-  readonly stashBlock?: StashBlockInfo
-  readonly stashPaths?: StashPaths
-
-  constructor(code: string, message: string, status: number, error?: Record<string, unknown>) {
-    super(message)
-    this.name = 'ApiError'
-    this.code = code
-    this.status = status
-    if (error?.snapshotRecorded === true) this.snapshotRecorded = true
-    if (code === 'worktree-protected' && Array.isArray(error?.affectedWorkspaces)) {
-      this.affectedWorkspaces = error.affectedWorkspaces.filter(name => typeof name === 'string' && name !== '')
-    }
-    if (typeof error?.path === 'string') this.path = error.path
-    if (code === 'worktree-trash' && Array.isArray(error?.paths)) {
-      this.paths = error.paths.slice(0, UNRECORDED_SAMPLE_MAX).filter((path): path is string => typeof path === 'string' && path !== '')
-    }
-    if (typeof error?.currentRef === 'string' || error?.currentRef === null) this.currentRef = error.currentRef
-    if (typeof error?.currentHead === 'string' || error?.currentHead === null) this.currentHead = error.currentHead
-    const reason = error?.mergeReason
-    if (reason === 'conflict' || reason === 'ff-only' || reason === 'verify-signatures') this.mergeReason = reason
-    if (typeof error?.fetched === 'string' || error?.fetched === null) this.fetched = error.fetched
-    Object.assign(this, stashFailureFields(error))
-  }
-}
-
-/** One query value a request may carry. */
-export type QueryParam = string | number | string[] | undefined | null
-
-/** Query values by name. */
-export type QueryParams = Record<string, QueryParam>
 
 /** Injection seams and the Session identity a request scope uses. */
 export interface ApiOptions {
@@ -637,30 +570,6 @@ export interface Api {
   worktree(repo: string, request: WorktreeRequest): Promise<{ path: string }>
 }
 
-/** Build the query string for one request. */
-export function queryString(params: QueryParams): string {
-  const search = new URLSearchParams()
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null) continue
-    if (Array.isArray(value)) {
-      for (const item of value) search.append(key, item)
-    } else search.set(key, String(value))
-  }
-  const text = search.toString()
-  return text === '' ? '' : `?${text}`
-}
-
-/** Whether an async failure came from an AbortSignal cancellation. */
-function isAborted(error: unknown, signal?: AbortSignal): boolean {
-  return failureOf(error).name === 'AbortError' || signal?.aborted === true
-}
-
-/** Normalize a cancelled request to an `AbortError`. */
-function toAbortError(error: unknown): unknown {
-  if (failureOf(error).name === 'AbortError') return error
-  return new DOMException('The request was aborted.', 'AbortError')
-}
-
 function workspaceNames(names: unknown): boolean {
   return Array.isArray(names) && names.every(name => typeof name === 'string' && name !== '')
 }
@@ -894,29 +803,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
   )
 
   /** Decode one Host answer, turning a non-2xx status into an {@link ApiError}. */
-  async function decode(response: Response, signal?: AbortSignal, writing = false): Promise<Record<string, unknown>> {
-    let body: unknown = null
-    let bodyFailed = false
-    try {
-      body = await response.json()
-    } catch (error) {
-      if (isAborted(error, signal)) throw toAbortError(error)
-      // A body-less failure still carries its HTTP status.
-      bodyFailed = true
-    }
-    if (signal?.aborted === true) throw toAbortError(signal.reason)
-    if (!response.ok) {
-      const error = isRecord(body) ? body.error : undefined
-      const code = isRecord(error) && typeof error.code === 'string' ? error.code : 'internal'
-      const message = isRecord(error) && typeof error.message === 'string' ? error.message : `Request failed (${response.status}).`
-      const details = isRecord(error) ? { ...error, snapshotRecorded: writing && error.snapshotRecorded === true } : undefined
-      throw new ApiError(code, message, response.status, details)
-    }
-    if (bodyFailed || body === null || typeof body !== 'object') {
-      throw new ApiError('internal', 'The version control response could not be read.', response.status)
-    }
-    return body as Record<string, unknown>
-  }
+  const decode = decodeJsonResponse
 
   /** Send one GET request with standard credentials, caching, and abort normalization. */
   async function rawGet(path: string, params: QueryParams, signal?: AbortSignal): Promise<Response> {
@@ -936,9 +823,9 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
 
   /** One JSON read. */
   async function get<T>(path: string, params: QueryParams, signal?: AbortSignal): Promise<T> {
-    const response = await rawGet(path, params, signal)
+    const query = view ? gitViewQuery(view.target, view.status, path, params) : params
     try {
-      const result = await decode(response, signal)
+      const result = await getJson<Record<string, unknown>>(path, { scopeId, ...query }, { fetchImpl, base, signal })
       if (view && (typeof result.viewKey !== 'string' || !result.viewKey || (view.target.viewKey && result.viewKey !== view.target.viewKey)
         || (path === '/api/vcs.status' && (!isRecord(result.repo) || result.repo.path !== view.target.root)))) {
         throw new ApiError('not-a-repo', 'The selected checkout is no longer available.', 400)

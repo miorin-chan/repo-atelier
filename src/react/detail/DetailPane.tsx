@@ -44,6 +44,7 @@ import { ChangeTree } from './ChangeTree.jsx'
 import type { CodeFrameSlot } from './CodeFrame.jsx'
 import type { FileVersion } from './browse.js'
 import { DraftDot } from './FileTree.jsx'
+import type { CreateEditor } from '../editor/editor.js'
 import { FilePane } from './FilePane.jsx'
 import type { FileAccess, FilePaneControl, IgnoredFiles, OpenFile } from './FilePane.jsx'
 import { readingLineKey } from './reading-line.js'
@@ -371,6 +372,7 @@ export interface FileLayer {
   /** What the finder looks for, kept while the timeline moves. */
   search: MutableRefObject<string>
   access: FileAccess
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   /** Absent where nobody can tell which files are ignored. */
   ignored?: IgnoredFiles | undefined
 }
@@ -843,6 +845,7 @@ export function DetailPane({
       versionLabel={inspectOnly ? shortSha(commitRev) : versionLabel}
       checkingIndex={index && statusState === 'loading'}
       access={inspectOnly || index ? { kind: 'read' } : files.access}
+      loadEditor={files.loadEditor}
       conflictFiles={conflictFiles}
       freshness={freshness}
       file={openFile}

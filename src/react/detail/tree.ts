@@ -129,8 +129,8 @@ interface FileNode {
 
 type TreeNode = DirNode | FileNode
 
-/** Keys of rows the current layouts can persist. */
-const ROW_KEY = /^(?:staged|unstaged|merged|merged-dir|commit|stash|stash-dir|stash-untracked)\|/u
+import { isRowKey } from '../state-schema.js'
+export { isRowKey }
 
 /**
  * The key of one tree row: a group key, a directory path without a trailing
@@ -143,14 +143,6 @@ export function dirKey(group: string, path: string): string {
 /** The key of one file row, which is also its comparison's section key. */
 export function sectionKey(group: string, path: string): string {
   return `${group}|${path}`
-}
-
-/**
- * Whether a persisted key still addresses a row of this model. Older sessions
- * keyed untracked files by an `untracked|` group, which no longer exists.
- */
-export function isRowKey(key: unknown): boolean {
-  return typeof key === 'string' && ROW_KEY.test(key)
 }
 
 /**

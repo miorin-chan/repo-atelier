@@ -10,7 +10,7 @@
  * (which columns it shows, their widths, and display toggles).
  */
 
-import type { LineRange } from './diff/context.js'
+import type { LineRange } from './state-schema.js'
 import { clearPendingCommands } from './commands.js'
 import {
   loadState, sanitizeState, saveState, WORKING_COPY, WORKTREE, worktreePath,

@@ -6,6 +6,7 @@ import { WORKING_TREE_NODE } from '../core/nodes.js'
 import { failureOf } from './api.js'
 import type { Api, ApiFailure, StatusData } from './api.js'
 import type { CodeFrameSlot } from './detail/CodeFrame.jsx'
+import type { CreateEditor } from './editor/editor.js'
 import { DetailPane } from './detail/DetailPane.jsx'
 import type { DetailPaneControl, DetailPaneProps, FileLayer } from './detail/DetailPane.jsx'
 import type { DiffDisplay } from './detail/DiffRenderMenu.jsx'
@@ -49,6 +50,7 @@ interface Props extends Pick<DetailPaneProps, 'display' | 'onToggleWrap' | 'onSp
   onSettled: (hasRows: boolean) => void
   control: MutableRefObject<DetailPaneControl | null>
   frame: CodeFrameSlot
+  loadEditor?: (() => Promise<CreateEditor>) | undefined
   memory: GitDetailMemory
   showStaged: number
 }
@@ -164,10 +166,10 @@ function GitNode(props: Props) {
     if (retired) remember({ open: null })
   }, [retired, remember])
   const files = useMemo<FileLayer>(() => ({
-    node, open, dirs: treeDirs, lines, search, access: { kind: 'read' },
+    node, open, dirs: treeDirs, lines, search, access: { kind: 'read' }, loadEditor: props.loadEditor,
     onOpen: next => { remember({ open: next, reviewPath: next?.path ?? live.current.reviewPath }) },
     onDirs: next => { remember({ treeDirs: next }) },
-  }), [lines, node, open, remember, search, treeDirs])
+  }), [lines, node, open, props.loadEditor, remember, search, treeDirs])
   const { children, notices, retry } = useUntracked(api, root, status, revision, reading)
   const notes = Object.entries(notices).map(([key, notice]) => reading.dirs[key] && (
     <p key={key} className="vcs-note" role="alert">

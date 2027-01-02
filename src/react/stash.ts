@@ -31,10 +31,8 @@ export function stashNode(sha: string): string {
   return `stash:${sha}`
 }
 
-export function stashSha(node: unknown): string | null {
-  if (typeof node !== 'string') return null
-  return /^stash:([0-9a-f]{40}|[0-9a-f]{64})$/u.exec(node)?.[1] ?? null
-}
+import { stashSha } from './state-schema.js'
+export { stashSha }
 
 export const STASH_BLOCK_COPY: Readonly<Record<StashBlock, string>> = {
   operation: 'stash.blockOperation',
