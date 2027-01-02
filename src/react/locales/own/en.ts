@@ -28,7 +28,6 @@ const dictionary: LocaleDict = Object.freeze({
   "gitView.refs": "Local branches and tags",
   "gitView.retry": "Check again",
   "snapshot.note": "@ shows the last snapshot. Files on disk may have changed.",
-  "snapshot.migration": "This repository now uses Jujutsu. Automatic snapshots of @ are paused until you confirm the migration in Manage repositories.",
   "snapshot.read": "View recorded @",
   "snapshot.mixed": "Refresh still snapshots pure Jujutsu workspaces.",
   "snapshot.refreshMixed": "Refresh and snapshot only pure Jujutsu workspaces",

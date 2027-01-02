@@ -76,16 +76,14 @@ DeepSeek Harness 的会话侧栏与全局工作台使用同一套面板，其他
 同样单选时，注册 `/api/vcs.revision` 的 `GET` 和 `POST` 后，可复制、前后插入、
 变基、压入、按文件拆分、反向应用或放弃变更。
 注册 `/api/vcs.snapshot` 的 `GET` 和 `POST`，供自动和手动记录共用。
-打开会话面板或隐藏后重开时，若只勾选会话所在的共置工作区且没有 `pendingGitMigration` 标记，
-面板自动检查，通过后记录到 `@`。
+打开会话面板或隐藏后重开时，若只勾选会话所在的共置工作区，面板自动检查，通过后记录到 `@`。
 手动记录适用于两种作用域，需用户确认。共置工作区刷新和回合结束仅读取已记录的 `@`。
 请透传描述预检的 `action=describe` 与错误应答中的 `error.snapshotRecorded`。
 会更新共置检出的写入先检查整个 Git 索引。
 有暂存时仍可复制或反向应用变更，详见[写入保护](DESIGN.md#共置工作区的写入保护)。
 注册 `/api/vcs.name` 的两种方法后，通过影响检查的命名操作可在多选时执行。
 
-请透传发现配置中的 `migration.gitPaths` 和仓库列表中的 `pendingGitMigration`。
-用户确认迁移时，随配置版本和发现规则提交 `migrate: true`，详见[请求约定](IMPLEMENTATION.md)。
+详见[请求约定](IMPLEMENTATION.md)。
 
 注册 `GET /api/vcs.operations` 和 `GET /api/vcs.operation` 后，
 面板根据 `capabilities.operationHistory` 读取 Git 引用日志或 Jujutsu 操作日志。

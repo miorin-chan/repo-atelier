@@ -2,7 +2,7 @@
  * Repo Atelier's repository management dialog.
  *
  * Delegates shared `.kanon/repositories.json` editing, preview, discovered-list
- * display, legacy config migration, and container-grouped unlisted scan
+ * display, and container-grouped unlisted scan
  * to `@miorin/workspace-repositories/react`, while appending Repo Atelier's
  * `batchConcurrency` slider.
  */

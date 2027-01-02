@@ -506,7 +506,7 @@ function RepoAtelierSession({
   const workingCopyId = workingCopy?.commitId
   const revisionMenus = visible && !allScope && !tiled && repositoryReady && commitBased && state.repo !== null
   const entryCheckout = revisionMenus && checkedPaths.length === 1 && checkedPaths[0] === state.repo
-  const openingCheckout = entryCheckout && sessionScope === true && repoInfo?.enclosing === true && !repoInfo.pendingGitMigration
+  const openingCheckout = entryCheckout && sessionScope === true && repoInfo?.enclosing === true
   const entryHead = entryCheckout && status.status === 'ready'
     && !waitingForRepositories && settledStatusKey === statusKey && workingCopyId && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u.test(workingCopyId)
     ? workingCopyId : null
@@ -1539,15 +1539,6 @@ function RepoAtelierSession({
         <p className="vcs-note" role="alert">
           {errorMessage(t, status.error)}{' '}
           <button type="button" className="vcs-button" onClick={() => advanceBackground(['working'])}>{t('error.retry')}</button>
-        </p>
-      ) : null}
-      {revisionMenus && repoInfo?.pendingGitMigration ? (
-        <p className="vcs-note" data-snapshot-migration="">
-          {t('snapshot.migration')}{' '}
-          <Button size="sm" variant="outline" onClick={event => {
-            const trigger = event.currentTarget
-            setRepositoryManagement({ scopeId, restoreFocus: () => trigger.focus({ preventScroll: true }) })
-          }}>{t('repositoryConfig.manage')}</Button>
         </p>
       ) : null}
       {colocatedCount > 0 && !entryCheckout ? (

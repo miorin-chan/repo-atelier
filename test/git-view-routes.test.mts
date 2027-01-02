@@ -74,7 +74,7 @@ test('viewing staged, unstaged and untracked versions preserves the recorded Juj
   writeFileSync(join(repo, 'drafts/note'), 'draft\n')
   mkdirSync(join(repo, '.kanon'))
   const config = join(repo, '.kanon/repositories.json')
-  writeFileSync(config, JSON.stringify({ backends: [{ path: '.', vcs: 'jujutsu' }] }))
+  writeFileSync(config, JSON.stringify({ scanDirectories: [], repositories: [] }))
   const state = () => ({
     head: git('rev-parse', 'HEAD').trim(), refs: git('show-ref'), index: readFileSync(join(repo, '.git/index')),
     stages: git('ls-files', '--stage', '-z'), disk: readFileSync(join(repo, 'story')), config: readFileSync(config),
@@ -186,7 +186,7 @@ test('changing the local branch set invalidates the next page even with the same
   rejected(await get('log', { ...more, view }), 409, 'ref-stale', 'changed branch set before paging')
 })
 
-test('legacy Git preferences invalidate an old view without enabling Git writes', { skip: !HAS_JJ }, async t => {
+test('an invalid repository config during a read closes the old view without enabling Git writes', { skip: !HAS_JJ }, async t => {
   let changeConfig = false
   const { repo, get, read, jj, git, put, target, endpoint, commands } = fixture(t, 'colocated', argv => {
     if (!changeConfig || !argv.includes('status')) return
@@ -205,6 +205,7 @@ test('legacy Git preferences invalidate an old view without enabling Git writes'
   changeConfig = true
   rejected(await get('status', { view, viewKey }), 400, 'not-a-repo', 'config changed during read')
   assert.equal(changeConfig, false)
+  writeFileSync(join(repo, '.kanon/repositories.json'), JSON.stringify({ scanDirectories: [], repositories: [] }))
   const fresh = await read('status')
   assert.notEqual(fresh.viewKey, viewKey)
   assert.equal(fresh.gitUpdate, 'ready')

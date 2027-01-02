@@ -72,7 +72,6 @@ export interface SaveRepositoryConfigBody {
   scanDirectories: unknown
   repositories: unknown
   repositoryLimit: unknown
-  migrate?: unknown
   batchConcurrency?: unknown
 }
 
@@ -192,7 +191,7 @@ export function saveRepositoryConfig(
   ctx: AtelierHost,
   cwd: string,
   scopeId: string | null,
-  { revision, scanDirectories, repositories, repositoryLimit, migrate, batchConcurrency }: SaveRepositoryConfigBody,
+  { revision, scanDirectories, repositories, repositoryLimit, batchConcurrency }: SaveRepositoryConfigBody,
   signal: AbortSignal,
 ): Promise<RepositoryConfigDescription> {
   if (typeof revision !== 'string' || !Array.isArray(scanDirectories) || !Array.isArray(repositories)) {
@@ -219,7 +218,7 @@ export function saveRepositoryConfig(
       ctx.fs,
       cwd,
       scopeId,
-      { revision: parts.repoRevision, scanDirectories, repositories, repositoryLimit, migrate },
+      { revision: parts.repoRevision, scanDirectories, repositories, repositoryLimit },
       signal,
     )
 

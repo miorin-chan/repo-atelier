@@ -585,13 +585,14 @@ export function createHandlers(ctx: AtelierHost, {
   async function saveRepositoryConfig(request: Request): Promise<Response> {
     const { body, query, origin } = await readWrite(request, 'Repository configuration')
     const { scopeId, cwd } = await requireScope(query)
-    if (Object.hasOwn(body, 'backends')) throw new VcsError('repository-config-invalid', 'Backend preferences are no longer accepted.')
+    if (Object.hasOwn(body, 'backends') || Object.hasOwn(body, 'migrate')) {
+      throw new VcsError('repository-config-invalid', 'Backend preferences are no longer accepted.')
+    }
     const result = await persistRepositoryConfig(ctx, cwd, scopeId, {
       revision: body.revision,
       scanDirectories: body.scanDirectories,
       repositories: body.repositories,
       repositoryLimit: body.repositoryLimit,
-      migrate: body.migrate,
       batchConcurrency: body.batchConcurrency,
     }, request.signal)
     const canonical = await invalidateDiscovery(cwd, request.signal)

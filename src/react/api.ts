@@ -163,8 +163,6 @@ export interface RepositoryInfo {
   capabilities: RepositoryCapabilities
   /** Whether this repository contains the session directory. */
   enclosing?: boolean
-  /** Legacy Git selection awaiting explicit migration before automatic snapshots. */
-  pendingGitMigration?: true
   /** Backends whose markers are present, and the rules that found the root. */
   availableVcs?: string[]
   sources?: RepositorySource[]

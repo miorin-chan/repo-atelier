@@ -956,47 +956,40 @@ test('a real configured Jujutsu workspace remains independently browsable', { sk
   assert.equal(log.body.commits[0].sha, jj(jjRepo, ['log', '-r', '@', '--no-graph', '-T', 'commit_id']))
 })
 
-test('migrating a colocated Git preference requires consent and preserves discovery and panel settings', { skip: !HAS_JJ }, async t => {
+test('a colocated child uses JJ across listing, preview, and status while backends and migrate are rejected', { skip: !HAS_JJ }, async t => {
   const f = repositoryDiscoveryFixture(t, { jujutsu: true })
-  const rules = { scanDirectories: ['plugins'], repositories: ['plugins/archive/two'], repositoryLimit: 85 }
-  const legacy = { ...rules, backends: [{ path: '.', vcs: 'git' }] }
-  f.writeConfig(legacy)
-  f.writePanelConfig({ batchScope: 'active', batchConcurrency: 2 })
-  const root = async () => (await f.get('/api/vcs.repositories')).body.repositories.find(repo => repo.path === f.workspace)
-  const entry = await root()
-  assert.equal(entry.vcs, 'jujutsu')
-  assert.equal(entry.pendingGitMigration, true)
-  assert.equal((await f.get('/api/vcs.status', { repo: f.workspace, readOnly: 1 })).body.vcs, 'jujutsu')
-  const before = await f.get(REPOSITORY_CONFIG_ROUTE)
-  assert.deepEqual(before.body.migration, { gitPaths: ['.'] })
-  assert.ok(!('backends' in before.body))
-  const save = extra => f.post(REPOSITORY_CONFIG_ROUTE, { revision: before.body.revision, ...rules, batchConcurrency: 2, ...extra })
-  for (const input of [{}, { migrate: 'yes' }, { migrate: true, backends: legacy.backends }]) {
-    const denied = await save(input)
-    assert.equal(denied.status, 400)
-    assert.equal(denied.body.error.code, 'repository-config-invalid')
-    assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), legacy)
-  }
-  const saved = await save({ migrate: true })
-  assert.equal(saved.status, 200)
-  assert.equal(saved.body.batchScope, 'active')
-  assert.equal(saved.body.batchConcurrency, 2)
-  assert.ok(!saved.body.migration)
-  assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), rules)
-  assert.ok(!(await root()).pendingGitMigration)
-  assert.equal((await save({ migrate: true })).status, 409)
-})
-
-test('a discovered child uses JJ for listing, preview and reads despite legacy Git selection', { skip: !HAS_JJ }, async t => {
-  const f = repositoryDiscoveryFixture(t)
   const repo = join(f.workspace, 'plugins', 'two')
   mkdirSync(repo)
   jj(repo, ['git', 'init', '--colocate'])
-  f.writeConfig({ repositories: ['plugins/two'], backends: [{ path: 'plugins/two', vcs: 'git' }] })
+  const rules = { scanDirectories: ['plugins'], repositories: ['plugins/two'], repositoryLimit: 85 }
+  const legacy = { ...rules, backends: [{ path: '.', vcs: 'git' }] }
+  f.writeConfig(legacy)
+  f.writePanelConfig({ batchScope: 'active', batchConcurrency: 2 })
+
+  const before = await f.get(REPOSITORY_CONFIG_ROUTE)
+  assert.equal(before.status, 200)
+  assert.equal(before.body.error, 'repository-config-invalid')
+  assert.ok(!('backends' in before.body))
+  assert.equal(before.body.batchScope, 'active')
+  assert.equal(before.body.batchConcurrency, 2)
+  assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), legacy)
+
+  f.writeConfig(rules)
+  const valid = await f.get(REPOSITORY_CONFIG_ROUTE)
+  assert.equal(valid.status, 200)
+  assert.equal(valid.body.error, undefined)
+
+  const save = extra => f.post(REPOSITORY_CONFIG_ROUTE, { revision: valid.body.revision, ...rules, batchConcurrency: 2, ...extra })
+  for (const input of [{ backends: [] }, { migrate: true }]) {
+    const denied = await save(input)
+    assert.equal(denied.status, 400)
+    assert.equal(denied.body.error.code, 'repository-config-invalid')
+    assert.deepEqual(JSON.parse(await readFile(f.configPath, 'utf8')), rules)
+  }
+
   const listing = await f.get('/api/vcs.repositories')
   const entry = listing.body.repositories.find(row => row.path === repo)
   assert.equal(entry.vcs, 'jujutsu')
-  assert.equal(entry.pendingGitMigration, true)
   assert.deepEqual(entry.availableVcs, ['jujutsu', 'git'])
   const preview = await f.get(REPOSITORY_PREVIEW_ROUTE, { path: 'plugins/two', kind: 'repository' })
   assert.equal(preview.body.repositories[0].vcs, 'jujutsu')

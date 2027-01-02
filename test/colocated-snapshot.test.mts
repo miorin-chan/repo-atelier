@@ -222,7 +222,7 @@ test('recording is scoped to the selected checkout, scope and discovery rules', 
   refused(await post({ ...form, workspace: 'other' }), 'worktree-stale')
   mkdirSync(join(repo, '.kanon'), { recursive: true })
   writeFileSync(join(repo, '.kanon', 'repositories.json'), JSON.stringify({ backends: [{ path: '.', vcs: 'git' }] }))
-  refused(await post(form), 'worktree-stale')
+  refused(await post(form), 'worktree-protected')
   assert.deepEqual(state(), before)
   assert.equal(attempts(), 0)
 })

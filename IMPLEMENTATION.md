@@ -125,10 +125,10 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 | 路由 | 查询参数 | 应答字段 |
 | --- | --- | --- |
-| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`pendingGitMigration?`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?`、`avatars`（宿主能否取作者头像） |
-| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`migration?`（含 `gitPaths: string[]`）、`batchScope`（`all`、`active` 或 `clean`）、`batchConcurrency`（1–6 的整数）、`error?` |
+| `GET /api/vcs.repositories` | `scopeId` | `cwd`、`repositories[]`（`path`、`name`、`enclosing`、`vcs`、`availableVcs`、`capabilities`、`sources[]`、`worktrees[]` 含 `path`、`name`、`head`、Git 的 `branch`，以及 `primary?`、`locked?`、`inUse?`、`canRemove?`、`canForget?`）、`truncation`（`repository-limit`、`directory-limit` 或 `null`）、`worktreesTruncated`、`batchScope`、`batchConcurrency`、`configRevision`、`configError?`、`avatars`（宿主能否取作者头像） |
+| `GET /api/vcs.repository-config` | `scopeId` | `revision`、`scanDirectories[]`、`repositories[]`（条目含 `path`、`available`）、`repositoryLimit`（1–1,000 的整数或 `"unlimited"`）、`batchScope`（`all`、`active` 或 `clean`）、`batchConcurrency`（1–6 的整数）、`error?` |
 | `GET /api/vcs.repository-preview` | `scopeId`、`path`、`kind`（`directory` 或 `repository`） | `repositories[]`（相对 `path`、`name`、`vcs`、`availableVcs`）、`truncated` |
-| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, migrate?: true, batchConcurrency? }`（上限和并发数分别默认为 50 与 4，保留已存批量范围。`migrate: true` 确认移除旧字段） | 同配置 GET |
+| `POST /api/vcs.repository-config` | JSON `{ scopeId, revision, scanDirectories, repositories, repositoryLimit?, batchConcurrency? }`（上限和并发数分别默认为 50 与 4，保留已存批量范围） | 同配置 GET |
 | `POST /api/vcs.batch-scope` | JSON `{ scopeId, revision, batchScope }`（范围值为 `all`、`active` 或 `clean`；省略默认值时不写 `batchScope` 字段） | `{ batchScope, revision }` |
 | `GET /api/vcs.repository-scan` | `scopeId` | `{ roots: [{path, vcs}], directories: [{path, count, roots}], truncated }`，纯文件系统发现，路径相对作用域目录；仅由设置中的扫描按钮触发 |
 | `GET /api/vcs.overview` | `scopeId`、`repo?`（至多一个，须是已发现的仓库）、`fresh?`（`1` 强制重读 Git 状态） | NDJSON：先 `scope`（`cwd`、`repositories`），每个仓库读完一行 `repository`（`OverviewRepository`）或 `error`（`path`、`error.code`），最后 `done`；见[全景读取](#全景读取) |
@@ -316,10 +316,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 - **发现配置读写**：配置文件限为作用域目录内的常规 UTF-8 JSON 文件，Host 拒绝配置文件路径别名。
   读取限量并核对文件版本，`revision` 隐藏实际文件版本。
   保存后端使用 `ctx.fs.writeText` 的版本或创建前置条件原子写入，避免覆盖过期编辑；路径失效的已保存条目可保留或移除。
-  旧 `backends` 沿用原格式校验，拒绝重复路径、非法相对路径与未知工具。
-  仅在旧字段存在时返回 `migration`，其中 `gitPaths` 列出原选 Git 的作用域相对路径，`"."` 表示作用域根。
-  对应的共置发现项带 `pendingGitMigration: true`。
-  读取不改盘。确认迁移的请求传 `migrate: true`，按 `revision` 校验后保存发现规则并移除旧字段。
+  未知字段（含旧 `backends` 与 `migrate`）返回 `repository-config-invalid`。
   `batchScope` 只接受 `all`、`active` 或 `clean`，省略为 `all`；`batchConcurrency` 只接受 1–6 的整数，
   省略为 `4`，默认值不写入文件，由 `runBatchSync` / `runBatchFetch` 作为客户端工作池并发度使用；
   `POST /api/vcs.batch-scope` 在版本匹配时只写 `batchScope` 一项并保留其余规则（含 `batchConcurrency`），
@@ -544,7 +541,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 
 #### Jujutsu 读取与快照
 
-会话面板打开或从隐藏恢复时，只有单选会话所在的共置工作区且未标记 `pendingGitMigration`，才自动调用 `vcs.snapshot`。
+会话面板打开或从隐藏恢复时，只有单选会话所在的共置工作区，才自动调用 `vcs.snapshot`。
 面板用 `GET` 检查当前版本，通过后带回工作区和指纹发一次 `POST`。
 修订菜单打开时继续检查或记录。手动记录在两步之间等待用户确认。
 普通状态查询、订阅补查和从临时 Git 页返回都不触发这次写入。
@@ -1439,7 +1436,7 @@ type TurnSummary = {
 | 单会话保留的轮末头指针 / 客户端空闲轮次摘要缓存 | 2,000 轮 / 500 条 | Host `TurnTracker`、Client `turn-summary` |
 | 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/sync.js`、`node/branch-ops.js`、`node/tag-ops.js`、`node/commit-ops.js` |
 | 同一子进程服务上的 Git 作业 | 最多 8 个尚未确认退出的作业，另有 256 个排队名额 | `node/git-jobs.js` |
-| Jujutsu 快照频率 | 单选会话所在共置树且无待迁移的 Git 偏好时每次打开面板检查并尝试记录一次，手动刷新和回合结束只读。纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | 会话面板、Jujutsu 后端与 Host 订阅 |
+| Jujutsu 快照频率 | 单选会话所在共置树时每次打开面板检查并尝试记录一次，手动刷新和回合结束只读。纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | 会话面板、Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |
 | 滑动箭头：一程 / 位移 | 900 ms，停止时滑完当前一程（减少动效时不动）/ 3 个图标单位 | Client `turning.js` 的 `slideFrames`、`ui.tsx` 的 `Sliding` |

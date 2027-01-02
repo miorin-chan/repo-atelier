@@ -28,7 +28,6 @@ const dictionary: LocaleDict = Object.freeze({
   "gitView.refs": "ローカルブランチとタグ",
   "gitView.retry": "再確認",
   "snapshot.note": "@ は前回のスナップショットです。ディスク上に新しい変更がある可能性があります。",
-  "snapshot.migration": "このリポジトリは Jujutsu に切り替わりました。「リポジトリを管理」で移行を確認するまで、@ の自動記録を一時停止します。",
   "snapshot.read": "記録済みの @ を表示",
   "snapshot.mixed": "Jujutsu 単独のワークスペースでは引き続き更新時にスナップショットを作成します。",
   "snapshot.refreshMixed": "更新して Jujutsu 単独のワークスペースのみスナップショットを作成",
