@@ -26,6 +26,8 @@ import type {
   CommitNode,
   FetchAnswer,
   RepositoryCapabilities,
+  ResetMode,
+  StageHistoryAction,
   StageRequest,
   StatusData,
   SyncAnswer,
@@ -292,7 +294,7 @@ export type DialogConfirmValues =
   | { domain: 'branch'; kind: 'checkout-remote'; local: string; fastForward?: boolean; localTip?: string; localCurrent?: boolean }
   | { domain: 'branch'; kind: 'rebase' | 'delete-remote' }
   | { domain: 'commit'; kind: 'branch'; name: string; checkout: boolean }
-  | { domain: 'commit'; kind: 'reset'; mode: string }
+  | { domain: 'commit'; kind: 'reset'; mode: ResetMode }
   | { domain: 'commit'; kind: 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'rebase' }
 
 export interface MenuReturn {
@@ -395,7 +397,7 @@ export interface RepoActions {
   batchSyncResult: BatchSyncResult | null
   syncRepositories: (repos: readonly string[], total: number, mode?: SyncMode, range?: BatchScope) => Promise<void>
   stage: (target: StageRequest) => Promise<boolean>
-  stageHistory: (action: string, id: string) => Promise<boolean>
+  stageHistory: (action: StageHistoryAction, id: string) => Promise<boolean>
   switchBranch: (branch: string, expectedTip?: string) => Promise<void>
   openBranchActions: (entry: RefEntry, point: MenuPoint, returnElement?: HTMLElement | null) => void
   openCommitActions: (commit: CommitNode, point: MenuPoint, returnElement?: HTMLElement | null) => void

@@ -118,7 +118,10 @@ export const FileBody = memo(function FileBody({
   }
   const busy = stageDisabled || answer.request.load !== request || answer.request.revision !== revision
     || (targetChanged && !backgroundUpdate)
-  const stageLines = (target: DiffTarget): StageLines | undefined => onStage === undefined
+  const isStagingTarget = (target: DiffTarget): target is DiffTarget & { scope: 'staged' | 'unstaged' | 'untracked' } => (
+    target.scope === 'staged' || target.scope === 'unstaged' || target.scope === 'untracked'
+  )
+  const stageLines = (target: DiffTarget): StageLines | undefined => onStage === undefined || !isStagingTarget(target)
     ? undefined
     : (fingerprint, lines, meta) => onStage(fileKey, { ...target, fingerprint, lines }, meta)
   if (combined !== null) {

@@ -9,7 +9,7 @@
  * Host's stable code so views can distinguish "missing" from "failed".
  */
 
-import { validateRelPath, type SaveRepositoriesPayload, type UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core'
+import { groupUnlistedRoots, validateRelPath, type SaveRepositoriesPayload, type UnlistedDirectoryGroup, type UnlistedRoot, type UnlistedScanResult } from '@miorin/workspace-repositories/core'
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
@@ -31,6 +31,7 @@ import type {
   CommitFile,
   ConfigPathEntry as RepositoryConfigPath,
   ContentTarget,
+  DiffScope,
   ExpectedCheckout,
   FileContent,
   GitCheckoutStatus,
@@ -43,10 +44,15 @@ import type {
   RemoteListing as RemotesAnswer,
   RepositoryConfigDescription as RepositoryConfigAnswer,
   RepositorySource,
+  ResetMode,
   SnapshotImpact,
   SnapshotResult,
+  StageHistoryAction,
   StageSummary,
+  StagingFilesScope,
+  StagingScope,
   SyncAnswer,
+  TurnAnswer,
   UntrackedListing as UntrackedAnswer,
   VcsRef,
   WorkingCopySummary,
@@ -83,14 +89,20 @@ export type {
   BranchesAnswer,
   CommitFile,
   DiffHunk,
+  DiffScope,
   FetchAnswer,
   FileEntry,
   RemotesAnswer,
   RepositoryConfigAnswer,
   RepositoryConfigPath,
   RepositorySource,
+  ResetMode,
+  StageHistoryAction,
+  StagingFilesScope,
+  StagingScope,
   StatusBranch,
   SyncAnswer,
+  TurnAnswer,
   UntrackedAnswer,
   VcsRef,
 }
@@ -212,7 +224,7 @@ export type WorkingCopyStatus = Omit<WorkingCopySummary, 'changeId' | 'refs'> & 
 }
 
 /** One staging write the undo and redo controls name. */
-export type StageHistoryEntry = Omit<StageSummary, 'scope'> & { scope: string }
+export type StageHistoryEntry = StageSummary
 
 /** The staging writes the undo and redo controls can replay. */
 export interface StageHistoryAnswer {
@@ -222,7 +234,7 @@ export interface StageHistoryAnswer {
 
 /** The answer to one staging-history replay. */
 export interface StageHistoryWriteAnswer {
-  action: string
+  action: StageHistoryAction
   stageHistory: StageHistoryAnswer
 }
 
@@ -250,7 +262,7 @@ export interface StatusData {
 
 /** The comparison one file asks `vcs.diff` for. */
 export interface DiffTarget {
-  scope: string
+  scope: DiffScope
   path: string
   oldPath?: string | null
   rev?: string | null
@@ -354,19 +366,29 @@ export interface StageTargetFile {
 }
 
 /** One staging write, or one selection of a comparison's lines. */
-export interface StageRequest {
-  scope: string
-  path?: string
-  oldPath?: string | null
-  rev?: string | null
-  /** Identifies the comparison the selected lines came from. */
-  fingerprint?: string
-  lines?: ReadonlyArray<{
-    hunk: number
-    line: number
-  }>
-  files?: ReadonlyArray<StageTargetFile>
-}
+export type StageRequest =
+  | {
+    scope: StagingScope
+    path?: string
+    oldPath?: string | null
+    rev?: string | null
+    /** Identifies the comparison the selected lines came from. */
+    fingerprint?: string
+    lines?: ReadonlyArray<{
+      hunk: number
+      line: number
+    }>
+    files?: undefined
+  }
+  | {
+    scope: StagingFilesScope
+    files: ReadonlyArray<StageTargetFile>
+    path?: undefined
+    oldPath?: undefined
+    rev?: undefined
+    fingerprint?: undefined
+    lines?: undefined
+  }
 
 /** The paths one staging write changed. */
 export interface StageAnswer {
@@ -388,28 +410,16 @@ export interface RepositoryPreviewAnswer {
 }
 
 /** The paths found by an explicit scan, relative to the Session directory. */
-export interface RepositoryScanAnswer {
-  roots: Array<{ path: string, vcs: string }>
-  directories?: UnlistedDirectoryGroup[]
-  truncated: boolean
-}
+export type RepositoryScanAnswer = UnlistedScanResult
 
 /** The target one branch action acts on. */
-export interface BranchOpTarget {
-  branch: string
-  expectedUpstream?: string
-  localTip?: string
-  localCurrent?: boolean
-  strategy?: MergeChoice
-  base?: RefIdentity
-  expected?: ExpectedCheckout
-  remote?: string
-  expectedTip?: string
-  name?: string
-  local?: string
-  force?: boolean
-  fastForward?: boolean
-}
+export type BranchOpTarget = { branch: string; expectedTip?: string; expected?: ExpectedCheckout } & (
+  | { name: string; local?: undefined; fastForward?: undefined; remote?: undefined; force?: undefined; strategy?: undefined }
+  | { local: string; fastForward?: boolean; localTip?: string; localCurrent?: boolean; name?: undefined; remote?: undefined; force?: undefined; strategy?: undefined }
+  | { remote?: string; name?: undefined; local?: undefined; fastForward?: undefined; force?: undefined; strategy?: undefined }
+  | { base?: RefIdentity; force?: boolean; name?: undefined; local?: undefined; fastForward?: undefined; remote?: undefined; strategy?: undefined }
+  | { strategy?: MergeChoice; expectedUpstream?: string; name?: undefined; local?: undefined; fastForward?: undefined; remote?: undefined; force?: undefined }
+)
 
 /** The answer to one branch action, matching the copy format.ts renders. */
 export interface BranchOpAnswer {
@@ -429,17 +439,11 @@ export type CommitMenuAction =
   | 'tag' | 'branch' | 'checkout' | 'cherry-pick' | 'revert' | 'drop' | 'merge' | 'rebase' | 'reset'
 
 /** The target one commit action acts on. */
-export interface CommitOpTarget {
-  sha: string
-  source?: RefIdentity
-  tagType?: TagType
-  strategy?: MergeChoice
-  expected?: ExpectedCheckout
-  name?: string
-  message?: string
-  checkout?: boolean
-  mode?: string
-}
+export type CommitOpTarget = { sha: string; source?: RefIdentity; expected?: ExpectedCheckout } & (
+  | { name: string; tagType?: TagType; message?: string; checkout?: boolean; mode?: undefined; strategy?: undefined }
+  | { mode: ResetMode; name?: undefined; tagType?: undefined; message?: undefined; checkout?: undefined; strategy?: undefined }
+  | { strategy?: MergeChoice; name?: undefined; tagType?: undefined; message?: undefined; checkout?: undefined; mode?: undefined }
+)
 
 /** The answer to one commit action, matching the copy format.ts renders. */
 export interface CommitOpAnswer {
@@ -449,7 +453,7 @@ export interface CommitOpAnswer {
   branch?: string
   checkedOut?: boolean
   current?: string
-  mode?: string
+  mode?: ResetMode
   result?: MergeOutcome
 }
 
@@ -523,7 +527,7 @@ export interface Api {
   stashCheck(repo: string, sha: string, mode: StashMode, index: boolean, signal?: AbortSignal): Promise<StashCheck>
   stashOp<T extends StashRequest>(repo: string, request: T): Promise<StashResult<T>>
   /** One completed turn's recorded repository head and change totals. */
-  turn(turn: number, seq?: number | null, signal?: AbortSignal): Promise<unknown>
+  turn(turn: number, seq?: number | null, signal?: AbortSignal): Promise<TurnAnswer>
   /** Bring the checked-out branch level with its upstream, or run one pull/push mode. */
   sync(repo: string, mode?: SyncMode, publish?: PublishTarget): Promise<SyncAnswer>
   previewPublish(repo: string, signal?: AbortSignal): Promise<PublishTarget>
@@ -532,7 +536,7 @@ export interface Api {
   /** Stage or unstage a file, selected lines, or the files of a group or folder. */
   stage(repo: string, target: StageRequest): Promise<StageAnswer>
   /** Undo or redo the entry currently shown in the working tree toolbar. */
-  stageHistory(repo: string, action: string, id: string): Promise<StageHistoryWriteAnswer>
+  stageHistory(repo: string, action: StageHistoryAction, id: string): Promise<StageHistoryWriteAnswer>
   /** Local branches a switch can target, newest commit first. */
   branches(repo: string, signal?: AbortSignal): Promise<BranchesAnswer>
   refs(repo: string, query: RefQuery, signal?: AbortSignal): Promise<RefListing>
@@ -975,8 +979,16 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
       return get('/api/vcs.repository-preview', { path, kind }, signal)
     },
 
-    repositoryScan(signal) {
-      return get('/api/vcs.repository-scan', {}, signal)
+    async repositoryScan(signal) {
+      const res = await get<{
+        roots: UnlistedRoot[]
+        directories?: UnlistedDirectoryGroup[]
+        truncated: boolean
+      }>('/api/vcs.repository-scan', {}, signal)
+      return {
+        ...res,
+        directories: Array.isArray(res.directories) ? res.directories : groupUnlistedRoots(res.roots).directories,
+      }
     },
 
     saveRepositoryConfig(revision, rules) {

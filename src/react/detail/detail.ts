@@ -8,7 +8,7 @@
  * so a file's row and its diff are one thing.
  */
 
-import type { DiffTarget } from '../api.js'
+import type { DiffScope, DiffTarget } from '../api.js'
 import { buildNodeRows, summarizeEntries } from './tree.js'
 import type { FileEntry, RowGroup, TreeRow, UntrackedChild } from './tree.js'
 
@@ -110,7 +110,7 @@ export function mergedWorktreeGroups(groups: readonly FileGroup[]): FileGroup[] 
 export function diffTargets(group: string, entry: FileEntry, rev: string | null): DiffTarget[] {
   if (group !== 'merged') return [diffTarget(group, entry, rev)]
   if (entry.sources === undefined) return [diffTarget('unstaged', entry, rev)]
-  return ['staged', 'unstaged'].flatMap(side => {
+  return (['staged', 'unstaged'] as const).flatMap(side => {
     const source = entry.sources?.[side]
     return source === undefined ? [] : [diffTarget(side, source, rev)]
   })
@@ -138,8 +138,10 @@ export function revisionGroups(kind: 'commit' | 'stash', files: readonly FileEnt
  * index even though its row sits in the unstaged group.
  */
 export function diffTarget(group: string, entry: FileEntry, rev: string | null): DiffTarget {
-  const scope = group === 'stash' ? (entry.untracked === true ? 'stash-untracked' : 'stash')
-    : group === 'commit' ? 'commit' : (entry.untracked === true ? 'untracked' : group)
+  const scope: DiffScope = group === 'stash' ? (entry.untracked === true ? 'stash-untracked' : 'stash')
+    : group === 'commit' ? 'commit'
+      : group === 'untracked' || entry.untracked === true ? 'untracked'
+        : group === 'staged' ? 'staged' : 'unstaged'
   const target: DiffTarget = { scope, path: entry.path }
   if (entry.origPath !== undefined) target.oldPath = entry.origPath
   if (group === 'commit' || group === 'stash') target.rev = rev

@@ -12,7 +12,7 @@
 import { useState } from 'react'
 import type { Translate } from './translate.js'
 
-import type { ApiFailure } from './api.js'
+import type { ApiFailure, ResetMode } from './api.js'
 import type { DialogConfirmValues, CommitDialogRequest } from './useRepoActions.js'
 import { Dialog, DialogCommit, DialogSelect, DialogTextInput } from './Dialog.jsx'
 import { COMMIT_BUSY_KEYS } from './commit.js'
@@ -32,7 +32,7 @@ const DIALOG_COPY = {
 
 /** One reset mode as the dialog's select lists it. */
 interface ResetModeRow {
-  value: string
+  value: ResetMode
   label: string
 }
 
@@ -44,10 +44,14 @@ const RESET_MODES: readonly ResetModeRow[] = [
 ]
 
 /** Explicit hint key lookup per reset mode so i18n checks see literal keys. */
-const RESET_HINT_KEYS: Readonly<Record<string, string>> = {
+const RESET_HINT_KEYS: Readonly<Record<ResetMode, string>> = {
   soft: 'commit.resetSoftHint',
   mixed: 'commit.resetMixedHint',
   hard: 'commit.resetHardHint',
+}
+
+function isResetMode(value: string): value is ResetMode {
+  return value === 'soft' || value === 'mixed' || value === 'hard'
 }
 
 /** Dialog state and action callbacks for one commit action. */
@@ -66,7 +70,7 @@ export interface CommitDialogProps {
 export function CommitDialog({ request, error, busy, blocked = false, onCancel, onClearError, onConfirm, t }: CommitDialogProps) {
   const [name, setName] = useState('')
   const [checkout, setCheckout] = useState(false)
-  const [mode, setMode] = useState('soft')
+  const [mode, setMode] = useState<ResetMode>('soft')
 
   if (request === null) return null
 
@@ -75,7 +79,7 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
   const destructive = request.kind === 'drop' || (request.kind === 'reset' && mode === 'hard')
   const trimmed = name.trim()
   const canSubmit = !busy && !blocked && error?.code !== 'ref-stale' && error?.code !== 'checkout-stale' && error?.code !== 'commit-drop-nonlinear' && (!needsName || trimmed !== '')
-    && (request.kind !== 'branch' || validNewBranchName(trimmed)) && (request.kind !== 'reset' || mode !== '')
+    && (request.kind !== 'branch' || validNewBranchName(trimmed))
 
   const submit = () => {
     if (!canSubmit) return
@@ -138,7 +142,8 @@ export function CommitDialog({ request, error, busy, blocked = false, onCancel, 
             disabled={busy}
             data-autofocus=""
             onChange={event => {
-              setMode(event.currentTarget.value)
+              const next = event.currentTarget.value
+              if (isResetMode(next)) setMode(next)
               if (error?.code === 'checkout-obstructed') onClearError()
             }}
           >

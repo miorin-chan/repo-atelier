@@ -265,9 +265,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
-/** Whether a caught failure is an `AbortError`. */
+/** Whether a caught failure is an `AbortError` or `ABORT_ERR`. */
 export function isAbortError(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError'
+  if (typeof error !== 'object' || error === null) return false
+  if ('name' in error && error.name === 'AbortError') return true
+  return errorCode(error) === 'ABORT_ERR'
 }
 
 /** The string `code` field a caught failure carries, when it has one. */

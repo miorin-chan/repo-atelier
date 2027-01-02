@@ -10,11 +10,8 @@ import { isFullSha, literalPathspec, validateRelPath } from '../paths.js'
 import { parsePorcelainV2, STATUS_GROUP_MAX } from '../../core/status.js'
 import type { StatusBranch, StatusEntry } from '../../core/status.js'
 
-import type { StagingScope } from '../../core/protocol.js'
-export type { StagingScope } from '../../core/protocol.js'
-
-/** The scopes a request naming several files may take. */
-export type StagingFilesScope = 'staged' | 'unstaged'
+import type { StagingFilesScope, StagingScope } from '../../core/protocol.js'
+export type { StagingFilesScope, StagingScope } from '../../core/protocol.js'
 
 /** The scopes one staging request may name; see {@link StagingScope}. */
 export const STAGING_SCOPES = new Set(['staged', 'unstaged', 'untracked'])

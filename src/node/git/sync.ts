@@ -15,13 +15,13 @@
 
 import type { GitRunner } from './runner.js'
 import { MERGE } from './checkout-safety.js'
-import type { PublishTarget, SyncAnswer } from '../../core/protocol.js'
+import type { PublishTarget, SyncAnswer, SyncMode } from '../../core/protocol.js'
 import { REMOTE_TIMEOUT_MS } from '../command.js'
 import { badRequest, outputTooLarge, VcsError } from '../../core/errors.js'
 import { configValue, listUsableRemotes, readBranchUpstream, redactDetail, runPorcelainPush } from './utils.js'
 import { commitAt, rebaseCurrentOntoRevision, validateBranchName } from './ref-utils.js'
 
-export type SyncMode = 'sync' | 'pull' | 'pull-rebase' | 'push'
+export type { SyncMode }
 
 /** One branch's tracking pair, from git's own config. */
 interface BranchTracking {

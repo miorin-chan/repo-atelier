@@ -33,6 +33,7 @@ import type {
   CommitFile,
   CommitNode,
   ContentTarget,
+  DiffScope,
   FetchMode,
   FileContent,
   GitCheckoutStatus,
@@ -48,18 +49,23 @@ import type {
   SnapshotQuery,
   SnapshotResult,
   SnapshotWrite,
+  StageHistoryAction,
   SyncAnswer,
   UntrackedListing,
   VcsBackendId,
+  VcsHead,
   WorkingCopySummary,
 } from '../../core/protocol.js'
 export type {
   BranchListing,
+  DiffScope,
   RemoteListing,
+  StageHistoryAction,
   SyncAnswer,
   UntrackedEntry,
   UntrackedListing,
   VcsBackendId,
+  VcsHead,
   WorkingCopySummary,
 } from '../../core/protocol.js'
 import type { ContentSearchAnswer } from '../../core/content-search.js'
@@ -172,13 +178,6 @@ export async function fetchHeadTime(fs: AtelierFileSystem, common: string | null
   }
 }
 
-/** The read-only identity of the checked-out branch or working copy. */
-export type VcsHead =
-  | { kind: 'branch', name: string }
-  | { kind: 'detached' }
-  | { kind: 'unborn' }
-  | { kind: 'workingCopy', changeId: string | null }
-
 /** One status answer, as the routes forward it. */
 export interface VcsStatus {
   /** Branch facts, or null for a backend where the working copy is a commit. */
@@ -230,7 +229,7 @@ export interface LogPageAnswer {
 /** One comparison request. */
 export interface DiffTarget {
   /** `staged`, `unstaged`, `untracked`, `commit`, `stash`, or `stash-untracked`. */
-  scope: string
+  scope: DiffScope
   /** Repository-relative file path. */
   path: string
   /** Rename source, when the client saw one. */
@@ -293,7 +292,7 @@ export type GitStageTarget =
 /** One staging-history replay request. */
 export interface ReplayOperation {
   /** `undo` or `redo`. */
-  action: 'undo' | 'redo'
+  action: StageHistoryAction
   /** The history entry id. */
   id: string
 }

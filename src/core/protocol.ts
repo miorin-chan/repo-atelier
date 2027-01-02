@@ -9,14 +9,86 @@ import type {
   ConfigPathEntry,
   RepositoriesConfigDescription,
   RepositorySource,
+  UnlistedDirectoryGroup,
+  UnlistedRoot,
+  UnlistedScanResult,
 } from '@miorin/workspace-repositories/core'
 import type { BatchScope } from './batch-scope.js'
 import type { ChangeCommand } from './change.js'
 
-export type { ConfigPathEntry, RepositorySource }
+export type {
+  ConfigPathEntry,
+  RepositorySource,
+  UnlistedDirectoryGroup,
+  UnlistedRoot,
+  UnlistedScanResult,
+}
 
 /** Which version control backend owns a repository. */
 export type VcsBackendId = 'git' | 'jujutsu'
+
+/** Operation modes accepted by `POST /api/vcs.sync`. */
+export type SyncMode = 'sync' | 'pull' | 'pull-rebase' | 'push'
+
+/** The modes a commit reset may choose. */
+export type ResetMode = 'soft' | 'mixed' | 'hard'
+
+/** The scopes a request naming several files may take. */
+export type StagingFilesScope = 'staged' | 'unstaged'
+
+/** Replay directions accepted by the staging-history route. */
+export type StageHistoryAction = 'undo' | 'redo'
+
+/** Comparison scopes accepted by `GET /api/vcs.diff`. */
+export type DiffScope = StagingScope | 'commit' | 'stash' | 'stash-untracked'
+
+/** The read-only identity of the checked-out branch or working copy. */
+export type VcsHead =
+  | { kind: 'branch'; name: string }
+  | { kind: 'detached' }
+  | { kind: 'unborn' }
+  | { kind: 'workingCopy'; changeId: string | null }
+
+/** The repository head one completed turn recorded. */
+export type TurnHead = VcsHead
+
+/** One completed turn's immutable head and change totals. */
+export type TurnSummary =
+  | {
+    head: VcsHead | null
+    /** Totals over every recorded file, including both separate review groups. */
+    changed: number
+    added: number
+    deleted: number
+    graphs?: readonly TurnRepository[]
+    /** Recorded edits ignored by their owning Git checkout. */
+    ignored?: TurnChangeGroup
+    /** Recorded edits outside both the scope and its listed checkouts. */
+    outside?: TurnChangeGroup
+  }
+  | {
+    head: VcsHead
+    changed: null
+    added: null
+    deleted: null
+    graphs?: undefined
+    ignored?: undefined
+    outside?: undefined
+  }
+
+/** Wire payload returned by `GET /api/vcs.turn`, including empty non-repo turns. */
+export type TurnAnswer = { turn: number } & (
+  | TurnSummary
+  | {
+    head: null
+    changed: null
+    added: null
+    deleted: null
+    graphs?: undefined
+    ignored?: undefined
+    outside?: undefined
+  }
+)
 
 /** Whether a remote fetch was scheduled automatically or asked for by the user. */
 export type FetchMode = 'auto' | 'manual'

@@ -8,7 +8,7 @@
 
 import type { Translate } from './translate.js'
 import type { MergeOutcome } from '../core/refs.js'
-import type { ApiFailure, BranchOpAnswer, CommitMenuAction, CommitOpAnswer } from './api.js'
+import type { ApiFailure, BranchOpAnswer, CommitMenuAction, CommitOpAnswer, ResetMode } from './api.js'
 import type { BranchOpAction } from './branch.js'
 import type { SyncMode } from './sync.js'
 import { formatPlural } from './format-core.js'
@@ -343,7 +343,7 @@ export function tagOpMessage(t: Translate, action: 'delete' | 'push', tag: strin
 }
 
 /** Explicit reset mode label keys for commitOpMessage. */
-const RESET_LABEL_KEYS: Readonly<Record<string, string>> = {
+const RESET_LABEL_KEYS: Readonly<Record<ResetMode, string>> = {
   soft: 'commit.resetSoft',
   mixed: 'commit.resetMixed',
   hard: 'commit.resetHard',

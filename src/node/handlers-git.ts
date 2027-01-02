@@ -116,7 +116,7 @@ export function createGitRouteHandlers({
         signal.throwIfAborted()
         const answer = await fetchOne(remote)
         if (answer.outcome === 'fetched') {
-          fetched.push(answer.remote ?? remote)
+          fetched.push(answer.remote)
           if (answer.nextEligibleAt !== undefined && (nextEligibleAt === undefined || answer.nextEligibleAt < nextEligibleAt)) {
             nextEligibleAt = answer.nextEligibleAt
           }

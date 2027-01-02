@@ -57,7 +57,10 @@ export function buildRowStaging(row: NavRow, params: RowStagingParams): RowStagi
     const conflict = !isStageable(row.entry)
     const writable = onStage !== undefined && !conflict
     const alternate = merged ? undefined : counterpartKey(row.key)
-    const write = (target: DiffTarget | undefined) => (writable && target !== undefined
+    const isStagingTarget = (target: DiffTarget | undefined): target is DiffTarget & { scope: 'staged' | 'unstaged' | 'untracked' } => (
+      target !== undefined && (target.scope === 'staged' || target.scope === 'unstaged' || target.scope === 'untracked')
+    )
+    const write = (target: DiffTarget | undefined) => (writable && isStagingTarget(target)
       ? () => runStage(row.key, target, alternate, { focusRow: true })
       : undefined)
     const label = t(mixed

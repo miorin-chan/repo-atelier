@@ -8,8 +8,7 @@ import type { RepositoryRule } from './overview/model.js'
 export type { BatchScope } from '../core/batch-scope.js'
 export { BATCH_SCOPES, isBatchScope, nextBatchScope } from '../core/batch-scope.js'
 
-/** Operation modes accepted by `POST /api/vcs.sync`. */
-export type SyncMode = 'sync' | 'pull' | 'pull-rebase' | 'push'
+export type { SyncMode } from '../core/protocol.js'
 
 /** Actions offered inside the Sync button's context menu. */
 export type SyncMenuAction = 'fetch' | 'pull' | 'pull-rebase' | 'push'

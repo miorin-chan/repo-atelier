@@ -4,12 +4,9 @@ import { CONCURRENCY } from './concurrency.js'
 const SUCCESS_TTL_MS = 3 * 60_000
 const BACKOFF_MS = [5, 15, 30].map(minutes => minutes * 60_000)
 
-export interface FetchAnswer {
-  outcome: 'fetched' | 'skipped'
-  remote?: string
-  remotes?: string[]
-  nextEligibleAt?: number
-}
+export type FetchAnswer =
+  | { outcome: 'fetched'; remote: string; remotes?: string[]; nextEligibleAt?: number }
+  | { outcome: 'skipped'; remote?: string; nextEligibleAt?: number }
 
 export interface FetchTarget {
   /** Verified, canonical common Git directory, shared across worktrees. */

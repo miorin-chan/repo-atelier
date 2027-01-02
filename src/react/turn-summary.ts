@@ -10,9 +10,11 @@
  * reopened conversation from before a Host restart never polls for gone data.
  */
 
-import { failureOf, getJson } from './transport.js'
+import { failureOf, getJson, isAborted } from './transport.js'
 import { isRecord } from './state-schema.js'
-import type { TurnChangeGroup, TurnRepository } from '../core/protocol.js'
+import type { TurnChangeGroup, TurnHead, TurnRepository, TurnSummary } from '../core/protocol.js'
+
+export type { TurnHead, TurnSummary }
 
 export interface TurnGraphTarget {
   scopeId: string
@@ -21,27 +23,6 @@ export interface TurnGraphTarget {
 
 /** Most unsubscribed turn summaries kept in memory before the oldest is dropped. */
 export const MAX_IDLE_TURN_SUMMARIES = 500
-
-/** The repository head one completed turn recorded. */
-export type TurnHead =
-  | { kind: 'branch'; name: string }
-  | { kind: 'detached' }
-  | { kind: 'unborn' }
-  | { kind: 'workingCopy'; changeId: string | null }
-
-/** One completed turn's immutable head and change totals. */
-export interface TurnSummary {
-  head: TurnHead | null
-  /** Totals over every recorded file, including both separate review groups. */
-  changed: number | null
-  added: number | null
-  deleted: number | null
-  graphs?: readonly TurnRepository[]
-  /** Recorded edits ignored by their owning Git checkout. */
-  ignored?: TurnChangeGroup
-  /** Recorded edits outside both the scope and its listed checkouts. */
-  outside?: TurnChangeGroup
-}
 
 /** Whether a value is a count: a non-negative safe integer. */
 function isCount(value: unknown): value is number {
@@ -278,7 +259,7 @@ export function createTurnSummaryStore({
       notify(record)
       evictIdle()
     } catch (error) {
-      if (disposed || failureOf(error).name === 'AbortError' || controller.signal.aborted || records.get(key) !== record) {
+      if (disposed || isAborted(error, controller.signal) || records.get(key) !== record) {
         return
       }
       record.awaitingSummary = null

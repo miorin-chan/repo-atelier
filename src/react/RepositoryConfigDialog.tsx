@@ -8,7 +8,6 @@
  */
 
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { groupUnlistedRoots } from '@miorin/workspace-repositories/core'
 import { RepositoryConfigDialog as SharedRepositoryConfigDialog } from '@miorin/workspace-repositories/react'
 import type { RepositoryConfigApi } from '@miorin/workspace-repositories/react'
 
@@ -60,10 +59,7 @@ export function RepositoryConfigDialog({
       return result
     },
     previewRule: (path, kind, signal) => api.repositoryPreview(path, kind, signal),
-    scanUnlisted: async signal => {
-      const res = await api.repositoryScan(signal)
-      return { ...res, directories: res.directories ?? groupUnlistedRoots(res.roots).directories }
-    },
+    scanUnlisted: signal => api.repositoryScan(signal),
     saveConfig: (revision, rules) => api.saveRepositoryConfig(revision, { ...rules, batchConcurrency: concurrencyRef.current }),
   }), [api])
 

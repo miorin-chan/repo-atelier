@@ -18,7 +18,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import type { KeyboardEvent as ReactKeyboardEvent, MutableRefObject, ReactNode } from 'react'
 import type { Translate } from '../translate.js'
 import type {
-  Api, ApiFailure, CommitDetail, CommitNode, RepositoryCapabilities, StageHistoryEntry, StatusData,
+  Api, ApiFailure, CommitDetail, CommitNode, RepositoryCapabilities, StageHistoryAction, StageHistoryEntry, StatusData,
 } from '../api.js'
 import type { StashDetail, StashEntry } from '../../core/stash-types.js'
 import { stashSaveReason, stashSha } from '../stash.js'
@@ -65,14 +65,14 @@ const STAGE_HISTORY_PATHS: Readonly<Record<'undo' | 'redo', string>> = {
 }
 
 /** The two directions the staging history toolbar offers, in display order. */
-const STAGE_HISTORY_ACTIONS: readonly ('undo' | 'redo')[] = ['undo', 'redo']
+const STAGE_HISTORY_ACTIONS: readonly StageHistoryAction[] = ['undo', 'redo']
 
 /** Props of one staging-history control. */
 interface StageHistoryButtonProps {
-  action: 'undo' | 'redo'
+  action: StageHistoryAction
   entry: StageHistoryEntry | null | undefined
   busy: boolean
-  onAction: (action: string, id: string) => Promise<boolean>
+  onAction: (action: StageHistoryAction, id: string) => Promise<boolean>
   t: Translate
   locale?: string
 }
@@ -431,7 +431,7 @@ export interface DetailPaneProps {
   onSaveStash?: (target: HTMLElement) => void
   onStage?: ChangeStage
   stageDisabled: boolean
-  onStageHistory?: (action: string, id: string) => Promise<boolean>
+  onStageHistory?: (action: StageHistoryAction, id: string) => Promise<boolean>
   onInteractionChange?: (interacting: boolean) => void
   worktree?: DetailWorktree | null
   worktreePrompt?: ReactNode

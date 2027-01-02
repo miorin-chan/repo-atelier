@@ -2183,3 +2183,26 @@ test('RepoAtelier renders valid branches payload in checkout menu', async contex
   assert.equal(valid.query('.vcs-checkout-menu [role="alert"]'), null)
   assert.ok(valid.query('.vcs-checkout-menu [data-branch-item]') !== null)
 })
+
+test('repositoryScan groups unlisted roots once and preserves precomputed directories', async () => {
+  const roots = [
+    { path: 'libs/a', vcs: 'git' },
+    { path: 'libs/b', vcs: 'git' },
+    { path: 'solo', vcs: 'jujutsu' },
+  ]
+  const rawApi = createApi('s', {
+    fetchImpl: async () => Response.json({ roots, truncated: false }),
+  })
+  const grouped = await rawApi.repositoryScan()
+  assert.equal(grouped.truncated, false)
+  assert.deepEqual(grouped.roots, roots)
+  assert.deepEqual(grouped.directories, [{ path: 'libs', count: 2, roots: roots.slice(0, 2) }])
+
+  const customDirectories = [{ path: 'custom', count: 1, roots: [roots[2]] }]
+  const precomputedApi = createApi('s', {
+    fetchImpl: async () => Response.json({ roots, directories: customDirectories, truncated: true }),
+  })
+  const preserved = await precomputedApi.repositoryScan()
+  assert.equal(preserved.truncated, true)
+  assert.deepEqual(preserved.directories, customDirectories)
+})

@@ -160,17 +160,15 @@ export function useSyncActions({
         setNotice({ tone: 'error', domain: 'fetch', text: errorMessage(t, run.error) }, repo)
         return
       }
-      if (run.value.outcome === 'fetched') onFetched(repo)
-      const remoteLabel = run.value.remotes && run.value.remotes.length > 1
-        ? run.value.remotes.join(', ')
-        : (run.value.remote ?? '')
-      setNotice({
-        tone: 'info',
-        domain: 'fetch',
-        text: run.value.outcome === 'fetched'
-          ? t('fetch.fetched', { remote: remoteLabel })
-          : t('fetch.skipped'),
-      }, repo)
+      if (run.value.outcome === 'fetched') {
+        onFetched(repo)
+        const remoteLabel = run.value.remotes && run.value.remotes.length > 1
+          ? run.value.remotes.join(', ')
+          : run.value.remote
+        setNotice({ tone: 'info', domain: 'fetch', text: t('fetch.fetched', { remote: remoteLabel }) }, repo)
+        return
+      }
+      setNotice({ tone: 'info', domain: 'fetch', text: t('fetch.skipped') }, repo)
     })
   }, [api, inFlightRef, onFetched, runRepoWrite, scopeId, sessionRef, setNotice, t])
 

@@ -121,7 +121,8 @@ export function queryString(params: QueryParams): string {
 
 /** Whether an async failure came from an AbortSignal cancellation. */
 export function isAborted(error: unknown, signal?: AbortSignal): boolean {
-  return failureOf(error).name === 'AbortError' || signal?.aborted === true
+  const failure = failureOf(error)
+  return failure.name === 'AbortError' || failure.code === 'ABORT_ERR' || signal?.aborted === true
 }
 
 /** Normalize a cancelled request to an `AbortError`. */

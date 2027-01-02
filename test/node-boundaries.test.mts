@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { errorResponse, VcsError } from '../dist/core/errors.js'
+import { errorResponse, isAbortError, VcsError } from '../dist/core/errors.js'
+import { isAborted } from '../dist/react/transport.js'
 import { isFingerprint, sha256Json } from '../dist/node/digest.js'
 import { requireDirectHostFs } from '../dist/node/direct-fs.js'
 import { workingFiles } from '../dist/node/git/view-files.js'
@@ -244,4 +245,15 @@ test('fetchHeadTime and workingFiles refuse translated host filesystems', async 
     workingFiles(translatedFs, '/repo', { branch: null, groups: {}, total: 0, truncated: false, defaultNode: 'wt' }, signal),
     (error: unknown) => error instanceof VcsError && error.code === 'stale-diff',
   )
+})
+
+test('isAbortError and isAborted recognize both AbortError and ABORT_ERR', () => {
+  for (const error of [{ name: 'AbortError' }, { code: 'ABORT_ERR' }]) {
+    assert.equal(isAbortError(error), true)
+    assert.equal(isAborted(error), true)
+  }
+  for (const error of [{ code: 'ENOENT' }, { name: 'TypeError' }, null, undefined, 'ABORT_ERR']) {
+    assert.equal(isAbortError(error), false)
+    assert.equal(isAborted(error), false)
+  }
 })

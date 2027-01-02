@@ -18,7 +18,7 @@
 
 import type { GitRunner } from './runner.js'
 import { requireSafeCheckout, SWITCH } from './checkout-safety.js'
-import type { ExpectedCheckout } from '../../core/protocol.js'
+import type { ExpectedCheckout, ResetMode } from '../../core/protocol.js'
 import type { MergeChoice, MergeOutcome, TagType } from '../../core/refs.js'
 import { badRequest, VcsError } from '../../core/errors.js'
 import { redactDetail } from './utils.js'
@@ -34,8 +34,7 @@ import {
 } from './ref-utils.js'
 import type { FailureHandler } from './ref-utils.js'
 
-/** The modes a commit reset may choose. */
-export type ResetMode = 'soft' | 'mixed' | 'hard'
+export type { ResetMode }
 
 /** One validated commit action, aimed at one commit. */
 export type GitCommitRequest =

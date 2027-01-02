@@ -10,6 +10,7 @@ import type {
   Api,
   ApiFailure,
   RepositoryCapabilities,
+  StageHistoryAction,
   StageRequest,
   WorktreeCreateRequest,
   WorktreeInfo,
@@ -186,7 +187,7 @@ export function useWorktreeAndFileActions({
     runStageWrite(target.scope, repo => api.stage(repo, target), target.scope === 'staged' ? 'stage.unstaged' : 'stage.staged')
   ), [api, runStageWrite])
 
-  const stageHistory = useCallback((action: string, id: string): Promise<boolean> => (
+  const stageHistory = useCallback((action: StageHistoryAction, id: string): Promise<boolean> => (
     runStageWrite(action, repo => api.stageHistory(repo, action, id), action === 'undo' ? 'stage.undone' : 'stage.redone')
   ), [api, runStageWrite])
 

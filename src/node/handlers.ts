@@ -49,6 +49,7 @@ import {
 import { createGitRouteHandlers } from './handlers-git.js'
 import { createOperationRouteHandlers } from './handlers-operations.js'
 import { HANDLER_POLICIES } from './routes.js'
+import type { DiffScope } from '../core/protocol.js'
 import { CONTENT_SCOPES } from './content.js'
 import { CONTENT_QUERY_MIN } from '../core/content-search.js'
 import { isLineEnding } from '../core/edit.js'
@@ -67,6 +68,8 @@ import type { WatchHub, WriteFinish } from './watch.js'
 import { HISTORY, REFS, WORKING } from './watch-repository.js'
 import { readJjPointerTarget } from './jj/worktrees.js'
 import { createGitView, rejectGitView } from './git/view.js'
+
+const DIFF_SCOPES = new Set<DiffScope>(['staged', 'unstaged', 'untracked', 'commit', 'stash', 'stash-untracked'])
 
 /** One route handler: one authenticated request in, one JSON response out. */
 export type RouteHandler = (request: Request) => Promise<Response>
@@ -575,7 +578,15 @@ export function createHandlers(ctx: AtelierHost, {
 
     const scope = query.get('scope')
     if (scope === null || scope === '') throw badRequest('scope is required.')
-    if ((scope === 'stash' || scope === 'stash-untracked') && !repo.capabilities.stashOps) {
+    if (!DIFF_SCOPES.has(scope as DiffScope)) {
+      throw badRequest(
+        repo.vcs === 'jujutsu'
+          ? 'scope is commit for Jujutsu.'
+          : 'scope is unstaged, staged, untracked, commit, stash, or stash-untracked.',
+      )
+    }
+    const diffScope = scope as DiffScope
+    if ((diffScope === 'stash' || diffScope === 'stash-untracked') && !repo.capabilities.stashOps) {
       throw badRequest('This repository has no stash detail.')
     }
     const rel = validateRelPath(query.get('path'))
@@ -587,7 +598,7 @@ export function createHandlers(ctx: AtelierHost, {
     }
 
     const answer = await repo.backend.diff(repo.root, {
-      scope,
+      scope: diffScope,
       path: rel,
       oldPath: oldPath ?? undefined,
       rev: query.get('rev'),
