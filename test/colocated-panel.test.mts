@@ -41,10 +41,11 @@ async function panel(context, { initial, enclosing = true, pendingGitMigration, 
     }
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, configError,
-        repositories: [{ path: repo, name: 'source tree', enclosing, pendingGitMigration, capabilities, worktrees }] })
+        repositories: [{ path: repo, name: 'source tree', vcs: 'jujutsu', enclosing, pendingGitMigration, capabilities, worktrees }] })
       case '/api/vcs.repository-config': return Response.json({ cwd: repo, revision: 'config', scanDirectories: [],
         repositories: [], repositoryLimit: 200, migration: { gitPaths: ['.'] } })
       case '/api/vcs.status': {
+        if (params.view === 'git-readonly') return Response.json({ error: { code: 'not-a-repo' } }, { status: 400 })
         const path = params.worktree ?? params.repo
         reads.push([path, params.readOnly])
         if (diverged()) return reject('diverged')

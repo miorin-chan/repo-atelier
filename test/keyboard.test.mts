@@ -4964,7 +4964,7 @@ test('RepoAtelier stages a line directly, displays mixed file state, and replays
     const parsed = new URL(url, 'http://127.0.0.1')
     switch (parsed.pathname) {
       case '/api/vcs.repositories':
-        return json({ repositories: [{ path: repo, name: 'repo', enclosing: true, capabilities: GIT_CAPABILITIES }] })
+        return json({ repositories: [{ path: repo, name: 'repo', vcs: 'git', enclosing: true, capabilities: GIT_CAPABILITIES }] })
       case '/api/vcs.status':
         return json({ capabilities: GIT_CAPABILITIES, defaultNode: 'worktree', branch: { name: 'main', oid: sha }, total: staged ? 2 : 1,
           groups: { staged: staged ? [entry] : [], unstaged: [entry], untracked: [] }, stageHistory: history() })
@@ -6137,7 +6137,7 @@ test('RepoAtelier combines Git worktree and range choices and isolates diffs by 
     if (parsed.pathname === '/api/vcs.repositories') {
       const worktrees = [{ path: source, name: 'repo', branch: 'main', head: main.sha }]
       if (offered) worktrees.push({ path: sibling, name: 'other tree', branch: 'topic/preview', head: topic.sha })
-      return json({ cwd: source, repositories: [{ path: source, name: 'repo', enclosing: true, worktrees, capabilities: GIT_CAPABILITIES }] })
+      return json({ cwd: source, repositories: [{ path: source, name: 'repo', vcs: 'git', enclosing: true, worktrees, capabilities: GIT_CAPABILITIES }] })
     }
     assert.equal(parsed.searchParams.get('repo'), source)
     const preview = target === sibling
@@ -6368,7 +6368,7 @@ test('RepoAtelier reads checked Jujutsu workspaces as commits and follows a rewr
     if (pathname === '/api/vcs.repositories') {
       const worktrees = [{ path: repo, name: 'default', head: primary.sha }]
       if (offered) worktrees.push({ path: sibling, name: 'review preview', head: preview.sha })
-      return json({ repositories: [{ path: repo, name: 'jj-repo', enclosing: true, capabilities, worktrees }] })
+      return json({ repositories: [{ path: repo, name: 'jj-repo', vcs: 'jujutsu', enclosing: true, capabilities, worktrees }] })
     }
     assert.equal(params.get('repo'), repo)
     if (pathname === '/api/vcs.status') {
@@ -6592,7 +6592,7 @@ test('Jujutsu duplicate outside the selected history range reveals the copy whil
     globalThis.fetch = async (url, init) => {
       const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
       if (pathname === '/api/vcs.repositories') return Response.json({ repositories: [{
-        path: repo, name: 'jj-copy', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: original.sha }],
+        path: repo, name: 'jj-copy', vcs: 'jujutsu', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: original.sha }],
       }] })
       if (pathname === '/api/vcs.status') return Response.json({ defaultNode: '@', capabilities, workingCopy: {
         node: '@', commitId: original.sha, changeId: original.changeId, conflict: false, refs: [], summary: { changed: 1, added: 1, deleted: 0 },
@@ -6661,7 +6661,7 @@ test('Jujutsu edit closes the finder and follows @ beyond the first page even wh
     globalThis.fetch = async (url, init) => {
       const { pathname, searchParams } = new URL(url, 'http://127.0.0.1')
       if (pathname === '/api/vcs.repositories') return json({ repositories: [{
-        path: repo, name: 'jj-paged', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: current.sha }],
+        path: repo, name: 'jj-paged', vcs: 'jujutsu', enclosing: true, capabilities, worktrees: [{ path: repo, name: 'default', head: current.sha }],
       }] })
       if (pathname === '/api/vcs.log') {
         const skip = Number(searchParams.get('skip'))

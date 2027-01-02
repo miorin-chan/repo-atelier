@@ -113,7 +113,7 @@ async function panel(context, {
     const capabilities = { ...JUJUTSU_CAPABILITIES, newChange, changeTargets, naming: !!naming, revisionOps: false }
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{
-        path: repo, name: 'source tree', enclosing, capabilities,
+        path: repo, name: 'source tree', vcs: 'jujutsu', enclosing, capabilities,
         worktrees: [{ path: repo, name: 'default', head: current.head }, { path: sibling, name: 'review', head: review }],
       }] })
       case '/api/vcs.status':

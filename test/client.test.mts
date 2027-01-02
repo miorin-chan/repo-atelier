@@ -29,6 +29,9 @@ import { buildGraph } from '../dist/react/history/layout.js'
 import { authorColor, authorInitials } from '../dist/react/history/AuthorAvatar.js'
 import { attachWorkingCopies, checkedWorktrees, preferredViewNode, sharedRefs, toggleWorktree } from '../dist/react/worktrees.js'
 import { ApiError, createApi, queryString } from '../dist/react/api.js'
+import { GIT_CAPABILITIES } from '../dist/core/capabilities.js'
+import { buildStatusGroups } from '../dist/core/status.js'
+import { mountPanel } from './.helpers/jujutsu-panel.mts'
 import {
   commitBranchRelation, authorChanges, indexCommits, messageBody, reachableCommits,
 } from '../dist/react/history/commits.js'
@@ -612,13 +615,43 @@ test('watch handles reconnect, ignores own writes, and closes its subscription',
   source.dispatchEvent(new Event('error'))
   source.dispatchEvent(new Event('ready'))
   assert.equal(reconnects, 1)
-  for (const data of ['bad json', '{}', '{"domains":["working"],"origin":"local-panel"}', '{"domains":["history"]}']) {
+  for (const data of ['{"domains":["working"],"origin":"local-panel"}', '{"domains":["history"]}']) {
     source.dispatchEvent(new MessageEvent('invalidate', { data }))
   }
   assert.equal(ready, 3)
+  assert.equal(reconnects, 1)
+  assert.equal(source.closed, false)
   assert.deepEqual(invalidations, [['history']])
   close()
   assert.equal(source.closed, true)
+
+  for (const bad of ['bad json', '{}', '{"domains":[]}', '{"domains":[1]}', '{"domains":[""]}']) {
+    let badSource
+    let badReady = 0
+    let badReconnects = 0
+    const badInvalidations = []
+    const badApi = createApi('session 1', {
+      EventSourceImpl: class extends EventTarget {
+        static CLOSED = 2
+        readyState = 0
+        constructor() {
+          super()
+          this.closed = false
+          badSource = this
+        }
+        close() { this.closed = true }
+      },
+      fetchImpl: async () => Response.json({}),
+    })
+    badApi.watch('/repo', [], () => { badReady += 1 },
+      domains => badInvalidations.push(domains), () => { badReconnects += 1 })
+    badSource.dispatchEvent(new MessageEvent('invalidate', { data: bad }))
+    badSource.dispatchEvent(new MessageEvent('invalidate', { data: '{"domains":["working"]}' }))
+    assert.equal(badSource.closed, true, bad)
+    assert.equal(badReady, 1, bad)
+    assert.equal(badReconnects, 0, bad)
+    assert.deepEqual(badInvalidations, [], bad)
+  }
 
   await api.status('/repo', undefined, { readOnly: true })
   await api.sync('/repo')
@@ -1986,4 +2019,167 @@ test('api.activity sends only the session and optional time-page parameters', as
     ['/api/vcs.activity', ['scopeId', 'activity session'], ['limit', '200']],
     ['/api/vcs.activity', ['scopeId', 'activity session'], ['until', '0'], ['limit', '200']],
   ])
+})
+
+test('api.commit validates conflictFiles with validateRelPath instead of deleting invalid entries', async () => {
+  const valid = { commit: { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['src/a.ts', 'b.ts'] } }
+  const okApi = createApi('s', { fetchImpl: async () => Response.json(valid) })
+  assert.deepEqual(await okApi.commit('/repo', 'a'.repeat(40)), valid)
+
+  for (const commit of [
+    { sha: 'a'.repeat(40), conflict: false, conflictFiles: ['a.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: [] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['a.ts', 'a.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['../escape.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['/abs.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['a\\b.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['-flag.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['a\x07b.ts'] },
+    { sha: 'a'.repeat(40), conflict: true, conflictFiles: ['dir/'] },
+  ]) {
+    const badApi = createApi('s', { fetchImpl: async () => Response.json({ commit }) })
+    await assert.rejects(badApi.commit('/repo', 'a'.repeat(40)), { code: 'internal', status: 500 })
+  }
+})
+
+test('api commit-id checks accept both 40-char SHA-1 and 64-char SHA-256 ids and reject invalid ids', async () => {
+  const sha = digit => digit.repeat(64)
+  const head = sha('1')
+  const target = sha('2')
+  const nextHead = sha('3')
+  const parent = sha('4')
+  const changeId = 'k'.repeat(32)
+  const targetChangeId = 'l'.repeat(32)
+  const nextChangeId = 'm'.repeat(32)
+  const fingerprint = 'f'.repeat(64)
+  const sourcePoint = {
+    sha: target, changeId: targetChangeId, description: 'target', parents: [parent],
+    bookmarks: [], conflict: false, immutable: false, empty: false,
+  }
+  const changeImpact = {
+    head, workspace: 'default', changeId, conflict: false, immutable: false, affectedWorkspaces: [],
+    target, targetChangeId, headEmpty: false, headMerge: false, headSubject: 'head',
+    relation: 'ancestor', description: 'target', targetConflict: false, targetImmutable: false,
+    descendants: 0, rewriteWorkspaces: [], mayAbandon: false, fingerprint,
+  }
+  const changeResult = {
+    head: target, target, changeId: targetChangeId, targetChangeId,
+    conflict: false, descendants: 0, parents: [parent],
+  }
+  const revisionImpact = {
+    source: sourcePoint, head, workspace: 'default', affectedWorkspaces: [], affected: 1,
+    bookmarks: [], mayAbandon: false, blocked: null, files: ['src/a.ts'], fingerprint,
+  }
+  const revisionResult = {
+    action: 'abandon', target, head: nextHead, changeId: nextChangeId,
+    focus: nextHead, focusChangeId: nextChangeId, conflicts: [],
+  }
+  const nameImpact = {
+    head, target, changeId, targetChangeId, workspace: 'default', subject: 'target',
+    conflict: false, targetConflict: false, targetEmpty: false, movesHead: false,
+    affectedWorkspaces: [], blocked: null, existing: [], protectedCommits: [], candidates: [], fingerprint,
+  }
+  const nameResult = {
+    name: 'topic', workspace: 'default', target, targetChangeId, conflict: false, head, changeId,
+  }
+  const makeApi = respond => createApi('s', { fetchImpl: async (url, init) => Response.json(respond(new URL(url, 'http://localhost'), init)) })
+
+  const valid = makeApi((url, init) => {
+    if (url.pathname === '/api/vcs.change') return init.method === 'GET' ? changeImpact : changeResult
+    if (url.pathname === '/api/vcs.revision') return init.method === 'GET' ? revisionImpact : revisionResult
+    if (url.pathname === '/api/vcs.name') return init.method === 'GET' ? nameImpact : nameResult
+    if (url.pathname === '/api/vcs.snapshot') return init.method === 'GET' ? { head, changeId, workspace: 'default', fingerprint } : { head: nextHead, changeId, workspace: 'default', changed: true }
+    if (url.pathname === '/api/vcs.recovery') return init.method === 'GET' || JSON.parse(init.body).fingerprint === undefined ? { action: 'restore', name: 'op', diff: '', to: target, from: head, fingerprint } : { action: 'restore', name: 'op', to: target }
+    throw new Error(url.pathname)
+  })
+  assert.equal((await valid.changeTargetImpact('/repo', head, target)).target, target)
+  assert.equal((await valid.changeTarget('/repo', changeImpact, { action: 'edit' })).head, target)
+  assert.equal((await valid.revisionImpact('/repo', { action: 'abandon', target, head })).head, head)
+  assert.equal((await valid.writeRevision('/repo', { action: 'abandon', target, head, workspace: 'default', fingerprint }, revisionImpact)).head, nextHead)
+  assert.equal((await valid.nameImpact('/repo', ['/repo'], target, 'create', 'topic')).target, target)
+  assert.equal((await valid.writeName('/repo', ['/repo'], 'create', 'topic', nameImpact)).target, target)
+  assert.equal((await valid.snapshotImpact('/repo', head)).head, head)
+  assert.equal((await valid.writeSnapshot('/repo', { head, workspace: 'default', fingerprint, changeId })).head, nextHead)
+  assert.equal((await valid.previewRecovery('/repo', { action: 'restore', id: '0'.repeat(128) })).to, target)
+  assert.equal((await valid.recover('/repo', { action: 'restore', id: '0'.repeat(128), fingerprint })).to, target)
+
+  for (const badId of ['a'.repeat(39), 'a'.repeat(41), 'a'.repeat(63), 'a'.repeat(65), 'g'.repeat(64)]) {
+    const invalid = makeApi(url => url.pathname === '/api/vcs.name'
+      ? { ...nameImpact, existing: [badId] }
+      : url.pathname === '/api/vcs.revision'
+        ? { ...revisionImpact, source: { ...sourcePoint, parents: [badId] } }
+        : { ...changeResult, head: badId })
+    await assert.rejects(invalid.changeTarget('/repo', changeImpact, { action: 'edit' }), { code: 'worktree-partial', status: 409 })
+    await assert.rejects(invalid.revisionImpact('/repo', { action: 'abandon', target, head }), { code: 'worktree-protected', status: 409 })
+    await assert.rejects(invalid.nameImpact('/repo', ['/repo'], target, 'create', 'topic'), { code: 'worktree-protected', status: 409 })
+  }
+})
+
+test('conflict detection distinguishes conflicted entries from untracked status U entries', () => {
+  const { groups, total } = buildStatusGroups([{ path: 'conflict.txt', conflict: true }], new Map(), new Map())
+  assert.equal(stashSaveReason({ total, groups }, false), 'stash.saveConflict')
+
+  const untrackedOnly = { total: 1, groups: { unstaged: [{ path: 'new.txt', status: 'U', untracked: true, added: 0, deleted: 0 }] } }
+  assert.equal(stashSaveReason(untrackedOnly, false), undefined)
+  assert.equal(isStageable({ path: 'new.txt', status: 'U', untracked: true }), true)
+  assert.equal(isStageable({ path: 'conflict.txt', status: 'U' }), false)
+  assert.equal(isStageable({ path: 'conflict.txt', status: 'U', conflict: true }), false)
+  assert.equal(isStageable({ path: 'conflict.txt', status: 'U', untracked: true, conflict: true }), false)
+})
+
+for (const payload of [
+  { cwd: '/repo', repositories: 'not-an-array' },
+  { cwd: '/repo', repositories: [{ path: '/repo', name: 'repo' }] },
+  { cwd: '/repo', repositories: [{ name: 'repo', vcs: 'git' }] },
+]) {
+  test(`RepoAtelier fails fast on malformed repositories payload ${JSON.stringify(payload)}`, async context => {
+    const view = await mountPanel(context, `bad-repos-${Math.random()}`, async url => {
+      const { pathname } = new URL(url, 'http://localhost')
+      if (pathname === '/api/vcs.repositories') return Response.json(payload)
+      return Response.json({})
+    })
+    assert.equal(view.query('.vcs-empty-title')?.textContent, 'repositories.error')
+  })
+}
+
+for (const payload of [
+  { branches: 'not-an-array', truncated: false },
+  { branches: [{ name: 'main', current: true }, { name: '' }], truncated: false },
+]) {
+  test(`RepoAtelier fails fast on malformed branches payload ${JSON.stringify(payload)}`, async context => {
+    const view = await mountPanel(context, `bad-branches-${Math.random()}`, async url => {
+      const { pathname } = new URL(url, 'http://localhost')
+      if (pathname === '/api/vcs.repositories') return Response.json({
+        cwd: '/repo', repositories: [{ path: '/repo', name: 'repo', vcs: 'git', enclosing: true, capabilities: GIT_CAPABILITIES }],
+      })
+      if (pathname === '/api/vcs.status') return Response.json({
+        capabilities: GIT_CAPABILITIES, defaultNode: 'worktree', branch: { name: 'main', oid: 'a'.repeat(40) },
+        total: 0, groups: { staged: [], unstaged: [], untracked: [] },
+      })
+      if (pathname === '/api/vcs.log') return Response.json({ commits: [] })
+      if (pathname === '/api/vcs.branches') return Response.json(payload)
+      return Response.json({})
+    })
+    await view.click(view.query('.vcs-checkout-button'))
+    assert.match(view.query('.vcs-checkout-menu [role="alert"]')?.textContent ?? '', /error\./u)
+  })
+}
+
+test('RepoAtelier renders valid branches payload in checkout menu', async context => {
+  const valid = await mountPanel(context, 'good-branches', async url => {
+    const { pathname } = new URL(url, 'http://localhost')
+    if (pathname === '/api/vcs.repositories') return Response.json({
+      cwd: '/repo', repositories: [{ path: '/repo', name: 'repo', vcs: 'git', enclosing: true, capabilities: GIT_CAPABILITIES }],
+    })
+    if (pathname === '/api/vcs.status') return Response.json({
+      capabilities: GIT_CAPABILITIES, defaultNode: 'worktree', branch: { name: 'main', oid: 'a'.repeat(40) },
+      total: 0, groups: { staged: [], unstaged: [], untracked: [] },
+    })
+    if (pathname === '/api/vcs.log') return Response.json({ commits: [] })
+    if (pathname === '/api/vcs.branches') return Response.json({ branches: [{ name: 'main', current: true }], truncated: false })
+    return Response.json({})
+  })
+  await valid.click(valid.query('.vcs-checkout-button'))
+  assert.equal(valid.query('.vcs-checkout-menu [role="alert"]'), null)
+  assert.ok(valid.query('.vcs-checkout-menu [data-branch-item]') !== null)
 })

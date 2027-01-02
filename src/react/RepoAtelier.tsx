@@ -20,7 +20,7 @@ import type { StashEntry } from '../core/stash-types.js'
 import { stashNode, stashSha } from './stash.js'
 import type { StashTarget } from './stash.js'
 import {
-  expandActivity, loadState, nodePatch, OVERVIEW_MAX, OVERVIEW_MIN, resolveLayoutDefault,
+  expandActivity, isRecord, loadState, nodePatch, OVERVIEW_MAX, OVERVIEW_MIN, resolveLayoutDefault,
   resolveTimelineScope, saveState, WORKING_COPY, WORKTREE, worktreeNode, worktreePath,
 } from './state.js'
 import type { PanelState, ReadingAnchor } from './state.js'
@@ -1916,7 +1916,13 @@ export function RepoAtelier({
     if (foreground) setRepositories(previous => ({ ...previous, status: previous.list.length === 0 ? 'loading' : 'ready', error: null }))
     sharedRead('repositories', controller.signal, signal => api.repositories(signal)).then(answer => {
       if (controller.signal.aborted) return
-      const list: RepositoryInfo[] = Array.isArray(answer?.repositories) ? answer.repositories : []
+      if (!isRecord(answer) || !Array.isArray(answer.repositories)
+        || !answer.repositories.every(entry => isRecord(entry)
+          && typeof entry.path === 'string' && entry.path !== ''
+          && typeof entry.vcs === 'string' && entry.vcs !== '')) {
+        throw new ApiError('internal', 'The repository list could not be read.', 500)
+      }
+      const list: RepositoryInfo[] = answer.repositories
       // A first listing with a choice to make starts where the choice is.
       if (stateRef.current.layout === null && list.length >= 2) setReading('repos')
       setState(previous => resolveLayoutDefault({
@@ -2506,10 +2512,12 @@ export function RepoAtelier({
     api.branches(repo, controller.signal).then(answer => {
       if (controller.signal.aborted) return
       if (stateRef.current.repo !== repo) return
-      const list: BranchRow[] = Array.isArray(answer?.branches)
-        ? answer.branches.filter(entry => entry !== null && typeof entry === 'object'
-          && typeof entry.name === 'string' && entry.name !== '')
-        : []
+      if (!isRecord(answer) || !Array.isArray(answer.branches)
+        || !answer.branches.every(entry => isRecord(entry)
+          && typeof entry.name === 'string' && entry.name !== '')) {
+        throw new ApiError('internal', 'The branch list could not be read.', 500)
+      }
+      const list: BranchRow[] = answer.branches
       setBranches({
         status: 'ready',
         list,

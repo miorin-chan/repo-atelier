@@ -626,7 +626,7 @@ const FileBody = memo(function FileBody({
   const fillTarget = requestContent === undefined || fillSource === undefined || !canFillGaps(fillable)
     ? null
     : contentTarget(fillSource)
-  const conflicted = entry.conflict === true || entry.status === 'U'
+  const conflicted = entry.conflict === true || (entry.status === 'U' && entry.untracked !== true)
   const fillOid = canFillGaps(fillable) ? fillable.newOid : ''
   // Hunks that reach both ends of the file leave nothing for a full text to fill.
   const known = canFillGaps(fillable) ? knownLineCount(fillable.hunks) : undefined

@@ -296,3 +296,53 @@ test('the turn-summary store aborts an in-flight read when its last banner unmou
   offAgain()
   store.dispose()
 })
+
+test('the turn-summary store marks empty 200 payloads missing and malformed 200 payloads retryable', async () => {
+  const attempts = new Map()
+  const invalidPayloads = [
+    null,
+    {},
+    { turn: 0, head: null, changed: null, added: null, deleted: null },
+    { turn: 11, head: { kind: 'branch', name: '' }, changed: null, added: null, deleted: null },
+    { turn: 12, head: null, changed: -1, added: 0, deleted: 0 },
+    { turn: 13, head: null, changed: null, added: null, deleted: null, graphs: 'bad' },
+  ]
+  const store = createTurnSummaryStore({
+    createApiImpl: () => ({
+      async turn(turn) {
+        const count = (attempts.get(turn) ?? 0) + 1
+        attempts.set(turn, count)
+        if (turn === 10) return { turn: 10, head: null, changed: null, added: null, deleted: null }
+        if (count === 1) return invalidPayloads[turn - 20]
+        return { turn, head: { kind: 'branch', name: `fixed-${turn}` }, changed: 1, added: 2, deleted: 0 }
+      },
+    }),
+  })
+
+  // Legitimate empty non-repo turn payload is permanent missing and not retried.
+  store.observe('s1', 10, 100)
+  await settle()
+  assert.equal(store.get('s1', 10, 100), null)
+  store.observe('s1', 10, 100)
+  await settle()
+  assert.equal(attempts.get(10), 1)
+
+  // Malformed 200 payloads stay retryable and recover on the next observe.
+  for (let i = 0; i < invalidPayloads.length; i += 1) {
+    const turn = 20 + i
+    store.observe('s1', turn, 200 + i)
+    await settle()
+    assert.equal(store.get('s1', turn, 200 + i), null)
+    assert.equal(attempts.get(turn), 1)
+    store.observe('s1', turn, 200 + i)
+    await settle()
+    assert.equal(attempts.get(turn), 2, `turn ${turn} should retry malformed 200 payload`)
+    assert.deepEqual(store.get('s1', turn, 200 + i), {
+      head: { kind: 'branch', name: `fixed-${turn}` },
+      changed: 1,
+      added: 2,
+      deleted: 0,
+    })
+  }
+  store.dispose()
+})

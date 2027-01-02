@@ -41,7 +41,7 @@ async function panel(context, hold: 'GET' | 'POST' | null, failReadback = false)
     const commits = [{ ...common, sha: current, changeId, parents: [base], subject: 'Current work', workingCopy: true },
       { ...common, sha: base, changeId: parentId, parents: [], subject: 'Earlier work' }]
     switch (pathname) {
-      case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{ path: repo, name: 'source', enclosing: true,
+      case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{ path: repo, name: 'source', vcs: 'jujutsu', enclosing: true,
         capabilities, worktrees: [{ path: repo, name: workspace, head: current }] }] })
       case '/api/vcs.status': return Response.json({ capabilities, defaultNode: '@', workingCopy: { node: '@', commitId: current,
         changeId, refs: [], conflict: false, colocated: !!hold } })

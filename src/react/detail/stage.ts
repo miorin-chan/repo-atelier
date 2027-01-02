@@ -29,7 +29,7 @@ export interface StageFile {
  * resolved elsewhere.
  */
 export function isStageable(entry: FileEntry): boolean {
-  return entry.untracked === true || (entry.status !== 'U' && entry.conflict !== true)
+  return entry.conflict !== true && (entry.status !== 'U' || entry.untracked === true)
 }
 
 /** The file one write names for an entry: an untracked directory keeps its trailing slash. */

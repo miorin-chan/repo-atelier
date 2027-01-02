@@ -71,6 +71,6 @@ export function stashCheckView(check: StashCheck | null, blocked?: StashBlockInf
 export function stashSaveReason(status: StatusData | null, busy: boolean): string | undefined {
   if (status !== null && status.total === 0) return 'stash.saveEmpty'
   const groups = status?.groups
-  if ([groups?.staged, groups?.unstaged].some(files => files?.some(file => file.conflict === true))) return 'stash.saveConflict'
+  if ([groups?.staged, groups?.unstaged].some(files => files?.some(file => file.conflict === true || (file.status === 'U' && file.untracked !== true)))) return 'stash.saveConflict'
   return busy || status === null ? 'error.busy' : undefined
 }

@@ -139,6 +139,18 @@ function recordKey(scopeId: unknown, turn: unknown, seq: unknown): string | null
   return `${encodeURIComponent(scopeId)}:${turn}:${seq ?? 'none'}`
 }
 
+/** Whether a decoded 200 payload is the legitimate empty record for a non-repo turn without changes. */
+function isEmptyTurnPayload(value: unknown): boolean {
+  if (!isRecord(value)) return false
+  if (value.turn !== undefined && (typeof value.turn !== 'number' || !Number.isSafeInteger(value.turn) || value.turn < 1)) {
+    return false
+  }
+  if (value.head !== null || value.changed !== null || value.added !== null || value.deleted !== null) {
+    return false
+  }
+  return Object.keys(value).every(key => key === 'turn' || key === 'head' || key === 'changed' || key === 'added' || key === 'deleted')
+}
+
 /** Whether a failed request indicates that the Host does not hold this turn's summary. */
 function isPermanentAbsence(error: unknown): boolean {
   const failure = failureOf(error)
@@ -265,7 +277,7 @@ export function createTurnSummaryStore({
       record.awaitingSummary = null
       const summary = normalizeTurnSummary(answer)
       if (summary === null) {
-        record.phase = 'missing'
+        record.phase = isEmptyTurnPayload(answer) ? 'missing' : 'failed'
         evictIdle()
         return
       }

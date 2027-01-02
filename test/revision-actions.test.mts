@@ -52,7 +52,7 @@ async function panel(context, { inspect = () => ({}), result, fail, initial = wo
       conflict: item.conflict, workingCopy: item.sha === checkout.sha, author: 'Ada', authorTime: 1700000000000 }))
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo, repositories: [{ path: repo, name: 'source tree',
-        enclosing: true, capabilities, worktrees: [{ path: repo, name: workspace, head: checkout.sha }] }] })
+        vcs: 'jujutsu', enclosing: true, capabilities, worktrees: [{ path: repo, name: workspace, head: checkout.sha }] }] })
       case '/api/vcs.status':
         reads.push(searchParams.get('readOnly'))
         return Response.json({ defaultNode: '@', capabilities, workingCopy: { node: '@', commitId: checkout.sha,

@@ -209,7 +209,7 @@ test('the panel asks once for each author, only after its reader turned pictures
   const open = (canPicture: boolean) => mountPanel(context, 'session-avatars', async (url: string) => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     if (pathname === '/api/vcs.repositories') return Response.json({ cwd: repo, avatars: canPicture, repositories: [{
-      path: repo, name: 'source', capabilities: JUJUTSU_CAPABILITIES, worktrees: [{ path: repo, name: 'default', head: commits[0].sha }],
+      path: repo, name: 'source', vcs: 'jujutsu', capabilities: JUJUTSU_CAPABILITIES, worktrees: [{ path: repo, name: 'default', head: commits[0].sha }],
     }] })
     if (pathname === '/api/vcs.status') return Response.json({ capabilities: JUJUTSU_CAPABILITIES, defaultNode: '@', workingCopy: {
       node: '@', commitId: commits[0].sha, changeId: commits[0].changeId, refs: [], conflict: false, summary: { changed: 0, added: 0, deleted: 0 },
@@ -246,7 +246,7 @@ test('a host without web access offers no pictures', async context => {
     const { pathname } = new URL(url, 'http://localhost')
     const head = SHA
     if (pathname === '/api/vcs.repositories') return Response.json({ cwd: '/source', avatars: false, repositories: [{
-      path: '/source', name: 'source', capabilities: JUJUTSU_CAPABILITIES, worktrees: [{ path: '/source', name: 'default', head }],
+      path: '/source', name: 'source', vcs: 'jujutsu', capabilities: JUJUTSU_CAPABILITIES, worktrees: [{ path: '/source', name: 'default', head }],
     }] })
     if (pathname === '/api/vcs.log') return Response.json({ commits: [{ sha: head, changeId: 'k'.repeat(32), parents: [], subject: 'One', workingCopy: true, refs: [], author: 'Ada', authorTime: START }] })
     return new Response(null, { status: 404 })

@@ -57,7 +57,7 @@ async function panel(context, entry: OperationEntry = reset, {
     const request = Object.fromEntries(searchParams)
     if (init.method === 'GET') switch (pathname) {
       case '/api/vcs.repositories': return Response.json({ cwd: repo,
-        repositories: [{ path: repo, name: 'source tree', enclosing, capabilities, worktrees }] })
+        repositories: [{ path: repo, name: 'source tree', vcs: jj ? 'jujutsu' : 'git', enclosing, capabilities, worktrees }] })
       case '/api/vcs.status': {
         reads.push(request.readOnly)
         const copy = commits[request.worktree === '/review' ? 1 : 0]

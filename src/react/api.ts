@@ -9,7 +9,7 @@
  * Host's stable code so views can distinguish "missing" from "failed".
  */
 
-import type { SaveRepositoriesPayload, UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core'
+import { validateRelPath, type SaveRepositoriesPayload, type UnlistedDirectoryGroup } from '@miorin/workspace-repositories/core'
 import type { BranchOpAction } from './branch.js'
 import type { BatchScope, SyncMode } from './sync.js'
 import type { ActivityAnswer, ActivityRequest } from '../core/activity.js'
@@ -673,12 +673,10 @@ function verifyWorkingCopy(impact: ChangeImpact, head: string) {
   }
 }
 
-function fullCommit(id: unknown): boolean {
-  return typeof id === 'string' && /^[a-f0-9]{40}$/u.test(id)
-}
+const FULL_COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u
 
-function recoveryCommit(id: unknown): boolean {
-  return fullCommit(id) || (typeof id === 'string' && /^[a-f0-9]{64}$/u.test(id))
+function fullCommit(id: unknown): boolean {
+  return typeof id === 'string' && FULL_COMMIT.test(id)
 }
 
 function fullChange(id: unknown): boolean {
@@ -687,8 +685,7 @@ function fullChange(id: unknown): boolean {
 
 function validFileList(paths: unknown): boolean {
   return Array.isArray(paths) && paths.length > 0 && new Set(paths).size === paths.length
-    && paths.every(path => typeof path === 'string' && !path.includes('\0')
-      && path.split('/').every(part => part && part !== '.' && part !== '..'))
+    && paths.every(path => validateRelPath(path) === path)
 }
 
 function matchesChange(impact: ChangeTargetImpact, command: ChangeCommand, result: ChangeTargetResult): boolean {
@@ -998,9 +995,12 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
         try {
           line = JSON.parse(text)
         } catch {
-          return
+          throw new ApiError('internal', 'The version control response could not be read.', response.status)
         }
-        if (isRecord(line) && typeof line.type === 'string') onLine(line as OverviewLine)
+        if (!isRecord(line) || typeof line.type !== 'string' || line.type === '') {
+          throw new ApiError('internal', 'The version control response could not be read.', response.status)
+        }
+        onLine(line as OverviewLine)
       }
       try {
         for (;;) {
@@ -1016,6 +1016,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
         }
         emit(buffer + decoder.decode())
       } catch (error) {
+        if (error instanceof ApiError) throw error
         if (isAborted(error, signal)) throw toAbortError(error)
         throw new ApiError('network', 'The version control panel lost the Host connection.', 0)
       }
@@ -1050,6 +1051,12 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
         interrupted = true
         if (source.readyState === EventSourceImpl.CLOSED) onReady()
       })
+      const fail = () => {
+        closed = true
+        source.close()
+        view?.onManual?.(true)
+        onReady()
+      }
       source.addEventListener('invalidate', event => {
         if (closed) return
         // `invalidate` is a MessageEvent carrying JSON; the DOM typings only
@@ -1059,11 +1066,15 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
         try {
           change = JSON.parse(data)
         } catch {
+          fail()
           return
         }
-        if (!isRecord(change)) return
+        if (!isRecord(change) || !Array.isArray(change.domains) || change.domains.length === 0
+          || !change.domains.every(domain => typeof domain === 'string' && domain !== '')) {
+          fail()
+          return
+        }
         if (change.origin === clientId && clientId !== null) return
-        if (!Array.isArray(change.domains)) return
         const paths = change.worktrees
         if (Array.isArray(paths) && paths.length && paths.every(path => worktree.includes(path))) onInvalidate(change.domains, paths)
         else onInvalidate(change.domains)
@@ -1185,7 +1196,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
       // A structurally assignable RecoveryWrite must never turn a preview into a write.
       const impact = await post<RecoveryImpact>('/api/vcs.recovery', { ...query, repo, selected: [repo], fingerprint: undefined }, signal)
       if (impact.action !== query.action || typeof impact.name !== 'string' || !impact.name || typeof impact.diff !== 'string'
-        || !recoveryCommit(impact.to) || (impact.from !== null && !recoveryCommit(impact.from))
+        || !fullCommit(impact.to) || (impact.from !== null && !fullCommit(impact.from))
         || typeof impact.fingerprint !== 'string' || !/^[0-9a-f]{64}$/u.test(impact.fingerprint)) {
         throw new ApiError('worktree-protected', 'Could not verify the recovery preview.', 409)
       }
@@ -1194,7 +1205,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
 
     async recover(repo, input) {
       const result = await post<RecoveryResult>('/api/vcs.recovery', { ...input, repo, selected: [repo] })
-      if (result.action !== input.action || typeof result.name !== 'string' || !result.name || !recoveryCommit(result.to)) {
+      if (result.action !== input.action || typeof result.name !== 'string' || !result.name || !fullCommit(result.to)) {
         throw new ApiError('worktree-partial', 'Could not verify the recovery result.', 409)
       }
       return result
@@ -1212,7 +1223,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
       const answer = await get<CommitAnswer>('/api/vcs.commit', { ...browseTarget(repo), sha }, signal)
       const { commit } = answer
       if (commit?.conflictFiles !== undefined && (!commit.conflict || !validFileList(commit.conflictFiles))) {
-        delete commit.conflictFiles
+        throw new ApiError('internal', 'The commit response could not be read.', 500)
       }
       return answer
     },
@@ -1311,7 +1322,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
 
     async snapshotImpact(repo, head, signal) {
       const impact = await get<SnapshotImpact>('/api/vcs.snapshot', { repo, selected: repo, head }, signal)
-      if (!isRecord(impact) || !recoveryCommit(impact.head) || !fullChange(impact.changeId)
+      if (!isRecord(impact) || !fullCommit(impact.head) || !fullChange(impact.changeId)
         || typeof impact.workspace !== 'string' || !impact.workspace
         || typeof impact.fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(impact.fingerprint)) {
         throw new ApiError('worktree-protected', 'Could not verify the working copy.', 409)
@@ -1323,7 +1334,7 @@ function createClient(scopeId: string, options: ApiOptions, view?: GitViewOption
     async writeSnapshot(repo, { head, workspace, fingerprint, changeId }) {
       const result = await post<SnapshotResult>('/api/vcs.snapshot', { repo, selected: [repo], head, workspace, fingerprint })
       if (!isRecord(result) || result.workspace !== workspace || result.changeId !== changeId
-        || !recoveryCommit(result.head) || result.changed !== (result.head !== head)) {
+        || !fullCommit(result.head) || result.changed !== (result.head !== head)) {
         throw new ApiError('worktree-partial', 'Could not verify the snapshot result.', 409)
       }
       return result

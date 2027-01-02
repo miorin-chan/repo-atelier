@@ -383,7 +383,6 @@ test('the overview stream decodes lines as they arrive, across chunk boundaries'
       start(controller) {
         // Split mid-line to check the decoder keeps partial lines.
         for (let index = 0; index < lines.length; index += 17) controller.enqueue(encoder.encode(lines.slice(index, index + 17)))
-        controller.enqueue(encoder.encode('not json\n'))
         controller.close()
       },
     })
@@ -394,6 +393,15 @@ test('the overview stream decodes lines as they arrive, across chunk boundaries'
   await api.overview(line => { seen.push(line.type) }, { repo: '/w/repo' })
   assert.deepEqual(seen, ['scope', 'repository', 'done'])
   assert.match(urls[0], /\/api\/vcs\.overview\?scopeId=s1&repo=%2Fw%2Frepo$/u)
+
+  for (const invalidLine of ['not json\n', '{"repository":{}}\n', '{"type":""}\n']) {
+    const corrupted = createApi('s1', {
+      fetchImpl: (async () => new Response(lines + invalidLine, {
+        headers: { 'content-type': 'application/x-ndjson' },
+      })) as never,
+    })
+    await assert.rejects(corrupted.overview(() => {}), { code: 'internal', status: 200 })
+  }
 
   const failing = createApi('s1', {
     fetchImpl: (async () => new Response(JSON.stringify({ error: { code: 'not-a-repo', message: 'no' } }), { status: 400 })) as never,
