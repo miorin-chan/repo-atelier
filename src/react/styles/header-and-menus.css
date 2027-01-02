@@ -329,6 +329,13 @@
 }
 
 /* The layout button ends the last column's title row; the menu lists the layouts with their frames. */
+.vcs-title-trailing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
 .vcs-layout-wrap {
   flex: none;
   margin-inline-end: -2px;

@@ -150,6 +150,12 @@ type TurnGraphNavigation = import('./turn-summary.js').TurnGraphTarget & {
 }
 type TurnGraphs = TurnGraphNavigation['graphs']
 
+/** Minimal repository identity handed to host-supplied title-row actions. */
+export interface RepositoryActionTarget {
+  readonly name: string
+  readonly path: string
+}
+
 /** Standard Sidebar tab props plus locale, visibility, and one-shot navigation requests. */
 export interface RepoAtelierProps {
   scopeId: string
@@ -163,6 +169,8 @@ export interface RepoAtelierProps {
   turnGraph?: TurnGraphNavigation
   /** Optional host-supplied control that stands as the Repositories header's subject. */
   headerLeading?: ReactNode
+  /** Optional host-supplied actions at the end of a single repository's title row, before the layout control. */
+  repositoryActions?: ((repository: RepositoryActionTarget) => ReactNode) | undefined
   /** Optional cross-view jump, offered at the end of the layout menu. */
   viewJump?: ViewJump | undefined
   /** The host shortcut that sends this panel `refresh`, named beside the History menu's refresh item. */
@@ -211,7 +219,7 @@ export function RepoAtelier(props: RepoAtelierProps) {
 }
 
 function RepoAtelierSession({
-  scopeId, sessionScope, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, viewJump, refreshShortcut,
+  scopeId, sessionScope, t, locale, visible = true, focusRequest = 0, presentation, turnGraph, headerLeading, repositoryActions, viewJump, refreshShortcut,
   cache, workspaceKey, activityAt, refresh: hostRefresh, loadEditor, onTitleChange,
 }: RepoAtelierProps) {
   const graphRevision = turnGraph?.scopeId === scopeId ? turnGraph.revision : 0
@@ -1861,6 +1869,9 @@ function RepoAtelierSession({
       <CodeFrame slot={codeFrame}>
         <HistoryHeader
           folded={reposContext}
+          repositoryActions={!allScope && !showingOperations && !showingGitView && !covered && repositories.status === 'ready' && repoInfo !== null && repositoryActions !== undefined
+            ? repositoryActions({ name: repoInfo.name, path: repoInfo.path })
+            : null}
           layout={layoutAt('history')}
           render={!allScope && state.repo === null ? null : (
             <DiffRenderMenu

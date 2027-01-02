@@ -89,7 +89,11 @@
   读取并行懒加载并按 loader 函数缓存；`./react` 不含任何对 CodeMirror 的静态或动态导入，
   省略 `loadEditor` 时若存在 `globalThis.__TEST_EDITOR__` 则同步使用，否则文本文件直接进入错误状态（不提供重试按钮）。
 - **头部插槽、视图跳转与阅读态交接。** `RepoAtelierProps` 接受可选的 `headerLeading?: ReactNode`（仓库栏头部的主题位置，
-  取代面板名称；传 `false` 时以仓库计数作为栏标题）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
+  取代面板名称；传 `false` 时以仓库计数作为栏标题）、
+  `repositoryActions?: (repository: RepositoryActionTarget) => ReactNode`
+  （单仓库历史栏标题行右端、排版按钮左侧的 `.vcs-title-trailing` 容器，仅在
+  `!allScope && !showingOperations && !showingGitView && !covered && repositories.status === 'ready' && repoInfo !== null`
+  时调用并传入 `{ name: repoInfo.name, path: repoInfo.path }`）与 `viewJump?: ViewJump`（`{ direction: 'up-left' | 'down-right', label, title, onJump }`）；
 省略时不产生额外 DOM。 `viewJump` 是排版菜单（`LayoutMenu`）最后的 `.vcs-view-jump` 菜单项，
 以 `DiagonalArrowIcon` 画方向，`title` 作悬停提示；名称与短 SHA 不承担跳转。
 `handoffReadingState(fromScopeId, toScopeId, { preserveTiled })` 在两个作用域之间交接阅读内容（仓库、

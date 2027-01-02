@@ -55,6 +55,8 @@ export interface ColumnHeaderProps {
   folded?: readonly FoldedColumn[]
   /** The column's subject; it shrinks after the folded context when the row runs out of room. */
   subject: ReactNode
+  /** Optional host-supplied actions at the end of the title row, before the layout control. */
+  trailing?: ReactNode
   /** The panel's layout control, at the title row's end; only the rightmost shown header carries it. */
   layout?: ReactNode
   /** The actions on the subject. The row shows even when empty, so the headers keep one height. */
@@ -62,12 +64,13 @@ export interface ColumnHeaderProps {
 }
 
 /** Render one column's two-row header. */
-export function ColumnHeader({ column, className, folded = [], subject, layout = null, tools = {} }: ColumnHeaderProps) {
+export function ColumnHeader({ column, className, folded = [], subject, trailing = null, layout = null, tools = {} }: ColumnHeaderProps) {
   return (
     <div className={className === undefined ? 'vcs-column-head' : `vcs-column-head ${className}`} data-column={column}>
       <div className="vcs-column-title-row">
         <FoldedContext folded={folded} />
         <div className="vcs-column-subject">{subject}</div>
+        {trailing === null || trailing === undefined ? null : <div className="vcs-title-trailing">{trailing}</div>}
         {layout}
       </div>
       <div className="vcs-column-tools">

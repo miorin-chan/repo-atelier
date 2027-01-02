@@ -158,6 +158,8 @@ function PickerItem({
 export interface HistoryHeaderProps {
   /** The folded columns to the left of History. */
   folded?: readonly FoldedColumn[]
+  /** Optional host-supplied actions at the end of the title row, before the layout control. */
+  repositoryActions?: ReactNode
   /** The panel's layout control, when this is the rightmost shown column. */
   layout?: ReactNode
   /** How the diffs below are drawn, in the place the file layer has its own Render menu. */
@@ -798,6 +800,7 @@ function HistoryMoreMenu({
 /** Render the History column's header. */
 export function HistoryHeader({
   folded = [],
+  repositoryActions = null,
   layout = null, render = null,
   gitView, onSnapshot,
   repository, cwd, status, capabilities, refMode, onRefMode, onRefresh, refreshSnapshots, refreshing, refreshShortcut, onManageRepositories,
@@ -982,5 +985,14 @@ export function HistoryHeader({
       {noticeContent}
     </>
   )
-  return <ColumnHeader column="history" folded={folded} subject={subject} layout={layout} tools={{ start, end }} />
+  return (
+    <ColumnHeader
+      column="history"
+      folded={folded}
+      subject={subject}
+      trailing={!all && repository !== null ? repositoryActions : null}
+      layout={layout}
+      tools={{ start, end }}
+    />
+  )
 }
