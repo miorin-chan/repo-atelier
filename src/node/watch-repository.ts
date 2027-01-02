@@ -1,6 +1,7 @@
 import { basename, dirname, join } from 'node:path'
 
 import type { AtelierFileSystem } from './host.js'
+import { isJjOpId } from './jj/runner.js'
 import { sameRepoPath } from './paths.js'
 import type { VcsBackend } from './vcs/index.js'
 import type { FileListener, FileWatches } from './watch-files.js'
@@ -18,7 +19,6 @@ const SHARED_REFS = new Set(['packed-refs', 'shallow', 'config', 'reftable'])
 const MAX_PENDING_PATHS = 128
 const PATH_BATCH_MS = 45
 const OP_HEADS_MAX = 512
-const OP_ID = /^[a-f0-9]{128}$/u
 
 /** One repository the refresh hub watches. */
 export interface WatchedRepository {
@@ -289,7 +289,7 @@ async function operationHeads(fs: AtelierFileSystem, common: string, signal: Abo
     const heads: string[] = []
     for (const entry of entries) {
       if (signal.aborted) return null
-      if (entry.type === 'file' && OP_ID.test(entry.name)) heads.push(entry.name)
+      if (entry.type === 'file' && isJjOpId(entry.name)) heads.push(entry.name)
     }
     return heads.sort().join(':')
   } catch {
@@ -322,7 +322,7 @@ async function watchJujutsu(
   // notifications if the store is replaced atomically. Compare head IDs so
   // delayed OS notifications for the same operation do not trigger rereads.
   await watchChildTree(files, common, 'op_heads', (_event, path) => {
-    if (path === null || OP_ID.test(path.slice(path.lastIndexOf('/') + 1))) void check()
+    if (path === null || isJjOpId(path.slice(path.lastIndexOf('/') + 1))) void check()
   }, signal).then(keep)
   return check
 }

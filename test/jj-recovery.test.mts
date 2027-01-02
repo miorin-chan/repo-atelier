@@ -6,8 +6,8 @@ import { basename, dirname, join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
 import type { RecoveryQuery, RecoveryWrite } from '../dist/core/operations.js'
-import { previewJjRecovery, runJjRecovery } from '../dist/node/jj-recovery.js'
-import { JujutsuRunner } from '../dist/node/jujutsu.js'
+import { previewJjRecovery, runJjRecovery } from '../dist/node/jj/recovery.js'
+import { JujutsuRunner } from '../dist/node/jj/runner.js'
 import { createFakeFs, createFakeSubprocess, GIT_TEST_ENV, type FakeSubprocessOptions } from './.helpers/host-harness.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'
 

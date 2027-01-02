@@ -24,14 +24,14 @@ import { tmpdir } from 'node:os'
 
 import { applyTestHost as apply, createHandlers } from './.helpers/fake-host.mts'
 import { createHandlers as createEngineHandlers, createWatchHub } from '../dist/node/index.js'
-import { OVERVIEW_GRAPH_MAX } from '../dist/node/overview.js'
+import { OVERVIEW_GRAPH_MAX } from '../dist/node/git/overview.js'
 import {
   BATCH_CONCURRENCY_DEFAULT, BATCH_CONCURRENCY_MAX, BATCH_CONCURRENCY_MIN,
   DIRECTORY_CHECK_MAX, parseBatchConcurrency, parseDiscoveryTruncation, parseRepositoryLimit, REPOSITORY_LIMIT_DEFAULT,
 } from '../dist/core/repository-config-limits.js'
 import { createFetchSchedule } from '../dist/core/fetch-schedule.js'
 import { GitBackend } from '../dist/node/vcs/git.js'
-import { parseGitWorktrees } from '../dist/node/worktrees.js'
+import { parseGitWorktrees } from '../dist/node/git/worktrees.js'
 import {
   applyGitTestEnv,
   callJson as call,
@@ -5799,7 +5799,7 @@ test('a second sync of the same repository is refused while the first runs', asy
 })
 
 test('sync diagnostics keep the last stderr lines and drop URL credentials', async () => {
-  const { redactDetail } = await import('../dist/node/git-utils.js')
+  const { redactDetail } = await import('../dist/node/git/utils.js')
   assert.equal(
     redactDetail('hint: one\n\nfatal: unable to access \'https://user:token@example.com/repo.git/\'\nfatal: two\nfatal: three\n'),
     "fatal: unable to access 'https://***@example.com/repo.git/' | fatal: two | fatal: three",

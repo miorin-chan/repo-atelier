@@ -4,7 +4,7 @@ import type { AtelierHost, AtelierFsTarget } from './host.js'
 
 import type { CommandResult } from './command.js'
 import { VcsError } from '../core/errors.js'
-import { redactDetail } from './git-utils.js'
+import { redactDetail } from './git/utils.js'
 import { sameRepoPath, validateRelPath } from './paths.js'
 
 export interface WorktreeCreate {

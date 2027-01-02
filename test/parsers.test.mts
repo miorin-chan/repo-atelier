@@ -6,7 +6,7 @@ import {
   mergeCommitFiles,
   parseCommitMetadata,
   parseNameStatusZ,
-} from '../dist/node/commit.js'
+} from '../dist/node/git/commit.js'
 import {
   countRenderedLines,
   decodeFileContent,
@@ -21,7 +21,7 @@ import {
   parseDecoration,
   parseLog,
   parseRefNames,
-} from '../dist/node/log.js'
+} from '../dist/node/git/log.js'
 import {
   isFullSha,
   isGitMetadataPath,
@@ -39,7 +39,7 @@ import {
   parseJjEntry,
   parseJjRefs,
   parseJjStats,
-} from '../dist/node/jujutsu.js'
+} from '../dist/node/jj/runner.js'
 
 const NUL = '\u0000'
 const SHA = 'a'.repeat(40)

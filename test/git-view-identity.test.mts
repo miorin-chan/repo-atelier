@@ -3,8 +3,8 @@ import { mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFi
 import { join } from 'node:path'
 import test, { type TestContext } from 'node:test'
 
-import { GitRunner } from '../dist/node/git.js'
-import { gitViewIdentity } from '../dist/node/git-view-identity.js'
+import { GitRunner } from '../dist/node/git/runner.js'
+import { gitViewIdentity } from '../dist/node/git/view-identity.js'
 import { createFakeFs, createFakeSubprocess, gitRaw } from './.helpers/host-harness.mts'
 import { jujutsuFixture } from './.helpers/jujutsu.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'

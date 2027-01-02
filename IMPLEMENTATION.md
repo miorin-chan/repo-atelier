@@ -182,7 +182,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 [临时查看 Git](DESIGN.md#临时查看-git) 复用上述 `/api/vcs.*` 路由。
 `GET` 带 `view=git-readonly`、`scopeId` 和 `repo`（已获准的 Jujutsu 入口绝对路径）。
 可选的 `worktree` 指定一棵关联树的绝对路径，缺省使用入口树。
-每个字段只能给一次。[分派器](src/node/git-view.ts)只接受下表中的读取。
+每个字段只能给一次。[分派器](src/node/git/view.ts)只接受下表中的读取。
 未支持的操作和在 URL 或 JSON 中带 `view` 或 `viewKey` 的写入返回 `403 forbidden`，
 未知或重复的查询字段返回 `400 bad-request`。
 普通 `status` 的 `readOnly=1` 只控制快照，`operation` 原有的 `view` 仍选择操作详情的比较侧。
@@ -200,7 +200,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 | `tree`、`tree-search`、`content-search` | `scope`、`rev?`，列目录用 `path?`，搜索用 `query` | `worktree` 或 `commit`。排除仓库元数据，工作树不开放忽略项和子模块内部 |
 
 **身份。** 每次请求重新核实作用域、仓库配置和入口目录的标记。
-纯 Git 仓库请求临时视图时返回 `403 forbidden`。[登记检查](src/node/git-view-identity.ts)逐个固定当前操作头，
+纯 Git 仓库请求临时视图时返回 `403 forbidden`。[登记检查](src/node/git/view-identity.ts)逐个固定当前操作头，
 用 `--ignore-working-copy --at-op=<id>` 读取 Jujutsu 工作区登记，全部一致后才访问关联树。
 核对两端的 Jujutsu 公共存储、`store/git_target`、Git 公共目录、工作树登记和独立 Git 目录的回指。
 `viewKey` 绑定作用域、配置修订、入口、目标、登记和目录身份。
@@ -208,13 +208,13 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 数据读取结束后或订阅就绪前再次核实，身份不符返回 `400 not-a-repo`。
 客户端切换时另行作废旧请求，即使回到同一目标也不复用迟到结果。
 
-**历史。** [历史读取](src/node/git-view-history.ts)先固定所选 `HEAD`、本地分支和剥离到提交的本地标签，
+**历史。** [历史读取](src/node/git/view-history.ts)先固定所选 `HEAD`、本地分支和剥离到提交的本地标签，
 再将起点交给 `git log --stdin`，从同一份引用重建提交标记。
 续页带回首页的 `historyVersion`，遇 `409 ref-stale` 重读首页。
 仅 `scope=commit` 接受且要求 `rev`。
 按 ID 读取提交、文件或搜索前重新检查本地可达性，越界返回 `404 not-found`。
 
-**工作区。** [文件读取](src/node/git-view-files.ts)在读取前后核对 `indexVersion`，工作区应答返回该值。
+**工作区。** [文件读取](src/node/git/view-files.ts)在读取前后核对 `indexVersion`，工作区应答返回该值。
 版本取所选树的 `HEAD` 和私有索引文件的设备号、inode、模式、大小及纳秒级 `ctime`、`mtime` 的摘要。
 从状态展开两段差异时均传回 `indexVersion`。
 涉及磁盘的差异或文件另核对路径和文件元数据，已有 `fileVersions[path]` 时作为 `fileVersion` 传回。
@@ -231,7 +231,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 确认后才发 `POST`，两次均不带临时标记。
 确认期间保留临时订阅，执行前仍在锁内复查。
 
-**本地命令。** [临时执行器](src/node/git-view-runner.ts)要求 Git 支持 `--no-lazy-fetch`，
+**本地命令。** [临时执行器](src/node/git/view-runner.ts)要求 Git 支持 `--no-lazy-fetch`，
 禁用传输、替换对象、外部差异、文本转换、文件监视助手和子模块递归。
 需要转换工作文件时，按生效配置为本次命令屏蔽 `clean`、`smudge` 和 `process` 过滤器，不修改用户配置。
 无法安全覆盖时停止相关读取。配置探测与命令执行分属两个进程，外部程序仍可能在两者之间更改配置。
@@ -526,7 +526,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 #### Git 作业的生命周期
 
 一次全景请求可以同时派发状态、引用和历史查询。直接命令返回后，宿主管理的子进程仍可能在运行。
-因此[作业调度器](src/node/git-jobs.ts)按 `subprocess` 对象共享名额，覆盖不同请求、后端实例和临时视图。
+因此[作业调度器](src/node/process-jobs.ts)按 `subprocess` 对象共享名额，覆盖不同请求、后端实例和临时视图。
 每条 Git 命令启动前调用 `acquire`，按到达顺序排队，取得仅能归还一次的名额。
 查询可执行文件和等待名额都计入命令期限。排队时取消会移除请求，交接名额后再检查取消。
 启动同步失败立即归还名额。
@@ -549,7 +549,7 @@ DSH 插件把本包列为 `devDependencies`（本地联调用 `link:`），
 `vcs.snapshot` 要求单选当前仓库的共置入口工作区。
 手动记录可从会话或全局工作台发起。`GET` 固定操作读取，禁止预演快照。
 `POST` 沿用下述 `vcs.change` 的目标检查与共享存储写锁，锁内重算预检结果。
-`jj-snapshot` 检查工作区依赖和保护规则，复用[检出检查](src/node/jj-checkout.ts)核对存储、
+`jj/snapshot` 检查工作区依赖和保护规则，复用[检出检查](src/node/jj/checkout.ts)核对存储、
 首父、登记、完整索引、锁与 Git 操作。
 另外核对 Git 与 Jujutsu 记录的引用，避免记录前自动导入。
 `jj debug working-copy` 给出本地检出的操作 ID。
@@ -667,16 +667,16 @@ Jujutsu 先做快照再解析修订集。
 
 `POST` 在锁内重算工作区和指纹，核对版本、选项、改写范围、书签归属与保护状态。
 复制和反向应用保留来源与 `@`，另绑定最近 64 次操作中本工作区最后一次操作，查不到时绑定仓库操作 ID，防止重复提交。
-`jujutsu-revision-impact.ts` 计算可见后代，压入取来源与目标两侧并集，后插排除来源。
+`jj/revision-impact.ts` 计算可见后代，压入取来源与目标两侧并集，后插排除来源。
 除复制与反向应用外，还要检查快照可能改写的 `@` 后代。
 非法字段返回 `400 bad-request`，过期返回 `409 worktree-stale`，无法确认安全时返回 `409 worktree-protected`。
 
-会更新检出的版本操作复用 [Git 检查](src/node/jj-colocated.ts)。
+会更新检出的版本操作复用 [Git 检查](src/node/jj/colocated.ts)。
 暂存有变化、存在 `index.lock`、Git 操作未结束或 Git 首父不符时，
 版本预检返回 `200` 和 `blocked: "gitIndex"`，确认返回 `409 worktree-dirty`。
 面板不自动清理或恢复索引。
 
-`jujutsu-revision.ts` 先用 `--ignore-working-copy --no-integrate-operation` 预演。
+`jj/revision.ts` 先用 `--ignore-working-copy --no-integrate-operation` 预演。
 直接集成会让磁盘检出过期，也可能漏掉共置 Git 引用的更新，因此通过核验后再用相同受约束参数执行原命令。
 复制与反向应用保留 `--ignore-working-copy`。
 共置仓中不涉及 `@` 且无需移动书签的旁支变基、压入、放弃和拆分也可走此路径。
@@ -781,8 +781,8 @@ Git 工作树预览保留 Git 的读取能力。
   Client 把所选根路径集合纳入 `HEAD` 范围的分页键，
   下一页发现 `worktreeHeads` 已变更则重新载入首屏。 非默认树的单选和多选中，
   前端隐藏读取命令所在树的 `current` / `head` 装饰，改用工作区行显示各树的 `HEAD`。
-- **Git 共享底层工具**。`node/git-utils.js` 复用 `listGitRemotes`（上限 500）、`remoteNames`（最长名字优先）、
-  `readBranchUpstream` 与 `runPorcelainPush`；`node/ref-utils.js` 复用 `RESET_MODES`、
+- **Git 共享底层工具**。`node/git/utils.js` 复用 `listGitRemotes`（上限 500）、`remoteNames`（最长名字优先）、
+  `readBranchUpstream` 与 `runPorcelainPush`；`node/git/ref-utils.js` 复用 `RESET_MODES`、
   `refExists`、`validateRefFormat`、`requireLocalBranch`、`requireExpectedCheckout`、
   `runAbortableOp`、`mergeRevisionIntoCurrent` 与 `rebaseCurrentOntoRevision`。
   分支、标签、同步和远程删除均经 `runPorcelainPush`。
@@ -792,10 +792,10 @@ Git 工作树预览保留 Git 的读取能力。
   删除还要求读写地址相同并使用显式旧值租约。只写远端无法完成预检。
   旧服务端可能不报告符号关系，悬空符号引用和查询后改指同一对象的符号引用也无法仅凭对象 ID 排除。
   确认绑定配置名，无法识别打开对话框至提交请求之间同名远端的地址替换。
-  下文的 `SWITCH` 和 `MERGE` 指 `node/checkout-safety.js` 的公共参数。
+  下文的 `SWITCH` 和 `MERGE` 指 `node/git/checkout-safety.js` 的公共参数。
   二者都用 `--no-overwrite-ignore --quiet`，`SWITCH` 另加 `--no-recurse-submodules`，
   避免受 `submodule.recurse` 影响而改写子模块的工作区。
-- **Git 同步**（`node/sync.js`）：复用 `readBranchUpstream` 与 `runPorcelainPush`，
+- **Git 同步**（`node/git/sync.js`）：复用 `readBranchUpstream` 与 `runPorcelainPush`，
   在远程不是 `.` 时执行 `fetch --quiet <remote>`，再用 `rev-list --left-right --count HEAD...@{upstream}` 比较：
   默认模式下两侧都有提交返回 `diverged`，只落后执行 `MERGE --ff-only @{upstream}`，只领先推送且不带 `--force`，
   不跳过钩子，抓取与推送使用远程命令超时。
@@ -805,15 +805,15 @@ Git 工作树预览保留 Git 的读取能力。
   普通切换、创建后检出与快进后检出共用 `--no-replace-objects SWITCH --no-guess <branch>`。
   Git 拒绝会覆盖本地改动、未跟踪或忽略文件的切换，面板返回 `switch-blocked`，不强制切换或自动贮藏。
   目标已是当前分支时直接返回，不执行命令。
-- **Git 分支检出**。`node/branch-ops.js` 按最长远端名切分 `remote/branch`，用 `for-each-ref` 精确匹配全名，
-  仅接受直接指向提交的分支，排除 `refs/remotes/<remote>/HEAD`。
+- **Git 分支检出**。`node/git/branch-ops.js` 按最长远端名切分 `remote/branch`，
+  用 `for-each-ref` 精确匹配全名，仅接受直接指向提交的分支，排除 `refs/remotes/<remote>/HEAD`。
   创建并检出使用 `SWITCH --no-guess --track -c`。
   已有分支须另外确认快进，接收分支消失或检出关系已变即停止。
   检查工作树占用与 `merge-base --is-ancestor`，忽略替换对象。
   当前分支原地执行 `MERGE --ff-only --no-squash --commit --no-autostash`。
   其他分支在 `update-ref --no-deref --stdin` 事务中核对来源和接收方，再普通切换，保留原上游。
   切换失败时只回退仍空闲且保持刚写入值的分支。
-  `node/branch-management.js` 的单独快进只改空闲分支。
+  `node/git/branch-management.js` 的单独快进只改空闲分支。
   单独创建用同类事务核对来源并创建新引用，按选择设置上游、检出。
 - **分支发布**。按上游推送核对所见的 `remote/branch`，多个远端前缀同时匹配即停止。
   指定目标推送直接携带远端名和目标分支名。两者都用固定提交作为唯一来源。
@@ -847,14 +847,14 @@ Git 工作树预览保留 Git 的读取能力。
   `rebaseCurrentOntoRevision` 使用目标提交 ID，禁用 `rebase.updateRefs`，避免同名标签歧义与旁支移动。
   已有合并或变基由用户处理，失败时只中止本次命令留下的操作。
 - **Git 标签操作**。
-  `node/tag-ops.js` 用 `update-ref --no-deref --stdin` 按原始对象更新或删除，改名在同一事务中创建新名并删除旧名。
+  `node/git/tag-ops.js` 用 `update-ref --no-deref --stdin` 按原始对象更新或删除，改名在同一事务中创建新名并删除旧名。
   轻量标签直接指向目标，附注用 `mktag` 生成。
   修改附注时保留完整说明，使用当前身份和时间重建对象。
   签名时向临时 Git 目录传递有效的签名器与身份配置，共用原对象库，以最终名称执行 `git tag --sign`，核对对象后再安装引用。
   此处识别签名是否存在，不验证签名人。
   单项取回先后核对远端对象，用禁用标签跟随、清理、子模块和 `FETCH_HEAD` 写入的抓取取得对象，只创建本地尚不存在的引用。
   远端删除只发附带显式旧值租约的单一删除请求。
-- **Git 提交操作**（`node/commit-ops.js`）由 `runGitCommitOp` 分发，打标签复用 `addGitTag`。
+- **Git 提交操作**（`node/git/commit-ops.js`）由 `runGitCommitOp` 分发，打标签复用 `addGitTag`。
   `createGitBranch` 校验 `refs/heads/<name>` 后，默认执行 `git branch <name> <sha>` 创建分支；
   当请求带 `checkout: true` 时改用 `SWITCH --no-guess -c <name> <sha>` 一步创建并检出，
   返回 `{ branch, sha, checkedOut: true }`。
@@ -912,12 +912,12 @@ Git 工作树预览保留 Git 的读取能力。
 
 ### Git 贮藏
 
-`node/stash.js` 从 `stash list` 的 NUL 分隔字段解析快照、序号、所在分支和说明。
+`node/git/stash.js` 从 `stash list` 的 NUL 分隔字段解析快照、序号、所在分支和说明。
 全景与历史首页共用列表与上限；详情与写入按完整的 W 提交 ID 查找当前引用日志，不接收客户端提供的序号。
 详情复用提交的文件名与行数读取，把基底到 W 的差异与 U 的文件按路径混排，再独立计数基底到 I 的差异。
 文件的两类 diff 仅比较 Git 对象，不读取工作区的同名路径。
 
-`node/stash-ops.js` 在预览与写入锁内复用同一项检查。
+`node/git/stash-ops.js` 在预览与写入锁内复用同一项检查。
 先查进行中操作与未合并索引条目，创建分支时再分别查已暂存和未暂存的跟踪改动。
 U 的每条路径逐级以 `lstat` 检查，遇到非目录父路径也算占用，不跟随符号链接。
 应用时先检查贮藏改动与未暂存路径的交集，再以 `GIT_INDEX_FILE` 指向临时 index 副本。
@@ -1185,7 +1185,7 @@ Jujutsu 的 `remove` 检查 `.jj`，`forget` 保留 `.jj`，两者都检查将�
 文件树的冲突提示可直接打开目标草稿。
 磁盘文件缺失时，编辑器用草稿恢复文本，保留复制和放弃操作，禁用保存及还原到磁盘版本。
 
-未暂存的移动由 [moved-files.ts](src/node/moved-files.ts) 按 blob 配对。
+未暂存的移动由 [moved-files.ts](src/node/git/moved-files.ts) 按 blob 配对。
 
 已知限制与取巧之处：
 
@@ -1426,7 +1426,7 @@ type TurnSummary = {
 | 整文件的上下文 | 计入单文件 5,000 行；打开的文件连同改动行按阅读顺序合计 20,000 行 | Client `wholeFileRanges`、`wholeStreamLimits` |
 | 全文缓存 / 记住的展开区间 | 200 份、合计 1,600 万字符 / 每文件 64 段、每节点 200 个文件 | Client `detail/content.ts` / `diff/context.ts`、`state.ts` |
 | diff 请求并发 / 视口预载距离 / 结果缓存 | 4 个并发 / 800 px / 最近 300 条 | Client 请求队列与缓存 |
-| 目录子项 / 目录链折叠 / 单轮折叠输出 | 1,000 项 / 16 层 / 1 MB | Host `core/tree.js`、`node/git-tree.js` |
+| 目录子项 / 目录链折叠 / 单轮折叠输出 | 1,000 项 / 16 层 / 1 MB | Host `core/tree.js`、`node/git/tree.js` |
 | 路径搜索：扫描 / 结果 / 查询长度 | 100,000 个路径 / 200 条 / 200 个字符 | Host `core/tree.js` |
 | 文件层：记住的目录 / 目录读取并发 / 目录与全文缓存 | 500 个 / 4 个 / 各 200 份（只存提交与贮藏） | Client `detail/browse.ts`、`detail/listings.ts`、`detail/version-file.ts` |
 | 编辑器：一次着色 / 两份文本的比较 | 5,000 行 / 扫描上限 1,000、100 ms，超过时整段算一处改动 | Client `editor/codemirror.ts` |
@@ -1434,8 +1434,8 @@ type TurnSummary = {
 | 全部仓库分页 / 累计条目 / 并发读取 / 记住的展开活动 | 默认 200、可请求 1–300 条，已读的同秒条目一起返回 / 10,000 条 / 4 个仓库 / 200 个 | Host `activity`、Client `useActivity` / `state.ts` |
 | 全部仓库的页边界 | Jujutsu 先取拓扑上的前 N 条，Host 再按时间排序；时间与拓扑不一致时是近似页。 Git 的 `--date-order` 同样将子提交排在父提交前，回拨时钟可能影响取样。 单个仓库同一秒超过 N 个提交时，游标会跳过未读到的同秒提交。 | Host Git / Jujutsu 后端与 `mergeActivity` |
 | 单会话保留的轮末头指针 / 客户端空闲轮次摘要缓存 | 2,000 轮 / 500 条 | Host `TurnTracker`、Client `turn-summary` |
-| 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/sync.js`、`node/branch-ops.js`、`node/tag-ops.js`、`node/commit-ops.js` |
-| 同一子进程服务上的 Git 作业 | 最多 8 个尚未确认退出的作业，另有 256 个排队名额 | `node/git-jobs.js` |
+| 单条后端命令 | 30 s 超时（远程抓取与推送 120 s，含钩子），stdout 8 MB，stderr 尾部 16 KB，终止宽限 2 s | Host `CommandRunner`、`node/git/sync.js`、`node/git/branch-ops.js`、`node/git/tag-ops.js`、`node/git/commit-ops.js` |
+| 同一子进程服务上的 Git 作业 | 最多 8 个尚未确认退出的作业，另有 256 个排队名额 | `node/process-jobs.js` |
 | Jujutsu 快照频率 | 单选会话所在共置树时每次打开面板检查并尝试记录一次，手动刷新和回合结束只读。纯工作区手动刷新每棵勾选树一次，有变更的 Agent 回合快照所在工作区 | 会话面板、Jujutsu 后端与 Host 订阅 |
 | 加载轮廓与进度线的淡入延迟 | 180 ms（`--vcs-skeleton-delay`） | Client `styles.css` |
 | 转动图标：巡航周期 / 起转 / 收尾滑行 | 900 ms 一圈（减少动效 2,400 ms）/ 加速 90° / 250–1,000 ms | Client `turning.js` |

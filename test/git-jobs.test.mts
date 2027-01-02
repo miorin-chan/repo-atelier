@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { setImmediate as turn, setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
-import { GitRunner } from '../dist/node/git.js'
-import { isJjRead, JujutsuRunner } from '../dist/node/jujutsu.js'
+import { GitRunner } from '../dist/node/git/runner.js'
+import { isJjRead, JujutsuRunner } from '../dist/node/jj/runner.js'
 
 const limit = 8
 

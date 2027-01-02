@@ -3,8 +3,8 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { GitRunner } from '../dist/node/git.js'
-import { listGitRefs, listRemoteTags } from '../dist/node/ref-list.js'
+import { GitRunner } from '../dist/node/git/runner.js'
+import { listGitRefs, listRemoteTags } from '../dist/node/git/ref-list.js'
 import { createFakeSubprocess, type FakeSpawnSpec, git, initRepo, postJson } from './.helpers/host-harness.mts'
 import { repository, serve } from './.helpers/working-tree.mts'
 

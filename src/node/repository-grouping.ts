@@ -7,12 +7,12 @@ import { mapLimited } from '@miorin/workspace-repositories/node'
 import type { AtelierHost } from './host.js'
 import { CONCURRENCY } from '../core/concurrency.js'
 import { errorCode, isAbortError } from '../core/errors.js'
-import type { GitOverviewWorktrees } from './overview.js'
+import type { GitOverviewWorktrees } from './git/overview.js'
 import { repositoryName, sameRepoPath } from './paths.js'
 import type { DiscoveredRepository } from './repositories.js'
 import type { BackendRegistry, VcsCapabilities } from './vcs/index.js'
 import { worktreeInUse, worktreeSessionDirectories } from './worktree-ops.js'
-import type { Worktree } from './worktrees.js'
+import type { Worktree } from './git/worktrees.js'
 
 /** Most related worktrees the repository picker shows for one session. */
 export const WORKTREE_MAX = 50

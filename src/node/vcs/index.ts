@@ -12,8 +12,14 @@
  * The routes and the client never branch on an id.
  */
 
-import type { AtelierHost } from '../host.js'
+import { lstat } from 'node:fs/promises'
+import { join } from 'node:path'
+
+import type { AtelierFileSystem, AtelierHost } from '../host.js'
+import { requireDirectHostFs } from '../direct-fs.js'
 import type { AuthorOrigin } from '../avatars.js'
+import { repositoryName } from '../paths.js'
+import type { TaskPool } from '../../core/concurrency.js'
 
 import type { ActivityRepositoryAnswer, ActivityRequest } from '../../core/activity.js'
 import type {
@@ -59,7 +65,7 @@ export type {
 import type { ContentSearchAnswer } from '../../core/content-search.js'
 import type { TreeListing, TreeSearchAnswer, TreeTarget, TreeVersion, VersionComparison } from '../../core/tree.js'
 import type { DiffComparison } from '../../core/diff.js'
-import type { SyncMode } from '../sync.js'
+import type { SyncMode } from '../git/sync.js'
 import type {
   BranchManagementRequest,
   BranchManagementResult,
@@ -70,20 +76,101 @@ import type {
   TagRequest,
   TagResult,
 } from '../../core/refs.js'
-import type { GitBranchOpResult, GitBranchRequest } from '../branch-ops.js'
-import type { GitCommitOpResult, GitCommitRequest } from '../commit-ops.js'
-import type { StageHistoryTips, StageReplayResult, StageResult } from '../stage-history.js'
+import type { GitBranchOpResult, GitBranchRequest } from '../git/branch-ops.js'
+import type { GitCommitOpResult, GitCommitRequest } from '../git/commit-ops.js'
+import type { StageHistoryTips, StageReplayResult, StageResult } from '../git/stage-history.js'
 import type { FileFacts } from '../file-ops.js'
-import type { OverviewReadOptions } from '../overview.js'
 import type { StashCheck, StashDetailAnswer, StashEntry, StashMode, StashRequest, StashResult } from '../../core/stash-types.js'
-import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../staging.js'
+import type { StagedLineAddress, StagingFilesRequest, StagingPatch, StagingTargetRequest } from '../git/staging.js'
 import type { StatusBranch, StatusGroups } from '../../core/status.js'
-import type { Worktree, WorktreeOptions } from '../worktrees.js'
 import type { RecheckTarget, WorktreeChange, WorktreeCreate } from '../worktree-ops.js'
 import type { VcsCapabilities } from '../../core/capabilities.js'
 export type { VcsCapabilities, VcsRange } from '../../core/capabilities.js'
 import { GitBackend } from './git.js'
 import { JujutsuBackend } from './jujutsu.js'
+
+/** Most files one commit detail lists. */
+export const COMMIT_FILE_MAX = 500
+
+/** Largest page the log route returns. */
+export const LOG_PAGE_MAX = 300
+
+/** Deepest offset the history view walks before saying it is capped. */
+export const LOG_SKIP_MAX = 10_000
+
+/** Most checkouts one repository's overview reads. */
+export const OVERVIEW_CHECKOUT_MAX = 51
+
+/** Most branches and remote branches one repository's overview lists. */
+export const OVERVIEW_REF_MAX = 2000
+
+/** Git's unpublished graph budget and Jujutsu's per-count limit. */
+export const OVERVIEW_GRAPH_MAX = 50_000
+
+/** One browsable tree, from either backend's discovery. */
+export interface Worktree {
+  /** Absolute directory path. */
+  path: string
+  /** Workspace name, for a backend that has one. */
+  name?: string
+  /** Checked-out branch, for a backend that has one. */
+  branch?: string | null
+  /** Head commit id, or null when the backend cannot report one. */
+  head: string | null
+  primary?: boolean
+  locked?: boolean
+  canRemove?: boolean
+  canForget?: boolean
+  inUse?: boolean
+}
+
+/** Which trees one discovery may offer. */
+export interface WorktreeOptions {
+  /** Client-requested directories; null means every live sibling. */
+  paths?: string[] | null
+  /** The repository's common directory, when the caller already resolved it. */
+  commonDir?: string | null
+  /** Internal operation to use when discovery is part of a larger read. */
+  operation?: string
+}
+
+/** Complete, anchor-first checkouts from the current discovery pass only. */
+export interface GitOverviewWorktrees {
+  commonDir: string
+  trees: readonly Worktree[]
+}
+
+/** Options shared by both backends' overview reads. */
+export interface OverviewReadOptions {
+  registered: boolean
+  signal: AbortSignal
+  /** Shared bound for the per-checkout status reads of one request. */
+  statusLimiter?: Pick<TaskPool, 'run'>
+  gitWorktrees?: GitOverviewWorktrees
+  gitDirty?: import('../../core/read-flight.js').ReadFlight<number | null>
+  fresh?: boolean
+}
+
+/** A repository the overview lists without reading its pointers. */
+export function unsupportedOverview(path: string, vcs: string, registered: boolean): OverviewRepository {
+  return {
+    path, name: repositoryName(path), vcs, registered, supported: false, remotes: [], fetchedAt: null,
+    baselines: [], checkouts: [], pointers: [], tags: 0, truncated: false,
+  }
+}
+
+/** `FETCH_HEAD` modification time of one common directory, in seconds. */
+export async function fetchHeadTime(fs: AtelierFileSystem, common: string | null): Promise<number | null> {
+  if (common === null) return null
+  const file = join(common, 'FETCH_HEAD')
+  try {
+    requireDirectHostFs(fs, file)
+    const info = await lstat(file)
+    return info.isFile() ? Math.round(info.mtimeMs / 1000) : null
+  } catch {
+    return null
+  }
+}
 
 /** The read-only identity of the checked-out branch or working copy. */
 export type VcsHead =

@@ -7,12 +7,12 @@ import { tmpdir } from 'node:os'
 import { UNLISTED_SCAN_REPOSITORY_MAX } from '@miorin/workspace-repositories/core'
 import { createHandlers, testHost } from './.helpers/fake-host.mts'
 import { createBackends } from '../dist/node/index.js'
-import { JujutsuRunner } from '../dist/node/jujutsu.js'
-import { analyzeJjDagTip, parseJjDag, readJjOverview } from '../dist/node/jujutsu-overview.js'
+import { JujutsuRunner } from '../dist/node/jj/runner.js'
+import { analyzeJjDagTip, parseJjDag, readJjOverview } from '../dist/node/jj/overview.js'
 import {
   countStatusEntries, parseGitVersion, parseRefRecords, parseTrack, unpublishedCounts, versionAtLeast,
-} from '../dist/node/overview.js'
-import { parseStashList } from '../dist/node/stash.js'
+} from '../dist/node/git/overview.js'
+import { parseStashList } from '../dist/node/git/stash.js'
 import { jujutsuFixture } from './.helpers/jujutsu.mts'
 import { HAS_JJ } from './.helpers/working-tree.mts'
 import {

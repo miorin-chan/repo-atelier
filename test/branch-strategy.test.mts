@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { runGitBranchOp, type GitBranchRequest } from '../dist/node/branch-ops.js'
-import { GitRunner } from '../dist/node/git.js'
+import { runGitBranchOp, type GitBranchRequest } from '../dist/node/git/branch-ops.js'
+import { GitRunner } from '../dist/node/git/runner.js'
 import { applyGitTestEnv, createFakeFs, createFakeSubprocess, git, initRepo } from './.helpers/host-harness.mts'
 
 applyGitTestEnv()

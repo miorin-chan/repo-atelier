@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { gitViewCommit, gitViewLog, gitViewRefs, requireGitViewCommit } from '../dist/node/git-view-history.js'
-import { GitRunner } from '../dist/node/git.js'
+import { gitViewCommit, gitViewLog, gitViewRefs, requireGitViewCommit } from '../dist/node/git/view-history.js'
+import { GitRunner } from '../dist/node/git/runner.js'
 import { GitBackend } from '../dist/node/vcs/git.js'
 import { applyGitTestEnv, createFakeFs, createFakeSubprocess, git, initRepo } from './.helpers/host-harness.mts'
 

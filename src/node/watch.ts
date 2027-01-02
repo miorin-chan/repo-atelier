@@ -4,7 +4,7 @@ import type { AtelierActivityEvent, AtelierHost, AtelierTurnSummary } from './ho
 
 import { canonicalDirectory } from './contain.js'
 import { errorMessage, VcsError } from '../core/errors.js'
-import { hasGitMarker } from './jujutsu-worktrees.js'
+import { hasGitMarker } from './jj/worktrees.js'
 import { isPathWithin, sameRepoPath } from './paths.js'
 import { resolveSessionRepository } from './repositories.js'
 import type { ReadFlight } from '../core/read-flight.js'

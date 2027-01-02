@@ -1,8 +1,9 @@
 import { CHANGE_DESCRIPTION_BYTES } from '../core/change.js'
 import { badRequest } from '../core/errors.js'
 import { REVISION_ACTIONS, type RevisionQuery, type RevisionWrite } from '../core/revision.js'
-import { COMMIT_FILE_MAX } from './commit.js'
+import { isFingerprint } from './digest.js'
 import { isFullSha, isRepositoryMetadataPath, validateRelPath } from './paths.js'
+import { COMMIT_FILE_MAX } from './vcs/index.js'
 
 function invalid() {
   return badRequest('Choose a revision and valid options for this action.')
@@ -45,7 +46,7 @@ export function parseRevisionWrite(body: Record<string, unknown>): RevisionWrite
   const query = revisionFields(body, true)
   const { action, destination } = query
   const { workspace, fingerprint, description, files } = body
-  if (typeof workspace !== 'string' || !workspace || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) throw invalid()
+  if (typeof workspace !== 'string' || !workspace || !isFingerprint(fingerprint)) throw invalid()
   const request = { ...query, workspace, fingerprint }
   if (action === 'rebase') {
     if (!destination) throw invalid()

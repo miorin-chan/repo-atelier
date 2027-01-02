@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { GitRunner } from '../dist/node/git.js'
+import { GitRunner } from '../dist/node/git/runner.js'
 import { createFakeSubprocess, git, GIT_TEST_ENV, initRepo } from './.helpers/host-harness.mts'
 
 function fixture(t: TestContext) {

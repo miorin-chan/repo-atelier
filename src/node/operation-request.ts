@@ -1,11 +1,11 @@
 import { badRequest } from '../core/errors.js'
 import type { OperationQuery, OperationSelection, OperationView, RecoveryAction, RecoveryQuery, RecoveryWrite } from '../core/operations.js'
 import type { VcsCapabilities } from '../core/capabilities.js'
+import { isFingerprint } from './digest.js'
+import { isJjOpId } from './jj/runner.js'
 import { isFullSha } from './paths.js'
 
 type Source = VcsCapabilities['operationHistory']
-const digest = /^[0-9a-f]{64}$/u
-const operationId = /^[0-9a-f]{128}$/u
 
 function invalid() {
   return badRequest('Choose a valid operation and its matching options.')
@@ -17,11 +17,11 @@ function text(value: unknown, limit: number): value is string {
 
 function selection({ id, selector, parent }: Record<string, unknown>, source: Source): OperationSelection {
   if (typeof id !== 'string') throw invalid()
-  if (source === 'git' && digest.test(id) && parent === undefined && text(selector, 1100)
+  if (source === 'git' && isFingerprint(id) && parent === undefined && text(selector, 1100)
     && /^(?:HEAD|refs\/(?:heads|remotes)\/.+)@\{(?:0|[1-9]\d{0,8})\}$/u.test(selector)) return { id, selector }
-  if (source === 'jj' && operationId.test(id) && selector === undefined) {
+  if (source === 'jj' && isJjOpId(id) && selector === undefined) {
     if (parent === undefined) return { id }
-    if (typeof parent === 'string' && operationId.test(parent)) return { id, parent }
+    if (isJjOpId(parent)) return { id, parent }
   }
   throw invalid()
 }
@@ -48,7 +48,7 @@ export function operationQuery(query: URLSearchParams): OperationQuery {
     result.search = search
   }
   if (anchor !== undefined) {
-    if (!digest.test(anchor)) throw invalid()
+    if (!isFingerprint(anchor)) throw invalid()
     result.anchor = anchor
   }
   if (result.skip && !result.anchor) throw invalid()
@@ -77,6 +77,6 @@ export function recoveryRequest(body: Record<string, unknown>, source: Source): 
   if (Object.keys(body).some(key => !fields.includes(key))) throw invalid()
   const { fingerprint } = body
   if (fingerprint === undefined) return input
-  if (typeof fingerprint !== 'string' || !digest.test(fingerprint)) throw invalid()
+  if (!isFingerprint(fingerprint)) throw invalid()
   return { ...input, fingerprint }
 }

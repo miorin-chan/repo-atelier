@@ -5,11 +5,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { runGitCommitOp } from '../dist/node/commit-ops.js'
-import { GitRunner } from '../dist/node/git.js'
-import { runGitTagOp } from '../dist/node/tag-ops.js'
+import { runGitCommitOp } from '../dist/node/git/commit-ops.js'
+import { GitRunner } from '../dist/node/git/runner.js'
+import { runGitTagOp } from '../dist/node/git/tag-ops.js'
 import type { TagRequest } from '../dist/core/refs.js'
-import { createFakeSubprocess, git, gitRaw, GIT_TEST_ENV, initRepo } from './.helpers/host-harness.mts'
+import { createFakeFs, createFakeSubprocess, git, gitRaw, GIT_TEST_ENV, initRepo } from './.helpers/host-harness.mts'
 
 /** Even a broken signing path must never see the user's keyring, agent, config or network. */
 function fixture(t: TestContext, objectFormat?: 'sha256') {
@@ -39,6 +39,7 @@ function fixture(t: TestContext, objectFormat?: 'sha256') {
   }
   const signal = new AbortController().signal
   const runner = (beforeSpawn?: (args: string[]) => void) => new GitRunner({
+    fs: createFakeFs(),
     subprocess: createFakeSubprocess({ env, beforeSpawn: spec => beforeSpawn?.(spec.argv) }),
   } as never)
   const gitRunner = runner()

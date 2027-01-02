@@ -2,7 +2,7 @@
 import { badRequest, isRecord } from '../core/errors.js'
 import type { ExpectedCheckout } from '../core/protocol.js'
 import type { BranchManagementRequest, MergeChoice, RefIdentity, RefQuery, TagRequest } from '../core/refs.js'
-import type { GitBranchRequest } from './branch-ops.js'
+import type { GitBranchRequest } from './git/branch-ops.js'
 import { isFullSha } from './paths.js'
 
 export function isRefName(value: unknown): value is string {

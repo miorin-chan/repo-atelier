@@ -5,8 +5,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
 import type { BranchManagementRequest } from '../src/core/refs.ts'
-import { runGitBranchManagement } from '../dist/node/branch-management.js'
-import { GitRunner } from '../dist/node/git.js'
+import { runGitBranchManagement } from '../dist/node/git/branch-management.js'
+import { GitRunner } from '../dist/node/git/runner.js'
 import { createFakeFs, createFakeSubprocess, git, GIT_TEST_ENV, initRepo } from './.helpers/host-harness.mts'
 
 /** Two local bare remotes, a topic at the first commit, and a newer main checkout. */

@@ -2,9 +2,14 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { errorResponse, VcsError } from '../dist/core/errors.js'
+import { isFingerprint, sha256Json } from '../dist/node/digest.js'
 import { requireDirectHostFs } from '../dist/node/direct-fs.js'
+import { workingFiles } from '../dist/node/git/view-files.js'
 import type { AtelierFileSystem, AtelierFsDirEntry, AtelierFsPathInfo, AtelierFsTarget } from '../dist/node/host.js'
+import { parseDetachedOpPrefix, readProtection, runDetachedCandidate } from '../dist/node/jj/inspect.js'
+import { isJjChangeId, isJjOpId } from '../dist/node/jj/runner.js'
 import { ATELIER_ROUTES, HANDLER_POLICIES } from '../dist/node/routes.js'
+import { fetchHeadTime } from '../dist/node/vcs/index.js'
 import { HOLDS_FILE_MAX_DEPTH, holdsFile, unrecordedOnDisk } from '../dist/node/worktree-files.js'
 import { createHandlers } from './.helpers/fake-host.mts'
 
@@ -174,4 +179,69 @@ test('errorResponse serializes fields from any VcsError subclass and ignores fie
   assert.deepEqual(await plainResponse.json(), {
     error: { code: 'internal', message: 'The version control request could not be completed.' },
   })
+})
+
+test('digest, jj id predicates, and detached candidate helpers enforce exact formats', async () => {
+  const digest = sha256Json(['a', 1])
+  assert.equal(digest.length, 64)
+  assert.equal(isFingerprint(digest), true)
+  assert.equal(isFingerprint(digest.toUpperCase()), false)
+  assert.equal(isFingerprint('abc'), false)
+
+  assert.equal(isJjOpId('a'.repeat(128)), true)
+  assert.equal(isJjOpId('a'.repeat(127)), false)
+  assert.equal(isJjOpId('g'.repeat(128)), false)
+  assert.equal(isJjChangeId('k'.repeat(32)), true)
+  assert.equal(isJjChangeId('z'.repeat(32)), true)
+  assert.equal(isJjChangeId('a'.repeat(32)), false)
+  assert.equal(isJjChangeId('k'.repeat(31)), false)
+
+  const stderr = 'Operation left uncommitted because --no-integrate-operation was requested: abcdef012345\n'
+  assert.equal(parseDetachedOpPrefix(stderr), 'abcdef012345')
+  assert.equal(parseDetachedOpPrefix('something else'), undefined)
+
+  const signal = new AbortController().signal
+  const okRunner = {
+    run: async (args: string[]) => {
+      assert.deepEqual(args.slice(0, 3), ['--ignore-working-copy', '--at-op=op1', '--no-integrate-operation'])
+      return { exitCode: 0, stdout: '', stderr, lossy: false }
+    },
+  }
+  assert.equal(await runDetachedCandidate(okRunner as never, '/repo', 'op1', ['op', 'undo'], signal), 'abcdef012345')
+  const failRunner = {
+    run: async () => ({ exitCode: 1, stdout: '', stderr, lossy: false }),
+  }
+  assert.equal(await runDetachedCandidate(failRunner as never, '/repo', 'op1', ['op', 'undo'], signal), null)
+})
+
+test('readProtection dispatches all three jj queries concurrently', async () => {
+  const started: string[] = []
+  const gates = [Promise.withResolvers<string>(), Promise.withResolvers<string>(), Promise.withResolvers<string>()]
+  const runner = {
+    async run(args: string[]) {
+      const idx = started.length
+      started.push(args.join(' '))
+      if (started.length === 3) {
+        gates[0].resolve('')
+        gates[1].resolve('{"name":"revset-aliases.\\"immutable_heads()\\"","value":"none()","source":"default"}\n')
+        gates[2].resolve('{"immutable_heads()":"none()"}\n')
+      }
+      return { exitCode: 0, stdout: await gates[idx].promise, stderr: '', lossy: false }
+    },
+  }
+  const result = await readProtection(runner as never, '/repo', new AbortController().signal, 'a'.repeat(128))
+  assert.equal(started.length, 3)
+  assert.equal(result, false)
+})
+
+test('fetchHeadTime and workingFiles refuse translated host filesystems', async () => {
+  const baseFs = createVirtualFs({ type: 'directory', children: {} }).fs
+  const translatedFs: AtelierFileSystem = { ...baseFs, processPathFromHostPath: p => `/host${p}` }
+  const signal = new AbortController().signal
+
+  assert.equal(await fetchHeadTime(translatedFs, '/repo/.git'), null)
+  await assert.rejects(
+    workingFiles(translatedFs, '/repo', { branch: null, groups: {}, total: 0, truncated: false, defaultNode: 'wt' }, signal),
+    (error: unknown) => error instanceof VcsError && error.code === 'stale-diff',
+  )
 })

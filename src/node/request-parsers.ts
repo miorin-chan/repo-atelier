@@ -14,15 +14,16 @@ import { STASH_MESSAGE_MAX } from '../core/stash-types.js'
 import type { StashRequest } from '../core/stash-types.js'
 import { parseTreeDir, TREE_SCOPES } from '../core/tree.js'
 import type { TreeScope, TreeTarget, TreeVersion } from '../core/tree.js'
-import type { GitCommitRequest, ResetMode } from './commit-ops.js'
-import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './log.js'
+import type { GitCommitRequest, ResetMode } from './git/commit-ops.js'
+import { isFingerprint } from './digest.js'
+import { LOG_PAGE_MAX, LOG_SKIP_MAX } from './vcs/index.js'
 import { isFullSha, sameRepoPath, validateRelPath, validateSha } from './paths.js'
 import { expectedCheckout, isRefName, mergeChoice, refIdentity } from './ref-requests.js'
-import { RESET_MODES } from './ref-utils.js'
+import { RESET_MODES } from './git/ref-utils.js'
 import { WORKTREE_MAX } from './repository-grouping.js'
-import { STAGING_FILES_MAX, STAGING_FILES_SCOPES, STAGING_SCOPES } from './staging.js'
-import type { StagedLineAddress, StagingFileRequest, StagingFilesScope, StagingScope } from './staging.js'
-import { requireStashSha } from './stash.js'
+import { STAGING_FILES_MAX, STAGING_FILES_SCOPES, STAGING_SCOPES } from './git/staging.js'
+import type { StagedLineAddress, StagingFileRequest, StagingFilesScope, StagingScope } from './git/staging.js'
+import { requireStashSha } from './git/stash.js'
 import type { GitStageTarget, LogPage, VcsCapabilities } from './vcs/index.js'
 
 /** The actions the commit menu can run. */
@@ -156,8 +157,7 @@ export function parseStageTarget(body: Record<string, unknown>): GitStageTarget 
   if (body.oldPath != null && (oldPath === undefined || oldPath === path || scope === 'untracked')) {
     throw badRequest('oldPath must name a different repository-relative file.')
   }
-  if ((fingerprint !== undefined || lines !== undefined)
-    && (typeof fingerprint !== 'string' || !/^[\da-f]{64}$/u.test(fingerprint))) {
+  if ((fingerprint !== undefined || lines !== undefined) && !isFingerprint(fingerprint)) {
     throw badRequest('A valid comparison fingerprint is required for selected lines.')
   }
   if (lines !== undefined && (!Array.isArray(lines) || lines.length === 0 || lines.length > DIFF_MAX_LINES
@@ -270,7 +270,7 @@ export function changeRequest(body: Record<string, unknown>): ChangeWrite {
   if (action === 'merge') fields.push('reference')
   if (Object.keys(body).some(key => !fields.includes(key))) throw badRequest('Unexpected change fields.')
   if (action === 'new' && target === undefined) return { action }
-  if (!isFullSha(target) || typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/u.test(fingerprint)) {
+  if (!isFullSha(target) || !isFingerprint(fingerprint)) {
     throw badRequest('Review one target revision first.')
   }
   if (action === 'new' || action === 'edit') return { action, target, fingerprint }

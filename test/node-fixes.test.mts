@@ -6,11 +6,11 @@ import test, { type TestContext } from 'node:test'
 
 import { createAvatars } from '../dist/node/avatars.js'
 import { runFileAction } from '../dist/node/file-ops.js'
-import { workingFiles } from '../dist/node/git-view-files.js'
-import { readGitOverview } from '../dist/node/overview.js'
-import { parseJjRecords, parseJjStats } from '../dist/node/jujutsu.js'
+import { workingFiles } from '../dist/node/git/view-files.js'
+import { readGitOverview } from '../dist/node/git/overview.js'
+import { parseJjRecords, parseJjStats } from '../dist/node/jj/runner.js'
 import { saveBatchScope, saveRepositoryConfig } from '../dist/node/repositories.js'
-import { requireStagingFiles, requireStagingTarget } from '../dist/node/staging.js'
+import { requireStagingFiles, requireStagingTarget } from '../dist/node/git/staging.js'
 import { JujutsuBackend } from '../dist/node/vcs/jujutsu.js'
 import { createHandlers } from './.helpers/fake-host.mts'
 import { applyGitTestEnv, createFakeFs, createFakeSubprocess, git, initRepo, route } from './.helpers/host-harness.mts'
@@ -196,10 +196,10 @@ test('workingFiles never stats escaping or symlinked-parent paths', async t => {
     defaultNode: 'wt',
   }
 
-  const first = await workingFiles(repo, status, signal)
+  const first = await workingFiles(createFakeFs(), repo, status, signal)
   writeFileSync(join(repo, 'sub', 'ok.txt'), 'v2 longer content\n')
   writeFileSync(join(outside, 'secret.txt'), 'changed outside content!\n')
-  const second = await workingFiles(repo, status, signal)
+  const second = await workingFiles(createFakeFs(), repo, status, signal)
 
   assert.notEqual(second.fileVersions['sub/ok.txt'], first.fileVersions['sub/ok.txt'])
   assert.equal(second.fileVersions['escape/secret.txt'], first.fileVersions['escape/secret.txt'])
